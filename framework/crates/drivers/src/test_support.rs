@@ -722,7 +722,16 @@ pub fn yolo_adds(cli: &str, added: &[&str], settings: Option<Value>) {
         ..PERSON
     };
     let args = 1 + rule.profile().launch.args.len();
-    let started = |policy| start(rule, &[], Some(&report()), None, &environment, policy);
+    // Two starts are alike apart from the session IDs Facade Framework picks (LIFE-48).
+    let started = |policy| {
+        let mut launch = start(rule, &[], Some(&report()), None, &environment, policy);
+        if let Some(picked) = launch.new_session.replace(ID.into()) {
+            for text in launch.command.iter_mut().chain(&mut launch.notes) {
+                *text = text.replace(&picked, ID);
+            }
+        }
+        launch
+    };
     let off = started(PERSON);
     let on = without_yolo(started(yolo), args, &off, added, settings.as_ref());
     assert!(on == off, "{:?}", on.command);

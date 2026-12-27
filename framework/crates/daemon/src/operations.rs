@@ -983,15 +983,19 @@ impl Daemon {
             ))
         };
         let runs = agent.runs()?;
-        let Some(session) = info.session.clone() else {
-            if runs.has_unsaved_session().await {
+        let mut unsaved = runs.has_unsaved_session().await;
+        let renews = facade_kernel::session::renews_unsaved_session(cli);
+        if info.session.is_none() && !(unsaved && renews) {
+            if unsaved {
                 return Err(no_saved_session());
             }
             return Err(unavailable(format!(
                 "{id} has no recorded session to resume"
             )));
-        };
-        let _session_claim = self.claim_session(&id, rule_name, &session, true)?;
+        }
+        let _session_claim = (info.session.as_deref())
+            .map(|session| self.claim_session(&id, rule_name, session, true))
+            .transpose()?;
         if !std::path::Path::new(&info.cwd).is_dir() {
             return Err(unavailable(format!(
                 "The folder {} no longer exists",
@@ -1016,14 +1020,30 @@ impl Daemon {
             args.from_login_shell,
             options,
         )?;
-        if facade_kernel::session::requires_saved_session(cli)
-            && crate::blocking_in_place(|| {
+        let find = || {
+            crate::blocking_in_place(|| {
                 crate::resume::saved_session(agent, cli, &info, &resumed.env, &resumed.words)
-            })?
-            .is_none()
-        {
-            return Err(no_saved_session());
+            })
+        };
+        if !unsaved && facade_kernel::session::requires_saved_session(cli) {
+            unsaved = find()?.is_none();
+            if unsaved && !renews {
+                return Err(no_saved_session());
+            }
+        } else if !unsaved && renews && !runs.names_session_file(cli, info.session.as_deref()) {
+            // No hook said where the CLI keeps the session. If the last run gave it as a new one,
+            // the CLI's history tells whether it was saved. A session that the CLI reported or
+            // resumed was, and a history that cannot be read leaves that to the CLI.
+            let command = crate::blocking_in_place(|| self.store.launch_command(&id))
+                .map_err(ErrorBody::internal)?;
+            let given = (command.as_deref().zip(info.session.as_deref())).is_some_and(
+                |(command, session)| facade_kernel::session::starts_session(cli, command, session),
+            );
+            unsaved = given && matches!(find(), Ok(None));
         }
+        // LIFE-24: a conversation that never began has nothing to resume, so the CLI starts a new
+        // session, with a new ID.
+        let session = info.session.clone().filter(|_| !(unsaved && renews));
         let slot = self
             .startup_slots
             .acquire(false, args.wait, &self.lifecycle)
@@ -1050,7 +1070,7 @@ impl Daemon {
                 origin: LaunchOrigin::Person,
                 unattended: args.unattended,
                 yolo,
-                session: Some(&session),
+                session: session.as_deref(),
                 notes: Vec::new(),
                 instructions,
                 cols: args.cols,

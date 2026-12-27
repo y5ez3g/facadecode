@@ -965,6 +965,20 @@ pub(crate) fn named_session(profile: &Profile, words: &[String]) -> Option<Strin
     Some(profile.session.canonical_id(&id).unwrap_or(id))
 }
 
+/// Whether `words` choose the CLI's session with one of `session.options` or
+/// `session.subcommands`, whether or not they name it.
+pub(crate) fn chooses_session(profile: &Profile, words: &[String]) -> bool {
+    let session = &profile.session;
+    let grammar = profile.arguments();
+    let kept = grammar.without(
+        words,
+        &session.options,
+        &session.subcommands,
+        &Prompt::default(),
+    );
+    kept != words
+}
+
 /// The parts of a configuration key: `mcp_servers."a.b".command` is `mcp_servers`, `a.b`,
 /// `command`.
 pub fn key_parts(key: &str) -> Vec<String> {

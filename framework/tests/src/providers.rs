@@ -74,6 +74,15 @@ impl Native {
         }
     }
 
+    /// The option that gives a new session the ID Facade Framework picked.
+    pub fn new_session_option(self) -> Option<&'static str> {
+        match self {
+            Native::Grok => Some("-s"),
+            Native::Qoder => Some("--session-id"),
+            Native::Devin | Native::Kiro | Native::Omp => None,
+        }
+    }
+
     /// The Facade Framework server this run's configuration gives the CLI, as `mcpServers.facade`: from the
     /// plugin, settings file or agent the CLI's arguments name, and from nowhere else.
     pub fn mcp_settings(

@@ -189,6 +189,8 @@ pub(crate) enum OperationTarget {
 pub(crate) struct LookupCandidate {
     pub(crate) info: wire::AgentInfo,
     pub(crate) has_rule: bool,
+    /// Its CLI starts a new session at a resume where it saved none (LIFE-24).
+    pub(crate) renews: bool,
     pub(crate) stop_pending: bool,
 }
 
@@ -265,7 +267,11 @@ impl OperationTarget {
                 Reason::Unsupported,
                 "is a custom program and cannot be resumed",
             )),
-            Resume if info.process == wire::ProcessState::Ended && info.session.is_none() => {
+            Resume
+                if info.process == wire::ProcessState::Ended
+                    && info.session.is_none()
+                    && !candidate.renews =>
+            {
                 Some((Reason::Unavailable, "has no recorded session to resume"))
             }
             _ => None,

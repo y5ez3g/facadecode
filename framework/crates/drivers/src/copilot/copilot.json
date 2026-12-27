@@ -83,6 +83,7 @@
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume=${session_id}"],
+		"new": ["--session-id=${session_id}"],
 		"resume_requires_saved_session": true,
 		"options": [
 			"--resume",

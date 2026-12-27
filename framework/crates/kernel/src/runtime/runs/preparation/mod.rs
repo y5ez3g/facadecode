@@ -155,7 +155,7 @@ impl Preparation {
         let launch = started_directly(Some(cli), launch, &env).await;
         launch::check(cli, &launch, &env, composed.scoped_effort, request.origin)?;
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
-        // new session Facade picked for a CLI whose session is captured at launch.
+        // new session Facade picked for a CLI that takes one.
         let session = match request.session {
             Some(session) => Some(Some(session)),
             None => (composed.captures).then_some(composed.new_session.as_deref()),

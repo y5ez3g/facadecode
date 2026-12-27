@@ -682,12 +682,12 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     assert_eq!(agent["cli"], provider.cli, "{agent}");
     let id = agent["reference"]["agent_id"].clone();
     let args = stand.arguments();
-    // Facade Framework names Grok Build's new session itself.
-    let session = match provider.native {
-        Native::Grok => option_value(&args, "-s")
+    // Facade Framework names Grok Build's and Qoder's new session itself.
+    let session = match provider.native.new_session_option() {
+        Some(option) => option_value(&args, option)
             .expect("a named session")
             .to_string(),
-        _ => session,
+        None => session,
     };
     stand.is_wired("ada", &args, true, false);
     assert_eq!(words_found(&args, &[resume]), 0, "a new session");

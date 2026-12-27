@@ -14,3 +14,8 @@ pub(crate) fn cli(rule: Option<&str>) -> Option<&'static Cli> {
     catalog();
     installed::cli(rule)
 }
+
+/// Whether a resume under `rule` starts a new session where the CLI saved none (LIFE-24).
+pub(crate) fn renews_unsaved_session(rule: Option<&str>) -> bool {
+    cli(rule).is_some_and(facade_kernel::session::renews_unsaved_session)
+}

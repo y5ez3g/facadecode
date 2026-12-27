@@ -39,7 +39,7 @@ impl Run {
         run.facade(&start);
         let started = run.launched();
         assert!(
-            started.windows(words.len()).any(|at| at == words),
+            words.is_empty() || started.windows(words.len()).any(|at| at == words),
             "{started:?}"
         );
         (run, started)
@@ -87,6 +87,12 @@ impl Run {
 
     /// Reports `session` as the CLI's session-start hook does, into the run's session file.
     fn report(&self, session: &str) {
+        self.hook(session, None);
+        self.records(session);
+    }
+
+    /// Runs the session-start hook with `session`, which the CLI keeps in `saved_in` if given.
+    fn hook(&self, session: &str, saved_in: Option<&std::path::Path>) {
         let runs = self.home.path.join("framework/runs/a1");
         let run = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
         let mut hook = self
@@ -99,14 +105,15 @@ impl Run {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let input = json!({ "hook_event_name": "SessionStart", "session_id": session });
+        let input = json!({
+            "hook_event_name": "SessionStart", "session_id": session, "transcript_path": saved_in,
+        });
         hook.stdin
             .take()
             .unwrap()
             .write_all(input.to_string().as_bytes())
             .unwrap();
         assert!(hook.wait().unwrap().success());
-        self.records(session);
     }
 
     fn records(&self, session: &str) {
@@ -149,11 +156,114 @@ impl Run {
         resumed
     }
 
+    /// Saves `session` with a first message, as `cli` does. Qoder keeps its sessions as Claude Code
+    /// does, in a folder of its own.
+    fn saves_session(&self, cli: &str, session: &str) {
+        if cli == "copilot" {
+            return self.saves_copilot_session(session);
+        }
+        self.home.save_claude_session(session, PROMPT);
+        if cli == "qoder" {
+            let user = self.home.user_home();
+            let _ = std::fs::remove_dir_all(user.join(".qoder/projects"));
+            std::fs::create_dir_all(user.join(".qoder")).unwrap();
+            std::fs::rename(user.join(".claude/projects"), user.join(".qoder/projects")).unwrap();
+        }
+    }
+
+    /// Saves `session` as Copilot does, which resumes only a session it saved (START-51).
+    fn saves_copilot_session(&self, session: &str) {
+        let saved = self
+            .home
+            .user_home()
+            .join(".copilot/session-state")
+            .join(session);
+        std::fs::create_dir_all(&saved).unwrap();
+        let cwd = facade_base::files::real_path(&self.home.project).unwrap();
+        let workspace = format!("id: {session}\ncwd: {}\n", cwd.display());
+        std::fs::write(saved.join("workspace.yaml"), workspace).unwrap();
+        let message = json!({
+            "type": "user.message", "id": "e1", "timestamp": "2026-12-04T00:00:00Z", "parentId": null,
+            "data": { "content": "Hello" },
+        });
+        std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
+    }
+
     fn stopped_and_resumed(&self) -> Vec<String> {
         self.facade(&["stop", "worker"]);
         self.home.wait_for_agent_end("worker");
         self.facade(&["resume", "-d", "worker"]);
         self.launched()
+    }
+}
+
+/// The session ID that `args` give a new session, in either way of writing an option's value.
+fn given_session(args: &[String]) -> String {
+    let glued = args
+        .iter()
+        .find_map(|word| word.strip_prefix("--session-id="));
+    glued
+        .or_else(|| option_value(args, "--session-id"))
+        .unwrap_or_else(|| panic!("no session ID in {args:?}"))
+        .to_owned()
+}
+
+/// LIFE-48: a start that chooses no session records the ID Facade Framework gives the CLI, and a
+/// resume uses it though no hook ever reported one. A report during the run, as after `/clear`,
+/// takes its place.
+#[test]
+fn life_48_a_new_session_resumes_without_a_report_from_its_cli() {
+    for cli in ["claude", "copilot", "qoder"] {
+        // Copilot takes both options with the value glued on.
+        let resume = |session: &str| match cli {
+            "copilot" => vec![format!("--resume={session}")],
+            _ => vec!["--resume".to_owned(), session.to_owned()],
+        };
+        let resumes = |run: &Run, session: &str| {
+            let words = resume(session);
+            let words: Vec<_> = words.iter().map(String::as_str).collect();
+            run.resumes(&[], session, &words);
+        };
+        let (run, started) = Run::start(cli, &[]);
+        let session = given_session(&started);
+        run.records(&session);
+        run.saves_session(cli, &session);
+        resumes(&run, &session);
+        run.report(REPORTED);
+        run.saves_session(cli, REPORTED);
+        resumes(&run, REPORTED);
+    }
+}
+
+/// LIFE-24: a run of these CLIs that ended before its first message has no conversation to resume,
+/// so a resume starts a new session with an ID of its own: where no hook reported the session, and
+/// where one named the file the CLI had yet to write.
+#[test]
+fn life_24_a_resume_of_a_conversation_that_never_began_starts_a_new_session() {
+    for cli in ["claude", "copilot", "qoder"] {
+        let (run, started) = Run::start(cli, &[]);
+        let mut session = given_session(&started);
+        run.records(&session);
+        let file = run.home.folder().join("not-written.jsonl");
+        for report in [false, true] {
+            if report {
+                run.hook(&session, Some(&file));
+                assert!(
+                    wait_until(secs(30), || run.agent()["session"].is_null()),
+                    "{}",
+                    run.agent()
+                );
+            }
+            let resumed = run.stopped_and_resumed();
+            assert!(
+                !resumed
+                    .iter()
+                    .any(|word| word.contains("--resume") || word.contains(&session)),
+                "{cli}: {resumed:?}"
+            );
+            session = given_session(&resumed);
+            run.records(&session);
+        }
     }
 }
 
@@ -256,21 +366,7 @@ fn oh_my_pi_resumes_after_its_own_resume_option() {
 fn copilot_resumes_after_its_own_resume_option() {
     let (run, _) = Run::start("copilot", &[&format!("--resume={CHOSEN}")]);
     run.report(REPORTED);
-    // Copilot resumes only a session it saved (START-51).
-    let saved = run
-        .home
-        .user_home()
-        .join(".copilot/session-state")
-        .join(REPORTED);
-    std::fs::create_dir_all(&saved).unwrap();
-    let cwd = facade_base::files::real_path(&run.home.project).unwrap();
-    let workspace = format!("id: {REPORTED}\ncwd: {}\n", cwd.display());
-    std::fs::write(saved.join("workspace.yaml"), workspace).unwrap();
-    let message = json!({
-        "type": "user.message", "id": "e1", "timestamp": "2026-12-04T00:00:00Z", "parentId": null,
-        "data": { "content": "Hello" },
-    });
-    std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
+    run.saves_copilot_session(REPORTED);
     run.resumes(&[], REPORTED, &[&format!("--resume={REPORTED}")]);
 }
 

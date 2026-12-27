@@ -180,8 +180,8 @@ fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
             plain.tools = GivenTools::NotGiven(why.into());
             // Each start picks a session of its own for a CLI that takes one.
             if let (Some(picked), Some(own)) = (&missing.new_session, &plain.new_session) {
-                for word in plain.command.iter_mut().filter(|word| *word == own) {
-                    word.clone_from(picked);
+                for word in &mut plain.command {
+                    *word = word.replace(own, picked);
                 }
                 plain.new_session = missing.new_session.clone();
             }

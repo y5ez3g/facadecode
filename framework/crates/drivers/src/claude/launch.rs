@@ -297,11 +297,12 @@ mod tests {
             &BTreeMap::new(),
             PERSON,
         );
+        let session = launch.new_session.as_deref().unwrap();
         assert_eq!(
-            launch.command[..3],
-            words(&["claude", "--settings", &launch.command[2]])
+            launch.command[..4],
+            words(&["claude", "--session-id", session, "--settings"])
         );
-        assert_eq!(launch.command[3..], words(&["--model", "opus"]));
+        assert_eq!(launch.command[5..], words(&["--model", "opus"]));
         assert_eq!(
             settings(&launch),
             json!({
@@ -363,9 +364,14 @@ mod tests {
                 &BTreeMap::new(),
                 PERSON,
             );
-            assert!(!launch.captures, "{given:?}");
+            // LIFE-48: the run knows its session from the launch, and no hook follows a change.
+            assert!(launch.captures, "{given:?}");
+            let kept = "could not add CLI session reporting";
+            assert!(launch.notes.iter().any(|note| note.contains(kept)));
+            let session = launch.new_session.as_deref().unwrap();
+            assert_eq!(launch.command[1..3], words(&["--session-id", session]));
             assert_eq!(
-                launch.command[1..],
+                launch.command[3..],
                 given[..],
                 "the person's words stay as they were"
             );

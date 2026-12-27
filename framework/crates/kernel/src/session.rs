@@ -57,8 +57,8 @@ const POSIX_SYNTAX: &str = "\"$`;&|<>()*?[#~{";
 pub struct SessionRule {
     /// How a running CLI's session is known.
     pub capture: Capture,
-    /// The forms of the CLI's session IDs. Where the session is captured at launch, `uuid` is one
-    /// of them, the form of the ID Facade Framework picks.
+    /// The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must
+    /// include `uuid` because Facade Framework generates UUIDs.
     #[serde(default = "uuids")]
     pub(crate) id: Vec<IdForm>,
     /// The arguments that resume a session, with one `${session_id}`, before the CLI's other
@@ -79,7 +79,8 @@ pub struct SessionRule {
     )]
     #[schemars(with = "Vec<String>")]
     pub(crate) new: Option<Vec<String>>,
-    /// Whether a stopped run resumes only if the CLI has saved the session in its history.
+    /// Whether the daemon must find a session in the CLI's history before it can reopen that
+    /// session.
     #[serde(default)]
     pub(crate) resume_requires_saved_session: bool,
     /// The options that choose a session at start, in every spelling (START-64).
@@ -121,10 +122,9 @@ impl SessionRule {
                     .into(),
             );
         }
-        if self.capture == Capture::Launch && !self.id.contains(&IdForm::Uuid) {
+        if self.new.is_some() && !self.id.contains(&IdForm::Uuid) {
             return Err(
-                "a CLI whose session is captured at launch needs uuid in session.id, \
-                 as the ID Facade Framework picks is a UUID"
+                "session.new needs uuid in session.id, as the ID Facade Framework picks is a UUID"
                     .into(),
             );
         }
@@ -162,9 +162,7 @@ impl SessionRule {
         }
         match (self.capture, &self.resume, &self.new) {
             (Capture::None, Some(_), _) => Err("session.resume needs a captured session".into()),
-            (Capture::None | Capture::SessionStart, _, Some(_)) => {
-                Err("session.new needs a session captured at launch".into())
-            }
+            (Capture::None, _, Some(_)) => Err("session.new needs a captured session".into()),
             (Capture::Launch, _, None) => {
                 Err("a CLI whose session is captured at launch needs session.new".into())
             }
@@ -182,9 +180,12 @@ impl SessionRule {
 pub enum Capture {
     /// It is not.
     None,
-    /// Facade Framework picks a new session's ID and gives it to the CLI with `session.new`.
+    /// Facade Framework generates an ID for a new session and passes it to the CLI using
+    /// `session.new`. Each option listed in `session.needs_id` requires an explicit session ID.
     Launch,
-    /// The CLI reports the session it selects.
+    /// The CLI reports the session it opens. If the rule specifies `session.new` and the launch
+    /// arguments do not select a session, Facade Framework supplies the initial ID. The CLI still
+    /// reports later changes.
     SessionStart,
 }
 
@@ -448,6 +449,22 @@ pub fn resumes(cli: &Cli) -> bool {
 /// Whether a stopped run of the CLI resumes only if its history holds the session.
 pub fn requires_saved_session(cli: &Cli) -> bool {
     cli.profile().session.resume_requires_saved_session
+}
+
+/// Whether a resume of a run whose session the CLI never saved starts a new session: the CLI
+/// reports its session and takes the ID Facade Framework picks for a new one (LIFE-24).
+pub fn renews_unsaved_session(cli: &Cli) -> bool {
+    let session = &cli.profile().session;
+    session.capture == Capture::SessionStart && session.new.is_some()
+}
+
+/// Whether `command`, the command line of a run, gave the CLI `session` as a new session's ID.
+pub fn starts_session(cli: &Cli, command: &str, session: &str) -> bool {
+    (cli.profile().session.new.as_deref()).is_some_and(|new| {
+        with_id(new, session)
+            .iter()
+            .all(|word| command.contains(word))
+    })
 }
 
 /// Whether the CLI can tell its session to a run that started without one.
@@ -932,7 +949,7 @@ fn take_powershell_word(rest: &mut &str) -> Option<String> {
 }
 
 /// The absolute native file reported for this session of `cli`, if the report can supply one.
-fn reported_path(cli: &Cli, report: &Path, id: &str) -> Option<PathBuf> {
+pub fn reported_path(cli: &Cli, report: &Path, id: &str) -> Option<PathBuf> {
     let text = read_limited(report, SESSION_FILE_LIMIT).ok()?;
     let record = recorded(&text, |id| canonical_id(cli, id))?;
     if record.id != id {

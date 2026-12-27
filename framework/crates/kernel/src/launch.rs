@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::arguments::{Added, ArgsGrammar, Choices, named_session, replayable};
+use crate::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session, replayable};
 use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::config::{merge_settings, toml_string};
 use crate::environment::{EnvironmentRule, RunVariables, Variable};
@@ -610,9 +610,9 @@ pub struct CommandLine {
     pub entries: ProjectEntries,
     /// Whether the CLI reports its session to the run's session file, or starts in `new_session`.
     pub captures: bool,
-    /// The session a CLI whose session is captured at launch starts in: the ID Facade Framework
-    /// picked and gave it, or the one the person's words name. The run's session file records it
-    /// from the start.
+    /// The session the CLI starts in, where it is known from the launch: the ID Facade Framework
+    /// picked and gave it, or, for a CLI whose session is captured at launch, the one the person's
+    /// words name. The run's session file records it from the start.
     pub new_session: Option<String>,
     pub tools: GivenTools,
     /// Whether the relay configuration that the command loads holds the run's credential.
@@ -742,7 +742,10 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
     plan.args.words = run.words.to_vec();
     run.cli.driver().prepare(&run, &mut plan)?;
     let uses_run_credential = holds_credential(&run, &plan.tools);
-    plan.captures |= new_session.is_some();
+    let captures = plan.captures || new_session.is_some();
+    if profile.session.capture == Capture::Launch {
+        plan.captures = captures;
+    }
     plan.env.settings = settings_variables(&run, std::mem::take(&mut plan.env.settings));
     plan.files.sort_by_key(|file| file.part);
     let overrides = overrides(&run);
@@ -761,7 +764,7 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
         env: plan.env,
         files: files.collect(),
         entries: plan.entries,
-        captures: plan.captures,
+        captures,
         new_session,
         tools: plan.tools,
         uses_run_credential,
@@ -781,17 +784,19 @@ fn rule_args(run: &Run) -> Vec<String> {
     [launch.args.clone(), mode].concat()
 }
 
-/// A new session's ID and the arguments that give it to the CLI, for a CLI whose session is
-/// captured at launch: a random UUID, version 4. Where the person's `words` name the session, it
-/// is theirs, and nothing is added (LIFE-48).
+/// A new session's ID and the arguments that give it to the CLI, for a CLI that takes one: a
+/// random UUID, version 4. Where the person's `words` choose the session, nothing is added: it is
+/// the one they name for a CLI whose session is captured at launch, and the one the CLI reports
+/// for any other (LIFE-48).
 fn picked_session(profile: &Profile, words: &[String]) -> Option<(String, Vec<String>)> {
-    if profile.session.capture != Capture::Launch {
+    let new = profile.session.new.as_deref()?;
+    if profile.session.capture == Capture::Launch {
+        if let Some(named) = named_session(profile, words) {
+            return Some((named, Vec::new()));
+        }
+    } else if chooses_session(profile, words) {
         return None;
     }
-    if let Some(named) = named_session(profile, words) {
-        return Some((named, Vec::new()));
-    }
-    let new = profile.session.new.as_deref()?;
     let id = random_uuid();
     Some((id.clone(), session::with_id(new, &id)))
 }
@@ -1385,6 +1390,45 @@ mod tests {
             }
             assert_eq!(run.settings_folder(), file.map(|_| run.folder));
         }
+    }
+
+    /// LIFE-48: a CLI that reports its session gets an ID only at a start that chooses none, and
+    /// the run knows that session even where nothing could be added to report later changes.
+    #[test]
+    fn life_48_a_cli_that_reports_its_session_starts_in_the_one_it_is_given() {
+        const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let more = json!({ "session": {
+            "capture": "session_start", "new": ["--id=${session_id}"],
+            "resume": ["-r", "${session_id}"], "options": ["-r", "--continue"],
+            "subcommands": ["fork"],
+        } });
+        let json = profile_json("sample", &more).to_string().leak();
+        let plain = Registration::new::<Plain>("sample", json);
+        let catalog = Catalog::new(vec![plain].leak());
+        let cli = catalog.get("sample").unwrap().unwrap();
+        let started = |words: &[&str], resume| {
+            let words: Vec<_> = words.iter().map(|word| word.to_string()).collect();
+            let run = Run {
+                session_file: Some(Path::new("/nowhere/run/session")),
+                words: &words,
+                resume,
+                ..plain_run(cli)
+            };
+            plan(&run, || panic!("looks for a relay it does not use")).unwrap()
+        };
+        let launch = started(&["go"], None);
+        let id = launch.new_session.expect("a picked session");
+        assert_eq!(launch.command, ["sample", &format!("--id={id}"), "go"]);
+        assert!(launch.captures);
+        for words in [&["-r", ID][..], &["--continue"], &["fork", ID]] {
+            let launch = started(words, None);
+            assert_eq!(launch.new_session, None, "{words:?}");
+            assert_eq!(launch.command[1..], *words);
+            assert!(!launch.captures, "{words:?}");
+        }
+        let resumed = started(&[], Some(ID));
+        assert_eq!(resumed.new_session, None);
+        assert_eq!(resumed.command, ["sample", "-r", ID]);
     }
 
     #[test]

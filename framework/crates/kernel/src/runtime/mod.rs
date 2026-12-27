@@ -1601,6 +1601,14 @@ impl Agent {
         )
     }
 
+    /// Whether a hook of the run said where `cli` keeps `session`. Blocking.
+    pub fn names_session_file(&self, cli: &Cli, session: Option<&str>) -> bool {
+        let report = self.runtime.0.runs.session_report_path(self.id());
+        (report.zip(session)).is_some_and(|(report, session)| {
+            session::reported_path(cli, &report, session).is_some()
+        })
+    }
+
     /// Whether the CLI reported a session that it has not saved yet.
     pub async fn has_unsaved_session(&self) -> bool {
         self.runtime.0.runs.has_unsaved_session(self.id()).await

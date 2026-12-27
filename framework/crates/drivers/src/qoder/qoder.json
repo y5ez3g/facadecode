@@ -116,6 +116,7 @@
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
+		"new": ["--session-id", "${session_id}"],
 		"options": [
 			"--resume",
 			"-r",

@@ -1187,6 +1187,7 @@ impl Daemon {
         Ok(LookupCandidate {
             info: self.public_agent(info)?,
             has_rule: agent.rule().is_some(),
+            renews: crate::catalog::renews_unsaved_session(agent.rule()),
             stop_pending,
         })
     }
@@ -1202,18 +1203,23 @@ impl Daemon {
             .into_iter()
             .filter_map(|agent| {
                 let (info, stop_pending) = agent.stop_projection();
-                (reach.reaches(&info) && (!active || info.process == ProcessState::Running))
-                    .then(|| (info, agent.rule().is_some(), stop_pending))
+                (reach.reaches(&info) && (!active || info.process == ProcessState::Running)).then(
+                    || {
+                        let renews = crate::catalog::renews_unsaved_session(agent.rule());
+                        (info, agent.rule().is_some(), renews, stop_pending)
+                    },
+                )
             })
             .collect();
         let mut projection =
             self.agent_projection(agents.iter().map(|(info, ..)| info), addresses)?;
         agents
             .into_iter()
-            .map(|(info, has_rule, stop_pending)| {
+            .map(|(info, has_rule, renews, stop_pending)| {
                 Ok(LookupCandidate {
                     info: projection.agent(info)?,
                     has_rule,
+                    renews,
                     stop_pending,
                 })
             })

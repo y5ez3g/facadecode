@@ -167,7 +167,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/own_session.rs:256",
+        "framework/tests/tests/own_session.rs:366",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -3427,7 +3427,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1417",
-        "framework/crates/drivers/src/claude/launch.rs:631",
+        "framework/crates/drivers/src/claude/launch.rs:637",
         "framework/crates/drivers/src/opencode/launch.rs:662"
       ],
       "test": {

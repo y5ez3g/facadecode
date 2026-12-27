@@ -94,9 +94,11 @@ impl QueriedAgents {
                 self.remote_session_names
                     .insert(record.agent.reference.clone(), name);
             }
+            let renews = crate::catalog::renews_unsaved_session(Some(&record.agent.cli));
             self.agents.push(LookupCandidate {
                 info: record.agent,
                 has_rule: record.has_rule,
+                renews,
                 stop_pending: record.stop_pending,
             });
         }

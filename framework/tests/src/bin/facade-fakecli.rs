@@ -2593,10 +2593,10 @@ fn run() -> anyhow::Result<()> {
     if native == Some(Native::Grok) && !app.grok_trust && !app.grok_start.is_zero() {
         app.grok_starting = Some(Instant::now() + app.grok_start);
     }
-    // Grok Build starts a new session with the ID `-s` gives it.
-    let named = (native == Some(Native::Grok))
-        .then(|| option_value(&arguments, "-s").map(str::to_string))
-        .flatten();
+    // Grok Build starts a new session with the ID `-s` gives it, and Qoder with `--session-id`'s.
+    let named = native
+        .and_then(Native::new_session_option)
+        .and_then(|option| option_value(&arguments, option).map(str::to_string));
     match (
         resumed,
         named.or_else(|| std::env::var("FAKECLI_SESSION").ok()),
