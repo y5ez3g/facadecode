@@ -146,12 +146,7 @@ fn readable(reader: &File, ms: i32) -> Option<bool> {
 
 impl TestTerminal {
     pub fn spawn(command: &mut Command, cols: u16, rows: u16) -> TestTerminal {
-        Self::spawn_with_colors(
-            command,
-            cols,
-            rows,
-            facade_screen::TerminalColors::default(),
-        )
+        Self::spawn_with_colors(command, cols, rows, facade_screen::QueryColors::default())
     }
 
     /// A terminal that answers no query, as one at the far end of a slow connection has not yet.
@@ -163,7 +158,7 @@ impl TestTerminal {
         command: &mut Command,
         cols: u16,
         rows: u16,
-        colors: facade_screen::TerminalColors,
+        colors: facade_screen::QueryColors,
     ) -> TestTerminal {
         Self::spawn_answering(command, cols, rows, Some(colors), None)
     }
@@ -178,7 +173,7 @@ impl TestTerminal {
             command,
             cols,
             rows,
-            Some(facade_screen::TerminalColors::default()),
+            Some(facade_screen::QueryColors::default()),
             Some(Box::new(observe)),
         )
     }
@@ -187,7 +182,7 @@ impl TestTerminal {
         command: &mut Command,
         cols: u16,
         rows: u16,
-        colors: Option<facade_screen::TerminalColors>,
+        colors: Option<facade_screen::QueryColors>,
         mut observer: Option<FrameObserver>,
     ) -> TestTerminal {
         #[cfg(unix)]

@@ -132,7 +132,7 @@ fn start_and_resume_answer_the_first_cli_color_queries() {
             &mut cmd,
             110,
             30,
-            facade_screen::TerminalColors {
+            facade_screen::QueryColors {
                 foreground: Some(fg),
                 background: Some(bg),
                 cursor: Some([18, 255, 52]),

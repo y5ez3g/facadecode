@@ -23,12 +23,12 @@ use facade_base::task::blocking_in_place;
 use facade_base::test_points::gate_for_test;
 use facade_base::{
     model::agent::{ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind},
-    model::terminal::{DEFAULT_TERMINAL_SIZE, InputState},
+    model::terminal::{DEFAULT_TERMINAL_SIZE, InputState, TerminalColors},
 };
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::reading;
 use facade_kernel::rules::typing;
-use facade_screen::{CursorRowWrites, FeedEvent, ParsedOutput, StatusEvent, TerminalColors};
+use facade_screen::{CursorRowWrites, FeedEvent, ParsedOutput, StatusEvent};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;

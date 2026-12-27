@@ -58,7 +58,7 @@ const SHORT_HISTORY: usize = 100;
 
 /// Colors supplied for replies to OSC 4, 10, 11 and 12 queries. An omitted color gets no reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TerminalColors {
+pub struct QueryColors {
     pub foreground: Option<[u8; 3]>,
     pub background: Option<[u8; 3]>,
     pub cursor: Option<[u8; 3]>,
@@ -192,7 +192,7 @@ impl Screen {
     }
 
     /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.
-    pub fn set_colors(&mut self, colors: TerminalColors) {
+    pub fn set_colors(&mut self, colors: QueryColors) {
         self.terminal.colors = colors;
     }
 
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn indexed_color_replies_keep_the_query_order_and_terminator() {
         let mut screen = Screen::new(20, 5, 0);
-        let mut colors = TerminalColors::default();
+        let mut colors = QueryColors::default();
         colors.ansi[0] = Some([0x11, 0x22, 0x33]);
         colors.ansi[15] = Some([0xaa, 0xbb, 0xcc]);
         screen.set_colors(colors);

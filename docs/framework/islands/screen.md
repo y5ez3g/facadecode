@@ -65,7 +65,7 @@ It never does these:
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
 | Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/rules/reading.rs` |
-| Daemon | `TerminalColors`, for the colors a launch brings | `daemon/src/presence.rs` |
+| Daemon, through the kernel | The fields of `LastLines` | `daemon/src/service.rs` |
 | Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
 | Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/rules/input_box.rs`, `kernel/src/rules/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
@@ -230,8 +230,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   (TERM-45): U+FE0F leaves a one-column emoji one column wide; it then clears a character left in the
   cell after the emoji; and a flag's two letters share one cell two columns wide. A client that
   replays this screen's redraws sets its own screen the same.
-- `set_colors(&mut self, colors: TerminalColors)` replaces the colors used for subsequent queries.
-  `TerminalColors { foreground, background, cursor, ansi }` has three `Option<[u8; 3]>` fields and
+- `set_colors(&mut self, colors: QueryColors)` replaces the colors used for subsequent queries.
+  `QueryColors { foreground, background, cursor, ansi }` has three `Option<[u8; 3]>` fields and
   `ansi: [Option<[u8; 3]>; 16]`, indexed by OSC 4 color number; its default leaves every color
   `None`. OSC 4, 10, 11 and 12 replies use `rgb:rrrr/gggg/bbbb`, each 8-bit channel written twice,
   and the query's BEL or ST ending. No supplied colors means no color replies.

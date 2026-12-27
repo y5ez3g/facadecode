@@ -25,7 +25,7 @@
 		"daemon": {
 			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent.",
 			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly.",
-			"uses": ["kernel", "screen", "base"],
+			"uses": ["kernel", "base"],
 			"tests_use": ["drivers"],
 			"gives": [
 				{
@@ -219,8 +219,8 @@
 					"to": ["kernel"],
 					"for": "Keep each agent's screen, read it, and redraw it for a viewer.",
 					"names": [
-						"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput", "ReportedState",
-						"Screen", "ScreenView", "StatusEvent", "StatusReport", "TerminalColors", "VisibleCell"
+						"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput", "QueryColors",
+						"ReportedState", "Screen", "ScreenView", "StatusEvent", "StatusReport", "VisibleCell"
 					],
 					"promises": "The screen processes data in memory. The caller handles all I/O.",
 					"on_error": "The caller can feed the screen any byte sequence and split it at any byte boundary. The screen reports no parsing errors."
@@ -238,13 +238,6 @@
 					"names": ["BlockKind", "ReportedState"],
 					"promises": "`ReportedState` names the states a CLI can report. `BlockKind` describes what the CLI is waiting for.",
 					"on_error": "Using these enum values cannot fail."
-				},
-				{
-					"to": ["daemon"],
-					"for": "Pass on the colors of the person's terminal.",
-					"names": ["TerminalColors"],
-					"promises": "`TerminalColors` holds the color values supplied by the caller.",
-					"on_error": "Constructing `TerminalColors` cannot fail. The daemon rejects invalid color strings before it constructs the value."
 				}
 			]
 		},

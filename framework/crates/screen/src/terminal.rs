@@ -9,7 +9,7 @@ use alacritty_terminal::term::cell::Cell;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Handler, NamedColor, Processor, Rgb, StdSyncHandler};
 
-use crate::TerminalColors;
+use crate::QueryColors;
 use crate::store::StoreFeed;
 
 /// A screen's size. alacritty needs at least 2 columns and 1 row.
@@ -66,7 +66,7 @@ pub(crate) struct Requests {
 /// alacritty's terminal and parser.
 pub(crate) struct Terminal {
     pub(crate) term: Term<Outbox>,
-    pub(crate) colors: TerminalColors,
+    pub(crate) colors: QueryColors,
     pub(crate) title: Option<String>,
     parser: Processor<StdSyncHandler>,
     outbox: Outbox,
@@ -92,7 +92,7 @@ impl Terminal {
         }
         Terminal {
             term,
-            colors: TerminalColors::default(),
+            colors: QueryColors::default(),
             title: None,
             parser: Processor::new(),
             outbox,

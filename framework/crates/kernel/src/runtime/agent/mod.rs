@@ -40,9 +40,9 @@ use facade_base::{
     model::agent::{
         ManagedAgentState, Said, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
     },
-    model::terminal::InputInfo,
+    model::terminal::{InputInfo, TerminalColors},
 };
-use facade_screen::{Screen, TerminalColors};
+use facade_screen::Screen;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 

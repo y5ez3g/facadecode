@@ -9,9 +9,10 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
+use facade_base::model::terminal::TerminalColors;
 use facade_base::task::blocking_in_place;
 use facade_kernel::rules::reading::Frame;
-use facade_screen::{FeedEvent, ParsedOutput, Screen, TerminalColors};
+use facade_screen::{FeedEvent, ParsedOutput, QueryColors, Screen};
 use tokio::task::JoinHandle;
 
 use super::SCROLLBACK_ROWS;
@@ -450,7 +451,7 @@ impl LoggedScreen {
     pub(crate) fn set_colors(&mut self, colors: TerminalColors) {
         self.colors = colors;
         if let Some(screen) = &mut self.screen {
-            screen.set_colors(colors);
+            screen.set_colors(query_colors(colors));
         }
     }
     /// Updates the named colors while keeping the current indexed palette.
@@ -493,7 +494,7 @@ impl LoggedScreen {
         let (colors, narrow) = (self.colors, self.narrow_selector);
         self.screen.get_or_insert_with(|| {
             let mut screen = Screen::new(2, 1, 0);
-            screen.set_colors(colors);
+            screen.set_colors(query_colors(colors));
             screen.set_narrow_selector(narrow);
             Box::new(screen)
         })
@@ -780,7 +781,7 @@ impl LoggedScreen {
     }
 
     fn keep_screen(&mut self, mut screen: Screen) {
-        screen.set_colors(self.colors);
+        screen.set_colors(query_colors(self.colors));
         self.screen = Some(Box::new(screen));
         self.frames.forget();
         self.held = true;
@@ -790,6 +791,23 @@ impl LoggedScreen {
         if let Some(journal) = self.log.take() {
             journal.finish().await;
         }
+    }
+}
+
+/// Converts the shared terminal colors to `QueryColors` here because the screen crate has no
+/// dependencies on other Facade Framework crates.
+fn query_colors(colors: TerminalColors) -> QueryColors {
+    let TerminalColors {
+        foreground,
+        background,
+        cursor,
+        ansi,
+    } = colors;
+    QueryColors {
+        foreground,
+        background,
+        cursor,
+        ansi,
     }
 }
 

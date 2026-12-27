@@ -848,13 +848,7 @@ impl Daemon {
                 args.folder = None;
             }
         }
-        let mut args = api::start_args(
-            args,
-            start_result,
-            colors
-                .map(crate::presence::launch_colors)
-                .unwrap_or_default(),
-        );
+        let mut args = api::start_args(args, start_result, colors.unwrap_or_default());
         let origin = StartOrigin {
             caller: caller.clone(),
             sender: sender_from(caller, name),
@@ -1482,8 +1476,7 @@ impl Daemon {
             launch_notes: runs.launch_notes().await,
             session_name,
         };
-        let colors = crate::presence::launch_color_sample(facts.colors);
-        Ok(CallResult::Inspected(Box::new(result), colors))
+        Ok(CallResult::Inspected(Box::new(result), facts.colors))
     }
 
     async fn read_screen_of(
@@ -1814,7 +1807,7 @@ pub(crate) fn launch_environment(
 pub(crate) fn terminal_colors(
     caller: &Caller,
     colors: Option<wire::TerminalColors>,
-) -> Result<Option<facade_screen::TerminalColors>, ErrorBody> {
+) -> Result<Option<TerminalColors>, ErrorBody> {
     match colors {
         Some(colors) if matches!(caller, Caller::Ide { .. }) => {
             crate::presence::terminal_colors(&colors).map(Some)

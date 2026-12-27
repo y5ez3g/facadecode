@@ -7,6 +7,7 @@ use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineQueryStatus;
 use facade_base::model::machine::MachineState;
 use facade_base::model::message::DeliveredVia;
+use facade_base::model::terminal::TerminalColors;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -227,7 +228,7 @@ pub(crate) fn project_machine(
 pub(crate) fn start_args(
     args: wire::StartArgs,
     result: Option<wire::MessageRef>,
-    colors: facade_screen::TerminalColors,
+    colors: TerminalColors,
 ) -> StartRequest {
     StartRequest {
         cli: args.cli,

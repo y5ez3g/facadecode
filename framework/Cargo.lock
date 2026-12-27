@@ -428,7 +428,6 @@ dependencies = [
  "facade-base",
  "facade-drivers",
  "facade-kernel",
- "facade-screen",
  "rusqlite",
  "serde",
  "serde_json",

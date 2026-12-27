@@ -51,6 +51,7 @@ use facade_base::install::HeldPrograms;
 use facade_base::model::agent::{AttachmentInfo, ManagedAgentState, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::DeliveryFailure;
+use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::startup::DaemonProgress;
 use facade_base::task::blocking_in_place;
@@ -59,7 +60,7 @@ use facade_base::test_points::{gate_for_test, mark_for_test};
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::history::SavedSession;
 use facade_kernel::rules::launch::LaunchOrigin;
-use facade_screen::{LastLines, TerminalColors};
+use facade_screen::LastLines;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 

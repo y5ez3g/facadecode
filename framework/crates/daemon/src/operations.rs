@@ -9,6 +9,7 @@ use std::sync::Arc;
 use facade_base::api_v1::Size;
 use facade_base::api_v1::daemon::Caller;
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::terminal::TerminalColors;
 use facade_base::process::ProcessState;
 use facade_base::texts::instructions::{self, Creator, ManagedRun};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
@@ -118,7 +119,7 @@ pub(crate) struct StartRequest {
     pub(crate) from_login_shell: bool,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
-    pub(crate) colors: facade_screen::TerminalColors,
+    pub(crate) colors: TerminalColors,
     pub(crate) call_id: Option<String>,
     pub(crate) result_message_id: Option<String>,
     pub(crate) result_message_machine_id: Option<String>,
@@ -142,7 +143,7 @@ pub(crate) struct RestartRequest {
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     /// None keeps the colors the agent's screen already has.
-    pub(crate) colors: Option<facade_screen::TerminalColors>,
+    pub(crate) colors: Option<TerminalColors>,
     pub(crate) wait: StartupWait,
 }
 

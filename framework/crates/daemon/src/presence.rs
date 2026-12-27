@@ -1,4 +1,5 @@
-//! Restores and retires Guests, validates an editor's terminal colors and maps a launch's.
+//! Restores Guests, removes their records and inboxes when they leave and validates an editor's
+//! terminal colors.
 
 use facade_base::api_v1::daemon as wire;
 use facade_base::model::error::ErrorBody;
@@ -81,43 +82,9 @@ impl Daemon {
     }
 }
 
-/// Launch colors in the form the screen uses for its query replies.
-pub(crate) fn launch_colors(colors: TerminalColors) -> facade_screen::TerminalColors {
-    let TerminalColors {
-        foreground,
-        background,
-        cursor,
-        ansi,
-    } = colors;
-    facade_screen::TerminalColors {
-        foreground,
-        background,
-        cursor,
-        ansi,
-    }
-}
-
-/// The screen's current terminal colors as launch colors for a child agent.
-pub(crate) fn launch_color_sample(colors: facade_screen::TerminalColors) -> TerminalColors {
-    let facade_screen::TerminalColors {
-        foreground,
-        background,
-        cursor,
-        ansi,
-    } = colors;
-    TerminalColors {
-        foreground,
-        background,
-        cursor,
-        ansi,
-    }
-}
-
 /// `colors` as the screen replies with them; a color that is not `#` and six hexadecimal digits
 /// is refused.
-pub(crate) fn terminal_colors(
-    colors: &wire::TerminalColors,
-) -> Result<facade_screen::TerminalColors, ErrorBody> {
+pub(crate) fn terminal_colors(colors: &wire::TerminalColors) -> Result<TerminalColors, ErrorBody> {
     let color = |name: &str, text: &Option<String>| -> Result<Option<[u8; 3]>, ErrorBody> {
         let Some(text) = text else {
             return Ok(None);
@@ -132,10 +99,10 @@ pub(crate) fn terminal_colors(
         let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).expect("hex digits");
         Ok(Some([channel(0), channel(2), channel(4)]))
     };
-    Ok(facade_screen::TerminalColors {
+    Ok(TerminalColors {
         foreground: color("foreground", &colors.foreground)?,
         background: color("background", &colors.background)?,
         cursor: color("cursor", &colors.cursor)?,
-        ..facade_screen::TerminalColors::default()
+        ..TerminalColors::default()
     })
 }

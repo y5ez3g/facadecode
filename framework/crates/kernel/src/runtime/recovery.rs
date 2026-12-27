@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::model::agent::{ManagedAgentState, Stopper};
+use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
 use facade_base::test_points::mark_for_test;
-use facade_screen::TerminalColors;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::Instant;

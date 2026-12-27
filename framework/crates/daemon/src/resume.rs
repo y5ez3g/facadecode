@@ -830,10 +830,7 @@ impl Daemon {
                             from_login_shell,
                             cols: args.cols,
                             rows: args.rows,
-                            colors: args
-                                .colors
-                                .map(crate::presence::launch_colors)
-                                .unwrap_or_default(),
+                            colors: args.colors.unwrap_or_default(),
                             call_id: None,
                             result_message_id: None,
                             result_message_machine_id: None,
@@ -887,7 +884,7 @@ impl Daemon {
                     unattended: args.unattended,
                     cols: args.cols,
                     rows: args.rows,
-                    colors: args.colors.map(crate::presence::launch_colors),
+                    colors: args.colors,
                     wait,
                 },
             )

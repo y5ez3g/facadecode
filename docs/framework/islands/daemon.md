@@ -71,8 +71,9 @@ flowchart LR
 - [Base](base.md) for protocol types and framing, addresses, paths, settings, process identity,
   file permissions, service locks, the login shell and the files it reads, and the instructions
   given to models.
-- The [kernel](kernel.md) for the running agents and their runs, launches and the CLI's saved sessions, and
-  [Screen](screen.md) for the terminal's colors and text. The `facade` program installs the catalog of
+- The [kernel](kernel.md) for the running agents and their runs, launches and the CLI's saved sessions. The kernel
+  returns the last lines of an agent's screen in the [screen](screen.md) crate's `LastLines` type. The daemon reads the
+  fields of that type without depending directly on the crate. The `facade` program installs the catalog of
   [Drivers](drivers.md), and the daemon reaches it through the kernel. Only the daemon's tests depend directly on the
   drivers crate.
 
@@ -102,7 +103,7 @@ flowchart LR
 | `stops.rs` | Accepts stops, for one agent or a batch across machines, carries them out in admission order and answers everyone who waits for one. |
 | `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
 | `delivery.rs`, `command_replies.rs` | Deliver messages, initial prompts and command-line replies, and take up the messages that the daemon before this one left pending. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
-| `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
+| `presence.rs` | Recovers Guests, retires their inboxes and validates an editor's terminal colors. |
 | `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
