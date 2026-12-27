@@ -118,8 +118,8 @@ impl Records {
         Ok(format!("a{number}"))
     }
 
-    /// Picks and holds a default name. The caller holds the agents lock and passes the names of
-    /// running managed agents and online Guests on this machine.
+    /// Reserves a default name. The caller holds the agents lock and supplies the names of running
+    /// managed agents and online Guests here, plus known running agents on connected machines.
     pub(crate) fn reserve_active_name(&self, taken: &[String], names: Option<&[String]>) -> String {
         let mut reserved = self.reserved.lock().unwrap();
         let name = default_name(

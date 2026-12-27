@@ -197,27 +197,16 @@ impl Daemon {
         self.agents.lock().unwrap().get(id).cloned()
     }
 
-    /// Uses the same active roster as list, then checks local names under the reservation lock.
-    pub(crate) async fn reserve_name(
-        self: &Arc<Self>,
-        names: Option<&[String]>,
-    ) -> Result<String, ErrorBody> {
-        let caller = Caller::Terminal {
-            machine_id: self.machine_id.clone(),
-        };
-        let snapshot = self.list_active_agents(&caller, None).await?;
-        let mut taken: Vec<String> = snapshot
-            .agents
-            .into_iter()
-            .filter(|agent| agent.reference.machine_id != self.machine_id)
-            .map(|agent| agent.name)
-            .collect();
+    /// Reserves a default name without querying other machines. Checks local reservations, running
+    /// agents here and the agent lists already received from connected machines (LIFE-9).
+    pub(crate) fn reserve_name(&self, names: Option<&[String]>) -> String {
+        let mut taken = self.remote_agents.lock().unwrap().running_names();
         let agents = self.agents.lock().unwrap();
         taken.extend(agents.values().filter_map(|agent| {
             let info = agent.info();
             (info.process == ProcessState::Running).then_some(info.name)
         }));
-        Ok(self.records.reserve_active_name(&taken, names))
+        self.records.reserve_active_name(&taken, names)
     }
 
     /// Starts and installs a managed run, with the same request key on retries.
@@ -515,7 +504,7 @@ impl Daemon {
             .filter(|name| !name.is_empty());
         let name = match given {
             Some(name) => name.to_string(),
-            None => self.reserve_name(settings.names.as_deref()).await?,
+            None => self.reserve_name(settings.names.as_deref()),
         };
         let release_name = || {
             if given.is_none() {
@@ -1182,10 +1171,7 @@ impl Daemon {
         let name = name.trim_matches(facade_base::settings::is_space);
         let reserved = name.is_empty();
         let name = match name {
-            "" => {
-                self.reserve_name(command_line::settings_names().as_deref())
-                    .await?
-            }
+            "" => self.reserve_name(command_line::settings_names().as_deref()),
             name => name.to_string(),
         };
         if agent.is_guest() {

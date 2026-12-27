@@ -897,7 +897,7 @@ impl Daemon {
         }
         let id = self.records.next_id().await?;
         let names = crate::command_line::settings_names();
-        let name = self.reserve_name(names.as_deref()).await?;
+        let name = self.reserve_name(names.as_deref());
         let (info, record) = join.info(&id, &name);
         let info = self.project_guest(info);
         if let Err(err) = self.guests.keep_member(&record, info.yolo) {

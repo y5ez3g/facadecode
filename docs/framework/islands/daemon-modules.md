@@ -110,9 +110,10 @@ the private reply receipt. The persisted original remains identifiable after the
 Records owns agent numbers, default names and target lookup within the caller's reach.
 
 - The SQLite number is committed before a start can use it. Removing a record never lowers the
-  counter. The running machine chooses a default from its configured pool using the same roster
-  as `list`, plus its own pending reservations. It can reuse a name when the pool is full. A
-  person's explicit name may repeat.
+  counter. The daemon chooses a default name from the configured or built-in pool without querying
+  other machines (LIFE-9). It checks local reservations and running agents, including those in the
+  lists received from connected machines. It reuses a name only when all are taken. A supplied
+  name may repeat.
 - `lookup` consumes Base's parsed number or name and applies the operation's capability and the
   caller's reach. A name selects a live match in preference to an ended one among eligible records.
   Identical eligible names and numbers across machines can be ambiguous. Diagnostic labels

@@ -501,19 +501,6 @@ impl Daemon {
             .collect())
     }
 
-    pub(crate) async fn list_active_agents(
-        self: &Arc<Self>,
-        caller: &Caller,
-        machine: Option<&str>,
-    ) -> Result<wire::AgentListResult, ErrorBody> {
-        let machine = self.machine_for(machine)?;
-        Ok(agent_list_result(
-            &self.machine_id,
-            self.query_agents(caller, machine.as_deref(), true, false)
-                .await?,
-        ))
-    }
-
     pub(crate) async fn list_scoped_agents(
         self: &Arc<Self>,
         caller: &Caller,
@@ -945,7 +932,7 @@ pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::Path;
     use std::sync::atomic::Ordering;
@@ -963,7 +950,7 @@ mod tests {
 
     const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 
-    fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
+    pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
         let store = Store::in_memory();
         let network = Network::new(
             wire::ConnectedMachine {
