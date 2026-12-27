@@ -103,7 +103,8 @@ impl Entries {
         let file = file_of(cwd, entry)?;
         let mut state = self.state.lock().unwrap();
         entry.check_links(&file)?;
-        // STORE-16. A new write must not replace an unused backup whose restore still fails.
+        // STORE-16. Reuse an entry left by a failed cleanup and retry cleanup when the last run
+        // ends. Otherwise, finish cleanup before a new write can replace the backup.
         if !state.written.contains_key(&file)
             && let Some(written) = self.read_record(&file)
             && !state
@@ -111,8 +112,12 @@ impl Entries {
                 .values()
                 .any(|entries| entries.contains_key(&file))
         {
-            self.restore_unused(&written)
-                .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+            if fs::read(&file).is_ok_and(|current| entry.is_in(&current)) {
+                state.written.insert(file.clone(), written);
+            } else {
+                self.restore_unused(&written, Some(entry))
+                    .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+            }
         }
         let (before, text) = added(&file, entry)?;
         if let Some(text) = text {
@@ -188,10 +193,11 @@ impl Entries {
         }
     }
 
-    /// After recovery: a recorded file that no running run uses lost its last run while no daemon
-    /// ran, or its restore failed. Retry the restore where nobody changed it since Facade's write.
-    /// Failed restores and records this build cannot read stay (STORE-16).
-    pub(super) fn unused(&self) {
+    /// STORE-16. After recovery, clean up recorded files that no active run uses. The last run may
+    /// have ended while the daemon was down, or cleanup may have failed. Call `known` only if such
+    /// files exist. It supplies the entries this build can identify in changed files. Keep
+    /// unreadable records and records for files whose cleanup fails.
+    pub(super) fn unused(&self, known: impl FnOnce() -> Vec<ProjectEntry>) {
         let state = self.state.lock().unwrap();
         let Ok(records) = fs::read_dir(&self.records) else {
             return;
@@ -216,19 +222,34 @@ impl Entries {
             }
             unused.push(written);
         }
+        if unused.is_empty() {
+            return;
+        }
+        let known = known();
         unused.sort_by_key(|written| std::cmp::Reverse(written.file.components().count()));
         for written in unused {
-            let _ = self.restore_unused(&written);
+            let entry = known
+                .iter()
+                .find(|entry| written.file.ends_with(&entry.file));
+            let _ = self.restore_unused(&written, entry);
         }
     }
 
-    fn restore_unused(&self, written: &Written) -> io::Result<()> {
+    /// Cleans up a recorded file that no active run uses. `entry` is `None` if this build has no
+    /// matching project entry.
+    fn restore_unused(&self, written: &Written, entry: Option<&ProjectEntry>) -> io::Result<()> {
         let file = &written.file;
         let done = match fs::read(file) {
-            Ok(current) if written.left(&current) => restore(written),
-            Ok(_) => {
-                log_kept(file);
-                Ok(())
+            Ok(current) => {
+                let done = take_back(file, &current, Some(written), entry);
+                // Restoring the original would overwrite later edits. Do not suggest it for a
+                // changed file.
+                if let Err(error) = &done
+                    && written.left(&current)
+                {
+                    self.warn_failed_restore(written, error);
+                }
+                done
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => {
@@ -237,9 +258,6 @@ impl Entries {
                 return Err(error);
             }
         };
-        if let Err(error) = &done {
-            self.warn_failed_restore(written, error);
-        }
         self.finish_cleanup(file, done)
     }
 
@@ -280,31 +298,7 @@ impl Entries {
                 return;
             }
         };
-        let done = match written {
-            Some(written) if written.left(&current) => restore(&written),
-            written if entry.format() == EntryFormat::Whole => {
-                // A whole file is either the unchanged write, which is restored above, or
-                // the person's file. This includes an equal file that predated the first hold.
-                if written.is_some() {
-                    log_kept(&file);
-                }
-                self.drop_record(&file);
-                return;
-            }
-            written => {
-                let Some((rest, empty)) = entry.take_out(&current) else {
-                    log_kept(&file);
-                    self.drop_record(&file);
-                    return;
-                };
-                match written {
-                    Some(written) if written.original.is_none() && empty => {
-                        remove(&file, written.folders())
-                    }
-                    _ => write(&file, rest.as_bytes()),
-                }
-            }
-        };
+        let done = take_back(&file, &current, written.as_ref(), Some(&entry));
         let _ = self.finish_cleanup(&file, done);
     }
 
@@ -404,6 +398,39 @@ fn keep_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn read_record_file(path: &Path) -> Option<Written> {
     let written: Written = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     (written.version == RECORD_VERSION && written.file.is_absolute()).then_some(written)
+}
+
+/// START-39. Cleans up `file` after its last use. If `current` matches the write recorded in
+/// `written`, restore the previous state. Otherwise, take out only an unchanged `entry` from a
+/// merge-format file. Preserve edited entries and edited whole files.
+fn take_back(
+    file: &Path,
+    current: &[u8],
+    written: Option<&Written>,
+    entry: Option<&ProjectEntry>,
+) -> io::Result<()> {
+    if let Some(written) = written
+        && written.left(current)
+    {
+        return restore(written);
+    }
+    // Any whole file left here belongs to the person. This includes a matching file that already
+    // existed before the first run and has no write record.
+    let whole = entry.is_some_and(|entry| entry.format() == EntryFormat::Whole);
+    let rest = entry
+        .filter(|_| !whole)
+        .and_then(|entry| entry.take_out(current));
+    match (rest, written) {
+        (Some((_, true)), Some(written)) if written.original.is_none() => {
+            remove(file, written.folders())
+        }
+        (Some((rest, _)), _) => write(file, rest.as_bytes()),
+        (None, None) if whole => Ok(()),
+        (None, _) => {
+            log_kept(file);
+            Ok(())
+        }
+    }
 }
 
 /// Puts back what the file held before Facade's latest write: its bytes, or no file, and no
@@ -582,7 +609,7 @@ mod tests {
         for entry in &pair {
             restarted.recovered("a2", &cwd, entry);
         }
-        restarted.unused();
+        restarted.unused(|| unreachable!("a2 uses every file, so no driver is asked"));
         for entry in &pair {
             assert!(cwd.join(&entry.file).is_file());
         }
@@ -607,7 +634,7 @@ mod tests {
         old.as_object_mut().unwrap().remove("folder_levels_made");
         old.as_object_mut().unwrap().remove("whole_json");
         fs::write(record, old.to_string()).unwrap();
-        Entries::new(records(&cwd)).unused();
+        Entries::new(records(&cwd)).unused(|| pair.to_vec());
         assert!(!cwd.join(".grok").exists());
         assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
     }
@@ -743,7 +770,7 @@ mod tests {
             let entries = Entries::new(records(&cwd));
             entries.recovered("a1", &cwd, &entry);
             entries.recovered("a2", &cwd, &entry);
-            entries.unused();
+            entries.unused(|| vec![entry.clone()]);
             entries.released("a1");
             assert_eq!(fs::read_to_string(&file).unwrap(), reformatted);
             entries.released("a2");
@@ -779,6 +806,14 @@ mod tests {
         entries.released("a1");
         assert_eq!(fs::read_to_string(&file).unwrap(), edited);
         assert_eq!(fs::read_to_string(&own).unwrap(), theirs);
+
+        // The daemon also preserves the edited file after a crash (STORE-16).
+        fs::remove_file(&file).unwrap();
+        entries.hold("a1", &cwd, &entry).unwrap();
+        fs::write(&file, &edited).unwrap();
+        Entries::new(records(&cwd)).unused(|| vec![entry]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+        assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
     }
 
     /// STORE-16: the older record's single folder flag still restores its file and folder.
@@ -796,7 +831,7 @@ mod tests {
         record.as_object_mut().unwrap().remove("whole_json");
         fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
         drop(entries);
-        Entries::new(records(&cwd)).unused();
+        Entries::new(records(&cwd)).unused(|| vec![entry]);
         assert!(!file.parent().unwrap().exists());
     }
 
@@ -826,10 +861,10 @@ mod tests {
         }
     }
 
-    /// Grok Build saves its settings to `~/.grok/config.toml`, the project file of a run in the
-    /// home folder, laying the whole file out again while runs use it. A later run shares Facade's
-    /// table, a daemon that starts again still counts the run on it, and after the last run only
-    /// that table comes out: the settings Grok Build saved stay (SEC-42, STORE-16).
+    /// SEC-42, STORE-16. In the home folder, Grok Build rewrites `~/.grok/config.toml` when it
+    /// saves settings. Later runs share Facade's table, and a restarted daemon still tracks its
+    /// users. Even after a computer restart, cleanup takes out only that table and preserves the
+    /// saved settings.
     #[test]
     fn a_toml_file_the_cli_saved_again_loses_only_facade_s_table() {
         let (_home, cwd) = project("entry-saved-by-cli");
@@ -864,6 +899,12 @@ mod tests {
         recovered.recovered("a3", &cwd, &entry);
         recovered.released("a3");
         assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+
+        recovered.hold("a4", &cwd, &entry).unwrap();
+        fs::write(&file, &saved_by_cli).unwrap();
+        Entries::new(records(&cwd)).unused(|| vec![entry]);
+        assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+        assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
     }
 
     #[test]
@@ -1007,7 +1048,7 @@ mod tests {
                 let restarted = Entries::new(records(&cwd));
                 restarted.recovered("a1", &cwd, entry);
                 restarted.recovered("a2", &next, entry);
-                restarted.unused();
+                restarted.unused(|| vec![entry.clone()]);
                 assert!(next.join(&entry.file).is_file(), "a2 still uses its own");
                 restarted.released("a1");
                 restarted.released("a2");
@@ -1018,8 +1059,9 @@ mod tests {
         }
     }
 
-    /// The last run ended while no daemon ran: the daemon that starts puts back the file nobody
-    /// changed since Facade's write, keeps one that was changed, and drops both records.
+    /// START-39, STORE-16. If the last run ends while the daemon is down, the next daemon restores
+    /// an unchanged file, takes out only Facade's entry from a changed file and deletes both
+    /// records.
     #[test]
     fn a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts() {
         for format in formats() {
@@ -1028,15 +1070,124 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, format.held[2]).unwrap();
             Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
-            Entries::new(records(&cwd)).unused();
+            Entries::new(records(&cwd)).unused(|| vec![entry.clone()]);
             assert_eq!(fs::read_to_string(&file).unwrap(), format.held[2]);
 
             Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
             let changed = with_another_server(&format, &fs::read_to_string(&file).unwrap());
             fs::write(&file, &changed).unwrap();
-            Entries::new(records(&cwd)).unused();
-            assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+            Entries::new(records(&cwd)).unused(|| vec![entry.clone()]);
+            let left = fs::read_to_string(&file).unwrap();
+            assert!(!entry.is_in(left.as_bytes()), "{left}");
+            assert!(left.contains(format.another_server), "{left}");
             assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+        }
+    }
+
+    /// Reformats `text` without changing its values.
+    fn laid_out_again(format: &Format, text: &str) -> String {
+        match format.entry.format() {
+            EntryFormat::Json => text.parse::<serde_json::Value>().unwrap().to_string(),
+            EntryFormat::Toml => text.parse::<toml::Table>().unwrap().to_string(),
+            EntryFormat::Whole => unreachable!("these fixtures merge the person's content"),
+        }
+    }
+
+    /// START-39, STORE-16. Cleanup after a crash must leave the same file contents and parent
+    /// folder as cleanup when the last run ends, even if the file was edited or deleted.
+    #[test]
+    fn store_16_a_crash_leaves_a_project_as_the_last_run_s_end_does() {
+        let changes = [
+            "nothing",
+            "another server",
+            "another layout",
+            "Facade's entry edited",
+            "Facade's entry gone",
+            "the file gone",
+        ];
+        for format in formats() {
+            let entry = &format.entry;
+            for held in [None].into_iter().chain(format.held.map(Some)) {
+                for change in changes {
+                    let [ended, crashed] = [false, true].map(|crashed| {
+                        let (_home, cwd) = project("entry-crash");
+                        let file = cwd.join(&entry.file);
+                        if let Some(held) = held {
+                            fs::create_dir_all(file.parent().unwrap()).unwrap();
+                            fs::write(&file, held).unwrap();
+                        }
+                        let entries = Entries::new(records(&cwd));
+                        entries.hold("a1", &cwd, entry).unwrap();
+                        let text = fs::read_to_string(&file).unwrap();
+                        let saved = match change {
+                            "nothing" => text,
+                            "another server" => with_another_server(&format, &text),
+                            "another layout" => laid_out_again(&format, &text),
+                            "Facade's entry edited" => text.replace("launcher", "edited"),
+                            _ => format.held[1].into(),
+                        };
+                        fs::write(&file, saved).unwrap();
+                        if change == "the file gone" {
+                            fs::remove_file(&file).unwrap();
+                        }
+                        if crashed {
+                            Entries::new(records(&cwd)).unused(|| vec![entry.clone()]);
+                        } else {
+                            entries.released("a1");
+                        }
+                        assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+                        let folder = file.parent().unwrap().exists();
+                        (folder, fs::read_to_string(&file).ok())
+                    });
+                    let case = format!("{:?}: {held:?}, then {change}", entry.format());
+                    assert_eq!(ended, crashed, "{case}");
+                    let left = crashed.1.unwrap_or_default();
+                    assert!(!entry.is_in(left.as_bytes()), "{case}: {left}");
+                }
+            }
+        }
+    }
+
+    /// STORE-16. If the daemon cannot take Facade's entry out of a changed file, it keeps the
+    /// record. It skips the recovery copy because restoring it would overwrite later edits. A new
+    /// run can reuse the entry and trigger cleanup when it ends.
+    #[test]
+    fn store_16_a_changed_file_that_cannot_be_written_waits_for_the_next_try() {
+        for format in formats() {
+            for next_run in [false, true] {
+                let (_home, cwd) = project("entry-blocked");
+                let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, format.held[2]).unwrap();
+                Entries::new(records(&cwd)).hold("a1", &cwd, entry).unwrap();
+                let changed = with_another_server(&format, &fs::read_to_string(&file).unwrap());
+                fs::write(&file, &changed).unwrap();
+                // Block the write by creating a folder at the temporary file's path.
+                let blocked = file.with_added_extension("facade-tmp");
+                fs::create_dir(&blocked).unwrap();
+                let entries = Entries::new(records(&cwd));
+                entries.unused(|| vec![entry.clone()]);
+                assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+                assert!(entries.warnings().is_empty());
+                let record = entries.record_path(&file_of(&cwd, entry).unwrap());
+                assert!(record.is_file());
+                assert!(!record.with_extension("original").exists());
+                if next_run {
+                    entries.hold("a2", &cwd, entry).unwrap();
+                    assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+                }
+
+                fs::remove_dir(blocked).unwrap();
+                if next_run {
+                    entries.released("a2");
+                } else {
+                    Entries::new(records(&cwd)).unused(|| vec![entry.clone()]);
+                }
+                let left = fs::read_to_string(&file).unwrap();
+                assert!(!entry.is_in(left.as_bytes()), "{left}");
+                assert!(left.contains(format.another_server), "{left}");
+                assert!(!record.exists());
+            }
         }
     }
 

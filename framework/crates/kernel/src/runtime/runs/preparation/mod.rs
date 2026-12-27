@@ -21,7 +21,7 @@ use facade_kernel::catalog::Cli;
 use facade_kernel::entries::Entry;
 use facade_kernel::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::mcp::Relay;
-use facade_kernel::project::{self, ProjectEntries, ProjectEntry, Withdrawal};
+use facade_kernel::project::{self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal};
 use facade_kernel::session::{self as cli_session, HookHost};
 
 use super::{PreparedRun, RunKind, ToolsGiven, credential_digest};
@@ -237,8 +237,6 @@ impl Preparation {
             return;
         };
         let run = folder::find(&self.folders, id);
-        let program = self.held.facade_mcp();
-        let facade = self.held.facade_launcher();
         let home = match facade_base::paths::facade_home() {
             Ok(home) => home,
             Err(error) => {
@@ -246,11 +244,7 @@ impl Preparation {
                 return;
             }
         };
-        let host = HookHost {
-            facade: &facade.to_string_lossy(),
-            home: Some(&home.to_string_lossy()),
-        };
-        let recovered = project::recover(cli, run.as_deref(), &program.to_string_lossy(), host);
+        let recovered = self.recovered(cli, run.as_deref(), &home);
         if recovered.uses_legacy_project {
             self.placed.used(id, cli, cwd);
         }
@@ -258,6 +252,19 @@ impl Preparation {
         for entry in tools.into_iter().chain(session) {
             self.entries.recovered(id, cwd, &entry);
         }
+    }
+
+    /// Returns the project entries a recovered run of `cli` uses and whether it relies on files an
+    /// earlier version placed in the project. `run` is the run folder, or `None` if none is
+    /// available. The entries name `home`, the Facade home.
+    fn recovered(&self, cli: &Cli, run: Option<&Path>, home: &Path) -> RecoveredProject {
+        let program = self.held.facade_mcp();
+        let facade = self.held.facade_launcher();
+        let host = HookHost {
+            facade: &facade.to_string_lossy(),
+            home: Some(&home.to_string_lossy()),
+        };
+        project::recover(cli, run, &program.to_string_lossy(), host)
     }
 
     /// Has run `id` in `cwd` use its project entry, adding it where it is missing. A refusal goes
@@ -330,11 +337,26 @@ impl Preparation {
         }
     }
 
-    /// Retires what an earlier version placed, and puts back project entry files, where no
-    /// recovered run uses them. Blocking, with the lock of either held during its changes.
+    /// Cleans up project files, including those left by earlier versions, when no recovered run
+    /// uses them. This call blocks and holds the corresponding lock while updating each group of
+    /// files.
     pub(crate) fn release_unused_project_files(&self) {
-        self.placed.unused(catalog::catalog());
-        self.entries.unused();
+        let catalog = catalog::catalog();
+        self.placed.unused(catalog);
+        let home = match facade_base::paths::facade_home() {
+            Ok(home) => home,
+            Err(error) => {
+                facade_base::log::write("daemon", "warn", &format!("{error:#}"));
+                return;
+            }
+        };
+        self.entries.unused(|| {
+            let shared =
+                (catalog.clis().iter()).map(|cli| self.recovered(cli, None, &home).entries);
+            shared
+                .flat_map(|ProjectEntries { tools, session }| tools.into_iter().chain(session))
+                .collect()
+        });
     }
 
     pub(super) fn project_restore_warnings(&self) -> Vec<String> {
@@ -621,6 +643,51 @@ mod tests {
             "{notes}"
         );
         assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
+    }
+
+    /// START-39, STORE-16. At startup, the daemon uses each CLI's driver to identify and take out
+    /// Facade's entry from changed project files while preserving the person's settings.
+    #[test]
+    fn store_16_a_starting_daemon_takes_every_cli_s_entry_out_of_a_changed_file() {
+        use facade_base::programs::PROGRAMS;
+        use facade_kernel::project::EntryFormat;
+
+        let home = facade_base::test_support::TestFolder::new("preparation-unused-entries");
+        let bin = home.join("framework/bin");
+        std::fs::create_dir_all(bin.join("test")).unwrap();
+        for program in PROGRAMS {
+            std::fs::write(bin.join(program), "program").unwrap();
+            std::fs::write(bin.join("test").join(program), "program").unwrap();
+        }
+        let held = Arc::new(Held::open(&bin.join("test").join(PROGRAMS[0]), "test").unwrap());
+        let runs = home.join("framework/runs");
+        let before = Preparation::new(runs.clone(), held.clone());
+        let facade_home = facade_base::paths::facade_home().unwrap();
+        let mut merged = Vec::new();
+        for cli in catalog::catalog().clis() {
+            let Some(entry) = before.recovered(cli, None, &facade_home).entries.tools else {
+                continue;
+            };
+            let cwd = home.join(cli.name());
+            std::fs::create_dir(&cwd).unwrap();
+            assert!(before.hold_entry("a1", &cwd, &entry), "{}", cli.name());
+            let file = cwd.join(&entry.file);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let saved = match entry.format() {
+                EntryFormat::Json => text.replacen('{', "{ \"mine\": 1,", 1),
+                EntryFormat::Toml => format!("{text}\n[mine]\nkey = 1\n"),
+                EntryFormat::Whole => continue,
+            };
+            std::fs::write(&file, saved).unwrap();
+            merged.push((entry, file));
+        }
+        assert!(!merged.is_empty());
+        Preparation::new(runs, held).release_unused_project_files();
+        for (entry, file) in merged {
+            let left = std::fs::read_to_string(&file).unwrap();
+            assert!(!entry.is_in(left.as_bytes()), "{}: {left}", file.display());
+            assert!(left.contains("mine"), "{}: {left}", file.display());
+        }
     }
 
     /// START-21, SEC-23: the known credential is in Muse's actual `-c` argument. The Windows

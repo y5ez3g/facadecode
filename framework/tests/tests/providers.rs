@@ -1221,6 +1221,38 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     }
 }
 
+/// START-39, SEC-42, STORE-16. Grok Build saves its settings before the CLI, daemon and keeper all
+/// stop, as in a computer restart. The next daemon takes out only Facade's table and deletes the
+/// hook file and write records.
+#[test]
+fn store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
+    let stand = Stand::new(&GROK, "saved-config");
+    let folder = stand.place.project.join(".grok");
+    let config = folder.join("config.toml");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&config, "[cli]\nchannel = \"unified\"\n").unwrap();
+    stand.start(None, None, (80, 24));
+    let read = || {
+        let text = std::fs::read_to_string(&config).unwrap();
+        text.parse::<toml::Table>().unwrap()
+    };
+    let mut saved = read();
+    assert!(saved["mcp_servers"]["facade"].is_table(), "{saved}");
+    assert!(folder.join("hooks/facade.json").is_file());
+    let ui: toml::Table = "permission_mode = \"ask\"".parse().unwrap();
+    saved.insert("ui".into(), ui.into());
+    std::fs::write(&config, saved.to_string()).unwrap();
+
+    stand.home.kill_home_processes();
+    stand.facade(&["list", "--local"], &[]);
+    let settings = "[cli]\nchannel = \"unified\"\n[ui]\npermission_mode = \"ask\"\n";
+    assert_eq!(read(), settings.parse().unwrap());
+    assert_eq!(files_in(&folder), std::slice::from_ref(&config));
+    assert!(!folder.join("hooks").exists());
+    let records = stand.home.path.join("framework/project-entries");
+    assert_eq!(files_in(&records), Vec::<PathBuf>::new());
+}
+
 /// The trust question waits for the person's permission and takes `y`; Grok Build queues early
 /// input while starting its session, then takes the person's first turn while Facade
 /// Framework's server is still starting. A message waits behind the person's draft, and a tool
