@@ -2,9 +2,12 @@
 //! CLI stands in for a CLI with these, and scenarios save native sessions with them.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, ensure};
 use serde_json::{Value, json};
+
+use crate::*;
 
 /// The project file whose `[mcp_servers.facade]` Grok Build's runs in a folder share.
 const GROK_PROJECT_ENTRY: &str = ".grok/config.toml";
@@ -501,6 +504,128 @@ pub fn omp_message(entry: u32, role: &str, text: &str, at: &str) -> String {
         "message": { "role": role, "content": [{ "type": "text", "text": text }] },
     });
     format!("{message}\n")
+}
+
+/// The hook lines in `text` that run Facade Framework's launcher `facade`: each whole command as a CLI's
+/// settings hold it, the string it stands in or its line.
+#[cfg(windows)]
+pub fn hook_lines(text: &str, facade: &Path) -> Vec<String> {
+    // Inside a JSON string, as the CLIs' files hold them: quoted for Git Bash ('…', Claude Code's
+    // hooks) or for cmd.exe (\"…\"), each `\` of the path written `\\`. The line comes back as the
+    // shell reads it.
+    let path = facade.display().to_string().replace('\\', "\\\\");
+    let mut lines = Vec::new();
+    let encoded = "powershell.exe -NoProfile -NonInteractive -EncodedCommand ";
+    for (start, _) in text.match_indices(encoded) {
+        let end = start
+            + encoded.len()
+            + text[start + encoded.len()..]
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '='))
+                .count();
+        let command = &text[start..end];
+        if powershell_script(command)
+            .is_some_and(|script| script.contains(&facade.display().to_string()))
+        {
+            lines.push(command.to_string());
+        }
+    }
+    for marker in [
+        format!("'{path}' hook "),
+        format!("'{path}' 'hook' "),
+        format!("\\\"{path}\\\" hook "),
+    ] {
+        for (at, _) in text.match_indices(&marker) {
+            // A string ends at a quote no `\` escapes, or at the end of its line.
+            let unescaped_quote = |i: usize| {
+                text.as_bytes()[i] == b'\n'
+                    || (text.as_bytes()[i] == b'"' && text.as_bytes()[i - 1] != b'\\')
+            };
+            let start = (1..at)
+                .rev()
+                .find(|&i| unescaped_quote(i))
+                .map_or(0, |i| i + 1);
+            let end = (at + 1..text.len())
+                .find(|&i| unescaped_quote(i))
+                .unwrap_or(text.len());
+            lines.push(text[start..end].replace("\\\"", "\"").replace("\\\\", "\\"));
+        }
+    }
+    lines
+}
+
+/// The lines in `text` that run `facade` as a hook, each whole between the quotes or line ends
+/// around it.
+#[cfg(unix)]
+pub fn hook_lines(text: &str, facade: &Path) -> Vec<String> {
+    let marker = format!("'{}' hook ", facade.display());
+    let bounds = |c: char| c == '"' || c == '\n';
+    text.match_indices(&marker)
+        .map(|(at, _)| {
+            let start = text[..at].rfind(bounds).map_or(0, |bound| bound + 1);
+            let end = text[at..].find(bounds).map_or(text.len(), |end| at + end);
+            text[start..end].trim().to_string()
+        })
+        .collect()
+}
+
+/// Every file under `folder`, at any depth; none where it does not exist.
+pub fn files_under(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|entry| {
+            if entry.path().is_dir() {
+                files_under(&entry.path())
+            } else {
+                vec![entry.path()]
+            }
+        })
+        .collect()
+}
+
+/// The shell of `home` that runs the hook command `hook` as `cli` does. On Windows Codex's session
+/// uses PowerShell, and so does Copilot for the command its hook has for it; Antigravity gives its
+/// plugin's hooks to cmd.exe as written; Muse Code's hooks and Antigravity's title command go to
+/// `%COMSPEC% /C` as one argument, quoted the standard way.
+#[cfg(windows)]
+pub fn hook_shell(home: &TestHome, cli: &str, hook: &str) -> Command {
+    let script = powershell_script(hook).unwrap_or_default();
+    let title = hook.contains(" hook title ") || script.contains("'hook' 'title' ");
+    let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
+    let powershell = powershell();
+    let (program, words, raw): (&std::ffi::OsStr, Vec<&str>, Option<String>) = match cli {
+        "claude" | "copilot" if !hook.starts_with("& ") => {
+            (SH.as_str().as_ref(), vec!["-c", hook], None)
+        }
+        _ if cli == "codex" || hook.starts_with("& ") => (
+            powershell.as_os_str(),
+            vec!["-NoProfile", "-Command", hook],
+            None,
+        ),
+        "agy" if !title => (
+            &comspec,
+            vec!["/d", "/s", "/c"],
+            Some(format!("\"{hook}\"")),
+        ),
+        _ => (&comspec, vec!["/C", hook], None),
+    };
+    let mut shell = home.command(program);
+    shell.args(words);
+    if let Some(raw) = raw {
+        std::os::windows::process::CommandExt::raw_arg(&mut shell, raw);
+    }
+    shell
+}
+
+/// The shell of `home` that runs the hook command `hook`.
+#[cfg(unix)]
+pub fn hook_shell(home: &TestHome, _cli: &str, hook: &str) -> Command {
+    let mut shell = home.command(SH.as_str());
+    shell.args(["-c", hook]);
+    shell
 }
 
 #[cfg(test)]
