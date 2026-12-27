@@ -1091,6 +1091,37 @@ fn life_28_a_resume_waits_for_the_ended_run_s_exit_to_be_saved_before_saving_its
     );
 }
 
+/// LIFE-25: a resume continues the session that the ended run saved last, also where that run
+/// switched to it just before it ended and has yet to save it.
+#[test]
+fn life_25_a_resume_continues_the_session_that_the_ended_run_saves_last() {
+    let home = TestHome::new("lastsession");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-last-session-commit")]);
+    let agent = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(records_session(&home, "worker", Some(FIRST)));
+    // While the CLI runs, the switch cannot be saved: only the last read, after its end, saves it.
+    home.fault("fail-session-commit", "");
+    let mut wire = connect(&home);
+    type_raw(&mut wire, &agent.id, &format!("/session {SECOND}\r"));
+    let switched = format!("session {SECOND}");
+    assert!(wait_for_screen_text(&home, "worker", &switched));
+    type_raw(&mut wire, &agent.id, "\x04");
+    home.wait_for_gate("before-last-session-commit");
+    home.wait_for_agent_end("worker");
+    std::fs::remove_file(home.path.join("framework/fail-session-commit")).unwrap();
+    let resuming = start_resume(&home, "worker");
+    home.wait_for_gate("waiting-for-previous-run");
+    home.release_gate("before-last-session-commit");
+    let resumed = resuming.wait_with_output().unwrap();
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    assert!(
+        wait_for_screen_text(&home, "worker", &switched),
+        "the CLI got the session of the switch: {}",
+        home.run_facade_ok(&["screen", "worker"])
+    );
+    assert_eq!(home.agent_record(&agent.id).unwrap()["session"], SECOND);
+}
+
 /// Resuming a saved session whose agent was removed creates a new agent and passes the original
 /// session to the CLI.
 #[test]

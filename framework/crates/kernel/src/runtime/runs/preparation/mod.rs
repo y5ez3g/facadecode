@@ -22,7 +22,7 @@ use facade_kernel::mcp::Relay;
 use facade_kernel::project::{self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal};
 use facade_kernel::session::{self as cli_session, HookHost};
 
-use super::{PreparedRun, RunKind, ToolsGiven, credential_digest};
+use super::{PreparedRun, ToolsGiven, credential_digest};
 use crate::catalog;
 use crate::runtime::Launch;
 
@@ -85,26 +85,28 @@ impl Preparation {
         found.check_version(&self.home, left).await
     }
 
-    /// Composes the tools, command line and environment of a run of agent `id`, and writes a
-    /// start's private files. Failure removes a start's folders.
-    pub(crate) async fn prepare(
+    /// Which session the resume `request` of agent `id` continues, of the one that the agent's
+    /// record holds (LIFE-24, START-51). `last_command` started the agent's last run. Blocking.
+    pub(crate) fn session_to_resume<'a>(
         &self,
         id: &str,
-        request: &Launch<'_>,
-        kind: RunKind,
-    ) -> Result<PreparedRun, ErrorBody> {
-        let prepared = self.compose(id, request, kind, new_credential).await;
-        if kind == RunKind::Start && prepared.is_err() {
-            self.remove_folders(id);
-        }
-        prepared
+        request: &Launch<'a>,
+        last_command: Option<&str>,
+    ) -> Result<Option<&'a str>, ErrorBody> {
+        let report = self.session_report_path(id);
+        session::to_resume(id, request, last_command, report.as_deref())
     }
 
-    async fn compose(
+    /// Composes a run of agent `id`: its tools, command line, environment and files. Writes
+    /// nothing. Blocking.
+    pub(crate) fn prepare(&self, id: &str, request: &Launch<'_>) -> Result<PreparedRun, ErrorBody> {
+        self.compose(id, request, new_credential)
+    }
+
+    fn compose(
         &self,
         id: &str,
         request: &Launch<'_>,
-        kind: RunKind,
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = &self.home;
@@ -132,7 +134,6 @@ impl Preparation {
                 project_entry: None,
                 withdrawal: Withdrawal::default(),
                 session_entry: None,
-                kind,
                 credential_digest: None,
             });
         };
@@ -196,10 +197,6 @@ impl Preparation {
             serde_json::to_string(&notes).expect("launch notes are strings"),
         ));
         files.fill(session, contents);
-        if kind == RunKind::Start {
-            let created = files.clone();
-            file_work(move || created.create()).await?;
-        }
         let launch_command = shown_command(&launch, &env, Some(&credential));
         for note in &composed.warnings {
             facade_base::log::write("daemon", "warn", &format!("#{id}: {note}"));
@@ -240,12 +237,12 @@ impl Preparation {
             project_entry,
             withdrawal,
             session_entry: composed.entries.session,
-            kind,
             credential_digest,
         })
     }
 
-    /// Retires earlier run folders before writing a resume's files. Blocking; takes no lock.
+    /// Retires the folders of the agent's earlier runs, which a new agent has none of, before it
+    /// writes this run's. Blocking; takes no lock.
     pub(crate) fn replace_folders(
         &self,
         id: &str,
@@ -386,21 +383,6 @@ impl Preparation {
         session::read(id, folder::session_file(&folder), &mut false).await
     }
 
-    /// A nonempty, valid report reads as no session only until the CLI saves its session.
-    pub(crate) async fn has_unsaved_session(&self, id: &str) -> bool {
-        let Some(folder) = folder::find(&self.folders, id) else {
-            return false;
-        };
-        let file = folder::session_file(&folder);
-        tokio::task::spawn_blocking(move || {
-            std::fs::metadata(&file).is_ok_and(|metadata| metadata.len() > 0)
-                && cli_session::read_session_file(crate::catalog::catalog(), &file)
-                    == cli_session::SessionFile::NoSession
-        })
-        .await
-        .unwrap_or(false)
-    }
-
     /// Configuration notes recorded in the current run's private folder.
     pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
         let (runs, id) = (self.folders.clone(), id.to_owned());
@@ -441,15 +423,6 @@ fn new_credential() -> String {
         random_u64(),
         random_u64()
     )
-}
-
-async fn file_work<T: Send + 'static>(
-    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, ErrorBody> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(ErrorBody::internal)?
-        .map_err(ErrorBody::internal)
 }
 
 #[cfg(test)]
@@ -534,8 +507,8 @@ mod tests {
     /// process's own is. Its `FACADE_HOME`, its tools and its hook name that home. A launch from
     /// inside the run finds there what the run replaced, and gets the daemon's own values as they
     /// were copied.
-    #[tokio::test]
-    async fn a_run_and_a_launch_from_inside_it_use_the_given_home() {
+    #[test]
+    fn a_run_and_a_launch_from_inside_it_use_the_given_home() {
         let home = facade_base::test_support::TestFolder::new("preparation-given-home");
         assert_ne!(facade_base::paths::facade_home().unwrap(), *home);
         let mut preparation = preparation(&home);
@@ -547,14 +520,12 @@ mod tests {
         let clis = r#"{"opencode":{"env":{"QA_PROFILE":"the entry's"}}}"#;
         let found = resolved(clis, "opencode", &home, &[("PATH", named), (key, theirs)]);
         assert_eq!(found.env["QA_PROFILE"], "the entry's");
-        let run = preparation
-            .prepare("a1", &request(found), RunKind::Start)
-            .await
-            .unwrap();
+        let run = preparation.prepare("a1", &request(found)).unwrap();
         assert_eq!(run.env["FACADE_HOME"], named);
         let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
         let tools = &config["mcp"]["facade"]["environment"];
         assert_eq!(tools["FACADE_HOME"], named);
+        preparation.replace_folders("a1", &run).unwrap();
         let child = preparation.creator_environment(run.env, Some(known("opencode")));
         assert_eq!(child[key], theirs);
         assert_eq!(child["QA_PROFILE"], "the daemon's");
@@ -562,10 +533,7 @@ mod tests {
         program(&home, "claude");
         let env = [("PATH", named), ("CLAUDE_CONFIG_DIR", named)];
         let found = resolved("{}", "claude", &home, &env);
-        let run = preparation
-            .prepare("a1", &request(found), RunKind::Start)
-            .await
-            .unwrap();
+        let run = preparation.prepare("a1", &request(found)).unwrap();
         let args = run.launch.args.iter();
         let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
         let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
@@ -574,15 +542,40 @@ mod tests {
         assert_eq!(hook[hook.len() - 2..], ["--home", named]);
     }
 
-    /// The process that tells a CLI's version runs in the given home, not in the one the launch
-    /// inherited.
+    /// Composing a run writes nothing, so a launch that is refused or finds no keeper leaves no
+    /// files, and a resume's leaves those of the run before. Written, the new files take their place.
+    #[test]
+    fn a_run_s_files_are_written_apart_and_replace_the_earlier_run_s() {
+        let home = facade_base::test_support::TestFolder::new("preparation-writes-apart");
+        let preparation = preparation(&home);
+        program(&home, "claude");
+        let named = home.to_str().unwrap();
+        let compose = || {
+            let env = [("PATH", named), ("CLAUDE_CONFIG_DIR", named)];
+            let found = resolved("{}", "claude", &home, &env);
+            preparation.prepare("a1", &request(found)).unwrap()
+        };
+        let runs = home.join("framework/runs");
+        let first = compose();
+        assert!(!runs.exists());
+        preparation.replace_folders("a1", &first).unwrap();
+        let folder = folder::find(&runs, "a1").expect("the run has its folder");
+        let second = compose();
+        assert_eq!(folder::find(&runs, "a1"), Some(folder.clone()));
+        preparation.replace_folders("a1", &second).unwrap();
+        assert!(folder::find(&runs, "a1").is_some_and(|found| found != folder));
+    }
+
+    /// START-68. The version check uses the supplied Facade home even if the launch inherits a
+    /// different `FACADE_HOME`. The runtime refuses the launch if the program reports an
+    /// unsupported version.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_version_check_runs_in_the_given_home() {
         let home = facade_base::test_support::TestFolder::new("version-given-home");
         let preparation = preparation(&home);
         let program = home.join("opencode");
-        let script = "#!/bin/sh\nprintf %s \"$FACADE_HOME\" > told\n";
+        let script = "#!/bin/sh\nprintf %s \"$FACADE_HOME\" > told\necho 1.19.6\n";
         // Another process writes it. A child that another test starts could keep a descriptor of
         // this process open for writing, and then the program would not run.
         let written = std::process::Command::new("/bin/sh")
@@ -596,17 +589,22 @@ mod tests {
         assert!(written.unwrap().success());
         let folder = home.to_str().unwrap();
         let env = [("PATH", folder), ("FACADE_HOME", "/elsewhere/.facade")];
-        let told = || std::fs::read_to_string(home.join("told")).unwrap_or_default();
+        let mut refused = None;
         // A busy machine may not have run it within the check's two seconds.
         for _ in 0..5 {
             let found = resolved("{}", "opencode", &home, &env);
-            let checked = preparation.check_version(found, None).await;
-            assert!(checked.is_ok(), "{:?}", checked.err());
-            if !told().is_empty() {
+            refused = preparation.check_version(found, None).await.err();
+            if refused.is_some() {
                 break;
             }
         }
-        assert_eq!(told(), folder);
+        let told = std::fs::read_to_string(home.join("told")).unwrap_or_default();
+        assert_eq!(told, folder);
+        let refused = refused.expect("the launch is refused").message;
+        assert!(
+            refused.starts_with("OpenCode 1.19.6 is not supported."),
+            "{refused}"
+        );
     }
 
     /// START-19, LIFE-48: the actual hook outcome says only what happened to session tracking.
@@ -759,8 +757,8 @@ mod tests {
     /// START-21, SEC-23: the known credential is in Muse's actual `-c` argument. The Windows
     /// refusal carries none of it in the caller error, launch notes, or the daemon's stderr.
     #[cfg(windows)]
-    #[tokio::test]
-    async fn muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics() {
+    #[test]
+    fn muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics() {
         const CREDENTIAL: &str = "abcdef0112345678abcdef0112345678abcdef0112345678abcdef0112345678";
         const CHILD_HOME: &str = "FACADE_TEST_MUSE_REFUSAL_HOME";
         let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
@@ -792,10 +790,7 @@ mod tests {
             unattended: true,
             ..request(resolved("{}", "muse", &project, &[("PATH", cwd)]))
         };
-        let Err(error) = preparation
-            .compose("a1", &request, RunKind::Start, || CREDENTIAL.into())
-            .await
-        else {
+        let Err(error) = preparation.compose("a1", &request, || CREDENTIAL.into()) else {
             panic!("the daemon prepared a start for the batch wrapper");
         };
         let unsupported = facade_base::model::error::Reason::Unsupported;

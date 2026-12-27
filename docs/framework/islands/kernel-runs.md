@@ -46,8 +46,8 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 | `Want`, `Resolved`, `Checked` | What a start or resume asks to run; what `Want::resolve()` found for it, once: the command that starts the program, its words, environment and folder; and the same once its version was checked. `resolve()` refuses a program that cannot run there and words that a managed run cannot have |
 | `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save, and `install` gives the `Installed`. A `Started` that is dropped is undone: the keeper stops the run |
 | `Installed` | An installed run that nobody can find yet. Gives its `Agent`, holds the place of its start prompt and, once it is listed, gives its `Events` |
-| `Agent` | One installed agent. Gives its `status()`; resumes and stops it; delivers messages, types and reads its screen; admits viewers and tools connections |
-| `DrainedRun` | An agent whose ended run has nothing left. Only this removes an agent |
+| `Agent` | One installed agent. Gives its `status()`; stops it; delivers messages, types and reads its screen; admits viewers and tools connections |
+| `DrainedRun` | An agent whose ended run has nothing left. Only this resumes or removes an agent |
 | `Status` | A copy of what runs of the agent at one moment: its run, process, exit, size, session, state, title and `Incident` |
 | `Events` | What one run reports, in order |
 | `Ledger` | The account of the messages being delivered. The daemon implements it and the typist calls it ([typist](kernel-agent.md#typist)) |
@@ -75,6 +75,11 @@ A run reports six events:
     or has stopped by itself. The run is let go once that receipt is signed and the last output read, and `Drained`
     follows the last session read. Without the signature the run stays held, and a resume or a removal fails after 30
     seconds.
+  - Every run starts the same way, an agent's first and a resume alike, in `Runtime::launch`: it composes the run, waits
+    for a ready keeper, writes the run's files and has the keeper start it. A resume first decides which session the run
+    continues. Nothing is written before the keeper is ready. What a launch wrote that did not start is taken back in
+    one place: a new agent's folder goes, and a resumed agent's stays with its session, so that the agent can be resumed
+    again.
   - Whoever starts or resumes a run saves its facts, installs it, lists it and then calls `Installed::mark_listed`. The
     run's relays wait for that call, and only it gives the run's events.
   - A startup calls `connect`, opens the store, gives the messages' ledger to `Connected::open` and then calls
@@ -100,10 +105,11 @@ A run reports six events:
   - `Installed::agent()` and `status()` read it. `hold_for_prompt(text) -> PromptHold` keeps the first place for a start
     prompt: `wait_ready()` waits for the CLI's tools, and `enqueue(number, said, due)` gives the held text to the
     typist. Dropping the hold gives the place up.
-  - `Agent::resume(Launch) -> Started` waits until the ended run is over. The ended screen stays until the new run is
-    installed. `stop(run, StopBy) -> Stopped` waits up to 30 seconds for the exit, and `wait_for_exit(run)` for as long
-    as the run takes. `wait_drained() -> DrainedRun` waits up to 30 seconds until nothing is left of the ended run, and
-    `DrainedRun::remove()` then tells the viewers and deletes the screen and run folders.
+  - `Agent::stop(run, StopBy) -> Stopped` waits up to 30 seconds for the exit, and `wait_for_exit(run)` for as long as
+    the run takes. `wait_drained() -> DrainedRun` waits up to 30 seconds until nothing is left of the ended run and the
+    status shows the session it saved last. `DrainedRun::resume(Launch, last_command) -> Started` then has the keeper
+    start the next run, and the ended screen stays until that is installed. `DrainedRun::remove()` tells the viewers and
+    deletes the screen and run folders.
   - `Agent::enqueue(Letter)` returns once the current run took the message, or says that it was due or the run ended.
     The typist settles a message it took. `enqueue_start_prompt(Letter)` does so for the start prompt that a recovered
     agent is still owed, before every other message.
@@ -114,10 +120,10 @@ A run reports six events:
   - `Agent::status()` is a copy. `mark_status_shown()` also notes what clients see (MSG-48). `input_run()` is the run
     that input goes to. `is_unavailable()` says that the agent's actor stopped by itself.
     `hold_tools_connection(run, stage)` counts a verified relay until its `ToolsConnection` is dropped.
-  - `Agent::environment()`, `environment_for_child()`, `saved_session(..)`, `find_session(..)`, `has_unsaved_session()`
-    and `launch_notes()` read the run's process and files. `environment_for_child()` gives a launch by the agent its
-    CLI's environment without what the agent's own launch added. `Runtime::restore_environment(env)` takes that out of
-    an environment that comes from a shell inside a run.
+  - `Agent::environment()`, `environment_for_child()`, `saved_session(..)` and `launch_notes()` read the run's process
+    and files. `environment_for_child()` gives a launch by the agent its CLI's environment without what the agent's own
+    launch added. `Runtime::restore_environment(env)` takes that out of an environment that comes from a shell inside a
+    run.
   - `Runtime::check_version(Resolved, left) -> Checked` refuses a CLI version that its driver does not support
     (START-68). `Launch` takes only a `Checked`, so no start or resume goes unchecked.
   - `busy()` says why the daemon may not exit, as a `Busy`. `writing_screens()` says whether a screen is being written.
@@ -142,18 +148,18 @@ A run reports six events:
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
   - Before a start: `restore_environment(env)`, `environment_for_child(id, cli)`, `check_version(..)`.
-  - Start: `reserve_start() -> Reservation`, `reservation.wait_for_keeper()`, `prepare(id, &Launch, RunKind)`, then
-    `start(reservation, id, number, &mut prepared, cols, rows, RunLinks)`. `StartedRun` returns the process identity,
-    the terminal and the optional digest of the relay credential.
-  - Resume: `prepare`, `ended_run_released(id, deadline)`, `reserve_start` and `wait_for_keeper`,
-    `replace_folders(id, &prepared)`, then `start`.
+  - A launch, in this order: `reserve_start() -> Reservation`; for a resume, `session_to_resume(id, &Launch,
+    last_command)`, once `ended_run_released(id, deadline)` says that the ended run is let go; `prepare(id, &Launch) ->
+    PreparedRun`; `reservation.wait_for_keeper()`; `write_files(id, &mut prepared)`; and `start(reservation, id, number,
+    &prepared, size, RunLinks)`. `StartedRun` returns the process identity, the terminal and the optional digest of the
+    relay credential. `take_back_files(id, first)` undoes `write_files` for a run that did not start.
   - Once the run is saved and listed, `installed(id, number)` lets its credential count, and
     `verify_credential(credential) -> Option<RunIdentity>` waits for that.
   - Stop and end: `stop(id, run, caller, by_creator) -> Result<bool, ErrorBody>` (true: it was running and the keeper
     was asked); `stop_in_progress(id, run)`; `creator_stopped(id, process)`, from the keeper's receipt; `holds_ended()`;
     `release(id)`; `abandon(id)`; `remove(id)`; `remove_folders(id)`.
-  - Sessions: `session_report_path(id)`, `read_session(id)`, `has_unsaved_session(id)`, `captures(id)`. `runtime` starts
-    a `Follower` for each installed run whose CLI reports its session.
+  - Sessions: `session_report_path(id)`, `read_session(id)`, `captures(id)`. `runtime` starts a `Follower` for each
+    installed run whose CLI reports its session.
   - Recovery: `take_back(&HeldAgent) -> PtyMaster`, `register_recovered(..)`, `restore_credential(..)`,
     `take_keeper_only(HeldAgent, KeeperOnly::{Unreadable, NoRecord})`, `delete_folders_without_records(&kept)`,
     `release_unused_project_files()`.
@@ -210,16 +216,18 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 - **Owns:** composing a run's command line from its profile (`facade_kernel::launch::plan`) with a fresh credential for
   the private relay and the managed instructions. `program.rs` finds the entry's program once for a launch, with what a
   wrapper runs in its place (`facade_kernel::catalog::direct_command`), and checks the CLI's version. Preparation starts
-  exactly that command. It builds the run's environment from the client's by the rule of `env` in
-  [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders
+  exactly that command. `session.rs` decides which session a resume continues, from the agent's record, the last run's
+  session file and the CLI's history (LIFE-24). Preparation builds the run's environment from the client's by the rule
+  of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders
   `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity project plugins Facade
   Framework 0.0.1 placed, their ownership records under `framework/plugin-claims/`, which its driver reads, and the
   recovered runs using those plugins; the project entries shared by Devin, Grok Build and Kiro runs, and the runs using
   each. It gives `runtime` the `Follower` that reads a run's session file.
-- **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume removes the earlier
-  folders before it creates its own. Preparation places each Antigravity run's plugin in the run's private folder and
-  passes its dedicated root to Antigravity, never writing the workspace; where the workspace has a `facade` plugin, the
-  run's plugin takes another name and a discovery manifest in that root skips the workspace's. Preparation removes that
+- **Keeps:** composing a run writes nothing. An agent has at most one run folder, and a folder name is never used again;
+  a resume removes the earlier folders before it creates its own. Preparation places each Antigravity run's plugin in
+  the run's private folder and passes its dedicated root to Antigravity, never writing the workspace; where the
+  workspace has a `facade` plugin, the run's plugin takes another name and a discovery manifest in that root skips the
+  workspace's. Preparation removes that
   private plugin on run exit. A Devin, Grok Build or Kiro run holds its shared project entries as it starts, after a
   resume has let go of the previous run. A run holds each file separately; Grok Build also holds its whole
   `.grok/hooks/facade.json` native session hook. The existing per-file version 1 write records and last-user restoration
@@ -257,10 +265,11 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
 - **Interface** (runs only): `Want::resolve`, `Preparation::new(home, Arc<Held>)`, `restore_environment`,
-  `creator_environment`, `check_version`, `prepare(id, &Launch, RunKind) -> Result<PreparedRun, ErrorBody>`,
+  `creator_environment`, `check_version`, `session_to_resume`,
+  `prepare(id, &Launch) -> Result<PreparedRun, ErrorBody>`,
   `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
   `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
-  `session_report_path`, `read_session`, `has_unsaved_session`, `launch_notes`, `captures`; the type `RunFiles`. For
+  `session_report_path`, `read_session`, `launch_notes`, `captures`; the type `RunFiles`. For
   `runtime`: `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and
   `finished()`, where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate
   `before-placed-retire` is passed only when a run that used a 0.0.1 plugin lets go of it.

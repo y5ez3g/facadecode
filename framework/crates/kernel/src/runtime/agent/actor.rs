@@ -828,7 +828,7 @@ impl Actor {
                     self.end_run(exit, stopped, stopped_by);
                 }
             }
-            AgentCommand::RecordSession(session) => {
+            AgentCommand::RecordSession { session, reply } => {
                 let changed = {
                     let mut record = self.links.shared.record.lock().unwrap();
                     std::mem::replace(&mut record.status.session, session.clone()) != session
@@ -836,6 +836,7 @@ impl Actor {
                 if changed {
                     self.publish();
                 }
+                let _ = reply.send(());
             }
             AgentCommand::PrepareRestart {
                 run,

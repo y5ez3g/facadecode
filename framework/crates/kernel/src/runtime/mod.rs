@@ -3,10 +3,10 @@
 //! [`Ledger`] of the messages being delivered, which the daemon keeps.
 //!
 //! `runs` prepares a run, has the keeper start it and holds it until it is let go. `agent` holds a
-//! running CLI's terminal and screen, types into it and reads its state. This file joins them, and
-//! follows each installed run to its end: it reports the exit once, and lets go of the run once
-//! that exit is saved and the last output read. `recovery` brings back the agents of the daemon
-//! before.
+//! running CLI's terminal and screen, types into it and reads its state. This file joins them:
+//! every launch, a start and a resume alike, goes through [`Runtime::launch`]. It follows each
+//! installed run to its end: it reports the exit once, and lets go of the run once that exit is
+//! saved and the last output read. `recovery` brings back the agents of the daemon before.
 //!
 //! A daemon starts by [`Runtime::connect`], [`Connected::open`], [`Recovery::recover`] and
 //! [`KeeperReports::serve`]. Each step gives what the next one takes, and can be taken once. An
@@ -69,7 +69,7 @@ use events::Reporter;
 use ledger::Ledger;
 use runs::{
     ExitSink, FirstRead, Follower, FoundKeeper, PreparedRun, Reservation, RunEvent, RunExit,
-    RunKind, RunLinks, Runs, SessionReport,
+    RunLinks, Runs, SessionReport,
 };
 
 pub use agent::{
@@ -182,8 +182,8 @@ pub struct Launch<'a> {
     pub unattended: bool,
     /// Whether YOLO is on for it.
     pub yolo: bool,
-    /// The session the command line continues: a resume's, or a start's that continues one. None
-    /// for a start of a new session.
+    /// The session to continue: the one the record of a resumed agent holds, or a start's that
+    /// continues a saved one. None for a start of a new session.
     pub session: Option<&'a str>,
     /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
     pub notes: Vec<String>,
@@ -247,60 +247,63 @@ impl Runtime {
         }
     }
 
+    /// The one way a run starts, an agent's first and a resume alike: compose it, wait for a ready
+    /// keeper, write its files, and have the keeper start it. A launch that fails before it writes
+    /// leaves everything as it was. From then on, what it wrote is taken back here, whatever
+    /// failed.
     async fn launch(
         &self,
         reserved: Reservation,
         id: &str,
-        number: u64,
-        mut prepared: PreparedRun,
         launch: Launch<'_>,
         of: RunOf,
     ) -> Result<Started, ErrorBody> {
-        let (reporter, events) = Reporter::new(RunId(number));
-        let commands = match &of {
-            RunOf::New { commands, .. } => commands.clone(),
-            RunOf::Resumed(agent) => agent.handle.mailbox(),
+        let runs = &self.0.runs;
+        let size = Size {
+            cols: launch.cols,
+            rows: launch.rows,
         };
-        let (links, exit) = run_links(&reporter, commands);
-        let started = self
-            .0
-            .runs
-            .start(
-                reserved,
-                id,
-                number,
-                &mut prepared,
-                launch.cols,
-                launch.rows,
-                links,
-            )
-            .await?;
-        Ok(Started {
-            runtime: self.clone(),
-            facts: StartedFacts {
-                process: started.process,
-                credential_digest: started.credential_digest,
-                launch_command: prepared.launch_command.clone(),
-            },
-            run: Some(NewRun {
-                number,
-                of,
-                rule: launch.program.cli().map(|cli| cli.name().to_owned()),
-                session: launch.session.map(str::to_owned),
-                size: Size {
-                    cols: launch.cols,
-                    rows: launch.rows,
+        let first = matches!(of, RunOf::New { .. });
+        let mut prepared = blocking_in_place(|| runs.prepare(id, &launch))?;
+        reserved.wait_for_keeper().await?;
+        let start = async move {
+            blocking_in_place(|| runs.write_files(id, &mut prepared))?;
+            let (number, commands) = match &of {
+                RunOf::New { commands, .. } => (FIRST_RUN, commands.clone()),
+                RunOf::Resumed(agent) => (agent.next_run(size).await?, agent.handle.mailbox()),
+            };
+            let (reporter, events) = Reporter::new(RunId(number));
+            let (links, exit) = run_links(&reporter, commands);
+            let started = runs
+                .start(reserved, id, number, &prepared, size, links)
+                .await?;
+            Ok(Started {
+                runtime: self.clone(),
+                facts: StartedFacts {
+                    process: started.process,
+                    credential_digest: started.credential_digest,
+                    launch_command: prepared.launch_command.clone(),
                 },
-                colors: launch.colors,
-                slot: launch.slot,
-                allow_auto_trust: launch.yolo && launch.unattended,
-                master: started.master,
-                prepared,
-                reporter,
-                events,
-                exit,
-            }),
-            id: id.to_owned(),
+                run: Some(NewRun {
+                    number,
+                    of,
+                    rule: launch.program.cli().map(|cli| cli.name().to_owned()),
+                    session: launch.session.map(str::to_owned),
+                    size,
+                    colors: launch.colors,
+                    slot: launch.slot,
+                    allow_auto_trust: launch.yolo && launch.unattended,
+                    master: started.master,
+                    prepared,
+                    reporter,
+                    events,
+                    exit,
+                }),
+                id: id.to_owned(),
+            })
+        };
+        start.await.inspect_err(|_: &ErrorBody| {
+            blocking_in_place(|| runs.take_back_files(id, first));
         })
     }
 
@@ -403,15 +406,9 @@ impl StartReservation {
     /// Has the keeper start the first run of agent `id`, waiting up to 10 seconds for a ready
     /// keeper.
     pub async fn start(self, id: &str, launch: Launch<'_>) -> Result<Started, ErrorBody> {
-        let StartReservation { runtime, reserved } = self;
-        reserved.wait_for_keeper().await?;
-        let runs = &runtime.0.runs;
-        let prepared = runs.prepare(id, &launch, RunKind::Start).await?;
         let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
         let of = RunOf::New { commands, mailbox };
-        runtime
-            .launch(reserved, id, FIRST_RUN, prepared, launch, of)
-            .await
+        self.runtime.launch(self.reserved, id, launch, of).await
     }
 }
 
@@ -451,9 +448,9 @@ impl Runtime {
         of: RunOf,
     ) -> Started {
         let (reporter, events) = Reporter::new(RunId(number));
-        let (kind, commands) = match &of {
-            RunOf::New { commands, .. } => (RunKind::Start, commands.clone()),
-            RunOf::Resumed(agent) => (RunKind::Resume, agent.handle.mailbox()),
+        let commands = match &of {
+            RunOf::New { commands, .. } => commands.clone(),
+            RunOf::Resumed(agent) => agent.handle.mailbox(),
         };
         let (links, exit) = run_links(&reporter, commands);
         let started = self.0.runs.start_on(id, number, master, links);
@@ -480,7 +477,7 @@ impl Runtime {
                 slot: StartSlot::new(()),
                 allow_auto_trust: false,
                 master: started.master,
-                prepared: PreparedRun::of_test(kind, tools),
+                prepared: PreparedRun::of_test(tools),
                 reporter,
                 events,
                 exit,
@@ -499,7 +496,7 @@ impl Agent {
     /// The run that resumes the agent, once the ended one is over, on terminal `master`.
     pub async fn resume_on(&self, tools: bool, master: PtyMaster) -> Result<Started, ErrorBody> {
         let _drained = self.wait_drained().await?;
-        let number = self.next_run(80, 24).await?;
+        let number = self.next_run(Size { cols: 80, rows: 24 }).await?;
         let of = RunOf::Resumed(self.clone());
         Ok((self.runtime).started_on(self.id(), number, None, tools, master, of))
     }
@@ -591,6 +588,7 @@ struct NewRun {
     exit: watch::Receiver<Option<RunExit>>,
 }
 
+/// Whose run it is. A start that continues a session is its agent's first run too.
 enum RunOf {
     /// An agent's first run: its actor's mailbox, made before the run so that an early exit waits
     /// there.
@@ -1024,32 +1022,15 @@ impl Agent {
         self.handle.is_closed()
     }
 
-    /// Has the keeper start a run that resumes the agent, once the ended run is over. The ended
-    /// screen stays until the new run is installed.
-    pub async fn resume(&self, launch: Launch<'_>) -> Result<Started, ErrorBody> {
-        let (id, runs) = (self.id(), &self.runtime.0.runs);
-        let prepared = runs.prepare(id, &launch, RunKind::Resume).await?;
-        let _drained = self.wait_drained().await?;
-        let reserved = runs.reserve_start();
-        reserved.wait_for_keeper().await?;
-        // Hooks and servers of earlier runs must not reach the new run's files.
-        blocking_in_place(|| runs.replace_folders(id, &prepared))?;
-        let number = self.next_run(launch.cols, launch.rows).await?;
-        let of = RunOf::Resumed(self.clone());
-        self.runtime
-            .launch(reserved, id, number, prepared, launch, of)
-            .await
-    }
-
     /// The next run's number. The run has it before the keeper starts it, so that an early exit
     /// reaches the actor.
-    async fn next_run(&self, cols: u16, rows: u16) -> Result<u64, ErrorBody> {
+    async fn next_run(&self, size: Size) -> Result<u64, ErrorBody> {
         let run = self.handle.run() + 1;
         let (reply, ready) = oneshot::channel();
         let restart = AgentCommand::PrepareRestart {
             run,
-            cols,
-            rows,
+            cols: size.cols,
+            rows: size.rows,
             reply,
         };
         if !self.handle.send(restart).await || ready.await.is_err() {
@@ -1129,8 +1110,8 @@ impl Agent {
             .await;
     }
 
-    /// Waits up to 30 seconds until nothing is left of the ended run: its exit is saved, its
-    /// session read a last time and its last output read.
+    /// Waits up to 30 seconds until nothing is left of the ended run: its exit is saved, its last
+    /// output read, and its session read a last time, which the status then shows.
     pub async fn wait_drained(&self) -> Result<DrainedRun<'_>, ErrorBody> {
         let deadline = Instant::now() + RUN_OVER_TIMEOUT;
         let mut over = self.over.lock().unwrap().clone();
@@ -1374,29 +1355,6 @@ impl Agent {
         )
     }
 
-    /// Finds the saved `session` as a run of `program` would. Blocking.
-    pub fn find_session(
-        &self,
-        program: &Checked,
-        session: &str,
-    ) -> Result<Option<SavedSession>, ErrorBody> {
-        let report = self.runtime.0.runs.session_report_path(self.id());
-        program.saved_session(session, report.as_deref())
-    }
-
-    /// Whether a hook of the run said where `cli` keeps `session`. Blocking.
-    pub fn names_session_file(&self, cli: &Cli, session: Option<&str>) -> bool {
-        let report = self.runtime.0.runs.session_report_path(self.id());
-        (report.zip(session)).is_some_and(|(report, session)| {
-            session::reported_path(cli, &report, session).is_some()
-        })
-    }
-
-    /// Whether the CLI reported a session that it has not saved yet.
-    pub async fn has_unsaved_session(&self) -> bool {
-        self.runtime.0.runs.has_unsaved_session(self.id()).await
-    }
-
     /// What was noted as the current run was launched.
     pub async fn launch_notes(&self) -> Vec<String> {
         self.runtime.0.runs.launch_notes(self.id()).await
@@ -1427,13 +1385,32 @@ impl Agent {
     }
 }
 
-/// An agent whose last run is over, with nothing of the run left.
+/// An agent whose last run is over, with nothing of the run left. Only from here is it resumed or
+/// removed.
 #[must_use]
 pub struct DrainedRun<'a> {
     agent: &'a Agent,
 }
 
 impl DrainedRun<'_> {
+    /// Has the keeper start a run that resumes the agent. `launch` names the session that the
+    /// agent's record holds now that the last run is over (LIFE-25). `last_command` is the command
+    /// line of that run, as the record has it. It tells whether the run began the session with an
+    /// ID that Facade Framework picked; one that its CLI never saved is not there to continue, and
+    /// a new one begins (LIFE-24). The ended screen stays until the new run is installed.
+    pub async fn resume(
+        self,
+        mut launch: Launch<'_>,
+        last_command: Option<&str>,
+    ) -> Result<Started, ErrorBody> {
+        let (id, runtime) = (self.agent.id(), &self.agent.runtime);
+        let runs = &runtime.0.runs;
+        let reserved = runs.reserve_start();
+        launch.session = blocking_in_place(|| runs.session_to_resume(id, &launch, last_command))?;
+        let of = RunOf::Resumed(self.agent.clone());
+        runtime.launch(reserved, id, launch, of).await
+    }
+
     /// Removes the agent: its viewers are told, and its screen and run folders go.
     pub async fn remove(self) {
         let agent = self.agent;
@@ -1544,7 +1521,12 @@ fn follow_session(
             if signed.await.is_err() {
                 return false;
             }
-            let _ = commands.send(AgentCommand::RecordSession(session)).await;
+            // LIFE-25: a run is over only once its last session shows, as a resume reads it there.
+            let (reply, shown) = oneshot::channel();
+            let record = AgentCommand::RecordSession { session, reply };
+            if commands.send(record).await.is_ok() {
+                let _ = shown.await;
+            }
             true
         }
     };

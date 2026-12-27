@@ -968,22 +968,10 @@ impl Daemon {
             .ok_or_else(|| {
                 unavailable(format!("{id}'s CLI rule {rule_name} is not in this build"))
             })?;
-        let no_saved_session = || {
-            unavailable(format!(
-                "{id} has no session to resume yet; the CLI has not saved one, which can happen before its first turn"
-            ))
-        };
-        let runs = agent.runs()?;
-        let mut unsaved = runs.has_unsaved_session().await;
-        let renews = facade_kernel::session::renews_unsaved_session(cli);
-        if info.session.is_none() && !(unsaved && renews) {
-            if unsaved {
-                return Err(no_saved_session());
-            }
-            return Err(unavailable(format!(
-                "{id} has no recorded session to resume"
-            )));
-        }
+        // LIFE-25: a resume continues the session that the ended run saved last, so the record is
+        // read once that run is over.
+        let drained = agent.runs()?.wait_drained().await?;
+        let info = agent.info();
         let _session_claim = (info.session.as_deref())
             .map(|session| self.claim_session(&id, rule_name, session, true))
             .transpose()?;
@@ -999,6 +987,8 @@ impl Daemon {
         let yolo = settings.yolo;
         let details = crate::blocking_in_place(|| self.store.launch_details(&id))
             .map_err(ErrorBody::internal)?;
+        let last_command = crate::blocking_in_place(|| self.store.launch_command(&id))
+            .map_err(ErrorBody::internal)?;
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
@@ -1013,30 +1003,6 @@ impl Daemon {
         let resolved = crate::blocking_in_place(|| want.resolve())?;
         // START-68: the CLI may be another version than the one the agent ran.
         let program = self.runtime.check_version(resolved, None).await?;
-        let find = || {
-            let session = info.session.as_deref();
-            let find = |session| runs.find_session(&program, session);
-            crate::blocking_in_place(|| session.map(find).transpose()).map(Option::flatten)
-        };
-        if !unsaved && facade_kernel::session::requires_saved_session(cli) {
-            unsaved = find()?.is_none();
-            if unsaved && !renews {
-                return Err(no_saved_session());
-            }
-        } else if !unsaved && renews && !runs.names_session_file(cli, info.session.as_deref()) {
-            // No hook said where the CLI keeps the session. If the last run gave it as a new one,
-            // the CLI's history tells whether it was saved. A session that the CLI reported or
-            // resumed was, and a history that cannot be read leaves that to the CLI.
-            let command = crate::blocking_in_place(|| self.store.launch_command(&id))
-                .map_err(ErrorBody::internal)?;
-            let given = (command.as_deref().zip(info.session.as_deref())).is_some_and(
-                |(command, session)| facade_kernel::session::starts_session(cli, command, session),
-            );
-            unsaved = given && matches!(find(), Ok(None));
-        }
-        // LIFE-24: a conversation that never began has nothing to resume, so the CLI starts a new
-        // session, with a new ID.
-        let session = info.session.clone().filter(|_| !(unsaved && renews));
         let slot = self
             .startup_slots
             .acquire(false, args.wait, &self.lifecycle)
@@ -1050,21 +1016,20 @@ impl Daemon {
             creator.as_ref(),
             creator_name.as_deref(),
         )?;
-        let started = runs
-            .resume(Launch {
-                program,
-                origin: LaunchOrigin::Person,
-                unattended: args.unattended,
-                yolo,
-                session: session.as_deref(),
-                notes: Vec::new(),
-                instructions,
-                cols: args.cols,
-                rows: args.rows,
-                colors: args.colors,
-                slot: StartSlot::new(slot),
-            })
-            .await?;
+        let launch = Launch {
+            program,
+            origin: LaunchOrigin::Person,
+            unattended: args.unattended,
+            yolo,
+            session: info.session.as_deref(),
+            notes: Vec::new(),
+            instructions,
+            cols: args.cols,
+            rows: args.rows,
+            colors: args.colors,
+            slot: StartSlot::new(slot),
+        };
+        let started = drained.resume(launch, last_command.as_deref()).await?;
         gate_for_test("before-restart-commit");
         let (store, committed) = (self.store.clone(), id.clone());
         let started_at = facade_base::time::iso_now();

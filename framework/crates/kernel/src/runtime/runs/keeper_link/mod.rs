@@ -21,8 +21,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use super::{
-    Busy, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, RunKind, RunLinks,
-    StartedRun, StopAccepted,
+    Busy, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, RunLinks, StartedRun,
+    StopAccepted,
 };
 use client::{ConnectError, KeeperClient};
 use registry::{Run, RunRegistry, RunRole, StopState};
@@ -155,7 +155,6 @@ impl KeeperLink {
     }
 
     /// Sends a reserved start and keeps a terminal copy before returning. Waits without locks.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn send_start(
         &self,
         mut reservation: Reservation,
@@ -163,7 +162,6 @@ impl KeeperLink {
         number: u64,
         args: StartArgs,
         links: RunLinks,
-        kind: RunKind,
         credential_digest: Option<[u8; 32]>,
     ) -> Result<StartedRun, ErrorBody> {
         let selected = reservation.keeper.lock().unwrap().clone();
@@ -200,9 +198,7 @@ impl KeeperLink {
                     ))
                 }
                 Ok(copy) => {
-                    if kind == RunKind::Start {
-                        service::gate_for_test("after-run-start-response");
-                    }
+                    service::gate_for_test("after-run-start-response");
                     let identity = ProcessIdentity {
                         pid: process.pid,
                         birth: process.birth,
@@ -233,7 +229,7 @@ impl KeeperLink {
             self.runs.cancel(id);
         }
         drop(reservation);
-        if started.is_ok() && kind == RunKind::Start {
+        if started.is_ok() {
             service::pause_for_test("after-run-start");
         }
         started

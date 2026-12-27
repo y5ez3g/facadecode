@@ -227,8 +227,11 @@ pub enum AgentCommand {
         stopped: bool,
         stopped_by: Option<Stopper>,
     },
-    /// The session the CLI reported, already saved; the status shows it from now on.
-    RecordSession(Option<String>),
+    /// The session the CLI reported, already saved. Replies once the status shows it.
+    RecordSession {
+        session: Option<String>,
+        reply: oneshot::Sender<()>,
+    },
     /// Reserves run `run` and its size. Refuses input for earlier runs and lets go of the old
     /// terminal. Keeps the ended screen and replies when the log has room for the reset.
     PrepareRestart {

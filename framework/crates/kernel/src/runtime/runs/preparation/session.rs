@@ -1,15 +1,77 @@
-//! Follows the session a run's CLI reports. A report counts once whoever is told says that it is
-//! saved; one that was not is made again with the next read. The follower rereads an unchanged file
-//! at the next check if the CLI has not yet saved the reported session or the last read failed. Only
-//! the first read failure in a series schedules a retry without CLI output.
+//! Decides which session a resume continues, and follows the session a run's CLI reports.
+//!
+//! A report counts once whoever is told says that it is saved; one that was not is made again with
+//! the next read. The follower rereads an unchanged file at the next check if the CLI has not yet
+//! saved the reported session or the last read failed. Only the first read failure in a series
+//! schedules a retry without CLI output.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_kernel::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::catalog::catalog;
+use crate::runtime::Launch;
+
 const READ_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Which session the resume `launch` of agent `id` continues, of the one that the agent's record
+/// holds. None where the CLI begins a new one: it takes the ID that Facade Framework picks for a
+/// new session, and it never saved the one it has, so there is nothing to continue (LIFE-24).
+/// `last_command` started the agent's last run, and `report` is that run's session file. Blocking.
+pub(super) fn to_resume<'a>(
+    id: &str,
+    launch: &Launch<'a>,
+    last_command: Option<&str>,
+    report: Option<&Path>,
+) -> Result<Option<&'a str>, ErrorBody> {
+    let program = &launch.program;
+    let Some(cli) = program.cli() else {
+        return Ok(launch.session);
+    };
+    let refused = |why: &str| ErrorBody::new(Reason::Unavailable, format!("{id} {why}"));
+    let not_saved = || {
+        refused(
+            "has no session to resume yet; the CLI has not saved one, which can happen before its first turn",
+        )
+    };
+    let renews = cli_session::renews_unsaved_session(cli);
+    // A nonempty, valid report reads as no session only until the CLI saves its session.
+    let reported_unsaved = report.is_some_and(|file| {
+        std::fs::metadata(file).is_ok_and(|metadata| metadata.len() > 0)
+            && cli_session::read_session_file(catalog(), file) == SessionFile::NoSession
+    });
+    let Some(session) = launch.session else {
+        return match (reported_unsaved, renews) {
+            (true, true) => Ok(None),
+            (true, false) => Err(not_saved()),
+            (false, _) => Err(refused("has no recorded session to resume")),
+        };
+    };
+    if reported_unsaved {
+        return Ok((!renews).then_some(session));
+    }
+    let saved = || program.saved_session(session, report);
+    // START-51: such a CLI resumes only what its history holds.
+    if cli_session::requires_saved_session(cli) {
+        return match saved()? {
+            Some(_) => Ok(Some(session)),
+            None if renews => Ok(None),
+            None => Err(not_saved()),
+        };
+    }
+    // Where no hook said where the CLI keeps the session and the last run gave it as a new one, the
+    // CLI's history tells whether it was saved. A session that the CLI reported or resumed was, and
+    // a history that cannot be read leaves that to the CLI.
+    let named =
+        || report.is_some_and(|file| cli_session::reported_path(cli, file, session).is_some());
+    let given = || last_command.is_some_and(|line| cli_session::starts_session(cli, line, session));
+    let never_saved = renews && !named() && given() && matches!(saved(), Ok(None));
+    Ok((!never_saved).then_some(session))
+}
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as
 /// recovery does, having read the file already.
@@ -66,22 +128,20 @@ impl Follower {
 /// Reads the session file once. Returns `None` if the file is missing or unreadable. The
 /// `unreadable` flag suppresses repeated warnings until a read succeeds.
 pub(super) async fn read(id: &str, file: PathBuf, unreadable: &mut bool) -> Option<Option<String>> {
-    match tokio::task::spawn_blocking(move || {
-        facade_kernel::session::read_session_file(crate::catalog::catalog(), &file)
-    })
-    .await
-    .ok()?
+    match tokio::task::spawn_blocking(move || cli_session::read_session_file(catalog(), &file))
+        .await
+        .ok()?
     {
-        facade_kernel::session::SessionFile::Session(session) => {
+        SessionFile::Session(session) => {
             *unreadable = false;
             Some(Some(session))
         }
-        facade_kernel::session::SessionFile::NoSession => {
+        SessionFile::NoSession => {
             *unreadable = false;
             Some(None)
         }
-        facade_kernel::session::SessionFile::Missing => None,
-        facade_kernel::session::SessionFile::Unreadable(why) => {
+        SessionFile::Missing => None,
+        SessionFile::Unreadable(why) => {
             if !*unreadable {
                 facade_base::log::write(
                     "daemon",
@@ -197,8 +257,6 @@ async fn track<R, F>(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 

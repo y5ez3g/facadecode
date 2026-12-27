@@ -5,8 +5,8 @@
 //!
 //! - the keeper link talks to the keeper, which parents the CLIs; it keeps every run's terminal
 //!   and its first exit until that exit is saved;
-//! - the preparation composes a run's command line and environment, writes its run folder and
-//!   project entry, and reads the session the CLI reports.
+//! - the preparation decides which session a resume continues, composes a run's command line and
+//!   environment, writes its run folder and project entries, and reads the session the CLI reports.
 //!
 //! What the keeper reports comes through the channel that [`Runs::new`] gives; a run's exit then
 //! goes to the [`ExitSink`] it was started with.
@@ -108,15 +108,13 @@ pub(crate) struct PreparedRun {
     /// What the run loses where that entry cannot be added.
     pub(crate) withdrawal: Withdrawal,
     pub(crate) session_entry: Option<ProjectEntry>,
-    /// Whether the run is the agent's first or a resume.
-    pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl PreparedRun {
     /// A run that a test starts on a terminal of its own.
-    pub(crate) fn of_test(kind: RunKind, tools: ToolsGiven) -> PreparedRun {
+    pub(crate) fn of_test(tools: ToolsGiven) -> PreparedRun {
         PreparedRun {
             launch: StartCommand::from_words(Vec::new(), String::new()),
             launch_command: None,
@@ -128,7 +126,6 @@ impl PreparedRun {
             project_entry: None,
             withdrawal: Withdrawal::default(),
             session_entry: None,
-            kind,
             credential_digest: None,
         }
     }
@@ -145,14 +142,6 @@ pub enum ToolsGiven {
     Injected,
     /// Its rule gives them, but Facade Framework could not; the log says why.
     NotGiven,
-}
-
-/// Whether a run is the agent's first run or a resume of it. A start that continues a session is
-/// still the agent's first run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RunKind {
-    Start,
-    Resume,
 }
 
 /// A run the keeper started.
@@ -332,40 +321,34 @@ impl Runs {
         self.preparation.check_version(found, left).await
     }
 
-    /// Composes the command line and environment of a run of agent `id`, with its private relay.
-    pub(crate) async fn prepare(
+    /// Which session a resume of agent `id` continues, of the one that its record holds.
+    /// `last_command` started the agent's last run. Blocking.
+    pub fn session_to_resume<'a>(
         &self,
         id: &str,
-        launch: &Launch<'_>,
-        kind: RunKind,
-    ) -> Result<PreparedRun, ErrorBody> {
-        self.preparation.prepare(id, launch, kind).await
+        launch: &Launch<'a>,
+        last_command: Option<&str>,
+    ) -> Result<Option<&'a str>, ErrorBody> {
+        (self.preparation).session_to_resume(id, launch, last_command)
     }
 
-    /// For a resume: removes the agent's earlier run folders, then creates this run's. Blocking.
-    pub fn replace_folders(&self, id: &str, prepared: &PreparedRun) -> Result<(), ErrorBody> {
-        self.preparation.replace_folders(id, prepared)
+    /// Composes the command line, environment and files of a run of agent `id`, with its private
+    /// relay. Writes nothing. Blocking.
+    pub(crate) fn prepare(&self, id: &str, launch: &Launch<'_>) -> Result<PreparedRun, ErrorBody> {
+        self.preparation.prepare(id, launch)
     }
 
-    /// Has the keeper start run `number` of agent `id` and registers it before returning. An exit
-    /// reported meanwhile goes to `links`. A start that fails takes its run folder with it.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn start(
-        &self,
-        reservation: Reservation,
-        id: &str,
-        number: u64,
-        prepared: &mut PreparedRun,
-        cols: u16,
-        rows: u16,
-        links: RunLinks,
-    ) -> Result<StartedRun, ErrorBody> {
-        facade_base::perf_mark!("c4.run.ready", id, number);
+    /// Writes the files of a composed run of agent `id`: its folder, in place of an earlier run's,
+    /// then its entries in the project's files. A run whose tools entry cannot be added goes
+    /// without the tools. Blocking.
+    pub fn write_files(&self, id: &str, prepared: &mut PreparedRun) -> Result<(), ErrorBody> {
+        // Hooks and servers of earlier runs must not reach the new run's files.
+        self.preparation.replace_folders(id, prepared)?;
+        let cwd = Path::new(&prepared.launch.folder);
         if let Some(entry) = &prepared.project_entry {
             // On a resume, the previous run's release has already taken the entry out where no
             // other run used it; this run's hold puts it back.
-            let cwd = Path::new(&prepared.launch.folder);
-            if !blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
+            if !self.preparation.hold_entry(id, cwd, entry) {
                 prepared.tools = ToolsGiven::NotGiven;
                 prepared.credential_digest = None;
                 // SEC-42: an entry we refused must not receive a run credential.
@@ -382,9 +365,35 @@ impl Runs {
         }
         if let Some(entry) = &prepared.session_entry {
             // LIFE-48: a hook conflict never removes the independent MCP entry or launch ID.
-            let cwd = Path::new(&prepared.launch.folder);
-            blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry));
+            self.preparation.hold_entry(id, cwd, entry);
         }
+        facade_base::perf_mark!("c4.run.ready", id);
+        Ok(())
+    }
+
+    /// Takes back what [`Runs::write_files`] wrote for a run that did not start: its entries in the
+    /// project's files, and the folder of an agent's `first` run. The folder of a resume keeps its
+    /// session, as its agent can be resumed again. Blocking.
+    pub fn take_back_files(&self, id: &str, first: bool) {
+        self.preparation.release_project_files(id);
+        if first {
+            self.preparation.remove_folders(id);
+        } else {
+            self.preparation.retire_run_files(id);
+        }
+    }
+
+    /// Has the keeper start run `number` of agent `id`, whose files are written, and registers it
+    /// before returning. An exit reported meanwhile goes to `links`.
+    pub async fn start(
+        &self,
+        reservation: Reservation,
+        id: &str,
+        number: u64,
+        prepared: &PreparedRun,
+        size: Size,
+        links: RunLinks,
+    ) -> Result<StartedRun, ErrorBody> {
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {
             agent_id: id.to_string(),
@@ -392,34 +401,17 @@ impl Runs {
             env: prepared.env.clone(),
             cwd,
             size: Size {
-                cols: cols.max(2),
-                rows: rows.max(1),
+                cols: size.cols.max(2),
+                rows: size.rows.max(1),
             },
         };
         facade_base::perf_mark!("c4.keeper.asked", id, number);
-        let launched = self
-            .link
-            .send_start(
-                reservation,
-                id,
-                number,
-                args,
-                links,
-                prepared.kind,
-                prepared.credential_digest,
-            )
-            .await;
-        if launched.is_err() {
-            self.preparation.release_project_files(id);
-        } else {
-            facade_base::perf_mark!("c4.keeper.started", id, number);
-        }
-        match &launched {
-            Ok(_) => {}
-            Err(_) if prepared.kind == RunKind::Start => self.preparation.remove_folders(id),
-            Err(_) => self.preparation.retire_run_files(id),
-        }
-        launched
+        let digest = prepared.credential_digest;
+        let started = (self.link)
+            .send_start(reservation, id, number, args, links, digest)
+            .await?;
+        facade_base::perf_mark!("c4.keeper.started", id, number);
+        Ok(started)
     }
 
     /// Run `number` of agent `id` is saved, installed and listed: its credential counts now.
@@ -525,11 +517,6 @@ impl Runs {
     /// Finds the current run's session report path. Blocking.
     pub fn session_report_path(&self, id: &str) -> Option<PathBuf> {
         self.preparation.session_report_path(id)
-    }
-
-    /// Whether the CLI reported a session whose saved file is not there yet.
-    pub async fn has_unsaved_session(&self, id: &str) -> bool {
-        self.preparation.has_unsaved_session(id).await
     }
 
     /// Whether agent `id`'s CLI reports its session to its run folder.

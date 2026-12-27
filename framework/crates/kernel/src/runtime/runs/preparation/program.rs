@@ -60,7 +60,7 @@ impl Checked {
 
     /// Finds the saved `session` as its run would, where `report` is what a hook of the agent's
     /// last run wrote. Blocking.
-    pub(crate) fn saved_session(
+    pub(super) fn saved_session(
         &self,
         session: &str,
         report: Option<&Path>,

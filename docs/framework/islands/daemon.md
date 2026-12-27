@@ -231,9 +231,12 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   model and effort. During upgrade, a record without launch options takes the selected CLI's
   configured model and effort once and keeps an empty list of CLI arguments.
 - When a CLI rule requires a saved conversation, the holder checks the recorded session ID in the
-  CLI's native history using the effective launch environment and working folder. The check applies
-  to ended managed Resume candidates even without labels, and to exact or named resume before run
-  preparation. A saved conversation may have no title.
+  CLI's native history using the effective launch environment and working folder. The daemon checks
+  ended managed Resume candidates, even without labels, and the kernel an exact or named resume
+  before it composes the run. A saved conversation may have no title.
+- A resume waits until the agent's last run is over and only then reads the agent's record. It
+  passes the kernel the recorded session and the command line of the last run, and the kernel decides
+  which session the new run continues (LIFE-24, LIFE-25).
 - A launch holds a startup slot from admission until its agent's actor settles startup (START-63). The daemon passes the
   slot in with the `Launch`, and the actor drops it. People queue on the machine where the CLI will run. A model gets a
   full-capacity refusal before worktree or launch preparation. Recovery counts the launches it takes back.

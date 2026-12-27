@@ -3094,7 +3094,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/messages.rs:1729",
-        "framework/crates/kernel/src/runtime/agent/actor.rs:5072",
+        "framework/crates/kernel/src/runtime/agent/actor.rs:5073",
         "framework/tests/tests/messages.rs",
         "framework/crates/drivers/tests/cases/codex/input/codex.json"
       ],
@@ -3441,7 +3441,7 @@
       "assertion": "Show current Claude and Pi session labels in running and resumable lists, including renamed and unnamed sessions. Resume the same saved session using its original full ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:1480"
+        "framework/tests/tests/resume.rs:1511"
       ],
       "test": {
         "runner": "framework-scenario",

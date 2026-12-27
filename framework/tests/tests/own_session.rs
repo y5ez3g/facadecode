@@ -578,7 +578,8 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
 
 /// How a launch refuses the OpenCode that [`install_opencode`] puts in place as version 1.19.6.
 const TOO_OLD: &str = "Error: OpenCode 1.19.6 is not supported. Facade Framework requires OpenCode \
-                       2.x or later.";
+                       2.x or later. If installed through npm, please run npm uninstall -g \
+                       opencode-ai, then npm install -g @opencode/cli.\n";
 
 /// Puts OpenCode `version` into `home`'s folder as npm installs it, with a `package.json` that says
 /// the version. Returns its program, the test CLI.
