@@ -228,8 +228,8 @@ framework
 │           ├── typist        typing, and delivering messages into the input box
 │           ├── viewers       the clients watching the screen
 │           └── readiness     trust, tools and the first prompt
-├── drivers    rule files and drivers for built-in CLIs
-│   ├── src/<cli>         one CLI's rule file and driver
+├── drivers    one driver for each built-in CLI
+│   ├── src/<cli>         the CLI's rule file and any CLI-specific code
 │   │   ├── <cli>.json    the CLI's rule file
 │   │   ├── mod.rs        REGISTRATION, Driver and the Program, Project and Reading implementations
 │   │   ├── launch.rs     configuration and cleanup for one run
@@ -296,8 +296,9 @@ Project preparation holds MCP and hook files separately, with the same per-file 
    runs startup and wakes the loop when it completes.
 6. **ARCH-6** **One place for each kind of knowledge.** Base's platform, Keeper and Relay own OS-specific process,
    terminal and transport behavior. Shell's [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
-   selects the quoting syntax displayed to the person. The kernel owns what every CLI shares and names no CLI; Drivers
-   owns what each CLI does in its own way, in its rule file and driver; Base holds the texts a model reads. Records gives agent numbers, and messages gives message numbers.
+   selects the quoting syntax displayed to the person. The kernel handles shared behavior without naming individual
+   CLIs. The drivers crate keeps CLI-specific behavior in each CLI's driver. Base holds the text models read. Records
+   assigns agent numbers, and Messages assigns message numbers.
 7. **ARCH-7** **Errors.** An island's interface returns the protocol's error, `ErrorBody` with a `Reason`, where a
    client will see it.
 8. **ARCH-8** **Machine boundaries.** Agents and messages are known by their machine ID and number, never by a

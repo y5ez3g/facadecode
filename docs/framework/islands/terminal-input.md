@@ -22,7 +22,7 @@ again by its own rows. No rule has to describe a particular input box.
 The [agent](kernel-agent.md) takes one [Frame](../../../framework/crates/kernel/src/reading.rs) of a screen: its
 physical rows, with empty rows preserved, its cells and its cursor. Every observation below is made on that frame, and
 the screen is read again only once it changed. The agent supplies the frame and tracks writes, deadlines and event
-order. The kernel's readers read the frame using the CLI's rules and driver.
+order. The kernel uses the CLI's driver to interpret the frame.
 
 | Question | Entry point | Evidence |
 | --- | --- | --- |

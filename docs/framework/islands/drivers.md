@@ -2,13 +2,14 @@
 
 ## Guide
 
-What Facade Framework knows about each CLI it starts by name: the program and its arguments, how the CLI
-keeps, reports and resumes sessions, how it shows or reports its state,
-and how Facade Framework's tools and hooks enter it. `facade` installs this crate's catalog of rule files and drivers
-in the kernel, which runs every CLI with the same code and asks a CLI's driver only for what that CLI does in its own
-way. The daemon asks the kernel, not Drivers. Crate `facade-drivers`, folder `framework/crates/drivers/`. Each CLI's
-rule file and driver are in `src/<cli>/`. Its recordings are in `tests/cases/<cli>/`. It is a library; it starts no
-program.
+Each built-in CLI has a driver. It consists of the CLI's rule file and any code needed to implement behavior the
+file cannot describe. The driver tells Facade Framework how to start the CLI, configure its tools and hooks, track
+and resume sessions, and read the CLI's state from its screen and reports.
+
+The `facade-drivers` crate is a library in `framework/crates/drivers/`. Each driver's files are in `src/<cli>/`, and
+the CLI's recordings are in `tests/cases/<cli>/`. The `facade` program installs the catalog of drivers in the
+kernel. The daemon calls the kernel, which handles shared behavior and uses the driver for anything specific to the
+CLI. The drivers crate starts no programs.
 
 See [terminal input](terminal-input.md) for how the kernel uses dialog and input box readings.
 
@@ -30,9 +31,9 @@ flowchart LR
   the list of the modules `src/<cli>/mod.rs` and of their registrations, in display order (SET-6). Each
   module embeds its rule file with `include_str!`. The kernel's
   `Catalog` parses and checks them once, on first use. Only debug and measurement builds include test rules.
-- Each CLI's driver, `Driver` in `src/<cli>/mod.rs`, with `launch.rs` and `session.rs` beside it: what the CLI does in
-  its own way beyond its rule file, as the kernel's `Program`, `Launch`, `Project`, `Session` and `Reading`
-  ([drivers](#a-clis-driver)).
+- The Rust code for each CLI's [driver](#a-clis-driver). The private `Driver` struct in `src/<cli>/mod.rs`
+  implements the kernel's `Program`, `Launch`, `Project`, `Session` and `Reading` traits. The `Launch`
+  implementation goes in `launch.rs`. A separate `session.rs` is needed only for `Session` overrides.
 - Each CLI's recordings in `tests/cases/<cli>/`, which the tests find.
 - What each CLI's own files look like where Facade Framework reads or writes them: its MCP settings,
   hook settings, plugin and extension files.
@@ -52,7 +53,7 @@ It never does these:
 | Who | What it asks drivers | Where |
 | --- | --- | --- |
 | `facade` | `catalog`, which it installs in the kernel when it starts | [Interface](#interface) |
-| The kernel | Each CLI's rule file and driver, through the installed catalog | [drivers](#a-clis-driver) |
+| The kernel | Each CLI's driver, through the installed catalog | [drivers](#a-clis-driver) |
 | The daemon's tests | The catalog and the recordings | [Interface](#interface) |
 | Scenario tests | The catalog | [Interface](#interface) |
 
@@ -63,9 +64,10 @@ It never does these:
   `parse_iso_time`). The drivers use `programs` to find programs, compare paths and quote commands. The Muse
   Code driver also uses `start` (`StartCommand`), `instructions` and `tools`. The Oh My Pi driver uses `tools`,
   and the Antigravity plugin uses `version()`.
-- `facade-kernel`: the driver interface that each CLI's driver implements, the `Registration` that names it, and the
-  shared code and types a driver calls. A driver that reads its own layout is given the kernel's
-  [Frame](../../../framework/crates/kernel/src/reading.rs) and never reads a screen itself.
+- `facade-kernel` defines the traits each CLI's `Driver` implements and the `Registration` type used to register the
+  CLI. It also provides shared functions and types. The kernel passes a
+  [Frame](../../../framework/crates/kernel/src/reading.rs) to drivers that interpret the CLI's screen layout. They
+  never read the screen directly.
 - `facade-screen` defines the types for the states and waits that CLIs report (`ReportedState` and `BlockKind`).
 - The drivers depend on serde, serde_json, regex and sha2. They also use toml for Codex's configuration,
   serde-saphyr for Copilot's YAML session files and rusqlite for CLI session indexes.
@@ -87,15 +89,15 @@ What the CLIs share is the kernel's. These sections say what its modules take fr
 
 ### How it works
 
-The crate holds the CLIs, and the kernel holds what they share. `src/<cli>/mod.rs` registers a CLI: its name,
-its rule file and its driver. The kernel calls the driver's
-operations with the launch or history data it owns. Drivers use the common argument and file helpers.
+The drivers crate handles CLI-specific behavior. The kernel handles shared behavior. Each `src/<cli>/mod.rs`
+registers the CLI's name, rule file and `Driver` type. The kernel passes launch or history data to the methods on
+`Driver`. These methods can use the kernel's argument and file helpers.
 
-- `lib.rs`: `catalog`, the kernel's `Catalog` of the registered CLIs, the only thing the crate makes public.
-  The kernel parses a rule file as a `CliFile` and checks its eight shared sections as a `Profile`, and builds the
-  driver from the optional `own` section, whose fields the driver defines. The error is the first problem and names
-  the file, line, column and full path to the key, or to the containing object if the JSON reader can identify only
-  that object (SET-9).
+- `lib.rs` exposes `catalog()`, which returns the kernel's `Catalog` of registered CLIs. The kernel parses each rule
+  file as a `CliFile` and validates the eight required sections as a `Profile`. It builds an instance of the CLI's
+  `Driver` struct from the optional `own` section. The struct defines which fields `own` accepts. If validation
+  fails, the error identifies the first problem by file, line, column and full path to the key. If the JSON reader
+  can identify only the containing object, the error gives the path to that object (SET-9).
 - The kernel's `catalog::direct_command` delegates wrapper detection to the CLI's driver. Pi's `pi.cmd`, whole as Pi's
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
   on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
@@ -147,8 +149,8 @@ Rust regular expressions.
 
 Each CLI rule file starts with `format`, the format version (SET-19). The eight required sections follow in
 the order shown in the [CLI rule format](../spec/interfaces/cli-rule-format.md). Write an empty section as
-`{}`. If the driver needs additional data, add `own` as the ninth and final section. The `Driver` struct in
-the CLI's `mod.rs` defines the fields in `own`. The driver rejects unknown fields and reports missing required
+`{}`. If the driver's code needs additional data, add `own` as the ninth and final section. The `Driver` struct in
+the CLI's `mod.rs` defines the fields in `own`. It rejects unknown fields and reports missing required
 fields. Keep the keys in the order shown below, omit values that match their defaults and never use `null`.
 
 | Section | Key | Says |
@@ -217,19 +219,19 @@ If the launch arguments include an option from `session.options` or a subcommand
 Facade Framework leaves the choice of session to the CLI and adds no ID. The hook reports the ID of the session
 the CLI opens.
 
-**Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). A rule file with its
-`mod.rs` and an empty `Driver` selects the defaults. Supply the native operations needed for tools and saved sessions in the
-CLI's own folder. The catalog checks the rule and driver together.
+**Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). Use a `Driver` struct with no fields
+if the rule file needs no `own` section. Implement `Launch::prepare` even if it only returns `Ok(())`. Use the
+defaults where they fit, and keep CLI-specific code for tools and saved sessions in the CLI's folder. The catalog
+validates the rule file against the shared rules and the CLI's `Driver` type.
 
 ## Reference
 
 ### Interface
 
 - [`catalog()`](../../../framework/crates/drivers/src/lib.rs): the kernel's `Catalog` of every built-in CLI. `facade`
-  installs it when it starts, and the daemon's tests and the scenario tests take it directly. The crate makes nothing
-  else public.
-- To the kernel, through that catalog: each CLI's `REGISTRATION`, which names its rule file and its
-  [driver](#a-clis-driver).
+  installs it when it starts, and the daemon's tests and the scenario tests take it directly. The crate also exposes
+  `test_support` in tests and when the `test-support` feature is enabled.
+- Each CLI's `REGISTRATION` tells the kernel which name, rule file and [`Driver`](#a-clis-driver) type to use.
 
 What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.md#interface).
 
@@ -259,10 +261,14 @@ What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.
 
 ### A CLI's driver
 
-Each `src/<cli>/mod.rs` registers a `Driver`, which implements the kernel's five traits: `Program`, `Launch`,
-`Project`, `Session` and `Reading`. Every driver method except `Launch::prepare` has a default implementation. The
-default `Reading` methods use the CLI's `reading` rules to interpret the screen. Values that need no Rust stay in the
-CLI's rule file. The build excludes test-only CLIs from release builds unless the `perf` feature is enabled.
+A driver's rule file describes the CLI's behavior. This section covers the Rust code that handles anything the file
+cannot describe.
+
+Each `src/<cli>/mod.rs` registers the CLI's `Driver` type. It implements five kernel traits named `Program`,
+`Launch`, `Project`, `Session` and `Reading`. Every method in these traits except `Launch::prepare` has a default
+implementation. The default `Reading` methods use the CLI's `reading` rules to interpret the screen. Keep values
+that need no Rust in the CLI's rule file. Release builds exclude test-only CLIs unless the `perf` feature is
+enabled.
 
 | Trait | Operations | Why the driver supplies them |
 | --- | --- | --- |
@@ -314,8 +320,8 @@ Read the code in this order:
 
 1. `lib.rs`: `catalog`, and the kernel's `catalog.rs`: `Catalog`, `Cli`, and the checks.
 2. The kernel's `launch.rs` puts the whole command line in order in `plan`.
-3. `<cli>/mod.rs` registers the CLI's driver. `launch.rs` and `session.rs` beside it hold what it does for a run and its
-   sessions.
+3. `<cli>/mod.rs` registers the CLI's driver. `launch.rs` configures each run. If the CLI overrides any `Session`
+   methods, `session.rs` contains those overrides.
 4. The kernel's `reading.rs` for `read_wait` and `input_box.rs` for `Shape` and `new_symbol`; then
    `Reading` in `<cli>/mod.rs` for a CLI's own state reading.
 5. The kernel's `arguments.rs`: `Reader`, then `problems`.

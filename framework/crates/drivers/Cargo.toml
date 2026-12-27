@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The rule and driver of each CLI: how it starts, reports and resumes its session, and shows its state and dialogs."
+description = "Drivers for starting built-in CLIs, reporting and resuming sessions, and detecting states and dialogs."
 
 [features]
 # The tools that the tests of this crate, of the daemon and of the scenarios share.

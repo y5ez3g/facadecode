@@ -37,6 +37,7 @@ Other programs and protocols keep their own words: the standard library's `spawn
 | Guest | An agent created for a single `facade-mcp` connection with its own identity. It has a name and inbox for the life of that connection | MCP member, hook-based guest |
 | CLI | A coding program Facade Framework runs, such as Claude Code or Codex | tool, client (for this) |
 | rule | A CLI's built-in knowledge file, `framework/crates/drivers/src/<cli>/<cli>.json` | — |
+| driver | A CLI's rule file and any code needed to implement behavior the file cannot describe | — |
 | entry | An item of `clis` in the settings file, named by its CLI's name, as `ErrorData.entry` gives the entry that caused an error | setup |
 | not installed | A built-in CLI whose entry has no problem and names no program of its own, and whose program is not found where a start would run, `CliInfo.not_installed` | missing, absent |
 | launch command | The program, arguments and environment Facade Framework uses to start or resume a CLI | command line (for this) |
