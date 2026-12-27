@@ -52,12 +52,10 @@ use super::typist::input_gate::InputGate;
 use super::typist::{BoxWrites, DeliveryWrite, InputObservation, MessageTyping, Typing, Typist};
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
-    ActorStart, AgentCommand, FIRST_RUN, Input, InputRejection, Inspection, MAX_INPUT_BYTES,
-    ScreenStart, Shared, Submission, ToolsConnections, WatchdogSink,
+    ActorStart, AgentCommand, FIRST_RUN, Incident, Input, InputRejection, Inspection,
+    MAX_INPUT_BYTES, ScreenStart, Shared, Submission, ToolsConnections, Trouble,
 };
-use crate::messages::{DeliveryHandle, PromptNotice, PromptWatch, Settled};
 use crate::startup_slots::StartupSlot;
-use crate::waits::Trouble;
 use crate::{Sender, gate_for_test};
 
 /// How long size, title and state changes wait to go out together.
@@ -101,6 +99,8 @@ pub(super) struct Links {
     /// Marked at each output, for whoever follows the CLI's work, such as its session.
     pub(super) output: watch::Sender<()>,
     pub(super) changes: broadcast::Sender<AgentsUpdate>,
+    /// Changed only while the record's lock is held, so that a reader of both sees one moment.
+    pub(super) incident: watch::Sender<Incident>,
     /// The actor changes the generation and whether it accepts tool connections.
     pub(super) tools: Arc<watch::Sender<ToolsConnections>>,
     pub(super) tools_connections: watch::Receiver<ToolsConnections>,
@@ -188,11 +188,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         start_process: state.process,
         start_slot: state.start_slot,
         observed_end: observed_loss,
-        watchdog: None,
-        trouble: None,
-        watchdog_at: None,
-        prompt_result: None,
-        deliveries: deliveries.clone(),
         screen_status_at: None,
         typist: Typist::new(
             cli,
@@ -292,11 +287,6 @@ struct Actor {
     /// Something the state rests on changed since the record last took it.
     state_changed: bool,
     observed_end: bool,
-    watchdog: Option<(Option<PromptWatch>, WatchdogSink)>,
-    trouble: Option<Trouble>,
-    watchdog_at: Option<Instant>,
-    prompt_result: Option<watch::Receiver<Option<Settled>>>,
-    deliveries: DeliveryHandle,
     /// When to read the state again though nothing changed.
     state_at: Option<Instant>,
     /// MSG-48: keeps a published Idle or Just finished while the reading is Unknown for a moment.
@@ -434,14 +424,6 @@ async fn sleep_until(at: Option<Instant>) {
     }
 }
 
-async fn wait_for_prompt(prompt: &mut Option<watch::Receiver<Option<Settled>>>) {
-    if let Some(prompt) = prompt {
-        let _ = prompt.wait_for(Option::is_some).await;
-    } else {
-        std::future::pending().await
-    }
-}
-
 impl Actor {
     fn screen(&self) -> &LoggedScreen {
         self.screen
@@ -543,8 +525,6 @@ impl Actor {
                         break;
                     }
                 }
-                _ = sleep_until(self.watchdog_at), if self.watchdog.is_some() => self.report_trouble(),
-                _ = wait_for_prompt(&mut self.prompt_result) => self.report_trouble(),
                 _ = self.startup_diagnostic.finish(), if self.startup_diagnostic.checking() => {
                     self.state_changed = true;
                 }
@@ -852,11 +832,6 @@ impl Actor {
                     self.end_run(exit, stopped, stopped_by);
                 }
             }
-            AgentCommand::WatchCreator { prompt, report } => {
-                self.watchdog = Some((prompt, report));
-                // A wait shown before the watch began counts from now (START-43).
-                self.state_changed = true;
-            }
             AgentCommand::RecordSession(session) => {
                 let changed = {
                     let mut record = self.links.shared.record.lock().unwrap();
@@ -911,9 +886,6 @@ impl Actor {
                 (self.exit, self.exit_sent, self.drain_deadline) = (None, false, None);
                 self.process = ProcessState::Running;
                 self.observed_end = false;
-                if let Some((prompt, _)) = &mut self.watchdog {
-                    *prompt = None;
-                }
                 self.captures = captures;
                 self.launch_command = launch_command;
                 self.undrawn = Some("the CLI has not produced any output since it resumed");
@@ -3286,7 +3258,6 @@ impl Actor {
             });
         }
         let said = self.state.said_line().cloned();
-        let prompt_waiting = self.start_prompt_waiting();
         let mut record = self.links.shared.record.lock().unwrap();
         let record = &mut *record;
         record.observed_end = self.observed_end && self.process == ProcessState::Ended;
@@ -3325,17 +3296,19 @@ impl Actor {
         }
         (info.state, info.state_detail, info.said) = (reading.state, reading.detail, said);
         (info.tools_state, info.tools_reason) = (reading.tools, reading.tools_reason);
-        let trouble = Trouble::observe(info, prompt_waiting);
+        let trouble = Trouble::of(info);
         let urgent = matches!(
             info.state,
             ManagedAgentState::WaitingForYou | ManagedAgentState::Error
         );
-        if trouble != self.trouble {
-            self.trouble = trouble;
-            self.watchdog_at = trouble.map(|trouble| trouble.deadline(Instant::now()));
-            self.prompt_result = None;
-            record.incident += 1;
-        }
+        self.links.incident.send_if_modified(|incident| {
+            let new = trouble != incident.trouble;
+            if new {
+                incident.trouble = trouble;
+                incident.number += 1;
+            }
+            new
+        });
         if self.process == ProcessState::Ended
             && let Some(stop) = &record.stop
             && stop.run == self.run
@@ -3345,47 +3318,6 @@ impl Actor {
             stop.record_exit(&record.info);
         }
         (!same).then_some(urgent)
-    }
-
-    /// Whether the start prompt the creator watches is still to be typed (START-43).
-    fn start_prompt_waiting(&self) -> bool {
-        self.watchdog
-            .as_ref()
-            .and_then(|(prompt, _)| prompt.as_ref())
-            .is_some_and(|prompt| self.deliveries.prompt_still_to_type(prompt))
-    }
-
-    fn report_trouble(&mut self) {
-        let (Some((prompt, report)), Some(trouble)) = (&self.watchdog, self.trouble) else {
-            return;
-        };
-        if self.watchdog_at.take().is_none() && self.prompt_result.take().is_none() {
-            return;
-        }
-        let (info, incident) = {
-            let record = self.links.shared.record.lock().unwrap();
-            (record.info.clone(), record.incident)
-        };
-        if let Some(prompt) = prompt
-            && !trouble.keeps_prompt()
-        {
-            let reason = match trouble {
-                Trouble::Waiting(_) => DeliveryFailure::InputInteraction,
-                Trouble::Error => DeliveryFailure::Timeout,
-            };
-            match self
-                .deliveries
-                .prompt_notice(prompt, &info, incident, reason)
-            {
-                PromptNotice::Owned => return,
-                PromptNotice::InFlight(settled) => {
-                    self.prompt_result = Some(settled);
-                    return;
-                }
-                PromptNotice::Report => {}
-            }
-        }
-        report(info, trouble);
     }
 
     fn publish_state(&mut self) {
@@ -3505,7 +3437,7 @@ mod tests {
     use crate::agent::tests::{claude_trust_frame, plain_claude_frame, record};
     use crate::agent::{MessageTyping, StateStart, ToolsConnection, ToolsStage};
     use crate::messages::tests::{message, messages, post_new};
-    use crate::messages::{Messages, Recipient, TakeUp, decide};
+    use crate::messages::{DeliveryHandle, Messages, Recipient, Settled, TakeUp, decide};
 
     /// A message is ready to paste, and the test controls the terminal afterward.
     async fn pending_paste(folder: &Path) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
@@ -3550,6 +3482,7 @@ mod tests {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             changes: broadcast::channel(16).0,
+            incident: watch::channel(Incident::default()).0,
             tools: Arc::new(tools),
             tools_connections,
         };
@@ -4508,6 +4441,7 @@ mod tests {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             changes: broadcast::channel(16).0,
+            incident: watch::channel(Incident::default()).0,
             tools: Arc::new(tools),
             tools_connections,
         };

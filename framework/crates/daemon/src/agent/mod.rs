@@ -37,16 +37,17 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper},
+    model::agent::{
+        AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper, WaitKind,
+    },
     model::terminal::InputInfo,
 };
 use facade_screen::{Screen, TerminalColors};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::messages::{DeliveryHandle, PromptWatch};
+use crate::messages::DeliveryHandle;
 use crate::startup_slots::StartupSlot;
-use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
@@ -67,8 +68,6 @@ pub(crate) const SCROLLBACK_ROWS: usize = 10_000;
 pub(crate) const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
 pub(crate) const FIRST_RUN: u64 = 1;
-
-pub(crate) type WatchdogSink = Box<dyn Fn(ManagedAgent, Trouble) + Send>;
 
 /// The pause after an Escape, so that the CLI does not read it with the next key as Alt.
 const ESCAPE_DELAY: Duration = Duration::from_millis(50);
@@ -211,11 +210,6 @@ pub(crate) enum AgentCommand {
         exit: ProcessExit,
         stopped: bool,
         stopped_by: Option<Stopper>,
-    },
-    /// Enables reports to the creator once the startup prompt is registered.
-    WatchCreator {
-        prompt: Option<PromptWatch>,
-        report: WatchdogSink,
     },
     /// The session the CLI reported, already committed; the record shows it from now on.
     RecordSession(Option<String>),
@@ -367,6 +361,7 @@ pub(crate) fn spawn_with_trust(
     let (exit_tx, exit) = watch::channel(start.info.exit.clone());
     let (settled_tx, settled) = watch::channel(false);
     let (output_tx, output) = watch::channel(());
+    let (incident_tx, incident) = watch::channel(Incident::default());
     // Followed from before the agent can be found, so no connection of its tools is missed.
     let running = start.info.process == ProcessState::Running && start.info.exit.is_none();
     let mut connections = ToolsConnections::new(FIRST_RUN, running);
@@ -382,6 +377,7 @@ pub(crate) fn spawn_with_trust(
         exit,
         settled,
         output,
+        incident,
         rule: start.rule.clone(),
         start_prompt: None,
         run_change: Arc::new(tokio::sync::Mutex::new(())),
@@ -394,6 +390,7 @@ pub(crate) fn spawn_with_trust(
         settled: settled_tx,
         output: output_tx,
         changes,
+        incident: incident_tx,
         tools,
         tools_connections: tools_rx,
     };
@@ -411,7 +408,6 @@ struct Shared {
 
 struct Record {
     info: ManagedAgent,
-    incident: u64,
     installed_run: u64,
     stop: Option<Arc<crate::stops::StopTicket>>,
     title: Option<String>,
@@ -451,6 +447,39 @@ impl Record {
     }
 }
 
+/// What a run needs someone for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trouble {
+    /// It waits for the person: `Unknown` where nothing says for what.
+    Waiting(WaitKind),
+    Error,
+}
+
+impl Trouble {
+    fn of(info: &ManagedAgent) -> Option<Self> {
+        if info.process != ProcessState::Running {
+            return None;
+        }
+        match info.state {
+            ManagedAgentState::WaitingForYou => {
+                let kind = info.state_detail.as_ref().and_then(|detail| detail.kind);
+                let known = kind.filter(|kind| kind.waiting_for().is_some());
+                Some(Self::Waiting(known.unwrap_or(WaitKind::Unknown)))
+            }
+            ManagedAgentState::Error => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+/// An agent's trouble, and how often it has changed: the number tells one trouble from the next of
+/// its kind, even where nobody saw the agent do well between them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Incident {
+    pub(crate) number: u64,
+    pub(crate) trouble: Option<Trouble>,
+}
+
 /// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
 /// follows when the CLI has exited.
 fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
@@ -469,7 +498,6 @@ impl Shared {
         Self {
             record: Mutex::new(Record {
                 info,
-                incident: 0,
                 installed_run: FIRST_RUN,
                 stop: None,
                 title: None,
@@ -491,6 +519,7 @@ pub(crate) struct AgentHandle {
     exit: watch::Receiver<Option<ProcessExit>>,
     settled: watch::Receiver<bool>,
     output: watch::Receiver<()>,
+    incident: watch::Receiver<Incident>,
     rule: Option<String>,
     start_prompt: Option<u64>,
     run_change: Arc<tokio::sync::Mutex<()>>,
@@ -510,6 +539,7 @@ impl AgentHandle {
             exit: watch::channel(None).1,
             settled: watch::channel(false).1,
             output: watch::channel(()).1,
+            incident: watch::channel(Incident::default()).1,
             rule: None,
             start_prompt: None,
             run_change: Arc::new(tokio::sync::Mutex::new(())),
@@ -545,9 +575,15 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().publish(changes);
     }
 
+    /// The record with the number of the incident it shows.
     pub(crate) fn prompt_result_facts(&self) -> (ManagedAgent, u64) {
         let record = self.shared.record.lock().unwrap();
-        (record.info.clone(), record.incident)
+        (record.info.clone(), self.incident.borrow().number)
+    }
+
+    /// What the agent's runs need someone for, as it changes. It ends with the agent.
+    pub(crate) fn incidents(&self) -> watch::Receiver<Incident> {
+        self.incident.clone()
     }
 
     pub(crate) fn with_start_prompt(mut self, prompt: Option<u64>) -> Self {

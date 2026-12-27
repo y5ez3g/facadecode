@@ -882,7 +882,7 @@ impl Daemon {
             handle.publish(&self.changes);
             self.runs.installed_run(&id, agent::FIRST_RUN)
         };
-        self.watch_creator(&handle, watch_prompt).await;
+        self.watch_creator(&handle, watch_prompt);
         // Listed now: the session is followed.
         if self.runs.captures(&id) {
             self.runs.follow_session(

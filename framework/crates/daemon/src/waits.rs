@@ -1,26 +1,29 @@
 //! Creator watchdog notices and authenticated delivery to the recipient's system inbox.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{
-    ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, WaitKind, error_words, exit_words,
+    ANSWER_WAIT, AgentRef, ManagedAgent, WaitKind, error_words, exit_words,
 };
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::message::{DeliveryStatus, FACADE, Message, send_failure_text};
+use facade_base::model::message::{
+    DeliveryFailure, DeliveryStatus, FACADE, Message, send_failure_text,
+};
 use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::agent::{AgentCommand, AgentHandle};
+use crate::agent::{AgentHandle, Incident, Trouble};
 use crate::api;
 use crate::delivery::pending_message;
 use crate::lifecycle::Work;
-use crate::messages::{self, Due, Posted, PromptWatch};
+use crate::messages::{self, Due, Posted, PromptNotice, PromptWatch, Settled};
 use crate::{Daemon, Sender, log};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
@@ -34,65 +37,59 @@ pub(crate) struct WaitNotice {
     pub(crate) kind: WaitKind,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Trouble {
-    Waiting(WaitKind),
-    Error,
-}
-
-impl Trouble {
-    /// What a started agent's creator is told about once it has lasted `WAIT_REPORT_DELAY`
-    /// (START-43, MSG-24): a wait of a known kind, a wait of any kind while the agent's start
-    /// prompt is still to be typed, or an Error.
-    pub(crate) fn observe(info: &ManagedAgent, prompt_waiting: bool) -> Option<Self> {
-        if info.creator.is_none() || info.guest {
-            return None;
-        }
-        match info.process {
-            ProcessState::Running => match info.state {
-                ManagedAgentState::WaitingForYou => {
-                    match info.state_detail.as_ref().and_then(|detail| detail.kind) {
-                        Some(kind) if kind.waiting_for().is_some() => Some(Self::Waiting(kind)),
-                        _ if prompt_waiting => Some(Self::Waiting(WaitKind::Unknown)),
-                        _ => None,
-                    }
-                }
-                ManagedAgentState::Error => Some(Self::Error),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    pub(crate) fn deadline(self, now: Instant) -> Instant {
-        now + WAIT_REPORT_DELAY
-    }
-
-    /// A wait whose kind says nothing about what it waits for leaves the start prompt queued
-    /// (START-43): someone can read the screen and answer, and the prompt is typed then.
-    pub(crate) fn keeps_prompt(self) -> bool {
-        matches!(self, Self::Waiting(kind) if kind.waiting_for().is_none())
-    }
-}
-
 impl Daemon {
-    pub(crate) async fn watch_creator(
+    /// Tells the creator of a started agent about trouble that lasts, once per incident and for as
+    /// long as the agent is kept (START-43, MSG-24). `prompt` is the agent's start prompt where it
+    /// owes the creator a result: its failure can tell the same.
+    pub(crate) fn watch_creator(
         self: &Arc<Self>,
         agent: &AgentHandle,
         prompt: Option<PromptWatch>,
     ) {
-        if agent.info().creator.is_none() {
+        let info = agent.info();
+        if info.creator.is_none() || info.guest {
             return;
         }
-        let daemon = Arc::downgrade(self);
-        let report = Box::new(move |info: ManagedAgent, trouble| {
-            if let Some(daemon) = daemon.upgrade() {
-                daemon.tell_creator(info, trouble);
+        let (daemon, id) = (Arc::downgrade(self), info.agent_id);
+        tokio::spawn(watch_incidents(daemon, id, agent.incidents(), prompt));
+    }
+
+    /// Tells the creator of agent `id` about incident `number`, unless the failure of its start
+    /// prompt does or another incident came. Returns how the prompt's delivery ends where that
+    /// says who tells it.
+    fn report_incident(
+        self: &Arc<Self>,
+        id: &str,
+        number: u64,
+        trouble: Trouble,
+        prompt: Option<&PromptWatch>,
+    ) -> Option<watch::Receiver<Option<Settled>>> {
+        let (info, _) = self
+            .get_agent(id)
+            .map(|agent| agent.prompt_result_facts())
+            .filter(|(_, now)| *now == number)?;
+        let fails_prompt = match trouble {
+            // Nothing says what it waits for. That is told only while the start prompt is still to
+            // be typed, and leaves it queued: someone can read the screen and answer, and the
+            // prompt is typed then.
+            Trouble::Waiting(kind) if kind.waiting_for().is_none() => {
+                if !prompt.is_some_and(|prompt| self.messages.prompt_still_to_type(prompt)) {
+                    return None;
+                }
+                None
             }
-        });
-        agent
-            .send(AgentCommand::WatchCreator { prompt, report })
-            .await;
+            Trouble::Waiting(_) => Some(DeliveryFailure::InputInteraction),
+            Trouble::Error => Some(DeliveryFailure::Timeout),
+        };
+        if let Some((prompt, reason)) = prompt.zip(fails_prompt) {
+            match self.messages.prompt_notice(prompt, &info, number, reason) {
+                PromptNotice::Owned => return None,
+                PromptNotice::InFlight(settled) => return Some(settled),
+                PromptNotice::Report => {}
+            }
+        }
+        self.tell_creator(info, trouble);
+        None
     }
 
     fn tell_creator(self: &Arc<Self>, info: ManagedAgent, trouble: Trouble) {
@@ -399,6 +396,33 @@ impl Daemon {
             pending_message(from, &recipient.agent_id, text, None, Some(due.at.clone()));
         message.from_machine_id = (source != self.machine_id).then(|| source.to_string());
         message
+    }
+}
+
+/// Times agent `id`'s incidents, until the agent is removed.
+async fn watch_incidents(
+    daemon: Weak<Daemon>,
+    id: String,
+    mut incidents: watch::Receiver<Incident>,
+    prompt: Option<PromptWatch>,
+) {
+    loop {
+        let incident = *incidents.borrow_and_update();
+        let lasts = async {
+            let Some(trouble) = incident.trouble else {
+                return;
+            };
+            tokio::time::sleep(WAIT_REPORT_DELAY).await;
+            while let Some(mut settled) = daemon.upgrade().and_then(|daemon| {
+                daemon.report_incident(&id, incident.number, trouble, prompt.as_ref())
+            }) {
+                let _ = settled.wait_for(Option::is_some).await;
+            }
+        };
+        tokio::select! {
+            changed = incidents.changed() => if changed.is_err() { return },
+            () = lasts => if incidents.changed().await.is_err() { return },
+        }
     }
 }
 

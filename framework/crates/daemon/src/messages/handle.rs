@@ -1,12 +1,10 @@
 //! The handle an agent's typist delivers messages through.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use facade_base::model::{agent::ManagedAgent, message::DeliveryFailure};
 use tokio::time::Instant;
 
-use super::{Deliveries, Outcome, PromptNotice, PromptWatch, warn};
+use super::{Deliveries, Outcome, warn};
 use crate::{blocking_in_place, pause_for_test};
 
 /// What a typist may ask of the messages: whether a message is still to be typed, leave to paste
@@ -21,16 +19,7 @@ impl DeliveryHandle {
 
     /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
     pub(crate) fn still_to_type(&self, number: u64) -> bool {
-        self.0
-            .lock()
-            .agents
-            .get(&number)
-            .is_some_and(|delivery| !delivery.pasted)
-    }
-
-    /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
-    pub(crate) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
-        self.still_to_type(prompt.number)
+        self.0.still_to_type(number)
     }
 
     /// The sender of each delivery among `numbers` that is still open, with its number.
@@ -118,36 +107,5 @@ impl DeliveryHandle {
     /// what the input showed (MSG-54).
     pub(crate) fn settle_noted(&self, numbers: &[u64], outcome: Outcome) -> bool {
         self.0.settle(numbers, outcome, false)
-    }
-
-    /// Gives a due incident to the startup prompt under the paste fence. A paste already in
-    /// flight keeps its real outcome and may leave the watchdog to report after success.
-    pub(crate) fn prompt_notice(
-        &self,
-        prompt: &PromptWatch,
-        agent: &ManagedAgent,
-        incident: u64,
-        reason: DeliveryFailure,
-    ) -> PromptNotice {
-        let mut open = self.0.lock();
-        if let Some(delivery) = open.agents.get_mut(&prompt.number) {
-            if let Some(owed) = &mut delivery.owes {
-                owed.incident = Some((agent.clone(), incident));
-            }
-            if delivery.pasted {
-                return PromptNotice::InFlight(delivery.settled.subscribe());
-            }
-            self.0.settle_open(
-                &mut open.agents,
-                &[prompt.number],
-                Outcome::untyped(reason),
-                true,
-            );
-        }
-        if prompt.failed_incident.load(Ordering::Relaxed) == incident {
-            PromptNotice::Owned
-        } else {
-            PromptNotice::Report
-        }
     }
 }

@@ -105,7 +105,7 @@ flowchart LR
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
 | `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use the kernel's `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
-| `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
+| `waits.rs` | Times a managed run's trouble and reports it to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
 SQLite, rebuilds the agents and screens, restores Guests and pending deliveries, and serves the socket

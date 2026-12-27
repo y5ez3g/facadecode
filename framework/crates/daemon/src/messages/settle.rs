@@ -15,8 +15,8 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{
-    Deliveries, Due, Messages, OpenMap, Outcome, OwedResult, PostedResult, RESPONSE_GRACE, Settled,
-    warn,
+    Deliveries, Due, Messages, OpenMap, Outcome, OwedResult, PostedResult, PromptNotice,
+    PromptWatch, RESPONSE_GRACE, Settled, warn,
 };
 use crate::blocking_in_place;
 use crate::store::{Settlement, Store};
@@ -66,6 +66,42 @@ impl Messages {
     /// Ends the deliveries among `numbers` still open, as `outcome` says.
     pub(crate) fn settle(&self, numbers: &[u64], outcome: Outcome) {
         self.deliveries.settle(numbers, outcome, true);
+    }
+
+    /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
+    pub(crate) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
+        self.deliveries.still_to_type(prompt.number)
+    }
+
+    /// Gives a due incident to the startup prompt under the paste fence. A paste already in
+    /// flight keeps its real outcome and may leave the watchdog to report after success.
+    pub(crate) fn prompt_notice(
+        &self,
+        prompt: &PromptWatch,
+        agent: &ManagedAgent,
+        incident: u64,
+        reason: DeliveryFailure,
+    ) -> PromptNotice {
+        let mut open = self.deliveries.lock();
+        if let Some(delivery) = open.agents.get_mut(&prompt.number) {
+            if let Some(owed) = &mut delivery.owes {
+                owed.incident = Some((agent.clone(), incident));
+            }
+            if delivery.pasted {
+                return PromptNotice::InFlight(delivery.settled.subscribe());
+            }
+            self.deliveries.settle_open(
+                &mut open.agents,
+                &[prompt.number],
+                Outcome::untyped(reason),
+                true,
+            );
+        }
+        if prompt.failed_incident.load(Ordering::Relaxed) == incident {
+            PromptNotice::Owned
+        } else {
+            PromptNotice::Report
+        }
     }
 
     /// If delivery is still open one grace period after `deadline`, time out an unstarted
@@ -119,6 +155,14 @@ async fn ended_by(settled: &mut watch::Receiver<Option<Settled>>, until: Instant
 }
 
 impl Deliveries {
+    /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
+    pub(super) fn still_to_type(&self, number: u64) -> bool {
+        self.lock()
+            .agents
+            .get(&number)
+            .is_some_and(|delivery| !delivery.pasted)
+    }
+
     /// The deadline set at paste start, if later than `deadline` (MSG-55).
     fn moved_past(&self, number: u64, deadline: Instant) -> Option<Instant> {
         let open = self.lock();

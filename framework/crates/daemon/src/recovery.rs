@@ -514,8 +514,7 @@ impl Daemon {
             }
         }
         for agent in self.agents() {
-            self.watch_creator(&agent, first_prompts.remove(agent.id()))
-                .await;
+            self.watch_creator(&agent, first_prompts.remove(agent.id()));
         }
         for (id, work) in typists {
             let agent = self.get_agent(&id).expect("a running recipient");
