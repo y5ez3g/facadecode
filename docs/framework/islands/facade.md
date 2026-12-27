@@ -307,9 +307,12 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 #### hooks
 
 `hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>]`, `session-prompt <file> <cli>`
-and `title <file> [command]` write the session report only to the current run's private session file.
+and `title <file> [command] [--cli <cli>]` write the session report only to the current run's private session file.
 `session-start` uses `FACADE_AGENT` when called without a file, as the shared hooks do.
-For Grok Build, `--cli grok` cannot be combined with an explicit session file and additionally reads the active run's existing PID and birth identity through
+The `session-start` and `session-prompt` hooks look for the run's folder before reading their input or any CLI rules.
+If they cannot find the folder, they exit. If the command names a CLI, the hook reads only that CLI's rule file. For
+compatibility with earlier versions, the hook reads all built-in rule files if the command omits the CLI (START-17).
+For Grok Build, the shared hook's `--cli grok` without a session file additionally reads the active run's existing PID and birth identity through
 `facade_daemon::session_hook_run`. The nearest CLI ancestor must match that exact identity before the
 hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.

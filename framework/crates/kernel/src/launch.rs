@@ -387,8 +387,12 @@ impl<'a> Run<'a> {
         variables: impl IntoIterator<Item = (&'v str, &'v str)>,
     ) -> Option<String> {
         let file = self.session_file?.to_string_lossy();
-        let args = [HookArg::Literal(&file)];
         let profile = self.profile();
+        let args = [
+            HookArg::Literal(&file),
+            HookArg::Word("--cli"),
+            HookArg::Word(&profile.catalog.cli),
+        ];
         Some(hook_command(
             profile,
             self.facade,

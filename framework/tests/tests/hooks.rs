@@ -274,8 +274,10 @@ fn the_session_hook_accepts_the_old_skill_flag_and_records_the_session() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if background {
-            for name in environment::background_job_variables(facade_drivers::catalog()) {
-                command.env(name, home.folder());
+            for cli in facade_drivers::catalog().clis() {
+                for name in environment::background_job_variables(cli) {
+                    command.env(name, home.folder());
+                }
             }
         }
         let mut child = command.spawn().unwrap();

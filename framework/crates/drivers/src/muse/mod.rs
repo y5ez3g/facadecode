@@ -786,8 +786,8 @@ mod tests {
 
     pub(super) fn muse_session_hook() -> String {
         muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session'",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session'",
+            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse",
+            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse'",
         )
     }
 

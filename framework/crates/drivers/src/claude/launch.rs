@@ -150,9 +150,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::test_support::{
-        FACADE_MCP, HOOK, ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER,
+        FACADE_MCP, ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER,
         adds_to_environment, after, built_in as rule, check_arguments, choice_args, chosen,
-        describes, facade_server, given_tools, in_run, json_of, launch,
+        describes, facade_server, given_tools, hook, in_run, json_of, launch,
         passed_settings as settings, refused, report, reports_its_session, resume,
         resumes_the_recorded_session, servers, start, starts_with_report, words, write, yolo_adds,
     };
@@ -306,7 +306,7 @@ mod tests {
             settings(&launch),
             json!({
                 "hooks": {
-                    "SessionStart": [{ "hooks": [{ "type": "command", "command": HOOK }] }],
+                    "SessionStart": [{ "hooks": [{ "type": "command", "command": hook("claude") }] }],
                 },
             })
         );
@@ -333,7 +333,7 @@ mod tests {
                 groups[0]["hooks"][0]["command"], "mine",
                 "the person's group stays first"
             );
-            assert_eq!(groups[1]["hooks"][0]["command"], HOOK);
+            assert_eq!(groups[1]["hooks"][0]["command"], hook("claude"));
             assert_eq!(
                 launch
                     .command
@@ -570,7 +570,7 @@ mod tests {
         );
         assert_eq!(
             settings(&launch)["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-            HOOK
+            hook("claude")
         );
     }
 

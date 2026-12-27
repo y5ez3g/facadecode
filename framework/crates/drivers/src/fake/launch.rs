@@ -37,9 +37,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::test_support::{
-        HOOK, ID, PERSON, RUN_TOKEN, SESSION, adds_to_environment, after, built_in, facade_server,
-        given_tools, hook, in_run, launch, report, reporting, reports_its_session, resumes_with,
-        start, words,
+        ID, PERSON, RUN_TOKEN, adds_to_environment, after, built_in, facade_server, given_tools,
+        hook, in_run, launch, report, reports_its_session, resumes_with, start, words,
     };
 
     /// START-18. The tools are part of its start.
@@ -53,7 +52,7 @@ mod tests {
     #[test]
     fn start_16_a_start_reports_its_session() {
         reports_its_session("fake", |launch| {
-            let hook = reporting("fake", "session-start", &[SESSION], &[]);
+            let hook = hook("fake");
             launch.env.own.get("FAKECLI_SESSION_HOOK") == Some(&hook)
         });
     }
@@ -114,10 +113,6 @@ mod tests {
                 [("FAKECLI_SESSION_HOOK".to_string(), hook("fake"))].into(),
                 true
             )
-        );
-        assert_eq!(
-            HOOK,
-            "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session'"
         );
     }
 

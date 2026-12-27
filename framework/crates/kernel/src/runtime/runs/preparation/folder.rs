@@ -57,17 +57,8 @@ impl RunFiles {
             let reported = session
                 .as_deref()
                 .map(facade_kernel::session::Reported::saved);
-            match facade_kernel::session::write_session_file(&path, reported.as_ref()) {
-                Ok(()) => {}
-                Err(facade_kernel::session::WriteFailure::NotWritten(error)) => {
-                    anyhow::bail!("could not write {}: {error}", path.display());
-                }
-                Err(failure) => facade_base::log::write(
-                    "daemon",
-                    "warn",
-                    &format!("{}: {failure}", path.display()),
-                ),
-            }
+            facade_kernel::session::write_session_file(&path, reported.as_ref())
+                .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
         }
         for (name, text) in &self.contents {
             let path = at.join(name);

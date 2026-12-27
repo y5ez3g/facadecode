@@ -153,7 +153,7 @@ fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value)
         "hooks": [{
             "type": "command",
             "command": run.facade,
-            "args": ["hook", "session-start", file],
+            "args": ["hook", "session-start", file, "--cli", profile.catalog.cli],
             "timeout": 10
         }]
     }));
@@ -217,7 +217,7 @@ mod tests {
             given_file(launch, "--settings", "settings.json").is_some_and(|text| {
                 let hook = &json_of(text)["hooks"]["SessionStart"][0]["hooks"][0];
                 hook["command"] == "/opt/facade"
-                    && hook["args"] == json!(["hook", "session-start", SESSION])
+                    && hook["args"] == json!(["hook", "session-start", SESSION, "--cli", "qoder"])
             })
         });
     }
@@ -275,7 +275,10 @@ mod tests {
             let file = run.file.to_str().unwrap();
             let start = &hooks["SessionStart"][0]["hooks"][0];
             assert_eq!(start["command"], run.facade);
-            assert_eq!(start["args"], json!(["hook", "session-start", file]));
+            assert_eq!(
+                start["args"],
+                json!(["hook", "session-start", file, "--cli", "qoder"])
+            );
             let submit = &hooks["UserPromptSubmit"];
             assert_eq!(submit[0]["hooks"][0]["command"], "mine");
             let capture = &submit[1]["hooks"][0];

@@ -109,6 +109,16 @@ pub fn is_private(path: &Path) -> io::Result<bool> {
     std::fs::metadata(path).map(|_| true)
 }
 
+/// Hands what was written to `file` to the disk, which keeps it through a crash of any program or
+/// of the system. On macOS a power failure can still lose what the disk holds in its cache:
+/// [`File::sync_all`] waits for that too, which takes about 4 ms.
+pub fn sync_to_disk(file: &File) -> io::Result<()> {
+    #[cfg(unix)]
+    return nix::unistd::fsync(file).map_err(io::Error::from);
+    #[cfg(windows)]
+    file.sync_all()
+}
+
 /// Makes what was written into the folder `path`, such as a new or renamed file, last through a
 /// crash: Unix syncs the folder itself; Windows needs nothing, as NTFS journals its metadata in
 /// order.

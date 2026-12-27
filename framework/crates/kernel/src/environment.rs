@@ -455,10 +455,9 @@ pub fn approval_server_variable(cli: &Cli) -> Option<&str> {
     cli.profile().variables().name_of(Role::ApprovalServer)
 }
 
-/// The variables that mark a background job of some CLI's session.
-pub fn background_job_variables(catalog: &Catalog) -> impl Iterator<Item = &str> {
-    variables(catalog)
-        .filter(|variable| variable.roles.contains(&Role::BackgroundJob))
+/// The variables that mark a background job of the CLI's session.
+pub fn background_job_variables(cli: &Cli) -> impl Iterator<Item = &str> {
+    (cli.profile().variables().with_role(Role::BackgroundJob))
         .map(|variable| variable.name.as_str())
 }
 

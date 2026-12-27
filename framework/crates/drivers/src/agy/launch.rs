@@ -321,6 +321,7 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
         let session_file = session_file.to_string_lossy();
         let mut args = vec![HookArg::Literal(&session_file)];
         args.extend(theirs.map(HookArg::Literal));
+        args.extend([HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)]);
         let command = hook_command(profile, run.facade, "title", &args, []);
         title.insert("type".into(), json!("command"));
         title.insert("enabled".into(), json!(true));
@@ -347,12 +348,11 @@ struct Merged {
 #[cfg(test)]
 mod tests {
     use facade_base::model::error::Reason;
-    use facade_kernel::config::encoded_powershell;
     use facade_kernel::environment::remove_run_environment;
     use facade_kernel::launch::{CommandLine, LaunchOrigin, plan};
     use facade_kernel::mcp::{Relay, instructs_by_hook};
 
-    use super::super::tests::{TITLE, agy_command, title_hook};
+    use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
@@ -1008,12 +1008,7 @@ mod tests {
             file.clone(),
             r#"{ "title": { "type": "command", "command": "echo mine", "refresh": 5 } }"#,
         );
-        let theirs = by_system(
-            &format!("{TITLE} 'echo mine'"),
-            &encoded_powershell(
-                "& '/opt/facade' 'hook' 'title' '/home/.facade/framework/runs/a3/1f/session' 'echo mine'; exit $LASTEXITCODE",
-            ),
-        );
+        let theirs = title_hook_before(" 'echo mine'");
         assert_eq!(
             title(&launch("agy", &[], &environment)),
             json!({ "type": "command", "enabled": true, "command": theirs, "refresh": 5 })
@@ -1025,12 +1020,7 @@ mod tests {
         );
         assert_eq!(
             title(&passed)["command"],
-            by_system(
-                &format!("{TITLE} 'echo passed'"),
-                &encoded_powershell(
-                    "& '/opt/facade' 'hook' 'title' '/home/.facade/framework/runs/a3/1f/session' 'echo passed'; exit $LASTEXITCODE",
-                ),
-            ),
+            title_hook_before(" 'echo passed'"),
             "theirs for the session goes first"
         );
         write(

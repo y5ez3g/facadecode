@@ -11,7 +11,6 @@
 //! folder and renames it over the session file. It never creates the run's folder, so a late hook
 //! cannot recreate a folder that the daemon has removed.
 
-use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +26,7 @@ use serde_json::Value;
 
 use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
+use crate::environment::background_job_variables;
 use crate::history::{Folder, History, SavedSession, uuid};
 
 /// What the session file is called inside a run's folder.
@@ -362,7 +362,7 @@ pub enum HookEvent<'a> {
     /// The person submitted a prompt: `facade hook session-prompt <file> <cli>`. The driver answers
     /// with the session its input names, as the CLI wrote it.
     Prompt { input: &'a Value },
-    /// The CLI wants its title: `facade hook title`, which does not name the CLI.
+    /// The CLI wants its title: `facade hook title`.
     Title {
         /// The raw input to the title hook.
         input: &'a [u8],
@@ -521,27 +521,61 @@ pub fn is_live(
     cli.driver().is_live(folder, env, id, pid, started)
 }
 
-/// Whether every CLI takes `session` for the run's own ([`Session::owns_session`]). None does
-/// where a rule cannot be read: that CLI could not deny it.
-pub fn owns_session(catalog: &Catalog, env: &Env, session: &str) -> bool {
-    catalog.broken().is_empty()
-        && (catalog.clis().iter()).all(|cli| cli.driver().owns_session(cli.profile(), env, session))
+/// The CLIs whose rules a hook reads. A hook is a process of its own, so each rule file it reads
+/// costs the CLI that much time at every event.
+#[derive(Clone, Copy)]
+pub enum HookRules<'a> {
+    /// The CLI that the hook's command names.
+    Of(&'a Cli),
+    /// Every CLI, for a command from an earlier version, which names none.
+    Every(&'a Catalog),
+}
+
+impl<'a> HookRules<'a> {
+    fn clis(&self) -> &[&'a Cli] {
+        match self {
+            Self::Of(cli) => std::slice::from_ref(cli),
+            Self::Every(catalog) => catalog.clis(),
+        }
+    }
+
+    /// The variables that mark a background job of the CLI's session.
+    pub fn background_job_variables(&self) -> impl Iterator<Item = &str> {
+        (self.clis().iter()).flat_map(|cli| background_job_variables(cli))
+    }
+
+    /// Whether every CLI takes `session` for the run's own ([`Session::owns_session`]). None does
+    /// where a rule cannot be read: that CLI could not deny it.
+    pub fn owns_session(&self, env: &Env, session: &str) -> bool {
+        let readable = match self {
+            Self::Of(_) => true,
+            Self::Every(catalog) => catalog.broken().is_empty(),
+        };
+        readable
+            && (self.clis().iter())
+                .all(|cli| cli.driver().owns_session(cli.profile(), env, session))
+    }
 }
 
 /// LIFE-48: whether this image is a root process for the shared native session hook. A configured
 /// executable also counts, so a nested copy of the managed program cannot report for its parent.
 /// This identifies CLI processes only; the caller compares their PID and birth identity.
 pub fn is_hook_process(cli: &Cli, image: &Path, managed: &Path) -> bool {
-    let profile = cli.profile();
-    profile.session.report.parent_is_program
-        && (image == managed || program_name(image) == profile.program.name)
+    needs_hook_process(cli)
+        && (image == managed || program_name(image) == cli.profile().program.name)
+}
+
+/// LIFE-48: whether a session hook of the CLI's counts only from the run's own process, as
+/// [`is_hook_process`] finds it.
+pub fn needs_hook_process(cli: &Cli) -> bool {
+    cli.profile().session.report.parent_is_program
 }
 
 /// The session file update a `SessionStart` hook asks for. `Some(Some(_))`: the session the CLI
 /// picked. `Some(None)`: none is picked. None: anything else, which leaves the file alone. The
 /// input's `hook_event_name` must be `SessionStart` and its `session_id` a session ID, or null or
 /// empty for none; an absolute one-line `transcript_path` says where the session is kept.
-pub fn session_from_hook(catalog: &Catalog, input: &[u8]) -> Option<Option<Reported>> {
+pub fn session_from_hook(rules: HookRules, input: &[u8]) -> Option<Option<Reported>> {
     let input: Value = serde_json::from_slice(input).ok()?;
     let event = input.get("hook_event_name")?.as_str()?;
     if event != "SessionStart" {
@@ -549,7 +583,9 @@ pub fn session_from_hook(catalog: &Catalog, input: &[u8]) -> Option<Option<Repor
     }
     let picked = match input.get("session_id")? {
         Value::Null => None,
-        Value::String(text) => picked_id(text, |id| registered_id(catalog, id))?,
+        Value::String(text) => picked_id(text, |id| {
+            rules.clis().iter().find_map(|cli| canonical_id(cli, id))
+        })?,
         _ => return None,
     };
     let saved_in = hook_transcript(&input);
@@ -593,10 +629,9 @@ pub fn approval_reply(cli: &Cli, input: &Value, server: Option<&str>) -> Option<
 }
 
 /// What the title hook's `input` says of the session: the answer of the first CLI that knows it.
-pub fn title_hook(catalog: &Catalog, input: &[u8]) -> SessionChange {
-    catalog
-        .drivers()
-        .map(|driver| driver.on_hook(&HookEvent::Title { input }).session)
+pub fn title_hook(rules: HookRules, input: &[u8]) -> SessionChange {
+    (rules.clis().iter())
+        .map(|cli| cli.driver().on_hook(&HookEvent::Title { input }).session)
         .find(|change| *change != SessionChange::Ignore)
         .unwrap_or_default()
 }
@@ -750,38 +785,11 @@ pub fn read_session_file(catalog: &Catalog, path: &Path) -> SessionFile {
     }
 }
 
-/// Why writing a session file failed.
-#[derive(Debug)]
-pub enum WriteFailure {
-    /// The file was not replaced; it holds what it held before.
-    NotWritten(io::Error),
-    /// The file was replaced, but syncing its folder failed, so a machine crash could lose the
-    /// change.
-    NotDurable(io::Error),
-}
-
-impl fmt::Display for WriteFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            WriteFailure::NotWritten(err) => write!(f, "the session file was not written: {err}"),
-            WriteFailure::NotDurable(err) => write!(
-                f,
-                "the session file was written, but its folder could not be synced: {err}"
-            ),
-        }
-    }
-}
-
 /// Makes the session file at `path` record `session`, or no session. Its folder must already
-/// exist.
-pub fn write_session_file(path: &Path, session: Option<&Reported>) -> Result<(), WriteFailure> {
+/// exist. On an error the file holds what it held before.
+pub fn write_session_file(path: &Path, session: Option<&Reported>) -> io::Result<()> {
     let text = session.map(file_text).unwrap_or_default();
-    replace_with(
-        path,
-        &text,
-        &|from, to| fs::rename(from, to),
-        &files::sync_folder,
-    )
+    replace_with(path, &text, &|from, to| fs::rename(from, to))
 }
 
 fn uuids() -> Vec<IdForm> {
@@ -973,25 +981,22 @@ fn file_text(session: &Reported) -> String {
     }
 }
 
-/// Puts `text` at `path` through a synced temporary file, moved over it by `rename`, then has the
-/// move made durable by `sync_folder`.
+/// Puts `text` at `path` through a synced temporary file, moved over it by `rename`. The folder is
+/// not synced: after a crash of the system the path holds the old file or the new one, whole.
 fn replace_with(
     path: &Path,
     text: &str,
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
-    sync_folder: &dyn Fn(&Path) -> io::Result<()>,
-) -> Result<(), WriteFailure> {
-    let folder = path.parent().ok_or_else(|| {
-        WriteFailure::NotWritten(io::Error::new(io::ErrorKind::InvalidInput, "no folder"))
-    })?;
-    let (temporary, file) = temporary_in(folder).map_err(WriteFailure::NotWritten)?;
+) -> io::Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
+    let (temporary, file) = temporary_in(folder)?;
     let moved = fill(file, text).and_then(|()| rename(&temporary, path));
-    if let Err(err) = moved {
+    if moved.is_err() {
         let _ = fs::remove_file(&temporary);
-        return Err(WriteFailure::NotWritten(err));
     }
-    // Readers may already see the new file, so a failed sync only reports.
-    sync_folder(folder).map_err(WriteFailure::NotDurable)
+    moved
 }
 
 /// A fresh owner-only file in `folder`, named after this process and a counter so that no two
@@ -1014,7 +1019,7 @@ fn temporary_in(folder: &Path) -> io::Result<(PathBuf, File)> {
 /// Writes `text` into `file` and syncs it.
 fn fill(mut file: File, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())?;
-    file.sync_all()
+    files::sync_to_disk(&file)
 }
 
 #[cfg(test)]
@@ -1178,8 +1183,21 @@ mod tests {
 
     #[test]
     fn a_session_is_the_run_s_own_only_where_no_cli_denies_it() {
-        assert!(owns_session(&CATALOG, &Env::new(), ID));
-        assert!(!owns_session(&CATALOG, &Env::new(), "ses_other"));
+        let every = HookRules::Every(&CATALOG);
+        assert!(every.owns_session(&Env::new(), ID));
+        assert!(!every.owns_session(&Env::new(), "ses_other"));
+    }
+
+    /// START-17: a hook that names its CLI takes that CLI's word alone, for the session's owner and
+    /// the ID's form.
+    #[test]
+    fn start_17_a_hook_that_names_its_cli_goes_by_that_cli_s_rule() {
+        let plain = HookRules::Of(CATALOG.get("plain").unwrap().unwrap());
+        assert!(plain.owns_session(&Env::new(), "ses_other"));
+        let titled = HookRules::Of(CATALOG.get("titled").unwrap().unwrap());
+        assert!(!titled.owns_session(&Env::new(), "ses_other"));
+        assert_eq!(title_hook(plain, b"mine"), SessionChange::Ignore);
+        assert_ne!(title_hook(titled, b"mine"), SessionChange::Ignore);
     }
 
     #[test]
@@ -1189,12 +1207,12 @@ mod tests {
             Registration::new::<Plain>("broken", "{"),
         ]);
         assert!(BROKEN.get("titled").unwrap().is_some());
-        assert!(!owns_session(&BROKEN, &Env::new(), ID));
+        assert!(!HookRules::Every(&BROKEN).owns_session(&Env::new(), ID));
     }
 
     #[test]
     fn only_a_session_start_with_a_uuid_or_no_session_is_written() {
-        let hook = |input: &str| session_from_hook(&ONE, input.as_bytes());
+        let hook = |input: &str| session_from_hook(HookRules::Every(&ONE), input.as_bytes());
         // An absolute path on this system.
         let transcript = match SYSTEM {
             System::Unix => "/x",
@@ -1276,11 +1294,17 @@ mod tests {
 
     #[test]
     fn the_first_cli_that_knows_a_title_answers_for_its_session() {
-        assert_eq!(title_hook(&CATALOG, b""), SessionChange::Clear);
-        assert!(
-            matches!(title_hook(&CATALOG, b"mine"), SessionChange::Set(found) if found.id == ID)
+        assert_eq!(
+            title_hook(HookRules::Every(&CATALOG), b""),
+            SessionChange::Clear
         );
-        assert_eq!(title_hook(&CATALOG, b"other"), SessionChange::Ignore);
+        assert!(
+            matches!(title_hook(HookRules::Every(&CATALOG), b"mine"), SessionChange::Set(found) if found.id == ID)
+        );
+        assert_eq!(
+            title_hook(HookRules::Every(&CATALOG), b"other"),
+            SessionChange::Ignore
+        );
     }
 
     #[test]
@@ -1364,18 +1388,15 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_before_the_rename_keeps_the_old_file_and_one_after_it_keeps_the_new_one() {
+    fn a_failed_rename_keeps_the_old_file() {
         let dir = folder("failures");
         let path = dir.join(SESSION_FILE);
         write_session_file(&path, saved(ID).as_ref()).unwrap();
         let other = "96da4482-2bae-4a45-b193-a5664c19826a";
-        let refused = replace_with(
-            &path,
-            &file_text(&Reported::saved(other)),
-            &|_, _| Err(io::Error::other("rename refused")),
-            &|_| Ok(()),
-        );
-        assert!(matches!(refused, Err(WriteFailure::NotWritten(_))));
+        let refused = replace_with(&path, &file_text(&Reported::saved(other)), &|_, _| {
+            Err(io::Error::other("rename refused"))
+        });
+        assert!(refused.is_err());
         assert_eq!(
             read_session_file(&ONE, &path),
             SessionFile::Session(ID.into()),
@@ -1386,18 +1407,6 @@ mod tests {
             1,
             "the temporary file is removed"
         );
-        let unsynced = replace_with(
-            &path,
-            &file_text(&Reported::saved(other)),
-            &|from, to| fs::rename(from, to),
-            &|_| Err(io::Error::other("sync refused")),
-        );
-        assert!(matches!(unsynced, Err(WriteFailure::NotDurable(_))));
-        assert_eq!(
-            read_session_file(&ONE, &path),
-            SessionFile::Session(other.into()),
-            "a published session is not taken back"
-        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1405,10 +1414,7 @@ mod tests {
     fn a_session_file_whose_folder_was_removed_is_not_written() {
         let dir = folder("removed");
         fs::remove_dir(&dir).unwrap();
-        assert!(matches!(
-            write_session_file(&dir.join(SESSION_FILE), saved(ID).as_ref()),
-            Err(WriteFailure::NotWritten(_))
-        ));
+        assert!(write_session_file(&dir.join(SESSION_FILE), saved(ID).as_ref()).is_err());
         assert!(!dir.exists(), "the folder is never created again");
     }
 }

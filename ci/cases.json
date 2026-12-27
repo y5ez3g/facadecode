@@ -3945,7 +3945,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
-        "framework/tests/tests/hooks.rs:547",
+        "framework/tests/tests/hooks.rs:549",
         "framework/crates/drivers/tests/launch.rs:102"
       ],
       "test": {
@@ -3959,7 +3959,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:603"
+        "framework/tests/tests/hooks.rs:605"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3972,7 +3972,7 @@
       "assertion": "Run the title hook with fixture input; verify the saved conversation and that only the configured title command's stdout reaches the CLI after it receives the original input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:449"
+        "framework/tests/tests/hooks.rs:451"
       ],
       "test": {
         "runner": "framework-scenario",

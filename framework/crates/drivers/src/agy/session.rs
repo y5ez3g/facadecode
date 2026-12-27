@@ -108,7 +108,7 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::session::{RunStart, run_start_reply, title_hook};
+    use facade_kernel::session::{HookRules, RunStart, run_start_reply, title_hook};
 
     use super::*;
     use crate::test_support::{ID, built_in, native_mcp_evidence, replays, resumes_with};
@@ -130,7 +130,7 @@ mod tests {
     /// input changes nothing.
     #[test]
     fn antigravity_s_title_names_the_conversation_it_shows() {
-        let title = |input: &str| title_hook(crate::catalog(), input.as_bytes());
+        let title = |input: &str| title_hook(HookRules::Every(crate::catalog()), input.as_bytes());
         let input = format!(
             r#"{{"product":"antigravity","session_id":"","conversation_id":"{}","agent_state":"idle"}}"#,
             ID.to_uppercase()

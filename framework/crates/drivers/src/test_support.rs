@@ -86,17 +86,18 @@ pub const YOLO_FOLDER: &str = "/work/app.worktrees/it's \"quoted\"";
 
 pub const RUN_TOKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-pub const HOOK: &str =
-    "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session'";
+/// What a session-start hook in these tests runs, up to the name of its CLI.
+const HOOK: &str =
+    "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session' --cli ";
 
 /// The session-start hook of `cli`'s runs in these tests, for the shell `cli` runs it with.
 pub fn hook(cli: &str) -> String {
     if SYSTEM == System::Windows && cli != "claude" {
-        facade_kernel::config::encoded_powershell(
-            "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session'; exit $LASTEXITCODE",
-        )
+        facade_kernel::config::encoded_powershell(&format!(
+            "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}'; exit $LASTEXITCODE"
+        ))
     } else {
-        HOOK.to_string()
+        format!("{HOOK}{cli}")
     }
 }
 
@@ -478,9 +479,13 @@ pub fn reports_its_session(cli: &str, reports: impl Fn(&CommandLine) -> bool) {
     );
 }
 
-/// The command by which a hook of `cli` runs `facade hook <event>`.
+/// The command by which a hook of `cli` runs `facade hook <event>`, which names the CLI after the
+/// run's file.
 pub fn reporting(name: &str, event: &str, args: &[&str], variables: &[(&str, &str)]) -> String {
-    let args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
+    let mut args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
+    if !args.is_empty() {
+        args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
+    }
     let variables = variables.iter().copied();
     hook_command(
         built_in(name).profile(),

@@ -358,16 +358,19 @@ mod tests {
     }
 
     /// Antigravity's title command for the runs of these tests, which reports their session.
-    pub(super) const TITLE: &str =
-        "'/opt/facade' hook title '/home/.facade/framework/runs/a3/1f/session'";
-
-    /// [`TITLE`] for the shell Antigravity runs it with.
     pub(super) fn title_hook() -> String {
+        title_hook_before("")
+    }
+
+    /// [`title_hook`], with `theirs`, the person's own title command as a quoted word after a
+    /// space, for the shell Antigravity runs it with.
+    pub(super) fn title_hook_before(theirs: &str) -> String {
+        const FILE: &str = "'/home/.facade/framework/runs/a3/1f/session'";
         by_system(
-            TITLE,
-            &encoded_powershell(
-                "& '/opt/facade' 'hook' 'title' '/home/.facade/framework/runs/a3/1f/session'; exit $LASTEXITCODE",
-            ),
+            &format!("'/opt/facade' hook title {FILE}{theirs} --cli agy"),
+            &encoded_powershell(&format!(
+                "& '/opt/facade' 'hook' 'title' {FILE}{theirs} '--cli' 'agy'; exit $LASTEXITCODE"
+            )),
         )
     }
 

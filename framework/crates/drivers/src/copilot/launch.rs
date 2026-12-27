@@ -111,15 +111,17 @@ fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
     let plugin = run.folder.join(PLUGIN);
     let manifest = json!({ "name": "facade-code-session", "version": "1.0.0" });
     let file = file.to_string_lossy();
+    let cli = &run.profile().catalog.cli;
     let bash = format!(
-        "exec {} hook session-start {}",
+        "exec {} hook session-start {} --cli {cli}",
         shell_word(run.facade),
         shell_word(&file),
     );
     let powershell = format!(
-        "& {} 'hook' 'session-start' {}; exit $LASTEXITCODE",
+        "& {} 'hook' 'session-start' {} '--cli' {}; exit $LASTEXITCODE",
         powershell_word(run.facade),
         powershell_word(&file),
+        powershell_word(cli),
     );
     let hooks = json!({
         "version": 1,

@@ -314,7 +314,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and Linux and only the command on Windows.
 - `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`,
   `make_private`, `is_private` (Unix modes; nothing on Windows, where files inherit their folder's
-  access), `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
+  access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
   the running machine.
 - `settings::{read, settings_file, shown, is_space, Settings, SourceLocation}`. The settings path
   is available before the file exists.
