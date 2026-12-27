@@ -17,7 +17,6 @@ use crate::rules::catalog::{Catalog, Cli, Env, given, is_uuid};
 use crate::rules::config::{encoded_powershell, powershell_word};
 use crate::rules::environment::{EnvironmentRule, Role};
 use crate::rules::rule_text::Wrong;
-use crate::rules::session::canonical_id;
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
 pub const SERVER: &str = "facade";
@@ -149,27 +148,87 @@ pub enum Evidence {
     MetadataSession,
 }
 
-/// What the CLIs write where they cut a long argument short. A message that holds one was cut
-/// before Facade Framework got it.
-pub fn truncation_marks(catalog: &Catalog) -> impl Iterator<Item = &str> {
-    (catalog.clis().iter()).filter_map(|cli| cli.profile().mcp.truncation_mark.as_deref())
+impl NativeRelayHost {
+    /// Whether a process between the managed CLI and its relay, running the executable `observed`,
+    /// is this one. `managed` reads the managed process's executable.
+    pub fn matches(
+        &self,
+        observed: Option<&Path>,
+        managed: impl FnOnce() -> Option<PathBuf>,
+    ) -> bool {
+        let Some(image) = observed else {
+            return false;
+        };
+        match self {
+            Self::ManagedExecutable => managed().as_deref() == Some(image),
+            Self::Executable(name) => program_name(image) == *name,
+        }
+    }
 }
 
-/// Whether the CLI gets the managed instructions through its own channel, so that the MCP server
-/// leaves them out.
-pub fn instructs_by_hook(cli: &Cli) -> bool {
-    cli.profile().mcp.managed_instructions_from_hook
+impl Catalog {
+    /// What the CLIs write where they cut a long argument short. A message that holds one was cut
+    /// before Facade Framework got it.
+    pub fn truncation_marks(&self) -> impl Iterator<Item = &str> {
+        (self.clis().iter()).filter_map(|cli| cli.profile().mcp.truncation_mark.as_deref())
+    }
 }
 
-/// Whether the CLI starts the relay at startup and lists its tools only on the first turn.
-pub fn defers_tool_list(cli: &Cli) -> bool {
-    cli.profile().mcp.deferred_tool_list
-}
+impl Cli {
+    /// Whether the CLI gets the managed instructions through its own channel, so that the MCP
+    /// server leaves them out.
+    pub fn instructs_by_hook(&self) -> bool {
+        self.profile().mcp.managed_instructions_from_hook
+    }
 
-/// What a person types in the CLI to reload its MCP servers. None where the CLI is not known, or
-/// has no such command.
-pub fn reconnect_hint(cli: Option<&Cli>) -> Option<&str> {
-    cli?.profile().mcp.reconnect_command.as_deref()
+    /// Whether the CLI starts the relay at startup and lists its tools only on the first turn.
+    pub fn defers_tool_list(&self) -> bool {
+        self.profile().mcp.deferred_tool_list
+    }
+
+    /// What a person types in the CLI to reload its MCP servers, where it has such a command.
+    pub fn reconnect_command(&self) -> Option<&str> {
+        self.profile().mcp.reconnect_command.as_deref()
+    }
+
+    /// The processes from the managed CLI to its relay's parent. An empty chain means that the
+    /// managed process starts the relay itself; None, that a relay without a credential is never
+    /// the run's.
+    pub fn native_relay_chain(&self) -> Option<&[NativeRelayHost]> {
+        self.profile().mcp.native_relay_chain.as_deref()
+    }
+
+    /// Checks whether the relay identifies the run's session. The caller has already verified the
+    /// connection. CLIs whose rules require no session evidence always pass. The rest must match
+    /// `recorded` using `meta` or the environment read by `relay_env`. Without `recorded`, only an
+    /// ID from the environment that passes `live` can match.
+    pub fn relay_session_matches<E>(
+        &self,
+        recorded: Option<&str>,
+        meta: Option<&Value>,
+        relay_env: impl FnOnce() -> Option<Env>,
+        live: impl FnOnce(&str) -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        if !names_session(self) {
+            return Ok(true);
+        }
+        let variable = session_variable(self);
+        let env = if variable.is_some() {
+            let Some(env) = relay_env() else {
+                return Ok(false);
+            };
+            env
+        } else {
+            Env::new()
+        };
+        if let Some(session) = recorded {
+            return Ok(session_evidence(self, session, &env, meta));
+        }
+        let Some(id) = variable.and_then(|name| env_var(&env, name)) else {
+            return Ok(false);
+        };
+        live(id)
+    }
 }
 
 /// Facade Framework's MCP server for one run: the relay that the run's CLI starts.
@@ -303,64 +362,9 @@ pub fn foreign_server(place: impl Display) -> String {
     )
 }
 
-/// The processes from the managed CLI to its relay's parent. An empty chain means that the managed
-/// process starts the relay itself; None, that a relay without a credential is never the run's.
-pub fn native_chain(cli: &Cli) -> Option<&[NativeRelayHost]> {
-    cli.profile().mcp.native_relay_chain.as_deref()
-}
-
-/// Whether a process between the managed CLI and its relay, running the executable `observed`, is
-/// the `expected` one. `managed` reads the managed process's executable.
-pub fn native_host_matches(
-    expected: &NativeRelayHost,
-    observed: Option<&Path>,
-    managed: impl FnOnce() -> Option<PathBuf>,
-) -> bool {
-    let Some(image) = observed else {
-        return false;
-    };
-    match expected {
-        NativeRelayHost::ManagedExecutable => managed().as_deref() == Some(image),
-        NativeRelayHost::Executable(name) => program_name(image) == *name,
-    }
-}
-
-/// Whether the relay's native session is the run's. `relay_env` reads the relay's environment,
-/// which only a CLI that names its session there needs. `evidence` compares the run's `recorded`
-/// session with the call's. Before the run has reported one, `live` checks the session the relay
-/// names against the running CLI.
-pub fn native_session_matches<E>(
-    cli: &Cli,
-    recorded: Option<&str>,
-    relay_env: impl FnOnce() -> Option<Env>,
-    evidence: impl FnOnce(&str, &Env) -> bool,
-    live: impl FnOnce(&str) -> Result<bool, E>,
-) -> Result<bool, E> {
-    if !names_session(cli) {
-        return Ok(true);
-    }
-    let variable = session_variable(cli);
-    let env = if variable.is_some() {
-        let Some(env) = relay_env() else {
-            return Ok(false);
-        };
-        env
-    } else {
-        Env::new()
-    };
-    if let Some(session) = recorded {
-        return Ok(evidence(session, &env));
-    }
-    let Some(id) = variable.and_then(|name| env_var(&env, name)) else {
-        return Ok(false);
-    };
-    live(id)
-}
-
-/// Whether this call carries the canonical session ID of the run where its CLI names it. The
-/// caller verifies the relay's connection to the run before using this evidence.
-pub fn session_evidence(cli: &Cli, recorded: &str, relay_env: &Env, meta: Option<&Value>) -> bool {
-    if canonical_id(cli, recorded).as_deref() != Some(recorded) {
+/// Whether this call carries the canonical session ID of the run where its CLI names it.
+fn session_evidence(cli: &Cli, recorded: &str, relay_env: &Env, meta: Option<&Value>) -> bool {
+    if cli.canonical_session_id(recorded).as_deref() != Some(recorded) {
         return false;
     }
     let mcp = &cli.profile().mcp;
@@ -426,7 +430,7 @@ mod tests {
     fn truncation_marks_come_from_every_cli_that_has_one() {
         let marked = json!({ "catalog": { "order": 2 }, "mcp": { "truncation_mark": "[cut]" } });
         let catalog = catalog(&[("one", json!({})), ("two", marked)]);
-        assert_eq!(truncation_marks(&catalog).collect::<Vec<_>>(), ["[cut]"]);
+        assert_eq!(catalog.truncation_marks().collect::<Vec<_>>(), ["[cut]"]);
     }
 
     /// The script that encoded PowerShell's last argument holds.
@@ -510,39 +514,21 @@ mod tests {
     fn a_host_runs_the_managed_executable_or_the_named_one() {
         let managed = || Some(PathBuf::from("/opt/tool"));
         let same = NativeRelayHost::ManagedExecutable;
-        assert!(native_host_matches(
-            &same,
-            Some(Path::new("/opt/tool")),
-            managed
-        ));
-        assert!(!native_host_matches(
-            &same,
-            Some(Path::new("/opt/other")),
-            managed
-        ));
-        assert!(!native_host_matches(
-            &same,
-            Some(Path::new("/opt/tool")),
-            || None
-        ));
-        assert!(!native_host_matches(&same, None, || None));
+        assert!(same.matches(Some(Path::new("/opt/tool")), managed));
+        assert!(!same.matches(Some(Path::new("/opt/other")), managed));
+        assert!(!same.matches(Some(Path::new("/opt/tool")), || None));
+        assert!(!same.matches(None, || None));
         let named = NativeRelayHost::Executable("helper".into());
-        assert!(native_host_matches(
-            &named,
-            Some(Path::new("/opt/helper")),
-            || None
-        ));
-        assert!(!native_host_matches(
-            &named,
-            Some(Path::new("/opt/tool")),
-            managed
-        ));
+        assert!(named.matches(Some(Path::new("/opt/helper")), || None));
+        assert!(!named.matches(Some(Path::new("/opt/tool")), managed));
     }
 
     /// SEC-25: a relay is the run's only by the session source its CLI declares, and the running
     /// CLI is asked only before the run has reported a session.
     #[test]
     fn a_native_session_is_checked_where_the_cli_declares_it() {
+        const ONE: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+        const TWO: &str = "96da4482-2bae-4a45-b193-a5664c19826a";
         let catalog = catalog(&[
             ("none", json!({})),
             (
@@ -559,11 +545,10 @@ mod tests {
             ),
         ]);
         let check = |cli: &str, recorded, env: Option<&str>| {
-            native_session_matches(
-                catalog.get(cli).unwrap().unwrap(),
+            catalog.get(cli).unwrap().unwrap().relay_session_matches(
                 recorded,
+                Some(&json!({ "session": ONE })),
                 || Some(Env::from([("TOOL_SESSION".to_owned(), env?.to_owned())])),
-                |session, env| env.get("TOOL_SESSION").is_none_or(|given| given == session),
                 |id| {
                     if id == "live" {
                         Ok(true)
@@ -574,12 +559,13 @@ mod tests {
             )
         };
         assert_eq!(check("none", None, None), Ok(true));
-        assert_eq!(check("env", Some("one"), None), Ok(false), "unread");
-        assert_eq!(check("env", Some("one"), Some("one")), Ok(true));
-        assert_eq!(check("env", Some("one"), Some("two")), Ok(false));
+        assert_eq!(check("env", Some(ONE), None), Ok(false), "unread");
+        assert_eq!(check("env", Some(ONE), Some(ONE)), Ok(true));
+        assert_eq!(check("env", Some(ONE), Some(TWO)), Ok(false));
         assert_eq!(check("env", None, Some("live")), Ok(true));
         assert_eq!(check("env", None, Some("gone")), Err("gone".into()));
-        assert_eq!(check("meta", Some("one"), None), Ok(true));
+        assert_eq!(check("meta", Some(ONE), None), Ok(true));
+        assert_eq!(check("meta", Some(TWO), None), Ok(false));
         assert_eq!(check("meta", None, None), Ok(false));
     }
 
@@ -604,8 +590,8 @@ mod tests {
             ),
         ]);
         let cli = |name: &str| catalog.get(name).unwrap().unwrap();
-        assert_eq!(native_chain(cli("none")), None);
-        assert_eq!(native_chain(cli("meta")), Some(&[][..]));
+        assert_eq!(cli("none").native_relay_chain(), None);
+        assert_eq!(cli("meta").native_relay_chain(), Some(&[][..]));
         assert_eq!(session_variable(cli("env")), Some("TOOL_SESSION"));
         assert_eq!(
             ["none", "meta", "env"].map(|name| names_session(cli(name))),

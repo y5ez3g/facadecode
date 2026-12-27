@@ -322,7 +322,6 @@ mod tests {
     use facade_base::model::error::Reason;
     use facade_kernel::rules::environment::remove_run_environment;
     use facade_kernel::rules::launch::{CommandLine, LaunchOrigin, plan};
-    use facade_kernel::rules::mcp::instructs_by_hook;
 
     use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
@@ -932,7 +931,7 @@ mod tests {
 
     #[test]
     fn its_server_gives_the_run_no_instructions() {
-        assert!(instructs_by_hook(built_in("agy")));
+        assert!(built_in("agy").instructs_by_hook());
     }
 
     /// Antigravity's merged settings, which may hold the person's keys, reach it in a file of the

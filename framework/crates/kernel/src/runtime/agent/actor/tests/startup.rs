@@ -327,7 +327,7 @@ async fn start_13_terminal_setup_and_half_frames_have_unknown_input() {
 
 async fn actor_readying_tools(folder: &Path, deliveries: Arc<dyn Ledger>) -> (Actor, TestCli) {
     let (mut actor, mut cli) = actor_with_cli(folder, deliveries.clone()).await;
-    let program = crate::rules::catalog::cli(Some("agy"));
+    let program = crate::runtime::catalog::cli_if_valid(Some("agy"));
     actor.cli = program;
     actor.typist = Typist::new(program, None, deliveries);
     actor.readiness = Readiness::new(program, &actor.id);
@@ -396,7 +396,7 @@ async fn a_slow_trust_answer_readies_tools_on_the_first_composer() {
     let (messages, _) = messages();
     let deliveries = messages.delivery_handle();
     let (mut actor, _cli) = actor_with_cli(&home, deliveries.clone()).await;
-    let program = crate::rules::catalog::cli(Some("agy"));
+    let program = crate::runtime::catalog::cli_if_valid(Some("agy"));
     let started = Instant::now();
     actor.cli = program;
     actor.state = StateTracker::new(
@@ -785,7 +785,7 @@ async fn split_focus_keeps_startup_watching_until_a_persons_key_arrives() {
     let folder = facade_base::test_support::TestFolder::new("actor-startup-passive-focus");
     let (messages, _) = messages();
     let (mut actor, _cli) = actor_with_cli(&folder, messages.delivery_handle()).await;
-    let program = crate::rules::catalog::cli(Some("agy"));
+    let program = crate::runtime::catalog::cli_if_valid(Some("agy"));
     actor.cli = program;
     actor.readiness = Readiness::new(program, &actor.id);
     actor.ready_at = actor.readiness.begin(

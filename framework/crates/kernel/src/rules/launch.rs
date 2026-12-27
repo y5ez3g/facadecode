@@ -18,9 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::rules::arguments::{
-    Added, ArgsGrammar, Choices, chooses_session, named_session, replayable,
-};
+use crate::rules::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session};
 use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::rules::config::{merge_settings, toml_string};
 use crate::rules::environment::{EnvironmentRule, RunVariables, Variable};
@@ -752,7 +750,7 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
             )
         })?);
         command.extend(rule_args(&run));
-        replayed = replayable(run.cli, run.words);
+        replayed = run.cli.replayable(run.words);
         run.words = &replayed;
     } else {
         command.extend(rule_args(&run));

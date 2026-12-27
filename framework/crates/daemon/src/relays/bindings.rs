@@ -68,8 +68,8 @@ impl Bindings {
         if !self.predates_migration(process) {
             return;
         }
-        let Some(chain) =
-            crate::catalog::cli(rule).and_then(facade_kernel::rules::mcp::native_chain)
+        let Some(chain) = crate::catalog::cli_if_valid(rule)
+            .and_then(facade_kernel::rules::catalog::Cli::native_relay_chain)
         else {
             return;
         };

@@ -27,7 +27,7 @@ impl Session for Driver {
         history.under(root, list)
     }
 
-    fn is_live(
+    fn has_session_open(
         &self,
         folder: &Path,
         env: &Env,
@@ -317,7 +317,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use facade_base::test_support::TestFolder;
-    use facade_kernel::rules::session::{approval_reply, find, is_live, list};
+    use facade_kernel::rules::session::approval_reply;
     use serde_json::{Value, json};
 
     use crate::test_support::{ID, built_in, replays, resumes_with};
@@ -423,7 +423,10 @@ mod tests {
         std::fs::write(&transcript, format!("{route}\n")).unwrap();
         let environment = BTreeMap::from([("XDG_DATA_HOME".into(), data.to_str().unwrap().into())]);
         let cli = crate::catalog().get("muse").unwrap().unwrap();
-        let matches = |cwd, pid, began| is_live(cli, cwd, &environment, ID, pid, began).unwrap();
+        let matches = |cwd, pid, began| {
+            cli.has_session_open(cwd, &environment, ID, pid, began)
+                .unwrap()
+        };
         let before = UNIX_EPOCH + Duration::from_micros(RECORDED_AT - 1);
         let after = UNIX_EPOCH + Duration::from_micros(RECORDED_AT + 1);
         assert!(matches(&workspace, 1001, before));
@@ -476,18 +479,23 @@ mod tests {
         let environment = BTreeMap::from([("XDG_DATA_HOME".into(), data.to_str().unwrap().into())]);
         let cli = crate::catalog().get("muse").unwrap().unwrap();
 
-        let found = find(cli, &workspace, &environment, &[], ID, None)
+        let found = cli
+            .saved_session(&workspace, &environment, &[], ID, None)
             .unwrap()
             .expect("the running session is already in Muse's transcript");
         assert_eq!(found.id, ID);
         assert_eq!(found.folder, workspace);
         assert_eq!(found.title.as_deref(), Some("Explain a flange"));
         assert!(
-            find(cli, &home, &environment, &[], ID, None)
+            cli.saved_session(&home, &environment, &[], ID, None)
                 .unwrap()
                 .is_none()
         );
-        assert!(list(cli, &workspace, &environment, &[]).unwrap().is_empty());
+        assert!(
+            cli.saved_sessions(&workspace, &environment, &[])
+                .unwrap()
+                .is_empty()
+        );
 
         index
             .execute(
@@ -495,7 +503,8 @@ mod tests {
                 [ID, workspace.to_str().unwrap(), log.to_str().unwrap()],
             )
             .unwrap();
-        let untitled = find(cli, &workspace, &environment, &[], ID, None)
+        let untitled = cli
+            .saved_session(&workspace, &environment, &[], ID, None)
             .unwrap()
             .unwrap();
         assert_eq!(untitled.title.as_deref(), Some("Explain a flange"));
@@ -506,7 +515,8 @@ mod tests {
                 [],
             )
             .unwrap();
-        let indexed = find(cli, &workspace, &environment, &[], ID, None)
+        let indexed = cli
+            .saved_session(&workspace, &environment, &[], ID, None)
             .unwrap()
             .unwrap();
         assert_eq!(indexed.title.as_deref(), Some("Indexed prompt"));

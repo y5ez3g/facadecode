@@ -26,8 +26,8 @@ use facade_kernel::rules::project::{
 use facade_kernel::rules::session::{self as cli_session, HookHost};
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
-use crate::rules::catalog;
 use crate::runtime::Launch;
+use crate::runtime::catalog;
 
 pub(crate) use folder::RunFiles;
 pub use folder::note_automatic_trust;
@@ -256,7 +256,7 @@ impl Preparation {
     /// daemon recovery: the CLI's driver tells by the run's folder. A run whose CLI shares a
     /// project entry keeps using the one its folder holds.
     pub(crate) fn recover_project_files(&self, id: &str, rule: Option<&str>, cwd: &Path) {
-        let Some(cli) = catalog::cli(rule) else {
+        let Some(cli) = catalog::cli_if_valid(rule) else {
             return;
         };
         let run = folder::find(&self.folders, id);
@@ -442,7 +442,7 @@ mod tests {
     }
 
     fn known(cli: &str) -> &'static Cli {
-        catalog::cli(Some(cli)).unwrap()
+        catalog::cli_if_valid(Some(cli)).unwrap()
     }
 
     /// Preparation for the Facade home `home`, whose programs are in place.

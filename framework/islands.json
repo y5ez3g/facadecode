@@ -68,10 +68,11 @@
 					"to": ["daemon"],
 					"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
 					"names": [
-						"rules::arguments", "rules::catalog", "rules::entries", "rules::history", "rules::launch",
-						"rules::mcp", "rules::project", "rules::session"
+						"rules::catalog::Catalog", "rules::catalog::Cli", "rules::entries",
+						"rules::history::SavedSession", "rules::launch::LaunchOrigin",
+						"rules::mcp::NativeRelayHost", "rules::mcp::RUN_CREDENTIAL_ARG"
 					],
-					"promises": "These operations read data and compute results without changing the data.",
+					"promises": "`facade` installs the catalog once at startup, before the daemon uses it. Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. These queries leave the data unchanged.",
 					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
 				},
 				{

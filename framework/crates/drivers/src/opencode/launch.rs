@@ -955,11 +955,7 @@ mod tests {
     #[test]
     fn the_rule_names_the_relay_s_native_host() {
         assert!(matches!(
-            built_in("opencode")
-                .profile()
-                .mcp
-                .native_relay_chain
-                .as_deref(),
+            built_in("opencode").native_relay_chain(),
             Some([NativeRelayHost::ManagedExecutable])
         ));
     }

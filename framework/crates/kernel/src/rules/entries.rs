@@ -342,8 +342,17 @@ impl Entry {
             .map_err(|reason| self.error(Reason::Unsupported, reason))
     }
 
-    /// Whether its type accepts `choice` (`model` or `effort`) from Facade Framework (SET-12).
-    pub fn takes(&self, choice: &str) -> bool {
+    /// Whether its type accepts a model from Facade Framework (SET-12).
+    pub fn takes_model(&self) -> bool {
+        self.takes("model")
+    }
+
+    /// Whether its type accepts an effort from Facade Framework (SET-12).
+    pub fn takes_effort(&self) -> bool {
+        self.takes("effort")
+    }
+
+    fn takes(&self, choice: &str) -> bool {
         self.cli()
             .is_some_and(|cli| cli.profile().choices().takes(choice))
     }
@@ -357,8 +366,8 @@ impl Entry {
     ) -> Option<String> {
         let cli = self.display_name();
         let (choice, what) = match (
-            model.is_some() && !self.takes("model"),
-            effort.is_some() && !self.takes("effort"),
+            model.is_some() && !self.takes_model(),
+            effort.is_some() && !self.takes_effort(),
         ) {
             (false, false) => return None,
             (true, false) => ("model", "a model"),

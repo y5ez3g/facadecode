@@ -6,7 +6,6 @@ use facade_drivers::test_support::{
     Asked, PERSON, PERSON_OPTION, RUN_TOKEN, SessionReport, built_in, described_launches, report,
     resume, scratch, start, start_in_a_project, test_server, words,
 };
-use facade_kernel::rules::arguments::replayable;
 use facade_kernel::rules::launch::{CommandLine, GivenTools};
 use facade_kernel::rules::session::Capture;
 use std::collections::BTreeMap;
@@ -44,7 +43,7 @@ fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
             "{cli}: {:?}",
             start.command
         );
-        assert!(replayable(rule, &given).is_empty(), "{cli}");
+        assert!(rule.replayable(&given).is_empty(), "{cli}");
         let resume = resume(
             rule,
             session,

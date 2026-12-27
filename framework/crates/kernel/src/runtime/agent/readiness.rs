@@ -722,7 +722,7 @@ mod tests {
         ))
         .unwrap();
         let bytes = sample["output"].as_str().unwrap().as_bytes();
-        let cli = crate::rules::catalog::cli(Some("copilot"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
         for cut in 0..=bytes.len() {
             let mut screen = Screen::new(129, 16, 0);
             let now = Instant::now();
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn copilot_startup_confirms_only_the_selected_one_time_trust() {
-        let cli = crate::rules::catalog::cli(Some("copilot"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
         for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
             let mut screen = Screen::new(120, 30, 0);
             let first = if selected == 1 { '❯' } else { ' ' };
@@ -830,7 +830,7 @@ mod tests {
     #[test]
     fn a_composer_after_a_question_uses_the_resumed_startup_bound() {
         let started = Instant::now();
-        let cli = crate::rules::catalog::cli(Some("agy"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
         let mut screen = Screen::new(80, 24, 0);
         screen.feed(b"> ");
         for delay in [Duration::from_secs(1), START_TIMEOUT * 2] {
@@ -890,7 +890,7 @@ mod tests {
 
     #[test]
     fn start_47_only_a_new_stable_command_echo_authorizes_enter() {
-        let cli = crate::rules::catalog::cli(Some("agy"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
         let mut readiness = Readiness::new(cli, "a1");
         let mut screen = Screen::new(80, 24, 0);
         let start = Instant::now();
@@ -939,7 +939,7 @@ mod tests {
 
     #[test]
     fn a_late_tool_panel_keeps_the_persons_keys_until_it_is_ready_or_the_start_ends() {
-        let cli = crate::rules::catalog::cli(Some("agy"));
+        let cli = crate::runtime::catalog::cli_if_valid(Some("agy"));
         for (echoes, finishes) in [(true, true), (true, false), (false, false)] {
             let mut readiness = Readiness::new(cli, "a1");
             let mut screen = Screen::new(80, 24, 0);

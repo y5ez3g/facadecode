@@ -4,7 +4,6 @@
 use facade_base::api_v1::ErrorBody;
 use facade_base::key_input::{KeyProblem, NAMED_KEYS, key_problems};
 use facade_base::model::terminal::first_control;
-use facade_kernel::rules::mcp::truncation_marks;
 use serde_json::{Map, Value, json};
 
 use super::{Problems, envelope};
@@ -15,7 +14,9 @@ pub(super) fn check_text(arguments: &Map<String, Value>, problems: &mut Problems
     let Some(text) = arguments.get("text").and_then(Value::as_str) else {
         return;
     };
-    let cut = truncation_marks(catalog()).find(|mark| text.starts_with(mark));
+    let cut = catalog()
+        .truncation_marks()
+        .find(|mark| text.starts_with(mark));
     if let Some(mark) = cut {
         problems.add(format!(
             "text starts with {mark:?}: its beginning was truncated. Retype the full text in \

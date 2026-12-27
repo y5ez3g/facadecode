@@ -86,7 +86,7 @@ mod tests {
     use ManagedAgentState::*;
 
     fn glyph() -> Glyph {
-        Glyph::new(crate::rules::catalog::cli(Some("claude")))
+        Glyph::new(crate::runtime::catalog::cli_if_valid(Some("claude")))
     }
 
     #[test]

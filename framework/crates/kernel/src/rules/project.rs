@@ -70,8 +70,9 @@ pub trait Project {
         RecoveredProject::default()
     }
 
-    /// What a project Guest that a managed run started beside its own server is told.
-    fn guest_reply(&self, _project: &Path, _home: &Path) -> Option<String> {
+    /// Returns a daemon log warning explaining why a relay from `project` joined as a Guest
+    /// alongside the managed run's own relay.
+    fn guest_warning(&self, _project: &Path, _home: &Path) -> Option<String> {
         None
     }
 
@@ -516,29 +517,45 @@ pub fn recover(
     (cli.driver()).recover(cli.profile(), run, program, host)
 }
 
-/// Whether a relay with environment `env` carries the marker of the run `info` that an earlier
-/// protocol started, where the Guest entry of its CLI can serve the run.
-pub fn legacy_run_matches(
-    env: &Env,
-    guest_cli: Option<&str>,
-    info: &ManagedAgent,
-    catalog: &Catalog,
-) -> bool {
-    env_var(env, "FACADE_AGENT") == Some(info.agent_id.as_str())
-        && guest_cli.is_none_or(|cli| {
-            let known = catalog.get(cli).ok().flatten();
-            let reported = known
-                .and_then(own_session_variable)
-                .and_then(|name| env_var(env, name))
-                .filter(|session| is_session_id(session));
-            info.cli == cli
-                && known.is_some_and(serves_guest)
-                && info
-                    .session
-                    .as_deref()
-                    .zip(reported)
-                    .is_none_or(|(known, given)| known == given)
-        })
+impl Catalog {
+    /// Whether a relay with environment `env` carries the marker of the run `info` that an earlier
+    /// protocol started, where the Guest entry of its CLI can serve the run.
+    pub fn legacy_run_matches(
+        &self,
+        env: &Env,
+        guest_cli: Option<&str>,
+        info: &ManagedAgent,
+    ) -> bool {
+        env_var(env, "FACADE_AGENT") == Some(info.agent_id.as_str())
+            && guest_cli.is_none_or(|cli| {
+                let known = self.cli_if_valid(Some(cli));
+                let reported = known
+                    .and_then(own_session_variable)
+                    .and_then(|name| env_var(env, name))
+                    .filter(|session| is_session_id(session));
+                info.cli == cli
+                    && known.is_some_and(serves_guest)
+                    && info
+                        .session
+                        .as_deref()
+                        .zip(reported)
+                        .is_none_or(|(known, given)| known == given)
+            })
+    }
+
+    /// The CLI whose project server a session of `guest` can use as a Guest.
+    pub fn project_host(&self, guest: &str) -> Option<&Cli> {
+        (self.clis().iter().copied())
+            .find(|cli| cli.profile().project.project_guest.as_deref() == Some(guest))
+    }
+}
+
+impl Cli {
+    /// Returns the warning from [`Project::guest_warning`] for `project` and the run's Facade home
+    /// `home`. This call blocks.
+    pub fn guest_warning(&self, project: &Path, home: &Path) -> Option<String> {
+        self.driver().guest_warning(project, home)
+    }
 }
 
 /// Each project with a record, and the CLI whose record it is ([`Project::placed_projects`]).
@@ -556,20 +573,9 @@ pub fn retire_placed(cli: &Cli, records: &Path, project: &Path) -> Result<Option
     cli.driver().retire_placed(records, project)
 }
 
-/// The CLI whose project server a session of `guest` can use as a Guest.
-pub fn project_host<'a>(catalog: &'a Catalog, guest: &str) -> Option<&'a Cli> {
-    (catalog.clis().iter().copied())
-        .find(|cli| cli.profile().project.project_guest.as_deref() == Some(guest))
-}
-
 /// Whether a Guest's server entry can serve the run itself.
 pub fn serves_guest(cli: &Cli) -> bool {
     cli.profile().project.serve_guest
-}
-
-/// See [`Project::guest_reply`].
-pub fn guest_reply(cli: &Cli, project: &Path, home: &Path) -> Option<String> {
-    cli.driver().guest_reply(project, home)
 }
 
 /// `bytes` as a JSON object without comments or trailing commas, the one form Facade can write

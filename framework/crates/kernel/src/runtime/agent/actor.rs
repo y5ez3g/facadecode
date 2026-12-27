@@ -139,7 +139,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         ..
     } = start;
     // The agent reads its CLI by what this build has under the rule's name.
-    let cli = crate::rules::catalog::cli(rule.as_deref());
+    let cli = crate::runtime::catalog::cli_if_valid(rule.as_deref());
     if let ScreenStart::Recovered { log: Some(log), .. } = &screen {
         links.shared.record.lock().unwrap().status.title = log.recovered_title.clone();
     }

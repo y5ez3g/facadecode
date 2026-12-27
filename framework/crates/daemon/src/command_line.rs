@@ -18,10 +18,8 @@ use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
 use facade_base::settings::Settings;
-use facade_kernel::rules::arguments;
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::entries::{self, ChoiceWording, Entry, LaunchOptions};
-use facade_kernel::rules::session;
 use facade_kernel::runtime::{Resolved, Want};
 
 use crate::catalog::catalog;
@@ -125,7 +123,7 @@ impl Configured {
     pub(crate) fn saved_options(&self) -> LaunchOptions {
         let mut options = self.options.clone();
         if let Some(cli) = self.built_in {
-            options.args = arguments::replayable(cli, &options.args);
+            options.args = cli.replayable(&options.args);
         }
         options
     }
@@ -156,7 +154,7 @@ impl Configured {
 /// Checks session support before the configured CLI starts.
 pub(crate) fn check_session(configured: &Configured) -> Result<(), ErrorBody> {
     match configured.built_in {
-        Some(cli) if session::resumes(cli) => Ok(()),
+        Some(cli) if cli.resumes() => Ok(()),
         _ => {
             let message = format!(
                 "{} does not support resuming sessions through Facade Framework",
@@ -323,8 +321,8 @@ fn clis_from(environment: &BTreeMap<String, String>, folder: &str) -> CliListRes
                 problem: checked.err().map(|error| error.message),
                 not_installed,
                 overrides: Overrides {
-                    model: entry.takes("model"),
-                    effort: entry.takes("effort"),
+                    model: entry.takes_model(),
+                    effort: entry.takes_effort(),
                 },
             })
         })

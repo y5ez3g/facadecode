@@ -13,8 +13,8 @@ use facade_kernel::rules::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::rules::catalog::catalog;
 use crate::runtime::Launch;
+use crate::runtime::catalog::catalog;
 
 const READ_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -38,7 +38,7 @@ pub(super) fn to_resume<'a>(
             "has no session to resume yet; the CLI has not saved one, which can happen before its first turn",
         )
     };
-    let renews = cli_session::renews_unsaved_session(cli);
+    let renews = cli.renews_unsaved_session();
     // A nonempty, valid report reads as no session only until the CLI saves its session.
     let reported_unsaved = report.is_some_and(|file| {
         std::fs::metadata(file).is_ok_and(|metadata| metadata.len() > 0)
@@ -56,7 +56,7 @@ pub(super) fn to_resume<'a>(
     }
     let saved = || program.saved_session(session, report);
     // START-51: such a CLI resumes only what its history holds.
-    if cli_session::requires_saved_session(cli) {
+    if cli.requires_saved_session() {
         return match saved()? {
             Some(_) => Ok(Some(session)),
             None if renews => Ok(None),

@@ -279,9 +279,9 @@ enabled.
 | | `check_windows_command` | On Windows, a launcher script may not be able to carry the arguments. |
 | | `leave_run`, `owns_wiring_value` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
 | | `end_run` | An earlier version placed a file in a project for one run. The driver knows its record in the run's folder. |
-| [`Project`](../../../framework/crates/kernel/src/rules/project.rs) | `recover`, `guest_reply` | Recovery needs to reconstruct the exact project entries without starting a run. A shared project server has a reply that explains the arrangement to a guest. |
+| [`Project`](../../../framework/crates/kernel/src/rules/project.rs) | `recover`, `guest_warning` | Recovery needs to reconstruct the exact project entries without starting a run. For a shared project server, `guest_warning` can explain in the daemon log why a relay joined as a Guest. |
 | | `placed_projects`, `retire_placed` | An earlier version placed files in a project for the runs that share it. The driver knows its records and which files are still Facade Framework's. |
-| [`Session`](../../../framework/crates/kernel/src/rules/session.rs) | `history`, `read_reported`, `is_live` | The program chooses where and how it stores sessions. A reported transcript path can identify one directly, and a store can tie a connection to a particular process and start time. |
+| [`Session`](../../../framework/crates/kernel/src/rules/session.rs) | `history`, `read_reported`, `has_session_open` | The program chooses where and how it stores sessions. A reported transcript path can identify one directly, and a store can tie a connection to a particular process and start time. |
 | | `owns_session`, `on_hook` | A hook can also run for a subagent's session. A session event or a tool approval needs a reply in the program's own format. |
 | [`Reading`](../../../framework/crates/kernel/src/rules/reading.rs) | `reads_frame`, `read_frame`, `read_block`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some programs show their state in a layout of their own, or in their reports' words. |
 
@@ -302,7 +302,7 @@ another CLI's folder.
 
 | File | What it holds |
 | --- | --- |
-| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a launcher script and checks the CLI's version. `Project` identifies shared entries during recovery, supplies replies to project Guests and cleans up shared files installed by earlier versions. `Reading` interprets the CLI's screen and status reports. |
+| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a launcher script and checks the CLI's version. `Project` identifies shared entries during recovery, supplies a warning for the daemon log explaining why a relay joined as a Guest and cleans up shared files installed by earlier versions. `Reading` interprets the CLI's screen and status reports. |
 | `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can restore configuration paths before a child run inherits them and remove temporary files when the run ends. |
 | `session.rs` | `Session` reads saved sessions, checks whether a session belongs to the run and handles hook events from the CLI. |
 

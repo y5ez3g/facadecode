@@ -90,7 +90,8 @@ impl NativeSession {
 
     pub fn in_stage(stage: &Path, reader: &Reader, agent: &str) -> Result<Self> {
         let (cli, session) = reader.native_session(agent)?;
-        let id = facade_kernel::rules::session::registered_id(facade_drivers::catalog(), &session)
+        let id = facade_drivers::catalog()
+            .canonical_session_id(&session)
             .context("no native session ID")?;
         let dir = match cli.as_str() {
             "opencode" => {

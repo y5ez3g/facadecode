@@ -1238,7 +1238,7 @@ mod tests {
     /// record, which is not finished, before the keys after it.
     #[tokio::test]
     async fn msg_37_omp_s_paste_cut_inside_a_record_closes_with_key_records() {
-        let program = crate::rules::catalog::cli(Some("omp"));
+        let program = crate::runtime::catalog::cli_if_valid(Some("omp"));
         let (messages, _) = messages();
         let mut typist = Typist::new(program, None, messages.delivery_handle());
         typist.set_typing(facade_kernel::rules::typing::key_records(

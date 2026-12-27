@@ -346,7 +346,7 @@ mod tests {
         let first = start(Some(&report));
         let id = first.new_session.clone().unwrap();
         assert_eq!(
-            facade_kernel::rules::session::canonical_id(rule("grok"), &id).as_deref(),
+            rule("grok").canonical_session_id(&id).as_deref(),
             Some(id.as_str())
         );
         assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");

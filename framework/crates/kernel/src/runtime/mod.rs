@@ -29,6 +29,7 @@
 //! ledger is called.
 
 mod agent;
+mod catalog;
 mod events;
 pub mod ledger;
 mod recovery;
@@ -56,12 +57,10 @@ use facade_base::test_points::{gate_for_test, mark_for_test};
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::history::SavedSession;
 use facade_kernel::rules::launch::LaunchOrigin;
-use facade_kernel::rules::session;
 use facade_screen::{Reading, TerminalColors};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::rules::catalog;
 use agent::{
     ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MessageTyping,
     ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,
@@ -634,7 +633,7 @@ impl Started {
                     session: run.session.clone(),
                     ..Status::new(ManagedAgentState::Starting)
                 };
-                let cli = catalog::cli(run.rule.as_deref());
+                let cli = catalog::cli_if_valid(run.rule.as_deref());
                 let start = ActorStart {
                     id: id.clone(),
                     status: status.clone(),
@@ -1346,14 +1345,7 @@ impl Agent {
             return Ok(None);
         };
         let report = self.runtime.0.runs.session_report_path(self.id());
-        session::find(
-            cli,
-            folder,
-            environment,
-            arguments,
-            session,
-            report.as_deref(),
-        )
+        cli.saved_session(folder, environment, arguments, session, report.as_deref())
     }
 
     /// What was noted as the current run was launched.

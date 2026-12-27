@@ -104,13 +104,13 @@ production code, excluding `catalog`.
 | 2 | `input_box` | Locates the input box where text appeared and reads its contents in later frames | `reading` | [input_box](#input_box) |
 | 3 | `session` | Handles CLI hooks and session reports, maintains the run's session file and looks up saved sessions | `config`, `history` | [sessions](#sessions) |
 | 4 | `arguments` | Parses CLI arguments and handles model and effort options | `config`, `session` | [command_line](#command_line) |
-| 4 | `mcp` | Builds MCP server entries and helps the daemon match relays to managed runs | `config`, `environment`, `session` | [wiring](#wiring) |
+| 4 | `mcp` | Builds MCP server entries and helps the daemon match relays to managed runs | `config`, `environment` | [wiring](#wiring) |
 | 5 | `entries` | Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch | `arguments`, `session` | [command_line](#command_line) |
 | 5 | `project` | Defines how to add, recognize and remove shared project entries, including entries from earlier versions | `config`, `environment`, `mcp` | [wiring](#wiring) |
 | 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
 | 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
 | 8 | `runtime::agent` | Holds a running agent's terminal, screen and state, and types into it | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
-| 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both parts use its `RunId`, `Launch`, `Ledger` and event stream | `agent`, `history`, `launch`, `runs`, `session` | [runtime](kernel-runs.md#runtime) |
+| 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both parts use its `RunId`, `Launch`, `Ledger` and event stream | `agent`, `history`, `launch`, `runs` | [runtime](kernel-runs.md#runtime) |
 
 Each `Cli` pairs a validated `Profile` with the CLI's `Driver`. Two rules govern how the modules share these
 definitions.
@@ -148,24 +148,25 @@ delegates CLI-specific operations to methods on `Driver`.
 ### Interface
 
 - [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/rules/catalog.rs):
-  `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back, as `catalog::catalog()`
-  does. `catalog::cli(rule)` finds one CLI in it: none for an unknown name or an invalid rule. `get(name)` returns
-  `Ok(None)` for an unknown name and an error for a registered CLI with an invalid rule. `clis()` returns the CLIs with
-  valid rules in display order. `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
+  `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back. `cli_if_valid(rule)` finds
+  one CLI in it: none for an unknown name or an invalid rule. `get(name)` returns `Ok(None)` for an unknown name and an
+  error for a registered CLI with an invalid rule. `clis()` returns the CLIs with valid rules in display order.
+  `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
   with an invalid rule and explains why validation failed.
 - [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/rules/catalog.rs),
   [`Frame`](../../../framework/crates/kernel/src/rules/reading.rs), and `Pattern`, `PatternSet` and `CapturePattern`, the
   regular expressions of a CLI's data.
 - `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs for icons.
   Test fixtures use them to disable all shipping CLIs or substitute test programs.
-- The functions each child gives the daemon, `runtime` and `facade` are described under [command_line](#command_line),
-  [dialogs](#dialogs), [input_box](#input_box), [state](#state), [sessions](#sessions) and [wiring](#wiring). The calls
-  of each are:
+- Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. Each child module
+  defines the methods for its area of responsibility. For these methods and the functions the modules provide to the
+  daemon, `runtime` and `facade`, see [command_line](#command_line), [dialogs](#dialogs), [input_box](#input_box),
+  [state](#state), [sessions](#sessions) and [wiring](#wiring). The calls of each are:
 
 **daemon**
 
 - `arguments::check_managed_options` rejects arguments supplied at startup or replayed on resume if they include an
-  option listed in `launch.arguments.standalone`. `arguments::replayable` returns the arguments to replay on resume,
+  option listed in `launch.arguments.standalone`. `Cli::replayable` returns the arguments to replay on resume,
   omitting the CLI's session selection and the initial prompt (START-64). `arguments::replay_choices` supplies
   arguments for the saved model and effort unless the replayed arguments already specify them (SET-12).
 - `entries` reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
@@ -178,9 +179,9 @@ delegates CLI-specific operations to methods on `Driver`.
   returns the literal arguments to save and replay, with their model and effort when known. Those
   values are separate from what a run adds for YOLO, session reporting and MCP.
   `Entry::choice_refusal` names every unsupported choice in MCP or command-line wording.
-- `project::project_host(catalog, guest)` and `project::guest_reply(cli, project, home)`: the managed CLI whose project
-  relay can join as a Guest beside its run (Oh My Pi), and the diagnostic the relays log for such a Guest.
-- `mcp::instructs_by_hook(cli)` identifies the CLIs whose managed runs get their instructions from a hook, extension or
+- `Catalog::project_host(guest)` and `Cli::guest_warning(project, home)`: the managed CLI whose project relay can join
+  as a Guest beside its run (Oh My Pi), and the warning the daemon logs for such a Guest.
+- `Cli::instructs_by_hook()` identifies the CLIs whose managed runs get their instructions from a hook, extension or
   CLI-specific instructions file.
 
 **runtime**
@@ -490,7 +491,7 @@ the native stores with shared helpers from the kernel's `history.rs`.
     head and tail windows, so later output does not hide a saved rename.
     Muse Code looks up an individual session's first prompt in its transcript when the index has
     no displayable title for it. The saved-session catalog reads the index.
-  - A session ID uses the CLI's native spelling. The CLI's `session.id` gives its forms, a UUID by default. `canonical_id(cli, text)` reads an ID of that CLI's; `registered_id(catalog, text)` reads one whose CLI is not known, in any CLI's form. UUIDs are lowercase. OpenCode uses `ses_` followed by 1 to 64 ASCII letters or digits. Kiro V3 uses `sess_` followed by a lowercase UUID. Devin accepts a UUID or two lowercase ASCII words joined by one hyphen, such as `pickled-fighter`. The word pair, including the hyphen, can contain at most 64 characters.
+  - A session ID uses the CLI's native spelling. The CLI's `session.id` gives its forms, a UUID by default. `Cli::canonical_session_id(text)` reads an ID of that CLI's; `Catalog::canonical_session_id(text)` reads one whose CLI is not known, in any CLI's form. UUIDs are lowercase. OpenCode uses `ses_` followed by 1 to 64 ASCII letters or digits. Kiro V3 uses `sess_` followed by a lowercase UUID. Devin accepts a UUID or two lowercase ASCII words joined by one hyphen, such as `pickled-fighter`. The word pair, including the hyphen, can contain at most 64 characters.
   - If the run's `session` file points to a path that does not yet exist, the kernel treats the session as unsaved. No CLI can reopen an unsaved session. For Claude Code, Copilot and Qoder, `renews_unsaved_session` returns true, so the daemon resumes the agent in a new session (LIFE-24).
   - A write goes to a temporary file that only its owner can read (base's `files::private_options`). The kernel calls `files::sync_to_disk` once on the temporary file and then renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
   - On Windows a session variable's name is compared without case.
@@ -510,12 +511,12 @@ the native stores with shared helpers from the kernel's `history.rs`.
   - The daemon and `runtime`:
     - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. `WriteFailure::NotWritten` fails the start; `NotDurable` is logged.
     - `runtime` reads the file with `read_session_file(catalog, path) -> SessionFile`. The possible results are `Session(id)`, `NoSession`, `Missing` and `Unreadable(why)`.
-    - The store retains a session only if `session::registered_id(catalog, text)` returns its ID unchanged.
-    - the kernel's `session::list(cli: &Cli, folder: &Path, environment: &Env, args: &[String])
+    - The store retains a session only if `Catalog::canonical_session_id(text)` returns its ID unchanged.
+    - the kernel's `Cli::saved_sessions(folder: &Path, environment: &Env, arguments: &[String])
       -> Result<Vec<SavedSession>, ErrorBody>` reads the selected CLI's history.
       Each result has a session ID, folder and optional title and activity time. The daemon checks
       which sessions are in use and projects the resume targets for all entry points.
-    - the kernel's `session::find(cli: &Cli, folder: &Path, environment: &Env, args: &[String],
+    - the kernel's `Cli::saved_session(folder: &Path, environment: &Env, arguments: &[String],
       id: &str, report: Option<&Path>) -> Result<Option<SavedSession>, ErrorBody>`
       finds the full canonical ID in the same native history. `runtime` calls it on the machine that holds the record,
       with the launch context the daemon gives it and the run's session report file, if there is one. A matching report
@@ -525,10 +526,11 @@ the native stores with shared helpers from the kernel's `history.rs`.
       order. The session directory and `workspace.yaml` must agree on the exact UUID, the
       workspace must match the launch folder, and the journal must show a persisted visible
       primary user message. The session-start hook supplies the live ID.
-    - the kernel's `mcp::session_evidence(cli: &Cli, recorded: &str, relay_env: &Env,
-      meta: Option<&serde_json::Value>) -> bool` compares the run's saved session to the
-      evidence its CLI supplies. The daemon verifies which current run the operating system's
-      relay process belongs to before relying on that comparison.
+    - the kernel's `Cli::relay_session_matches(recorded, meta, relay_env, live)` checks whether the relay's session
+      matches the run's. If the CLI requires no session evidence, the check passes. Otherwise, the evidence in the
+      call's `_meta` field or the relay's environment must match the recorded session ID. If no ID is recorded, only an
+      ID from the relay's environment that passes the `live` check can match. The daemon verifies which current run the
+      operating system's relay process belongs to before relying on that comparison.
   - The test package uses `environment::own_session_variable(cli)` in `tests/tests/guests.rs`.
 
 ### wiring
@@ -674,7 +676,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     saves its settings to `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went
     in, or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings stay as the CLI
     laid them out, though comments just above the table go with it and line breaks are written as `\n`.
-  - The kernel's `project::legacy_run_matches` tells the daemon whether a relay carries the marker of a run started
+  - The kernel's `Catalog::legacy_run_matches` tells the daemon whether a relay carries the marker of a run started
     under an earlier protocol. The function calls `project::serves_guest` to determine whether the CLI's Guest entry can
     serve a managed run.
   - `facade hook` uses the kernel's `run_start_reply`, `approval_reply`, `owns_session` and

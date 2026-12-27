@@ -561,7 +561,7 @@ mod tests {
     const GROK_TABLE: &[&str] = &["mcp_servers", "facade"];
 
     fn known(cli: &str) -> &'static facade_kernel::rules::catalog::Cli {
-        crate::rules::catalog::cli(Some(cli)).unwrap()
+        crate::runtime::catalog::cli_if_valid(Some(cli)).unwrap()
     }
 
     /// The entry that gives the runs of `cli` in one project the tools.

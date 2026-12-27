@@ -21,7 +21,6 @@ use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use facade_kernel::rules::entries;
 use facade_kernel::rules::history::SavedSession;
 use facade_kernel::rules::launch::LaunchOrigin;
-use facade_kernel::rules::session;
 
 use crate::api::decode_value;
 use crate::catalog::{self, catalog};
@@ -358,7 +357,7 @@ impl Daemon {
             }
             // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
             // resumed, so it is not offered (LIFE-23).
-            let Some(cli) = catalog::cli(Some(rule_name)) else {
+            let Some(cli) = catalog::cli_if_valid(Some(rule_name)) else {
                 continue;
             };
             candidates.push((agent, info, session, cli, stop_pending));
@@ -369,7 +368,7 @@ impl Daemon {
             self.agent_projection(candidates.iter().map(|(_, info, ..)| info), &mut addresses)?;
         for (agent, info, session, cli, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
-            if facade_kernel::rules::session::requires_saved_session(cli)
+            if cli.requires_saved_session()
                 && self
                     .native_session(&agent, &info, &login, launch.options.as_ref())
                     .await
@@ -442,7 +441,7 @@ impl Daemon {
         agent: &AgentHandle,
         read: SessionNameRead,
     ) {
-        if catalog::cli(agent.rule()).is_none() {
+        if catalog::cli_if_valid(agent.rule()).is_none() {
             return;
         }
         let only_missing = !matches!(read, SessionNameRead::Refresh);
@@ -596,12 +595,7 @@ impl Daemon {
                 ..
             } => {
                 if cli.is_empty()
-                    || facade_kernel::rules::session::registered_id(
-                        crate::catalog::catalog(),
-                        &session,
-                    )
-                    .as_deref()
-                        != Some(session.as_str())
+                    || catalog().canonical_session_id(&session).as_deref() != Some(session.as_str())
                     || !Path::new(&folder).is_absolute()
                 {
                     return Err(ErrorBody::invalid_argument(
@@ -1139,7 +1133,7 @@ impl Daemon {
                     continue;
                 }
                 let options = entry.launch_options(None, None, &[])?;
-                for session in session::list(built_in, folder, &effective, &options.args)? {
+                for session in built_in.saved_sessions(folder, &effective, &options.args)? {
                     let folder = session.folder.display().to_string();
                     items.push((
                         built_in.name().to_owned(),
@@ -1187,8 +1181,7 @@ fn session_selector<'a>(
 ) -> Option<(Option<&'a str>, String)> {
     if let Some((cli, id)) = input.rsplit_once(':')
         && !cli.is_empty()
-        && facade_kernel::rules::session::registered_id(crate::catalog::catalog(), id).as_deref()
-            == Some(id)
+        && catalog().canonical_session_id(id).as_deref() == Some(id)
     {
         return Some((Some(cli), id.to_owned()));
     }
@@ -1202,7 +1195,7 @@ fn session_selector<'a>(
 }
 
 fn unqualified_session_id(input: &str) -> Option<String> {
-    facade_kernel::rules::session::registered_id(crate::catalog::catalog(), input).or_else(|| {
+    catalog().canonical_session_id(input).or_else(|| {
         (input.len() == 8 && is_session_id(input)).then(|| {
             if input.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 input.to_ascii_lowercase()

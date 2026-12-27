@@ -1686,7 +1686,7 @@ mod tests {
         let post = test_messages();
         let now = Instant::now();
         let mut typist = Typist::new(
-            crate::rules::catalog::cli(Some("claude")),
+            crate::runtime::catalog::cli_if_valid(Some("claude")),
             Some(CONSOLE),
             post.delivery_handle(),
         );
@@ -2175,7 +2175,7 @@ mod tests {
     /// A typist for the CLI of rule `cli`, which settles its messages in `post`.
     fn typist_for(cli: &str, post: &Arc<Messages>) -> Typist {
         Typist::new(
-            Some(crate::rules::catalog::cli(Some(cli)).unwrap()),
+            Some(crate::runtime::catalog::cli_if_valid(Some(cli)).unwrap()),
             None,
             post.delivery_handle(),
         )
@@ -2570,7 +2570,7 @@ mod tests {
         let mut asked = 0;
         let text = "📨 Message m35 from command line · no reply address: answer in your \
                     terminal\nperf-busy-25-11\r\ncount from 1 to 3, no tools ";
-        for program in crate::rules::catalog::catalog().clis() {
+        for program in crate::runtime::catalog::catalog().clis() {
             let cli = program.name();
             let console = typing::console(program, true);
             let typing = console.or_else(|| typing::key_records(program, true));
@@ -2625,7 +2625,7 @@ mod tests {
             let post = test_messages();
             let start = Instant::now();
             let mut typist = Typist::new(
-                crate::rules::catalog::cli(Some(cli)),
+                crate::runtime::catalog::cli_if_valid(Some(cli)),
                 console,
                 post.delivery_handle(),
             );
@@ -2645,7 +2645,7 @@ mod tests {
         /// Like [`Send::new`], but `windows` selects the typing rules for `cli` independently of
         /// the host running the test.
         fn on(cli: &str, windows: bool, text: &str) -> Self {
-            let rule = crate::rules::catalog::cli(Some(cli)).unwrap();
+            let rule = crate::runtime::catalog::cli_if_valid(Some(cli)).unwrap();
             let console = typing::console(rule, windows);
             let mut send = Self::new(cli, console, text);
             send.typist.typing = console.or_else(|| typing::key_records(rule, windows));

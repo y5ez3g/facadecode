@@ -29,7 +29,7 @@ impl Project for Driver {
     /// The diagnostic for Oh My Pi's separate project server that joins as a Guest. Oh My Pi also
     /// reads `.codex/config.toml` of the folder it starts in (see [`codex_server`]). A server without
     /// `FACADE_HOME` uses the run's home.
-    fn guest_reply(&self, cwd: &Path, home: &Path) -> Option<String> {
+    fn guest_warning(&self, cwd: &Path, home: &Path) -> Option<String> {
         let json = [
             ".omp/mcp.json",
             ".omp/.mcp.json",
@@ -88,7 +88,6 @@ fn starts_relay(server: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::rules::project::guest_reply;
     use serde_json::json;
 
     use crate::test_support::{built_in, reach, scratch, wait_on, write};
@@ -126,7 +125,8 @@ mod tests {
             )
         };
         write(codex.clone(), &entry("enabled = true\n"));
-        let why = guest_reply(built_in("omp"), &home, &run_home)
+        let why = built_in("omp")
+            .guest_warning(&home, &run_home)
             .expect("a Codex facade entry without FACADE_HOME uses the run's home");
         assert!(
             why.starts_with(&format!("{} defines a facade server.", codex.display())),
@@ -142,7 +142,7 @@ mod tests {
             run_home.display()
         );
         write(codex.clone(), &entry(&same));
-        assert!(guest_reply(built_in("omp"), &home, &run_home).is_some());
+        assert!(built_in("omp").guest_warning(&home, &run_home).is_some());
 
         for other in [
             "enabled = false\n".to_string(),
@@ -153,12 +153,12 @@ mod tests {
         ] {
             write(codex.clone(), &entry(&other));
             assert_eq!(
-                guest_reply(built_in("omp"), &home, &run_home),
+                built_in("omp").guest_warning(&home, &run_home),
                 None,
                 "{other}"
             );
         }
-        assert_eq!(guest_reply(built_in("codex"), &home, &run_home), None);
+        assert_eq!(built_in("codex").guest_warning(&home, &run_home), None);
     }
 
     /// On Windows `Facade_Home` is the server's `FACADE_HOME`, so a server of another home is no
@@ -171,7 +171,7 @@ mod tests {
             let server = json!({ "command": "facade-mcp", "env": { name: project.join(home) } });
             let config = json!({ "mcpServers": { "facade": server } });
             write(project.join(".omp/mcp.json"), &config.to_string());
-            guest_reply(built_in("omp"), &project, &run_home).is_some()
+            built_in("omp").guest_warning(&project, &run_home).is_some()
         };
         assert!(joins("FACADE_HOME", "run-home"));
         assert!(!joins("FACADE_HOME", "other-home"));

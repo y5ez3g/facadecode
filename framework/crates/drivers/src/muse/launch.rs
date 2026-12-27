@@ -678,7 +678,7 @@ fn tool_namespace(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use facade_kernel::rules::launch::CommandLine;
-    use facade_kernel::rules::mcp::{RUN_CREDENTIAL_ARG, instructs_by_hook};
+    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
     use facade_kernel::rules::project::serves_guest;
 
     use super::super::tests::{muse_hook, muse_session_hook, muse_start_hook};
@@ -1180,7 +1180,7 @@ mod tests {
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(built_in("muse")));
+        assert!(built_in("muse").instructs_by_hook());
     }
 
     /// The tools of a run that uses the server of the person's own in `config`.

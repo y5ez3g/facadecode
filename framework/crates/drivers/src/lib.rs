@@ -24,7 +24,6 @@ pub mod test_support;
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::arguments::replayable;
     use facade_kernel::rules::session::resume_args;
     use facade_kernel::rules::typing;
 
@@ -167,8 +166,8 @@ mod tests {
     fn a_rule_without_a_start_prompt_keeps_it() {
         let without = edited("codex", "/session/prompt", None).unwrap();
         let words = ["-m", "gpt-5", "Fix the bug"].map(String::from);
-        assert_eq!(replayable(without, &words), words);
-        assert_eq!(replayable(built_in("codex"), &words), ["-m", "gpt-5"]);
+        assert_eq!(without.replayable(&words), words);
+        assert_eq!(built_in("codex").replayable(&words), ["-m", "gpt-5"]);
     }
 
     /// Every folder is a CLI of the catalog, so none is passed over. A CLI for tests is only in the
@@ -302,7 +301,7 @@ mod tests {
     #[test]
     fn the_rule_says_whether_a_hook_gives_the_instructions() {
         let from_hook: Vec<&str> = (super::catalog().clis().iter())
-            .filter(|cli| facade_kernel::rules::mcp::instructs_by_hook(cli))
+            .filter(|cli| cli.instructs_by_hook())
             .map(|cli| cli.name())
             .collect();
         assert_eq!(

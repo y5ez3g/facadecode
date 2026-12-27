@@ -335,7 +335,7 @@ pub trait Session {
     }
 
     /// Whether the process `pid`, started at `started`, has `session` open.
-    fn is_live(
+    fn has_session_open(
         &self,
         _folder: &Path,
         _env: &Env,
@@ -432,15 +432,12 @@ impl Reported {
     }
 }
 
-/// The canonical spelling of `text`, where it is a session ID of `cli`'s (`session.id`).
-pub fn canonical_id(cli: &Cli, text: &str) -> Option<String> {
-    cli.profile().session.canonical_id(text)
-}
-
-/// The canonical spelling of `text`, where it is a session ID of some CLI's, for a caller that
-/// does not know whose it is.
-pub fn registered_id(catalog: &Catalog, text: &str) -> Option<String> {
-    (catalog.clis().iter()).find_map(|cli| canonical_id(cli, text))
+impl Catalog {
+    /// The canonical spelling of `text`, where it is a session ID of some CLI's, for a caller that
+    /// does not know whose it is.
+    pub fn canonical_session_id(&self, text: &str) -> Option<String> {
+        (self.clis().iter()).find_map(|cli| cli.canonical_session_id(text))
+    }
 }
 
 /// Returns `Some(None)` for an empty ID, `Some(Some(id))` for a valid ID in canonical form and
@@ -452,21 +449,79 @@ fn picked_id(text: &str, canonical: impl Fn(&str) -> Option<String>) -> Option<O
     canonical(text).map(Some)
 }
 
-/// Whether Facade Framework can resume the CLI's sessions.
-pub fn resumes(cli: &Cli) -> bool {
-    cli.profile().session.resume.is_some()
-}
+impl Cli {
+    /// The canonical spelling of `text`, where it is a session ID of this CLI's (`session.id`).
+    pub fn canonical_session_id(&self, text: &str) -> Option<String> {
+        self.profile().session.canonical_id(text)
+    }
 
-/// Whether a stopped run of the CLI resumes only if its history holds the session.
-pub fn requires_saved_session(cli: &Cli) -> bool {
-    cli.profile().session.resume_requires_saved_session
-}
+    /// Whether Facade Framework can resume the CLI's sessions.
+    pub fn resumes(&self) -> bool {
+        self.profile().session.resume.is_some()
+    }
 
-/// Whether a resume of a run whose session the CLI never saved starts a new session: the CLI
-/// reports its session and takes the ID Facade Framework picks for a new one (LIFE-24).
-pub fn renews_unsaved_session(cli: &Cli) -> bool {
-    let session = &cli.profile().session;
-    session.capture == Capture::SessionStart && session.new.is_some()
+    /// Whether a stopped run of the CLI resumes only if its history holds the session.
+    pub fn requires_saved_session(&self) -> bool {
+        self.profile().session.resume_requires_saved_session
+    }
+
+    /// Whether a resume of a run whose session the CLI never saved starts a new session: the CLI
+    /// reports its session and takes the ID Facade Framework picks for a new one (LIFE-24).
+    pub fn renews_unsaved_session(&self) -> bool {
+        let session = &self.profile().session;
+        session.capture == Capture::SessionStart && session.new.is_some()
+    }
+
+    /// Lists the sessions the CLI would find in `folder` with this `environment` and these
+    /// `arguments`. The folder must be an absolute local path. This call blocks.
+    pub fn saved_sessions(
+        &self,
+        folder: &Path,
+        environment: &Env,
+        arguments: &[String],
+    ) -> Result<Vec<SavedSession>, ErrorBody> {
+        read_history(self, &Folder::new(folder, None), environment, arguments)
+    }
+
+    /// Looks up the full canonical `id`. The run's session file, `report`, can point directly to
+    /// the transcript. Otherwise the lookup follows [`Self::saved_sessions`]. This call blocks.
+    pub fn saved_session(
+        &self,
+        folder: &Path,
+        environment: &Env,
+        arguments: &[String],
+        id: &str,
+        report: Option<&Path>,
+    ) -> Result<Option<SavedSession>, ErrorBody> {
+        if self.canonical_session_id(id).as_deref() != Some(id) {
+            return Ok(None);
+        }
+        let scope = Folder::new(folder, Some(id));
+        if let Some(file) = report.and_then(|report| reported_path(self, report, id))
+            && let Some(session) = self.driver().read_reported(&file, &scope)?
+        {
+            return Ok(Some(session));
+        }
+        Ok(read_history(self, &scope, environment, arguments)?
+            .into_iter()
+            .next())
+    }
+
+    /// Whether the process `pid`, started at `started`, has the session `id` open
+    /// ([`Session::has_session_open`]). An ID that is not canonical names none. Blocking.
+    pub fn has_session_open(
+        &self,
+        folder: &Path,
+        env: &Env,
+        id: &str,
+        pid: u32,
+        started: SystemTime,
+    ) -> Result<bool, ErrorBody> {
+        if self.canonical_session_id(id).as_deref() != Some(id) {
+            return Ok(false);
+        }
+        (self.driver()).has_session_open(folder, env, id, pid, started)
+    }
 }
 
 /// Whether `command`, the command line of a run, gave the CLI `session` as a new session's ID.
@@ -496,57 +551,6 @@ pub(crate) fn with_id(resume: &[String], session: &str) -> Vec<String> {
         .iter()
         .map(|arg| arg.replacen(SESSION_ID, session, 1))
         .collect()
-}
-
-/// Reads the CLI's own history using the selected entry's effective environment and arguments.
-/// The caller supplies an absolute folder on the machine where these stores live.
-pub fn list(
-    cli: &Cli,
-    folder: &Path,
-    environment: &Env,
-    args: &[String],
-) -> Result<Vec<SavedSession>, ErrorBody> {
-    read_history(cli, &Folder::new(folder, None), environment, args)
-}
-
-/// Reads the saved session with this full canonical ID in the supplied launch context.
-/// The run's session report can locate its native file before using the configured history.
-pub fn find(
-    cli: &Cli,
-    folder: &Path,
-    environment: &Env,
-    args: &[String],
-    id: &str,
-    report: Option<&Path>,
-) -> Result<Option<SavedSession>, ErrorBody> {
-    if canonical_id(cli, id).as_deref() != Some(id) {
-        return Ok(None);
-    }
-    let scope = Folder::new(folder, Some(id));
-    if let Some(file) = report.and_then(|report| reported_path(cli, report, id))
-        && let Some(session) = cli.driver().read_reported(&file, &scope)?
-    {
-        return Ok(Some(session));
-    }
-    Ok(read_history(cli, &scope, environment, args)?
-        .into_iter()
-        .next())
-}
-
-/// Whether the process has the session `id` open ([`Session::is_live`]). An ID that is not
-/// canonical names none.
-pub fn is_live(
-    cli: &Cli,
-    folder: &Path,
-    env: &Env,
-    id: &str,
-    pid: u32,
-    started: SystemTime,
-) -> Result<bool, ErrorBody> {
-    if canonical_id(cli, id).as_deref() != Some(id) {
-        return Ok(false);
-    }
-    cli.driver().is_live(folder, env, id, pid, started)
 }
 
 /// The CLIs whose rules a hook reads. A hook is a process of its own, so each rule file it reads
@@ -613,7 +617,10 @@ pub fn session_from_hook(rules: HookRules, input: &[u8]) -> Option<Option<Report
     let picked = match input.get("session_id")? {
         Value::Null => None,
         Value::String(text) => picked_id(text, |id| {
-            rules.clis().iter().find_map(|cli| canonical_id(cli, id))
+            rules
+                .clis()
+                .iter()
+                .find_map(|cli| cli.canonical_session_id(id))
         })?,
         _ => return None,
     };
@@ -658,7 +665,7 @@ pub fn session_from_prompt(cli: &Cli, input: &[u8]) -> Option<Reported> {
         return None;
     };
     Some(Reported {
-        id: canonical_id(cli, &reported.id)?,
+        id: cli.canonical_session_id(&reported.id)?,
         saved_in: Some(reported.saved_in?),
     })
 }
@@ -833,7 +840,7 @@ pub fn read_session_file(catalog: &Catalog, path: &Path) -> SessionFile {
     if text.is_empty() {
         return SessionFile::NoSession;
     }
-    match recorded(&text, |id| registered_id(catalog, id)) {
+    match recorded(&text, |id| catalog.canonical_session_id(id)) {
         None => SessionFile::Unreadable(MISSHAPEN.into()),
         Some(Recorded {
             saved_in: Some(kept),
@@ -981,7 +988,7 @@ fn take_powershell_word(rest: &mut &str) -> Option<String> {
 /// The absolute native file reported for this session of `cli`, if the report can supply one.
 pub fn reported_path(cli: &Cli, report: &Path, id: &str) -> Option<PathBuf> {
     let text = read_limited(report, SESSION_FILE_LIMIT).ok()?;
-    let record = recorded(&text, |id| canonical_id(cli, id))?;
+    let record = recorded(&text, |id| cli.canonical_session_id(id))?;
     if record.id != id {
         return None;
     }
@@ -1222,7 +1229,7 @@ mod tests {
         ]);
         let [one, two] = ["one", "two"].map(|cli| catalog.get(cli).unwrap().unwrap());
         let upper = ID.to_ascii_uppercase();
-        assert_eq!(canonical_id(one, &upper).as_deref(), Some(ID));
+        assert_eq!(one.canonical_session_id(&upper).as_deref(), Some(ID));
         let longest = format!("w_{}", "a".repeat(64));
         for (text, canonical) in [
             (format!("run_{upper}"), Some(format!("run_{ID}"))),
@@ -1236,9 +1243,9 @@ mod tests {
             ("run_7aB".into(), None),
             (String::new(), None),
         ] {
-            assert_eq!(canonical_id(one, &text), None, "{text}");
-            assert_eq!(canonical_id(two, &text), canonical, "{text}");
-            assert_eq!(registered_id(&catalog, &text), canonical, "{text}");
+            assert_eq!(one.canonical_session_id(&text), None, "{text}");
+            assert_eq!(two.canonical_session_id(&text), canonical, "{text}");
+            assert_eq!(catalog.canonical_session_id(&text), canonical, "{text}");
         }
     }
 

@@ -23,7 +23,7 @@ use super::{
     EndCause, Events, Installed, Left, RunCredential, RunEnd, RunId, Runtime, StartSlot, Status,
     log, run_links,
 };
-use crate::rules::catalog;
+use crate::runtime::catalog;
 
 /// How many agents come back at once: bounds the keeper's requests and the memory that replaying
 /// their screens takes.
@@ -480,7 +480,7 @@ impl Recovered {
         start.status.session = saved.session.clone();
         start.launch_command = saved.launch_command;
         start.state.start_slot = saved.slot;
-        let cli = catalog::cli(start.rule.as_deref());
+        let cli = catalog::cli_if_valid(start.rule.as_deref());
         let handle = agent::spawn(start, self.mailbox, self.commands, self.reporter.clone())?;
         let status = handle.status();
         let agent = self.runtime.agent(handle, cli);

@@ -915,18 +915,20 @@ pub fn check_managed_options(cli: &Cli, args: &[String]) -> Result<(), String> {
     }
 }
 
-/// The words of a start that a resume can replay: `words` without the CLI's own choice of a
-/// session, which a resume makes with `session.resume`, and without the start prompt, which the
-/// session already holds (START-64).
-pub fn replayable(cli: &Cli, words: &[String]) -> Vec<String> {
-    let profile = cli.profile();
-    let session = &profile.session;
-    profile.arguments().without(
-        words,
-        &session.options,
-        &session.subcommands,
-        &session.prompt,
-    )
+impl Cli {
+    /// The words of a start that a resume can replay: `words` without the CLI's own choice of a
+    /// session, which a resume makes with `session.resume`, and without the start prompt, which the
+    /// session already holds (START-64).
+    pub fn replayable(&self, words: &[String]) -> Vec<String> {
+        let profile = self.profile();
+        let session = &profile.session;
+        profile.arguments().without(
+            words,
+            &session.options,
+            &session.subcommands,
+            &session.prompt,
+        )
+    }
 }
 
 /// The arguments that pass a resumed agent's saved `model` and `effort`. Its saved `words` carry

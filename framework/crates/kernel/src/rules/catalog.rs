@@ -90,7 +90,7 @@ pub struct Profile {
     /// What the runs in one project share.
     pub project: project::ProjectRule,
     /// What the CLI's MCP client does.
-    pub mcp: mcp::McpRule,
+    pub(crate) mcp: mcp::McpRule,
     /// How the CLI's session is reported and resumed.
     pub session: session::SessionRule,
     /// How to type into the CLI.
@@ -301,18 +301,6 @@ struct All {
     broken: Box<[CatalogError]>,
 }
 
-/// The program's catalog, as [`Catalog::installed`] gives it.
-pub fn catalog() -> &'static Catalog {
-    Catalog::installed()
-}
-
-/// The CLI with this rule name in the program's catalog. None for a program without a rule, and for
-/// a rule this build does not have. A rule that cannot be read counts as none here too, which only
-/// a broken build has.
-pub fn cli(rule: Option<&str>) -> Option<&'static Cli> {
-    catalog().get(rule?).ok().flatten()
-}
-
 impl Catalog {
     /// Creates a catalog that loads each registration on first use.
     pub const fn new(registrations: &'static [Registration]) -> Self {
@@ -342,6 +330,13 @@ impl Catalog {
     pub fn get(&self, cli: &str) -> Result<Option<&'static Cli>, CatalogError> {
         let at = self.registrations.iter().position(|known| known.cli == cli);
         at.map(|at| self.read(at)).transpose()
+    }
+
+    /// Returns the CLI named by `rule`, or `None` if the program has no rule, the rule is missing
+    /// from this build or the rule is invalid. Use [`Self::get`] when an invalid rule must produce
+    /// an error, as it does when a CLI starts.
+    pub fn cli_if_valid(&self, rule: Option<&str>) -> Option<&'static Cli> {
+        self.get(rule?).ok().flatten()
     }
 
     /// Returns the CLIs with valid rules in display order, with test CLIs last. See
@@ -646,7 +641,6 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::rules::entries;
-    use crate::rules::mcp::truncation_marks;
 
     /// The least JSON a CLI can have, with `more` merged into it.
     pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
@@ -933,7 +927,7 @@ pub(crate) mod tests {
             };
             assert!(said.starts_with(&format!("{place}{problem}")), "{said}");
         }
-        assert_eq!(truncation_marks(catalog).collect::<Vec<_>>(), ["[cut]"]);
+        assert_eq!(catalog.truncation_marks().collect::<Vec<_>>(), ["[cut]"]);
     }
 
     #[test]

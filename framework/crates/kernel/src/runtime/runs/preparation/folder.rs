@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use facade_kernel::rules::launch;
 use facade_kernel::rules::session::SESSION_FILE;
 
-use crate::rules::catalog::catalog;
+use crate::runtime::catalog::catalog;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 /// Where versions before 0.1.2 noted an answered trust question: an empty file of its own.

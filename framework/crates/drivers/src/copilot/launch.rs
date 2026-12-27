@@ -185,7 +185,6 @@ fn notice(run: &Run) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::mcp::instructs_by_hook;
     use serde_json::Value;
 
     use crate::test_support::{
@@ -333,6 +332,6 @@ mod tests {
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(built_in("copilot")));
+        assert!(built_in("copilot").instructs_by_hook());
     }
 }

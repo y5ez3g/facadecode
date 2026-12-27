@@ -9,17 +9,17 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
-use facade_kernel::rules::arguments::{Refused, check_managed_options, replayable};
+use facade_kernel::rules::arguments::{Refused, check_managed_options};
 use facade_kernel::rules::catalog::{Catalog, Cli, Env, Registration};
 use facade_kernel::rules::config::merge_settings;
 use facade_kernel::rules::entries::{Entry, find, read, select};
 use facade_kernel::rules::environment::remove_run_environment;
 use facade_kernel::rules::launch::{CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan};
-use facade_kernel::rules::mcp::{Relay, session_evidence};
+use facade_kernel::rules::mcp::Relay;
 use facade_kernel::rules::reading::{
     Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
 };
-use facade_kernel::rules::session::{HookArg, HookHost, canonical_id, hook_command, resume_args};
+use facade_kernel::rules::session::{HookArg, HookHost, hook_command, resume_args};
 use facade_kernel::rules::typing::{self, LineBreakKey};
 use facade_screen::Screen;
 use serde_json::{Value, json};
@@ -672,7 +672,7 @@ pub fn given_tools(cli: &str) -> GivenTools {
 pub fn session_ids<'a>(cli: &str, texts: &[&'a str]) -> Vec<&'a str> {
     let cli = built_in(cli);
     let mut taken = texts.to_vec();
-    taken.retain(|text| canonical_id(cli, text).as_deref() == Some(*text));
+    taken.retain(|text| cli.canonical_session_id(text).as_deref() == Some(*text));
     taken
 }
 
@@ -682,7 +682,7 @@ pub const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 /// START-64: that a resume of `cli` replays, of each start's words, the second of the pair.
 pub fn replays(cli: &str, cases: &[(&[&str], &[&str])]) {
     for (given, kept) in cases {
-        assert_eq!(replayable(built_in(cli), &words(given)), *kept, "{given:?}");
+        assert_eq!(built_in(cli).replayable(&words(given)), *kept, "{given:?}");
     }
 }
 
@@ -976,12 +976,16 @@ impl OwnServer {
 /// variable of another CLI's says.
 pub fn native_mcp_evidence(cli: &str, key: &str, id: &str) {
     let env = BTreeMap::from([("CODEX_SESSION_ID".into(), ID.into())]);
-    let native = built_in(cli);
+    let proves = |meta: Option<&Value>| {
+        let live =
+            |_: &str| -> Result<bool, String> { Err("the run has reported its session".into()) };
+        built_in(cli).relay_session_matches(Some(id), meta, || Some(env.clone()), live)
+    };
     let matching = json!({ key: id });
     let other = json!({ key: "96da4482-2bae-4a45-b193-a5664c19826a" });
-    assert!(session_evidence(native, id, &env, Some(&matching)));
-    assert!(!session_evidence(native, id, &env, Some(&other)));
-    assert!(!session_evidence(native, id, &env, None));
+    assert_eq!(proves(Some(&matching)), Ok(true));
+    assert_eq!(proves(Some(&other)), Ok(false));
+    assert_eq!(proves(None), Ok(false));
 }
 
 /// That `cli`, with nothing configured, runs the program of its own name on the PATH. Returns the

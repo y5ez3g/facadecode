@@ -362,7 +362,7 @@ impl ScreenLog {
 /// system (TERM-45).
 pub fn narrows_selector(rule: Option<&str>) -> bool {
     facade_base::system::SYSTEM == facade_base::system::System::Windows
-        && crate::rules::catalog::cli(rule)
+        && crate::runtime::catalog::cli_if_valid(rule)
             .is_some_and(facade_kernel::rules::reading::narrow_selector)
 }
 

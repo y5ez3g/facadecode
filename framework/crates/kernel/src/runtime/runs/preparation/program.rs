@@ -13,7 +13,6 @@ use facade_kernel::rules::arguments::{check_managed_options, replay_choices};
 use facade_kernel::rules::catalog::{Cli, direct_command};
 use facade_kernel::rules::entries::{Entry, LaunchOptions};
 use facade_kernel::rules::history::SavedSession;
-use facade_kernel::rules::session;
 
 use super::environment::clean_inherited;
 
@@ -71,7 +70,7 @@ impl Checked {
         let Resolved {
             env, words, folder, ..
         } = &self.0;
-        session::find(cli, Path::new(folder), env, words, session, report)
+        cli.saved_session(Path::new(folder), env, words, session, report)
     }
 }
 

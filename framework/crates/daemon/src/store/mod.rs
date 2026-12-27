@@ -1313,7 +1313,8 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
         creator_stop,
         rule: optional(row, "rule"),
         session: optional::<String>(row, "session").filter(|session| {
-            facade_kernel::rules::session::registered_id(crate::catalog::catalog(), session)
+            crate::catalog::catalog()
+                .canonical_session_id(session)
                 .is_some_and(|id| id == *session)
         }),
         windows: membership::read(connection, &agent_id)?,

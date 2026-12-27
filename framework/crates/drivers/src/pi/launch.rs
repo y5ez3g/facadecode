@@ -276,7 +276,7 @@ export default function (pi) {{
 mod tests {
     use std::collections::BTreeMap;
 
-    use facade_kernel::rules::mcp::{RUN_CREDENTIAL_ARG, instructs_by_hook};
+    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
 
     use super::*;
     use crate::test_support::{
@@ -631,6 +631,6 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(built_in("pi")));
+        assert!(built_in("pi").instructs_by_hook());
     }
 }
