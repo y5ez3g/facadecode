@@ -101,8 +101,8 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 - **Everywhere:** documents, comments and commit messages are in English.
 - **Facade Framework:** rustfmt at 100 columns, and Clippy with warnings as errors; `clippy.toml` forbids
   `std::env::vars` and `std::env::args`, so use `vars_os` and `args_os`. The crates depend one way: base and screen,
-  then kernel, then drivers, keeper and daemon, then facade; the daemon uses the drivers crate only in its tests, and
-  the relay depends on no other Facade Framework crate. Keep the
+  then kernel, then drivers, keeper and daemon, then facade; the kernel and the daemon use the drivers crate only in
+  their tests, and the relay depends on no other Facade Framework crate. Keep the
   [rules between islands](docs/framework/islands/architecture.md#rules-between-islands) (ENG-5): CLI names stay in
   the drivers crate, apart from tests and the texts a model reads, and platform code stays in base's platform, the
   keeper and the relay (ENG-6).

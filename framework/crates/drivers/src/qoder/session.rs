@@ -190,7 +190,7 @@ fn user_prompt(row: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::session::{Reported, session_from_hook, session_from_prompt};
+    use facade_kernel::session::{HookRules, Reported, session_from_hook, session_from_prompt};
 
     use crate::test_support::replays;
 
@@ -225,7 +225,7 @@ mod tests {
             })
         );
         assert_eq!(
-            session_from_hook(crate::catalog(), payload.as_bytes()),
+            session_from_hook(HookRules::Every(crate::catalog()), payload.as_bytes()),
             None
         );
         assert_eq!(session_from_prompt(cli("claude"), payload.as_bytes()), None);

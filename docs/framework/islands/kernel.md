@@ -2,11 +2,14 @@
 
 ## Guide
 
-How Facade Framework runs a coding CLI. The kernel holds the driver interface that each CLI's driver implements and the
-algorithms every CLI shares: finding the program, composing its command and environment, wiring its tools, reading its
-sessions, encoding typed input and reading its screen. It knows no CLI by name; the [drivers](drivers.md) crate supplies
-the drivers, and `facade` installs their catalog when it starts. Crate `facade-kernel`, folder
-`framework/crates/kernel/`. It is a library; it starts no program.
+How Facade Framework runs a coding CLI. The kernel holds the driver interface that each CLI's driver implements, the
+algorithms every CLI shares and the running agents. The shared algorithms find the program, compose its command and
+environment, wire its tools, read its sessions, encode typed input and read its screen. The running agents are its
+module [`runtime`](kernel-runs.md#runtime), the one interface through which the daemon runs a CLI. It has two private
+parts with a page each: [runs](kernel-runs.md) starts and stops a CLI through the keeper, and [agent](kernel-agent.md)
+holds its terminal and screen, types into it and says what it is doing. The kernel knows no CLI by name; the
+[drivers](drivers.md) crate supplies the drivers, and `facade` installs their catalog when it starts. Crate
+`facade-kernel`, folder `framework/crates/kernel/`. It is a library that the daemon and `facade` use.
 
 ```mermaid
 flowchart LR
@@ -14,9 +17,12 @@ flowchart LR
     I["facade: installs the catalog"] --> CAT
     CAT --> L["entries, launch, arguments, project, mcp, session, history, environment, config"]
     CAT --> RD["reading, input_box, typing"]
-    L --> D["daemon: start, resume, runs, saved sessions"]
+    L --> D["daemon: entries, command line, saved sessions"]
     L --> H["facade hook"]
-    RD --> A["daemon: agent, typist, state"]
+    L --> RU["runs: keeper_link, preparation"]
+    RD --> A["agent: screen, state, typist"]
+    D <-->|Runtime, Agent, Events, Ledger| RT["runtime"]
+    RT --> RU & A
 ```
 
 ### What it owns
@@ -28,11 +34,20 @@ flowchart LR
   `launch`, `project`, `mcp`, `session`, `typing` and `reading`). The optional ninth section, `own`, holds data
   specific to the driver. The schema test generates `crates/kernel/schema.json` from `CliFile` and the [CLI rule
   format](../spec/interfaces/cli-rule-format.md) from that schema.
+- The rule file format version (`FORMAT` in `catalog.rs`). Increment `FORMAT` and update `format` in every
+  rule file whenever a change would cause an earlier build to reject or misinterpret a file. This includes
+  adding, removing or redefining a key (SET-19).
+- The private `rule_text` module, which locates keys in a rule file. The kernel uses it to report the file
+  name, line, column and full path to the key. If the JSON reader identifies only the containing object, the
+  error gives the path to that object (SET-9).
 - The catalog: `Catalog`, which reads and checks every registered CLI once, when it is first needed, and `Cli`, which
   answers for one CLI.
 - The [child modules](#children) handle the `clis` table in `facade.json`, program discovery, launches, shared project
   entries, MCP connections, sessions and hooks, screen frames and their interpretation, and typing.
 - The format of a run's session file ([sessions](#sessions)).
+- The running agents: the keeper connection and each run's files ([runs](kernel-runs.md)), and each agent's terminal,
+  screen and state ([agent](kernel-agent.md)). The daemon keeps their records, accepted stops and messages
+  ([daemon](daemon.md#the-listed-record)).
 
 The daemon and `facade` ask the kernel's functions about a CLI and never read its JSON themselves (ARCH-6).
 
@@ -41,17 +56,21 @@ The daemon and `facade` ask the kernel's functions about a CLI and never read it
 It never does these:
 
 - Names a CLI, or holds an option that a CLI's file holds (ARCH-6, ENG-5).
-- Starts a program, connects to the daemon or holds runtime state.
-- Reads a screen itself: it is given a [Frame](../../../framework/crates/kernel/src/reading.rs), and every reader of
-  that frame is given the same one.
-- Writes a file other than a run's session file. It builds configuration in memory, and the daemon writes it.
+- Touches the daemon's database, or decides who may reach an agent, what a message says or whom a notice goes to.
+  `runtime` reports what has to be saved and holds an ended run until the daemon has saved its exit.
+- Outside `runtime`: starts a program, holds runtime state, or writes a file other than a run's session file.
+  The other modules build configuration in memory, and `runs` writes it.
+- Outside `runtime::agent`, reads a screen itself: `agent` takes a
+  [Frame](../../../framework/crates/kernel/src/reading.rs) of it, and every reader of that frame is given the same one.
 
 ### Who it talks to
 
 | Who | What it asks the kernel | Where |
 | --- | --- | --- |
 | `facade` | Installs the drivers crate's catalog when it starts; `facade hook` reads and answers a CLI's hooks | [sessions](#sessions), [wiring](#wiring) |
-| The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries, project entries, saved sessions, the wait, state and message box a frame shows, and the bytes to type | [Interface](#interface) |
+| The daemon | To start, stop and watch agents, type into them and deliver messages | [runtime](kernel-runs.md#runtime) |
+| The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries and saved sessions | [Interface](#interface) |
+| The keeper | To start, stop and hand over CLIs, over Keeper API v1 | [runs](kernel-runs.md#keeper_link) |
 | The drivers crate | Each CLI's driver implements the kernel's parts, and a `Registration` names the CLI, its file and its driver | [drivers](drivers.md#a-clis-driver) |
 | Scenario tests | The shared names and tools, such as `session::run_folder`, `session::SESSION_FILE` and `reading::read_wait` | [sessions](#sessions) |
 
@@ -61,14 +80,15 @@ It never does these:
   model's errors, `key_input` and `terminal` for typing, `start` for a launch's context, and `base64` for encoded
   PowerShell hooks.
 - `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/reading.rs) is taken from.
-- memchr, regex, rusqlite, schemars, serde, serde_json, sha2, toml, toml_edit and unicode-width.
+- anyhow, memchr, regex, rusqlite, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
+- The [drivers](drivers.md) crate, only in its tests of running agents (`tests/runtime.rs`).
 
 ### Children
 
-Each child module has its own file at `framework/crates/kernel/src/<child>.rs`. Other crates access its public items
-through `facade_kernel::<child>::<name>`. A module in a numbered layer may depend on `catalog` and on modules in
-lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct dependencies in production code,
-excluding `catalog`.
+Each child module has its own file at `framework/crates/kernel/src/<child>.rs`, or a folder of that name for `runtime`
+and its two parts. Other crates access its public items through `facade_kernel::<child>::<name>`. The two parts are
+private to `runtime`. A module in a numbered layer may depend on `catalog` and on modules in lower-numbered layers. For
+each module in a numbered layer, **Uses** lists its direct dependencies in production code, excluding `catalog`.
 
 | Layer | Child | Responsibility | Uses | Page |
 | --- | --- | --- | --- | --- |
@@ -85,6 +105,9 @@ excluding `catalog`.
 | 5 | `entries` | Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch | `arguments`, `session` | [command_line](#command_line) |
 | 5 | `project` | Defines how to add, recognize and remove shared project entries, including entries from earlier versions | `config`, `environment`, `mcp` | [wiring](#wiring) |
 | 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
+| 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
+| 8 | `runtime::agent` | Holds a running agent's terminal, screen and state, and types into it | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
+| 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both parts use its `RunId`, `Launch`, `Ledger` and event stream | `agent`, `history`, `launch`, `runs`, `session` | [runtime](kernel-runs.md#runtime) |
 
 Each `Cli` pairs a validated `Profile` with a driver. Two rules govern how the modules share these definitions.
 
@@ -116,44 +139,26 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
 ### Interface
 
 - [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/catalog.rs):
-  `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back. `get(name)` returns
+  `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back, as `catalog::catalog()`
+  does. `catalog::cli(rule)` finds one CLI in it: none for an unknown name or an invalid rule. `get(name)` returns
   `Ok(None)` for an unknown name and an error for a registered CLI with an invalid rule. `clis()` returns the CLIs with
   valid rules in display order. `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
   with an invalid rule and explains why validation failed.
 - [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/catalog.rs),
   [`Frame`](../../../framework/crates/kernel/src/reading.rs), and `Pattern`, `PatternSet` and `CapturePattern`, the
   regular expressions of a CLI's data.
-- The functions each child gives the daemon and `facade` are described under [command_line](#command_line),
-  [dialogs](#dialogs), [input_box](#input_box), [state](#state), [sessions](#sessions) and [wiring](#wiring). The
-  calls of each are:
+- `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs for icons.
+  Test fixtures use them to disable all shipping CLIs or substitute test programs.
+- The functions each child gives the daemon, `runtime` and `facade` are described under [command_line](#command_line),
+  [dialogs](#dialogs), [input_box](#input_box), [state](#state), [sessions](#sessions) and [wiring](#wiring). The calls
+  of each are:
 
 **daemon**
 
-- `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs
-  for icons. Test fixtures use them to disable all shipping CLIs or substitute test programs.
 - `arguments::check_managed_options` rejects arguments supplied at startup or replayed on resume if they include an
   option listed in `launch.arguments.standalone`. `arguments::replayable` returns the arguments to replay on resume,
   omitting the CLI's session selection and the initial prompt (START-64). `arguments::replay_choices` supplies
   arguments for the saved model and effort unless the replayed arguments already specify them (SET-12).
-- `environment::build` prepares the run's environment from the variables it inherits at startup. `environment::apply`
-  sets the run's own variables and records what changed. `environment::entry_changes` records which variables the CLI
-  entry's `env` field set or removed. Before a new launch reuses that environment, `environment::restore_from`,
-  `environment::remove_run_environment` and `environment::take_back_entry` undo those changes (SET-10, START-57).
-  `environment::clean_inherited` drops an enclosing agent's identity and launch settings before another process starts.
-- `launch::plan(run, installed) -> Result<CommandLine, ErrorBody>` builds the command line and prepares the environment
-  changes and file contents for a start or resume. A request to resume a session fails if the CLI does not support
-  resuming sessions. The driver configures the run through `Launch::prepare`. The kernel calls `installed` to check for
-  `facade-mcp` only if the launch would provide tools. The result includes any shared project entries in `entries`.
-  `GivenTools` records whether the run gets Facade Framework's tools and, if configuration fails, why. The daemon saves
-  a digest of the run credential when `uses_run_credential` is true. The `notes` field describes the options,
-  environment changes and configuration for the run. The daemon adds its own file and environment changes and records
-  confirmed startup answers. The Shell can display these notes without exposing credentials. The daemon passes the
-  resolved command to `launch::check` before writing the launch files or asking the keeper to start the program. On
-  Windows, this calls the driver's `check` method. On Unix, it returns success without calling the driver (ARCH-6,
-  START-21, START-30).
-- `project::recover(cli, run, program, facade) -> RecoveredProject` identifies the shared entries a running agent uses
-  after a daemon restart. It also reports whether the run still uses shared project files installed by an earlier
-  version.
 - `entries` reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
   A `program`/`command` conflict names the entry's `program` field and asks to remove `command`,
   keeping `program`. Its existing source location precedes the field path when available.
@@ -164,10 +169,36 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
   returns the literal arguments to save and replay, with their model and effort when known. Those
   values are separate from what a run adds for YOLO, session reporting and MCP.
   `Entry::choice_refusal` names every unsupported choice in MCP or command-line wording.
+- `project::project_host(catalog, guest)` and `project::guest_reply(cli, project, home)`: the managed CLI whose project
+  relay can join as a Guest beside its run (Oh My Pi), and the diagnostic the relays log for such a Guest.
+- `mcp::instructs_by_hook(cli)` identifies the CLIs whose managed runs get their instructions from a hook, extension or
+  CLI-specific instructions file.
+
+**runtime**
+
+- `environment::build` prepares the run's environment from the variables it inherits at startup. `environment::apply`
+  sets the run's own variables and records what changed. `environment::entry_changes` records which variables the CLI
+  entry's `env` field set or removed. Before a new launch reuses that environment, `environment::restore_from`,
+  `environment::remove_run_environment` and `environment::take_back_entry` undo those changes (SET-10, START-57).
+  `environment::clean_inherited` drops an enclosing agent's identity and launch settings before another process starts.
+- `launch::plan(run, installed) -> Result<CommandLine, ErrorBody>` builds the command line and prepares the environment
+  changes and file contents for a start or resume. A request to resume a session fails if the CLI does not support
+  resuming sessions. The driver configures the run through `Launch::prepare`. The kernel calls `installed` to check for
+  `facade-mcp` only if the launch would provide tools. The result includes any shared project entries in `entries`.
+  `GivenTools` records whether the run gets Facade Framework's tools and, if configuration fails, why. When
+  `uses_run_credential` is true, `runtime` gives the daemon a digest of the run credential to save. The `notes` field
+  describes the options, environment changes and configuration for the run. `runtime` adds its own file and environment
+  changes and records confirmed startup answers. The Shell can display these notes without exposing credentials.
+  `runtime` passes the resolved command to `launch::check` before writing the launch files or asking the keeper to start
+  the program. On Windows, this calls the driver's `check` method. On Unix, it returns success without calling the
+  driver (ARCH-6, START-21, START-30).
 - `catalog::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
   the file a start's command resolved to. On Windows, Pi's and Muse Code's installers' wrappers
   start the CLI's own program; everything else is as base's `programs::direct_command` has it.
-- `typing` and `reading`, which give the daemon's agent what a rule file says of them:
+- `project::recover(cli, run, program, facade) -> RecoveredProject` identifies the shared entries a running agent uses
+  after a daemon restart. It also reports whether the run still uses shared project files installed by an earlier
+  version.
+- `typing` and `reading`, which say what a rule file has for typing into the CLI and reading its screen:
   - `typing::console(cli, windows) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI that reads
     console input records, the wait before submission for each UTF-16 code unit typed, whether
     characters above U+FFFF go as key-down records and the key a line break goes as.
@@ -177,18 +208,10 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
   - `typing::drops_final_breaks(cli, windows) -> bool` tells the typist whether to remove all trailing whitespace from a
     message if that whitespace includes a line break. It returns `true` only on Windows and only if the CLI's rule
     enables `typing.windows.drop_final_breaks` (MSG-33).
-  - `reading::narrow_selector(cli) -> bool`, for the daemon's screens: whether the CLI, on Windows, draws an emoji with U+FE0F
-    one column wide, as its `reading.windows` says (TERM-45).
+  - `reading::narrow_selector(cli) -> bool`, for the agents' screens: whether the CLI, on Windows, draws an emoji with
+    U+FE0F one column wide, as its `reading.windows` says (TERM-45).
   - `reading::glyph(cli)`, for the viewers' titles, and `reading::startup(cli)`, for readiness: the trust question and the panel of MCP
     servers, each as what the screen shows and what is typed.
-- `project::project_host(catalog, guest)` and `project::guest_reply(cli, project, home)`: the managed
-  CLI whose project relay can join as a Guest beside its run (Oh My Pi), and the diagnostic the
-  relays log for such a Guest.
-- `environment::leave_runs(catalog, env)`: puts back the configuration folder that a Devin run an earlier
-  build started replaced, in the environment a child launch from that run uses; runs now leave it
-  as it is. It also removes a Copilot run's instructions directory for Shell child launches.
-- `mcp::instructs_by_hook(cli)` identifies the CLIs whose managed runs get their
-  instructions from a hook, extension or CLI-specific instructions file.
 
 **facade** (`facade hook …` and the environment the Shell sends with a start request)
 
@@ -200,6 +223,9 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
   `launch::INSTRUCTIONS_FILE`, `environment::own_session_variable`, `environment::approval_server_variable` and
   `environment::background_job_variables`.
 - The Shell uses `environment::leave_runs` to prepare the environment it sends to the daemon with a start request.
+- `environment::leave_runs(catalog, env)`: puts back the configuration folder that a Devin run an earlier build started
+  replaced, in the environment a child launch from that run uses; runs now leave it as it is. It also removes a Copilot
+  run's instructions directory for Shell child launches.
 
 ### Invariants
 
@@ -284,12 +310,14 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `launch_options(model, effort, args)`;
     - `environment(env)`, which fills each `${env:NAME}` from the start's environment;
     - `problems_with(env)`;
-    - `resolve_program(folder, env)` and `resolve_program_from_login_shell(folder, env, login_shell)`;
-    - `launch_version_probe(program, folder, env, launch_args)` and `check_launch_version(output)`.
+    - `resolve_program(folder, env)` and `resolve_program_from_login_shell(folder, env, login_shell)`.
+
+    Before every start and resume, `runtime` finds the entry's program with the last two methods and checks the
+    CLI's version with `launch_version_probe(command, launch_args)` and `check_launch_version(output)` (START-68).
 
     For a custom program, the `type` field has the value `"custom"`, defined by `catalog::PROGRAM_TYPE`.
-  - To daemon (`agent/readiness.rs`): the kernel's `TrustQuestion`, through `reading::startup`. It is the
-    screen question that a CLI with no other way to trust the folder shows, and Facade Framework answers it.
+  - To `runtime/agent/readiness.rs`: the `TrustQuestion`, through `reading::startup`. It is the screen question that a
+    CLI with no other way to trust the folder shows, and Facade Framework answers it.
 
 ### dialogs
 
@@ -410,9 +438,10 @@ which reads around a composer, and `framework/crates/drivers/src/<cli>/mod.rs` w
   - `reads_frame(cli, source, base) -> bool`: whether the evidence so far calls for a screen reading. `base` is the state
     before a correction, so that a corrected screen is read again.
   - `read_frame(cli, frame) -> FrameReading`: its state is a `ScreenState`, which is `Working`, `Idle`,
-    `Blocked(BlockKind)` or `Error(words)`, or None when the screen shows nothing recognized. `Replace` makes the screen the source of the state, and `Correct` covers
-    the reported one, or takes that back with None. The daemon's agent state calls it on each complete frame that
-    `reads_frame` asks for, and never while the CLI is drawing a synchronized update.
+    `Blocked(BlockKind)` or `Error(words)`, or None when the screen shows nothing recognized. `Replace` makes the screen
+    the source of the state, and `Correct` covers the reported one, or takes that back with None. The agent's state
+    calls it on each complete frame that `reads_frame` asks for, and never while the CLI is drawing a synchronized
+    update.
   - `read_wait(cli, frame)` uses the private helper `read_block` to detect a blocked state even when native reports
     supply the current state (MSG-30).
   - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
@@ -425,7 +454,7 @@ which reads around a composer, and `framework/crates/drivers/src/<cli>/mod.rs` w
   - Each reading uses the patterns of its own layout:
     - The default (Devin, Grok Build, Kiro and Qoder), for a CLI with `reading.composer`, first finds the input's edge, for state only (MSG-48). `input_edge` finds it the same way for every CLI. With `framed`, as Devin and Grok Build have it, it is the lowest line that shows a frame's upper or lower edge and nothing else (`Page::frame_edge`), so Grok Build's margin of one or two columns, its rounded or square corners and Devin's title in the upper rule make no difference. Without it, as for Kiro and Qoder, it is the line with a prompt sign (`Page::prompt_sign`) that the cursor stands right of, on that line or on one that goes on from it. Both hide the cursor and keep it in their input. Kiro's rows of rules frame its notice that all tools are trusted, not its input. A `starting` line anywhere means that no input shows yet: Grok Build's shortcut to resume a session and its session spinner, Kiro's input while it initializes, Qoder's `Resuming session...`. Neither does one show over a dialog control. A working line on the edge or anywhere above it reads as `Working`: Kiro says in its empty input that it works, also once its answer has taken the place of its `Thinking...` line, and Grok Build 1.0.104 draws its `Help improve Grok` notice and the messages it has queued between the two, and otherwise the screen reads as `Idle`. Where no input shows, a sign-in or approval cue anywhere on the screen reads as `Blocked`. Native reports take precedence once received.
     - OpenCode's, over its input box: when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.
-    - Codex's, around its input prompt: reads `Idle` when, over the prompt, a dim footer counts the commands still running in the background, drawn exactly as the CLI draws it or cut off at the screen's right edge, and over that stands the dim summary of a finished turn. The daemon uses this to correct Codex's `working` report regardless of the installed version.
+    - Codex's, around its input prompt: reads `Idle` when, over the prompt, a dim footer counts the commands still running in the background, drawn exactly as the CLI draws it or cut off at the screen's right edge, and over that stands the dim summary of a finished turn. The agent's state uses this to correct Codex's `working` report regardless of the installed version.
     - Claude Code's, in a report's words: a `working` report whose words match `own.report_background` reads as `idle`.
     - Muse Code's, around its input frame: `Working` while the working line stands over the frame, with at most a usage warning or queued input between them. Right under the working line, Muse Code can hang a detail row that starts with `└`: a hook that runs, a running command's hint, or the start of the command's output, with indented rows of output under it. The working line still counts over that row; a `└` row under any other line, such as a tool's result row, does not make that line count. Muse Code can also hang indented rows right under its working line with no `└` over them, as the line that sums up what it is thinking about; the working line counts over those too (MSG-48). Where the screen is narrower than the working line, Muse Code cuts it at the right edge; a line cut after its time still counts. Where a running command's line is wider than the screen even with its words shortened, Muse Code squeezes out the mark at its start; the line still counts while it starts with a word, ends with its time in parentheses and `esc to interrupt)`, and reaches the screen's right edge. An answer starts with the same mark drawn bold, and never counts. A usage warning wider than the screen counts with every row the CLI wrapped it onto: each line under it that starts with the word that did not fit on the line above. Queued input is never such a row. `Idle` under the CLI's header, a question it answered, the end of an earlier conversation, or the bottom border of a card it printed into the conversation, as `/usage` does over a live input box (MSG-48). The reader skips indented text and blank paragraph breaks when it looks for the answer marker. An answer taller than the screen leaves only its indented lines over the frame, its marker scrolled away; with no working line over the frame, that reads as `Idle`. Where no frame is drawn, `Blocked(Auth)` while all of its sign-in choices show, and `Blocked(Permission)` while its question about trusting the workspace shows. Part of a frame on the screen reads as None. Muse Code reports an answer that asks the person something as a question, although its turn has ended. With `answers_ask`, the actor can settle that report when a complete later frame redraws the ordinary composer.
   - Codex's `own.background_footer` stands for that footer with `${count}` for the count and `${s}` for a plural's ending: it must contain `${count}` exactly once, and no placeholder other than these two.
@@ -452,8 +481,8 @@ the native stores with shared helpers from the kernel's `history.rs`.
     Muse Code looks up an individual session's first prompt in its transcript when the index has
     no displayable title for it. The saved-session catalog reads the index.
   - A session ID uses the CLI's native spelling. The CLI's `session.id` gives its forms, a UUID by default. `canonical_id(cli, text)` reads an ID of that CLI's; `registered_id(catalog, text)` reads one whose CLI is not known, in any CLI's form. UUIDs are lowercase. OpenCode uses `ses_` followed by 1 to 64 ASCII letters or digits. Kiro V3 uses `sess_` followed by a lowercase UUID. Devin accepts a UUID or two lowercase ASCII words joined by one hyphen, such as `pickled-fighter`. The word pair, including the hyphen, can contain at most 64 characters.
-  - A session counts only once it is saved. If the file names a path that does not exist yet, it reads as no session, so a session the CLI has not saved cannot be resumed. This holds for every CLI.
-  - A write goes to a temporary file that only its owner can read (base's `files::private_options`). The file is synced, then renamed over the session file, so a reader sees the old file or the new one, never part of either; the folder is synced through `files::sync_folder`.
+  - If the run's `session` file points to a path that does not yet exist, the kernel treats the session as unsaved. No CLI can reopen an unsaved session. For Claude Code, Copilot and Qoder, `renews_unsaved_session` returns true, so the daemon resumes the agent in a new session (LIFE-24).
+  - A write goes to a temporary file that only its owner can read (base's `files::private_options`). The kernel calls `files::sync_to_disk` once on the temporary file and then renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
   - On Windows a session variable's name is compared without case.
   - The run's folder is never created, so a late hook from a removed run writes nothing.
   - Only the kernel's `environment` module decides which variables to exclude from the environment a new agent inherits. `environment::build` and `environment::clean_inherited` exclude Facade Framework's own variables, the terminal and editor variables listed in the module, and any variable with the `session` or `run` role in a CLI's rule file. `environment::remove_run_environment` removes what the run added to its environment.
@@ -462,25 +491,25 @@ the native stores with shared helpers from the kernel's `history.rs`.
   - Within the kernel: `SessionRule::check` validates the resume template, and `launch` calls `session::resume_args(profile, session)` to fill in the session ID.
   - `facade hook` (`hooks.rs`):
     - `session_from_hook(catalog, input) -> Option<Option<Reported>>` reads a `SessionStart` hook's `session_id` and `transcript_path`. `session::title_hook(catalog, input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `Some(None)` or `SessionChange::Clear` means no session is selected, and `None` or `SessionChange::Ignore` means leave the file alone.
-    - `session_from_prompt(cli, input) -> Option<Reported>` asks the CLI's driver to read the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
+    - For Qoder runs started by earlier versions, `session_from_prompt(cli, input) -> Option<Reported>` asks the driver to extract the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
     - The reported session is then written with `write_session_file`.
     - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` names the session file in the run folder.
     - `session::owns_session(catalog, env, session)` checks whether the reported session belongs to the run. The hook records only sessions that belong to the run.
     - `environment::own_session_variable(cli)` returns the name of the variable that holds the CLI's current session ID. `RunStart` passes that ID to the driver.
     - `environment::background_job_variables(catalog)` returns the names of variables that identify background jobs. Hooks that run in background jobs do not report sessions.
-  - The daemon:
+  - The daemon and `runtime`:
     - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. `WriteFailure::NotWritten` fails the start; `NotDurable` is logged.
-    - The daemon reads the file with `read_session_file(catalog, path) -> SessionFile`. The possible results are `Session(id)`, `NoSession`, `Missing` and `Unreadable(why)`.
+    - `runtime` reads the file with `read_session_file(catalog, path) -> SessionFile`. The possible results are `Session(id)`, `NoSession`, `Missing` and `Unreadable(why)`.
     - The store retains a session only if `session::registered_id(catalog, text)` returns its ID unchanged.
     - the kernel's `session::list(cli: &Cli, folder: &Path, environment: &Env, args: &[String])
       -> Result<Vec<SavedSession>, ErrorBody>` reads the selected CLI's history.
       Each result has a session ID, folder and optional title and activity time. The daemon checks
       which sessions are in use and projects the resume targets for all entry points.
     - the kernel's `session::find(cli: &Cli, folder: &Path, environment: &Env, args: &[String],
-      id: &str, report: Option<&Path>) -> Result<Option<SavedSession>, ErrorBody>` finds the full
-      canonical ID in the same native history. The daemon supplies the run's launch context and
-      optional session report file on the machine that holds the record. A matching report can
-      locate the original Claude Code, Codex, Pi, Qoder or Oh My Pi transcript. The same native eligibility checks
+      id: &str, report: Option<&Path>) -> Result<Option<SavedSession>, ErrorBody>`
+      finds the full canonical ID in the same native history. `runtime` calls it on the machine that holds the record,
+      with the launch context the daemon gives it and the run's session report file, if there is one. A matching report
+      can locate the original Claude Code, Codex, Pi, Qoder or Oh My Pi transcript. The same native eligibility checks
       apply, and the supplied launch context is used when the report cannot locate a session.
     - Copilot uses `--config-dir`, `COPILOT_HOME` or the default `.copilot` directory in that
       order. The session directory and `workspace.yaml` must agree on the exact UUID, the
@@ -500,17 +529,19 @@ run. The kernel also defines the formats of Facade Framework's hooks.
 - **Owns** the managed server arguments, credential handling, shared file formats and the order in
   which the driver supplies tool configuration, session reporting and launch settings.
 - **Keeps:**
-  - `Relay::entry` puts `--run-credential` with the token for that run into the run's MCP server arguments. The
-    daemon supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits
-    the token, the command, the environment and file contents.
-  - Managed instructions reach Muse Code through the run's own SessionStart hook, Pi through
-    its run extension, and Antigravity through its PreInvocation hook. Copilot reads them from a file
+  - `Relay::entry` puts `--run-credential` with the token for that run into the run's MCP server arguments. `runtime`
+    supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits the token,
+    the command, the environment and file contents.
+  - Muse Code's session hook (`Run::start_hook`) supplies the managed instructions and reports the session. Pi receives
+    the instructions through its run extension. Antigravity includes the contents of the plugin's `rules/AGENTS.md` in
+    the model prompt. Copilot reads them from a file
     in the run's private folder (START-5). Other managed clients
     receive instructions from the MCP server. The Pi run extension registers its tools with
     deferred exposure. The person's Pi configuration governs exposure for their own entries.
-  - Facade Framework reads and changes only entries it wrote. A server is Facade Framework's when its program is `facade-mcp`, whatever its
-    arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade Framework's
-    marker line. An Antigravity workspace plugin Facade Framework 0.0.1 placed has a private ownership record, by which the daemon still removes it.
+  - Facade Framework reads and changes only entries it wrote. A server is Facade Framework's when its program is
+    `facade-mcp`, whatever its arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it
+    starts with Facade Framework's marker line. An Antigravity workspace plugin Facade Framework 0.0.1 placed has a
+    private ownership record, by which `runtime` still removes it.
   - If a server named `facade` runs a different program, the kernel leaves it in place and returns
     `GivenTools::NotGiven(reason)`. Codex checks its base configuration, the selected profile, and
     the `.codex/config.toml` of each folder from the Git checkout's root down to the launch
@@ -569,25 +600,24 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     variable out of the environment it uses to start another agent.
   - Settings of the person's that Facade Framework cannot read stay as they are, for the CLI to report; Facade Framework then adds nothing
     to them, and the run reports no session that way.
-  - The daemon writes managed settings into the run's folder and retires the private Antigravity
-    plugin with its run. Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1
-    placed after the last run that uses it.
+  - `runtime` writes managed settings into the run's folder and deletes them once the run has ended (START-56).
+    Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1 placed after the last run that uses it.
   - The kernel's `environment::remove_run_environment` takes the run's tools and session-reporting entries out of the
     environment Facade Framework uses to start another agent. It also removes Facade Framework's old OpenCode skill
     path from inherited inline configuration.
-  - A run that replaces OpenCode's inline configuration saves the original value in its private
-    run folder. `FACADE_LAUNCH_ENV` carries a short reference and a fingerprint for a child launch.
-    A run without that record uses legacy cleanup, which removes the old tool allowance and
-    leaves the native permission list intact. A child launch that cannot read the saved value
-    keeps the inherited one for the same cleanup, and the daemon logs it.
+  - A run that replaces OpenCode's inline configuration saves the original value in its private run folder.
+    `FACADE_LAUNCH_ENV` carries a short reference and a fingerprint for a child launch. A run without that record uses
+    legacy cleanup, which removes the old tool allowance and leaves the native permission list intact. A child launch
+    that cannot read the saved value keeps the inherited one for the same cleanup, and `runtime` logs it.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.
   - Each hook command is written in a form its CLI hands intact to the program that runs it
     (the kernel's `session::hook_command`). The supported forms include encoded PowerShell for Codex and
     Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
+  - Each hook command ends with `--home` and the run's Facade home (`Run::hook_host`, START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
-    `FACADE_AGENT` and `FACADE_HOME` in its `instructions`, `session-start` and `approve` hooks.
+    `FACADE_AGENT` in its `session-start` and `approve` hooks.
   - On Windows, the person's own Antigravity title command, when enabled, goes into Facade Framework's
     encoded title command as one literal argument. A command with a double quote, CR or LF
     stays as it is. As with settings Facade Framework cannot read, Facade Framework adds nothing to the run's settings
@@ -595,13 +625,14 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     Antigravity's title input through `/bin/sh -c` on Unix and `cmd.exe /d /s /c` on Windows.
   - On Windows Claude Code keys a project in `.claude.json` by its folder with forward slashes,
     and conflicts use the same spelling.
-  - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok`.
-    The whole JSON entry contains no run ID, session path or credential. `FACADE_AGENT` selects a
+  - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
+    The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT` selects a
     candidate; the hook verifies the nearest Grok process against the active run's PID and birth
     before updating the existing session file (LIFE-48). The MCP and hook entries are held separately,
     so a conflict in one does not overwrite the other or the person's content.
-  - No entry names the daemon's socket. The server finds it from its Facade home; `FACADE_HOME` is written where the
-    home is not the default.
+  - No entry names the daemon's socket. The server finds it from its Facade home, which every entry
+    names in `FACADE_HOME` (START-67). Muse Code resolves `${FACADE_HOME}` in the server entry using the value that
+    Facade Framework sets in Muse Code's environment at launch.
 - Drivers builds configuration in memory and locates the files it reads from the environment and
   folders the caller supplies.
 - **Interface:**
@@ -613,28 +644,26 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     without the relay and records why (START-18). The driver sets `captures` when it configures session reporting. The
     kernel also sets it when the launch determines the new session's ID. `RunServer` says which
     server gives the run its tools. The kernel orders the arguments and determines whether the run uses a credential.
-  - The daemon supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed.
-    At the end of the run, `launch::end_run` asks every driver to remove files needed only while the CLI runs. For
-    shared files installed by earlier versions, the daemon uses `project::recover` to identify the runs that use them
-    and `project::placed_projects` to find recorded projects. Once no run of that CLI in the project still uses the
-    files, the daemon calls `project::retire_placed`. It logs each failure and continues cleanup.
+  - `runtime` supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed. At
+    the end of the run, `launch::end_run` asks every driver to remove what the run left outside its folder. `runtime`
+    then deletes the files that only the running CLI needed (START-55, START-56). For shared files installed by
+    earlier versions, `runtime` uses `project::recover` to identify the runs that use them and
+    `project::placed_projects` to find recorded projects. Once no run of that CLI in the project still uses the files,
+    `runtime` calls `project::retire_placed`. It logs each failure and continues cleanup.
   - A launch or `project::recover` can supply two independent entries in `ProjectEntries`. The optional `tools` entry
     configures the shared `facade` server in Devin's or Grok Build's MCP file or in Kiro's profile. The optional
-    `session` entry provides Grok Build's native session hook. During recovery, the daemon checks the files and records
-    which entries each run uses. `ProjectEntry`
-    names the file, whether it is a session hook (`is_session_hook`) and its format (`EntryFormat`: `Json` for
-    `mcpServers.facade` in a plain JSON object written back whole, `Whole` for a whole JSON file that is Facade
-    Framework's, such as Kiro's shared agent profile or Grok Build's native hook file, `Toml` for a table appended to
-    a TOML file as a block of text) and says how the entry goes into and out of its bytes (`add`,
-    `is_in`, `take_out`); the daemon keeps the file. The driver places the TOML table and gives its
-    values, as Grok Build gives `[mcp_servers.facade]` with references to its own variables, and
-    the kernel writes the table, recognizes it and takes it out from that one description. The TOML
-    entry is the table of Facade's values however the file lays it out, since the CLI may save the
-    file again in a layout of its own while runs use it, as Grok Build saves its settings to
-    `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went in,
-    or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings
-    stay as the CLI laid them out, though comments just above the table go with it and line breaks
-    are written as `\n`.
+    `session` entry provides Grok Build's native session hook. During recovery, `runtime` checks the files and records
+    which entries each run uses. `ProjectEntry` names the file, whether it is a session hook (`is_session_hook`) and its
+    format (`EntryFormat`: `Json` for `mcpServers.facade` in a plain JSON object written back whole, `Whole` for a whole
+    JSON file that is Facade Framework's, such as Kiro's shared agent profile or Grok Build's native hook file, `Toml`
+    for a table appended to a TOML file as a block of text) and says how the entry goes into and out of its bytes
+    (`add`, `is_in`, `take_out`); `runtime` keeps the file. The driver places the TOML table and gives its values, as
+    Grok Build gives `[mcp_servers.facade]` with references to its own variables, and the kernel writes the table,
+    recognizes it and takes it out from that one description. The TOML entry is the table of Facade's values however the
+    file lays it out, since the CLI may save the file again in a layout of its own while runs use it, as Grok Build
+    saves its settings to `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went
+    in, or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings stay as the CLI
+    laid them out, though comments just above the table go with it and line breaks are written as `\n`.
   - The kernel's `project::legacy_run_matches` tells the daemon whether a relay carries the marker of a run started
     under an earlier protocol. The function calls `project::serves_guest` to determine whether the CLI's Guest entry can
     serve a managed run.
@@ -657,9 +686,9 @@ session's ID and gives it with `-s` (`session.capture: launch`), unless the pers
 session; a resume uses `--resume`. Grok Build
 replaces its first MCP connection when it starts working; the two seconds every run keeps its tools'
 reading after its last relay disconnects cover that (START-46).
-Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
-Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
-session in that case. Qoder starts a session on `auto` when `--model` names a model it does not list,
+Qoder gets an MCP configuration file for the run and a settings overlay with a `SessionStart` hook. If the person has
+not yet trusted the folder when Qoder opens a session, Qoder blocks the hook. Trusting the folder later does not
+trigger the hook for the open session (START-37). Qoder starts a session on `auto` when `--model` names a model it does not list,
 and it lists a custom provider's models only from its settings files, never from `--settings`. Facade
 passes the person's model choice as given (the
 [startup spec](../spec/startup.md#inconsistencies-and-open-questions), item 25). A single `facade-mcp`
@@ -695,15 +724,15 @@ marketplace updates for unattended launches, and disables the `facade` server im
 Oh My Pi selects its input layout from its settings.
 Kiro starts as `kiro-cli chat --v3`. Managed runs select `--agent facade` and share
 `.kiro/agents/facade.json` in the starting folder. The relay's MCP instructions reach the model,
-and `facade hook session-start` reports the session using `FACADE_AGENT`. A saved `facade` or
-legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
+and `facade hook session-start --cli kiro-cli` reports the session of the run whose folder `FACADE_RUN`
+names. A saved `facade` or legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
 chosen by the person keeps its own configuration and tools.
 
 The kernel's `mcp.rs` supplies the common server entries. A server entry with no run identity gets its
 credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` builds the shell launcher for
 Antigravity's private plugin and for Unix shared entries. `shared` in `project.rs` points Windows
-shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes their
-0.0.3 PowerShell form from this Facade home.
+shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes the
+forms that earlier versions wrote for this Facade home: without the home, and in 0.0.3 on Windows through PowerShell.
 `facade_kernel::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
 `project.rs` also holds the project's file check as a launch is composed (`checked_in`). A session-hook entry
 has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
@@ -722,6 +751,8 @@ session-start hook. Each driver handles its CLI's settings, plugins, server conf
   gets a method with a default.
 - **Tests.** `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel` from `framework/`, then the drivers
   crate's tests, as [drivers](drivers.md#change-guide) says, which run the kernel with every CLI's file and recordings.
+  The tests of `runtime` need the real drivers, which build on this crate, so they build as a target of their
+  own: `-p facade-kernel --test runtime`.
 
 Read the code in this order:
 

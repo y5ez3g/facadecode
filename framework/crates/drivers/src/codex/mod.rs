@@ -234,7 +234,7 @@ mod tests {
             (
                 "/own/background_count",
                 json!("^ {2}[1-9]"),
-                "own: \"^ {2}[1-9]\" must contain exactly one capture group",
+                "own.background_count: \"^ {2}[1-9]\" must contain exactly one capture group",
             ),
         ] {
             let refused = edited("codex", path, Some(value)).unwrap_err();

@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use facade_base::api_v1::ApiVersion;
 use facade_base::api_v1::daemon::{AgentLabel, DaemonUpgradeResult};
-use tokio::sync::{Notify, oneshot, watch};
+use facade_kernel::runtime::{BegunPastes, Busy};
+use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
 use crate::log;
@@ -29,17 +30,20 @@ pub(crate) use takeover::{handed_over_cleanly, take_clean_end};
 /// Work and terminal actions provided by the daemon's layer.
 pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn holds_agents(&self) -> bool;
-    fn runs_busy(&self) -> Option<String>;
+    fn runs_busy(&self) -> Option<Busy>;
     fn guest_listed(&self) -> bool;
-    fn screen_writes(&self) -> usize;
-    fn stop_optional_checkpoints(&self);
+    fn writing_screens(&self) -> bool;
     fn running_count(&self) -> usize;
     fn running_managed_agents(&self) -> Vec<AgentLabel>;
     fn keeper_api_version(&self) -> Option<ApiVersion>;
     fn keeper_build(&self) -> Option<String>;
     fn announce_machine_sleeping(&self) -> impl Future<Output = ()> + Send;
-    fn settle_pastes(&self) -> impl Future<Output = Vec<oneshot::Receiver<()>>> + Send;
-    fn quiet_agents(&self, deadline: tokio::time::Instant) -> impl Future<Output = bool> + Send;
+    /// No agent begins another paste from now on. Gives the pastes that had begun.
+    fn pause_pastes(&self) -> impl Future<Output = BegunPastes> + Send;
+    /// Every agent stops reading its terminal. Returns whether each did by `deadline`.
+    fn quiesce_agents(&self, deadline: tokio::time::Instant) -> impl Future<Output = bool> + Send;
+    /// Waits until every screen is written and every ended run let go.
+    fn close_runs(&self) -> impl Future<Output = ()> + Send;
 }
 
 /// How long the daemon stays idle before it exits.
@@ -248,16 +252,17 @@ impl Lifecycle {
         self.idle_delay.cleared();
     }
 
-    /// Why the daemon cannot exit now, or None where it is idle.
+    /// Why the daemon cannot exit now, or None where it is idle. Logs an exit that cannot be saved,
+    /// once: only such an error can keep the daemon for good.
     fn busy_with(&self, activity: &impl LifecycleActivity) -> Option<String> {
-        #[cfg(debug_assertions)]
-        if self.count(Work::ExitCommit) > 0 && activity.screen_writes() > 0 {
-            facade_base::service::mark_for_test("exit-drain-and-writer-counted");
-        }
         if let Some(work) = self.first_under_way() {
             return Some(work.doing().to_string());
         }
-        if let Some(why) = activity.runs_busy() {
+        if let Some(busy) = activity.runs_busy() {
+            let why = busy.to_string();
+            if matches!(busy, Busy::UnreadableRecord(_)) {
+                self.delay_exit(&why);
+            }
             return Some(why);
         }
         // A guest is an agent like any other: while one is listed, working or not, the daemon
@@ -265,7 +270,7 @@ impl Lifecycle {
         if activity.guest_listed() {
             return Some("a guest is listed".to_string());
         }
-        if activity.screen_writes() > 0 {
+        if activity.writing_screens() {
             return Some("a screen checkpoint is being written".to_string());
         }
         None
@@ -286,11 +291,7 @@ impl Lifecycle {
             tokio::pin!(changed);
             changed.as_mut().enable();
             let busy = self.busy_with(activity.as_ref());
-            if let Some(why) = &busy {
-                // Only an error keeps an exit from being saved: the log says it once.
-                if why.contains("cannot be saved") {
-                    self.delay_exit(why);
-                }
+            if busy.is_some() {
                 idle_since = None;
             }
             if activity.holds_agents() {
@@ -350,17 +351,16 @@ impl Lifecycle {
         }
     }
 
-    /// Waits for screen writers and exit drains, removes the daemon socket, and exits the process.
+    /// Waits for screen writers and exit drains, removes the daemon's endpoints, and exits the process.
     async fn finish_and_exit(&self, activity: &impl LifecycleActivity) -> ! {
-        // Freeze optional admission before observing the writer count, even after a quiet timeout.
-        activity.stop_optional_checkpoints();
-        while activity.screen_writes() > 0 || self.count(Work::ExitCommit) > 0 {
+        loop {
+            activity.close_runs().await;
+            if self.count(Work::ExitCommit) == 0 {
+                break;
+            }
             tokio::time::sleep(WRITERS_INTERVAL).await;
         }
-        if let Ok(socket) = facade_base::paths::daemon_socket() {
-            let _ = std::fs::remove_file(socket);
-        }
-        std::process::exit(0)
+        crate::remove_endpoints_and_exit()
     }
 }
 

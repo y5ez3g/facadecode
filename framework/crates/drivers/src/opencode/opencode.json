@@ -1,4 +1,5 @@
 {
+	"format": 1,
 	"catalog": {
 		"cli": "opencode",
 		"display_name": "OpenCode",

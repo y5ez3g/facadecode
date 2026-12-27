@@ -830,7 +830,7 @@ fn mcp_10_a_stop_reports_acceptance_before_the_run_exits() {
 
 /// A daemon that starts deletes the result files no one can use any more: a file of messages once
 /// the first message in it is no longer kept, or whose name gives no message, and files of screens
-/// older than thirty days. Other files stay.
+/// and of lists of agents older than thirty days. Other files stay.
 #[test]
 fn life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use() {
     let home = TestHome::new("mcpcleanup");
@@ -858,6 +858,11 @@ fn life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use() {
             "messages-m9-20261111T000000000Z-1-2.txt",
             std::time::Duration::ZERO,
         ),
+        ("agents-20261010T000000000Z-1-0.json", month),
+        (
+            "agents-20261111T000000000Z-1-1.json",
+            std::time::Duration::ZERO,
+        ),
         ("screen-20261010T000000000Z-1-0.json", month),
         (
             "screen-20261111T000000000Z-1-1.json",
@@ -882,6 +887,7 @@ fn life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use() {
     assert_eq!(
         left,
         [
+            "agents-20261111T000000000Z-1-1.json",
             "messages-m1-20261111T000000000Z-1-1.txt",
             "notes.txt",
             "screen-20261111T000000000Z-1-1.json"

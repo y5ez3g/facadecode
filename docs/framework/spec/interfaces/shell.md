@@ -204,6 +204,7 @@ installation.` and the tip `Please install it with 'facade machine add --home /s
 | `FACADE_HOME` | Shell, relay, services | The Facade home, an absolute path. Unset or empty: the installation's home, else `~/.facade`. A relative value is an error. |
 | `HOME`, `USERPROFILE` | Shell, relay | Where the default `.facade` is, when no installation home applies |
 | `FACADE_AGENT` | Set by Facade Framework in a managed run; read by `facade hook` | The run's agent ID |
+| `FACADE_RUN` | Set by Facade Framework in a managed Kiro run; read by `facade hook` | The path of the run's folder (START-36) |
 | `FACADE_RUN_TOKEN` | Set by Facade Framework in a managed run | The run relay's private credential; never carried to another start |
 | `FACADE_STARTUP_SELECT_HOME`, `FACADE_STARTUP_REPORT`, `FACADE_EDITOR_STARTUP_REPORT`, `FACADE_UPGRADE_REPORT` | Facade Framework's own launchers | Internal handshakes between the relay, editor, upgrade and `facade daemon`; not for people |
 | `FACADE_TEST_*` | Test builds | Test hooks; a release build does not offer them |

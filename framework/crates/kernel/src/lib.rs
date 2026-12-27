@@ -5,6 +5,10 @@
 //!
 //! Each module has its own source file. Its public items form its interface.
 
+// The parts that run a CLI also build as a test target of their own (`tests/runtime.rs`), which
+// needs the drivers; there this crate goes by its outside name.
+extern crate self as facade_kernel;
+
 pub mod arguments;
 pub mod catalog;
 pub mod config;
@@ -16,5 +20,8 @@ pub mod launch;
 pub mod mcp;
 pub mod project;
 pub mod reading;
+mod rule_text;
+#[cfg(not(test))]
+pub mod runtime;
 pub mod session;
 pub mod typing;

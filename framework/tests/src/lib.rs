@@ -70,6 +70,12 @@ pub fn process_identity(pid: i32) -> facade_base::process::ProcessIdentity {
     }
 }
 
+/// The process that an agent's record names, captured as [`process_identity`] does.
+pub fn process_of(agent: &serde_json::Value) -> facade_base::process::ProcessIdentity {
+    let pid = agent["pid"].as_i64();
+    process_identity(pid.unwrap_or_else(|| panic!("the record names no process: {agent}")) as i32)
+}
+
 /// Checks the recorded PID and birth. An inconclusive observation keeps an exit poll waiting for
 /// its next read.
 pub fn alive(identity: &facade_base::process::ProcessIdentity) -> bool {

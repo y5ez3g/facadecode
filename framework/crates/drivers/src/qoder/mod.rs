@@ -24,7 +24,7 @@ impl Project for Driver {}
 
 impl Reading for Driver {}
 
-/// The hook that reports the session of a submitted prompt.
+/// The hook by which runs that earlier versions started report the session of a submitted prompt.
 const PROMPT_HOOK: &str = "UserPromptSubmit";
 
 /// The folder of the person's Qoder configuration and sessions.

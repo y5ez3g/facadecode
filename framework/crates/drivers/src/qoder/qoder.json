@@ -1,4 +1,5 @@
 {
+	"format": 1,
 	"catalog": {
 		"cli": "qoder",
 		"display_name": "Qoder",
@@ -116,6 +117,7 @@
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
+		"new": ["--session-id", "${session_id}"],
 		"options": [
 			"--resume",
 			"-r",

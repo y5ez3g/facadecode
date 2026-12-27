@@ -293,6 +293,22 @@ impl ErrorBody {
         ErrorBody::new(Reason::Refused, message)
     }
 
+    /// Creates an error for an agent whose internal actor has stopped.
+    pub fn agent_unavailable(id: &str) -> Self {
+        ErrorBody::new(
+            Reason::Unavailable,
+            format!("Agent {id} is unavailable: its internal actor stopped"),
+        )
+    }
+
+    /// Creates an error for a request whose deadline passed before any of it took effect.
+    pub fn deadline_passed() -> Self {
+        ErrorBody::new(
+            Reason::OperationTimeout,
+            "The request deadline passed before execution",
+        )
+    }
+
     /// Creates an error for an internal Facade Framework failure. Its message keeps the error's causes.
     pub fn internal(error: impl fmt::Display) -> Self {
         ErrorBody::new(Reason::Internal, format!("{error:#}"))

@@ -1,4 +1,5 @@
 {
+	"format": 1,
 	"catalog": {
 		"cli": "kiro-cli",
 		"display_name": "Kiro",
@@ -53,6 +54,7 @@
 			"variables": [
 				{ "name": "KIRO_SESSION_ID", "roles": ["session"] },
 				{ "name": "FACADE_RUN_TOKEN", "roles": ["remove_on_child"] },
+				{ "name": "FACADE_RUN", "roles": ["remove_on_child"] },
 				{
 					"name": "KIRO_NO_AUTO_UPDATE",
 					"unattended": "1",

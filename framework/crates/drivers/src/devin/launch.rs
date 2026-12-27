@@ -99,7 +99,10 @@ fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools,
     // otherwise the runs here share the project entry, which has to fit in its file.
     let entry = match config {
         Some(_) => None,
-        None => Some(checked_in(project_entry(relay.program), run.cwd)?),
+        None => Some(checked_in(
+            project_entry(relay.program, relay.home),
+            run.cwd,
+        )?),
     };
     Ok(Tools {
         settings,
@@ -328,7 +331,8 @@ fn source(
                 continue;
             };
             if name == PROJECT_ENTRY_FILE
-                && project_entry(relay.program).matches_value(&config["mcpServers"][SERVER])
+                && project_entry(relay.program, relay.home)
+                    .matches_value(&config["mcpServers"][SERVER])
             {
                 // The entry this installation's runs in the folder share.
                 return Ok(Source { file: None, notes });
@@ -345,10 +349,11 @@ fn source(
                     ),
                 ));
             }
-            let Some(command) = configured
-                .command
-                .filter(|cmd| is_server_program(Some(cmd)))
-            else {
+            let Some(command) = configured.command.filter(|cmd| {
+                is_server_program(Some(cmd))
+                    && !(name == PROJECT_ENTRY_FILE
+                        && shared_by_another_home(cmd, &config["mcpServers"][SERVER], relay))
+            }) else {
                 return Err(relay_conflict(
                     active_import.as_deref(),
                     format!(
@@ -442,6 +447,15 @@ impl<'a> ProjectServer<'a> {
     }
 }
 
+/// SEC-42: whether `entry`, which runs `command`, is the one that the runs of another Facade home
+/// share here. On Windows that entry runs `facade-mcp` itself; elsewhere it runs a shell.
+fn shared_by_another_home(command: &str, entry: &Value, relay: &Relay) -> bool {
+    variable(&entry["env"], "FACADE_HOME").is_some_and(|home| {
+        !same_path(Path::new(relay.home), Path::new(home))
+            && project_entry(command, home).matches_value(entry)
+    })
+}
+
 fn foreign_relay<'a>(
     command: &'a str,
     relay_env: &'a Value,
@@ -526,6 +540,7 @@ mod tests {
             folder: &folder,
             env: &environment,
             facade: "/opt/facade/bin/facade",
+            home: "/home/.facade",
             session_file: None,
             relay: Some(relay),
         };
@@ -539,13 +554,13 @@ mod tests {
             given => panic!("{given:?}"),
         };
         let wired = prepared();
-        let shared = project_entry(relay.program);
+        let shared = project_entry(relay.program, relay.home);
         assert_eq!(wired.entries.tools, Some(shared.clone()));
         assert_eq!(shared.file, Path::new(PROJECT_ENTRY_FILE));
         let added = shared.add(Path::new("f"), None).unwrap().unwrap();
         let server_entry: Value = serde_json::from_str(&added).unwrap();
         let server_entry = &server_entry["mcpServers"][SERVER];
-        assert!(server_entry.get("env").is_none(), "{server_entry}");
+        assert_eq!(server_entry["env"], json!({ "FACADE_HOME": relay.home }));
         assert!(!added.contains(&token));
         let launcher = launcher_text(server_entry);
         if cfg!(windows) {
@@ -871,6 +886,40 @@ mod tests {
             }
             other => panic!("used a shadowed server beside an explicit disable: {other:?}"),
         }
+    }
+
+    /// SEC-42: the entry that another Facade home's runs share gives a run no tools and the run says
+    /// why. A server that the person wrote with this installation's relay serves the run.
+    #[test]
+    fn sec_42_devin_leaves_the_entry_of_another_home_and_says_why() {
+        let root = scratch("devin-other-home");
+        let (cwd, folder) = (root.join("project"), root.join("run"));
+        let relay = root.join(facade_base::programs::PROGRAMS[1]);
+        write(relay.clone(), "");
+        let relay = relay.to_str().unwrap();
+        let file = cwd.join(PROJECT_ENTRY_FILE);
+        let start = || {
+            let server = Server {
+                program: relay,
+                ..test_server(&cwd, &folder)
+            };
+            launch_with_server("devin", &[], server, &[("HOME", root.to_str().unwrap())])
+        };
+        let other = root.join("other-home");
+        let other = project_entry(relay, other.to_str().unwrap());
+        let placed = other.add(&file, None).unwrap().unwrap();
+        write(file.clone(), &placed);
+        let launch = start();
+        let GivenTools::NotGiven(why) = launch.tools else {
+            panic!("used another home's entry: {:?}", launch.tools);
+        };
+        assert!(why.contains("does not belong to Facade Framework"), "{why}");
+        assert!(launch.entries.tools.is_none());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), placed);
+
+        let own = json!({"mcpServers": {"facade": {"command": relay}}}).to_string();
+        write(file.clone(), &own);
+        assert_eq!(start().tools, test_support::facade_server_beside(&file));
     }
 
     #[test]

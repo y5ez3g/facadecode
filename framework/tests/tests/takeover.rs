@@ -53,7 +53,7 @@ fn dapi_42_closing_notification_names_the_live_replacement_and_acknowledgement_r
         .hello_result()
         .expect("the launched Daemon answers hello");
     assert_eq!(before["api_version"], 1);
-    let keeper_before = keeper(&home);
+    let (keeper_before, daemon_before) = (keeper(&home), home.daemon().unwrap());
     let running = home.start_fake("survivor");
     let reference = home.inspect_agent(&running.address)["agent"]["reference"].clone();
     let mut prior = ManualReadClient::open(&home);
@@ -118,7 +118,7 @@ fn dapi_42_closing_notification_names_the_live_replacement_and_acknowledgement_r
     assert_eq!(after["api_version"], 1);
     assert_eq!(after["build"], replacement);
     assert_eq!(after["machine_id"], before["machine_id"]);
-    assert_ne!(after["pid"], before["pid"]);
+    assert_ne!(home.daemon().unwrap(), daemon_before);
     assert_eq!(keeper(&home), keeper_before);
     let mut fresh = ManualReadClient::open(&home);
     fresh.send(2, "watch", args);
@@ -147,6 +147,7 @@ fn dapi_42_closing_notification_names_the_live_replacement_and_acknowledgement_r
 fn an_editor_refinds_its_running_agent_after_v1_takeover() {
     let home = TestHome::new("windowupgrade");
     home.start_facade_with(&[]);
+    let daemon = home.daemon().unwrap();
     let mut editor = DaemonTestClient::open(&home);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
@@ -174,13 +175,14 @@ fn an_editor_refinds_its_running_agent_after_v1_takeover() {
         before["address"].as_str().unwrap(),
         "BEFORE-UPGRADE",
     ]);
+    // The terminal can echo the text before the CLI reads it. Only the CLI draws the prompt.
     let mut screen = Value::Null;
     assert!(
         wait_until(secs(10), || {
             screen = editor.call_ok("agent.screen", json!({ "target": reference }))["text"].clone();
             screen
                 .as_str()
-                .is_some_and(|text| text.contains("BEFORE-UPGRADE"))
+                .is_some_and(|text| text.contains("❯ BEFORE-UPGRADE"))
         }),
         "{screen}"
     );
@@ -198,7 +200,7 @@ fn an_editor_refinds_its_running_agent_after_v1_takeover() {
     assert_eq!(upgraded["result"]["api_version"], 1, "{upgraded}");
     assert_eq!(upgraded["result"]["ops"], hello["result"]["ops"]);
     assert_eq!(upgraded["result"]["build"], newer(), "{upgraded}");
-    assert_ne!(upgraded["result"]["pid"], hello["result"]["pid"]);
+    assert_ne!(home.daemon().unwrap(), daemon);
     assert_eq!(
         upgraded["result"]["keeper"]["pid"],
         hello["result"]["keeper"]["pid"]
@@ -285,7 +287,7 @@ fn life_43_net_37_a_newer_build_s_command_takes_over_while_agents_run() {
     let home = TestHome::new("takeover");
     home.start_facade_with(&[("FACADE_TEST_TRIAL_MS", "10000")]);
     let (w1, w2) = (home.start_fake("w1"), home.start_fake("w2"));
-    let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
+    let (before, daemon) = (keeper(&home), home.daemon().unwrap());
     // A build older than the one before, unchanged for an hour.
     let older = home.path.join(format!("framework/bin/{}", older()));
     std::fs::create_dir_all(&older).unwrap();
@@ -356,11 +358,7 @@ fn life_43_net_37_a_newer_build_s_command_takes_over_while_agents_run() {
         ),
         "the keeper stays as it was: {hello}"
     );
-    assert_ne!(
-        hello["pid"].as_i64(),
-        Some(daemon as i64),
-        "a new daemon serves"
-    );
+    assert_ne!(home.daemon().unwrap(), daemon, "a new daemon serves");
     assert!(alive(&w1.process) && alive(&w2.process), "the CLIs run on");
     type_raw(&mut connect(&home), "w1", "after the takeover\r");
     assert!(
@@ -415,7 +413,7 @@ fn agents_a_newer_build_took_over_leave_no_handle_of_their_terminals() {
     let home = TestHome::new("takeoverends");
     home.start_facade_with(&[]);
     let agents = home.start_plain(MANY);
-    let older = home.daemon_pid();
+    let older = home.daemon().unwrap();
     let program = program_of_build(&home, &newer());
     let run = |args: &[&str]| {
         let ran = home
@@ -427,7 +425,11 @@ fn agents_a_newer_build_took_over_leave_no_handle_of_their_terminals() {
         assert!(ran.status.success(), "{args:?}: {}", stderr(&ran));
     };
     run(&["list"]);
-    assert_ne!(home.daemon_pid(), older, "the newer build's daemon serves");
+    assert_ne!(
+        home.daemon().unwrap(),
+        older,
+        "the newer build's daemon serves"
+    );
     let running = home.daemon_handles();
     for agent in &agents {
         run(&["stop", agent]);
@@ -766,6 +768,87 @@ fn life_43_net_36_the_daemon_refuses_a_takeover_by_an_equal_or_older_build() {
     );
 }
 
+/// A development build leaves a home alone where an older release is installed, asleep or running:
+/// its commands fail, start nothing and say to use another home, and the daemon refuses its offer.
+/// A newer release still takes over.
+#[test]
+fn life_43_net_36_37_a_development_build_does_not_replace_a_release() {
+    let home = TestHome::new("releasehome");
+    let release_of = |version: String, time: u32, hash: &str| {
+        format!("{version}+framework.{time}.{}", hash.repeat(40))
+    };
+    let release = release_of(older(), 1_700_000_000, "a");
+    let installed = program_of_build(&home, &release);
+    let run = |program: &Path, args: &[&str]| {
+        home.command(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let selected = run(&installed, &["daemon", "--install-only"]);
+    assert!(selected.status.success(), "{}", stderr(&selected));
+    let bin = home.path.join("framework/bin");
+    let untouched = |when: &str| {
+        assert_eq!(launcher_build(&home.path), Some(release.clone()), "{when}");
+        assert!(
+            !bin.join(CURRENT_BUILD).exists(),
+            "the development build installed itself {when}"
+        );
+    };
+    let why = format!(
+        "Development build {CURRENT_BUILD} cannot replace release {release} in {}.\n  Tip: Set \
+         FACADE_HOME to the absolute path of a temporary folder, then try again.",
+        home.path.display()
+    );
+    let development = &test_binaries().facade;
+    let refused = |args: &[&str], said: &str| {
+        let output = run(development, args);
+        assert_eq!(
+            (output.status.code(), stdout(&output), stderr(&output)),
+            (Some(1), String::new(), format!("{said}\n")),
+            "{args:?}"
+        );
+    };
+    let no_connection = format!("Error: Could not connect to Facade Framework: {why}");
+
+    refused(&["list"], &no_connection);
+    refused(&["daemon", "--install-only"], &format!("facade: {why}"));
+    refused(&["daemon", "--takeover"], &format!("facade: {why}"));
+    assert!(
+        home.hello_result().is_none(),
+        "a refused command started it"
+    );
+    untouched("asleep");
+
+    let started = run(&installed, &["start", "-d", "--name", "w1", "fake"]);
+    assert!(started.status.success(), "{}", stderr(&started));
+    let w1 = home.started_agent(&stdout(&started));
+    let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
+    refused(&["list"], &no_connection);
+    refused(&["daemon", "--takeover"], &format!("facade: {why}"));
+    let status = run(development, &["status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let offer = json!({
+        "program": development, "build": CURRENT_BUILD,
+        "daemon_api_versions": DAEMON_API_VERSIONS, "keeper_api_versions": [1],
+    });
+    let answer = connect(&home).call("daemon.upgrade", offer);
+    assert_eq!(
+        (error_reason(&answer), answer["error"]["message"].as_str()),
+        ("refused", Some(why.as_str())),
+        "{answer}"
+    );
+    assert_eq!((keeper(&home), home.daemon_pid()), (before, Some(daemon)));
+    untouched("while it runs");
+
+    let next = release_of(newer_version(), 1_800_000_000, "b");
+    let listed = run(&program_of_build(&home, &next), &["list"]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert_eq!(home.hello_result().unwrap()["build"], next.as_str());
+    assert!(alive(&w1.process));
+}
+
 #[test]
 fn dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing() {
     let home = TestHome::new("v1-takeover-refused");
@@ -853,8 +936,7 @@ fn dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_ins
     let replacement = home
         .lock_record("daemon")
         .expect("the replacement daemon lock");
-    assert_ne!(replacement.0, daemon.0);
-    assert_ne!(replacement.1, daemon.1);
+    assert_ne!(replacement, daemon);
     assert_eq!(home.lock_record("keeper"), Some(keeper));
     assert_eq!(launcher_build(&home.path).as_deref(), Some(build.as_str()));
     let mut current = connect(&home);
@@ -927,8 +1009,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
         .is_some_and(|hello| hello["build"] == next_build)));
     let mut reconnected = connect(&home);
     let current = home.lock_record("daemon").unwrap();
-    assert_ne!(current.0, daemon.0);
-    assert_ne!(current.1, daemon.1);
+    assert_ne!(current, daemon);
     let old_daemon = facade_base::process::ProcessIdentity {
         pid: daemon.0 as u32,
         birth: daemon.1,
@@ -1466,6 +1547,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     let before = previous.hello("terminal", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(before["result"]["api_version"], 1, "{before}");
     assert_eq!(before["result"]["build"], CURRENT_BUILD, "{before}");
+    let daemon = home.daemon().unwrap();
     let programs = home.folder().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     let path = format!(
@@ -1541,7 +1623,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     assert_eq!(after["api_version"], 1, "{after}");
     assert_eq!(after["build"], newer());
     assert_eq!(after["keeper"]["pid"], before["result"]["keeper"]["pid"]);
-    assert_ne!(after["pid"], before["result"]["pid"]);
+    assert_ne!(home.daemon().unwrap(), daemon);
     let devin_relay = devin_relay.expect("Devin's relay before takeover");
     for (cli, name, process) in &runs {
         assert!(
@@ -1689,43 +1771,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             .to_string();
         // The variables its CLI gives it: Antigravity's hooks get the run's agent, and Muse Code's
         // run its own session's.
-        // Each CLI runs its hooks with its own shell. On Windows Codex's session uses PowerShell;
-        // Antigravity gives its plugin's hooks to cmd.exe as written; Muse Code's hooks and
-        // Antigravity's title command go to `%COMSPEC% /C` as one argument, quoted the standard way.
-        #[cfg(windows)]
-        let mut command = {
-            let script = powershell_script(&hook).unwrap_or_default();
-            let title = hook.contains(" hook title ") || script.contains("'hook' 'title' ");
-            let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
-            let powershell = powershell();
-            let (program, words, raw): (&std::ffi::OsStr, Vec<&str>, Option<String>) =
-                match cli.as_str() {
-                    "claude" => (SH.as_str().as_ref(), vec!["-c", &hook], None),
-                    "codex" => (
-                        powershell.as_os_str(),
-                        vec!["-NoProfile", "-Command", &hook],
-                        None,
-                    ),
-                    "agy" if !title => (
-                        &comspec,
-                        vec!["/d", "/s", "/c"],
-                        Some(format!("\"{hook}\"")),
-                    ),
-                    _ => (&comspec, vec!["/C", &hook], None),
-                };
-            let mut shell = home.command(program);
-            shell.args(words);
-            if let Some(raw) = raw {
-                std::os::windows::process::CommandExt::raw_arg(&mut shell, raw);
-            }
-            shell
-        };
-        #[cfg(unix)]
-        let mut command = {
-            let mut sh = home.command(SH.as_str());
-            sh.args(["-c", &hook]);
-            sh
-        };
+        let mut command = hook_shell(&home, cli.as_str(), &hook);
         command
             .env("FACADE_AGENT", &id)
             .env("MUSE_SESSION_ID", SESSION);
@@ -1778,7 +1824,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             .as_str()
             .map(str::to_string);
         let instructions = "instructions.md";
-        if hook.contains(" hook instructions muse") {
+        if hook.contains(" hook instructions muse") || hook.contains(" --cli muse --instructions") {
             assert_eq!(context, Some(own(instructions)), "{cli}'s hook `{hook}`");
         } else if hook.contains(" hook instructions agy") {
             assert_eq!(
@@ -1796,82 +1842,6 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         );
     }
     assert_eq!(takeover_responses(&probe, &[2, 3, 4]).0, devin_relay);
-}
-
-/// The hook lines in `text` that run Facade Framework's launcher `facade`: each whole command as a CLI's
-/// settings hold it, the string it stands in or its line.
-#[cfg(windows)]
-fn hook_lines(text: &str, facade: &Path) -> Vec<String> {
-    // Inside a JSON string, as the CLIs' files hold them: quoted for Git Bash ('…', Claude Code's
-    // hooks) or for cmd.exe (\"…\"), each `\` of the path written `\\`. The line comes back as the
-    // shell reads it.
-    let path = facade.display().to_string().replace('\\', "\\\\");
-    let mut lines = Vec::new();
-    let encoded = "powershell.exe -NoProfile -NonInteractive -EncodedCommand ";
-    for (start, _) in text.match_indices(encoded) {
-        let end = start
-            + encoded.len()
-            + text[start + encoded.len()..]
-                .chars()
-                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '='))
-                .count();
-        let command = &text[start..end];
-        if powershell_script(command)
-            .is_some_and(|script| script.contains(&facade.display().to_string()))
-        {
-            lines.push(command.to_string());
-        }
-    }
-    for marker in [format!("'{path}' hook "), format!("\\\"{path}\\\" hook ")] {
-        for (at, _) in text.match_indices(&marker) {
-            // A string ends at a quote no `\` escapes, or at the end of its line.
-            let unescaped_quote = |i: usize| {
-                text.as_bytes()[i] == b'\n'
-                    || (text.as_bytes()[i] == b'"' && text.as_bytes()[i - 1] != b'\\')
-            };
-            let start = (1..at)
-                .rev()
-                .find(|&i| unescaped_quote(i))
-                .map_or(0, |i| i + 1);
-            let end = (at + 1..text.len())
-                .find(|&i| unescaped_quote(i))
-                .unwrap_or(text.len());
-            lines.push(text[start..end].replace("\\\"", "\"").replace("\\\\", "\\"));
-        }
-    }
-    lines
-}
-
-/// The lines in `text` that run `facade` as a hook, each whole between the quotes or line ends
-/// around it.
-#[cfg(unix)]
-fn hook_lines(text: &str, facade: &Path) -> Vec<String> {
-    let marker = format!("'{}' hook ", facade.display());
-    let bounds = |c: char| c == '"' || c == '\n';
-    text.match_indices(&marker)
-        .map(|(at, _)| {
-            let start = text[..at].rfind(bounds).map_or(0, |bound| bound + 1);
-            let end = text[at..].find(bounds).map_or(text.len(), |end| at + end);
-            text[start..end].trim().to_string()
-        })
-        .collect()
-}
-
-/// Every file under `folder`, at any depth; none where it does not exist.
-fn files_under(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .flat_map(|entry| {
-            if entry.path().is_dir() {
-                files_under(&entry.path())
-            } else {
-                vec![entry.path()]
-            }
-        })
-        .collect()
 }
 
 /// The arguments of the Windows command line `line`, split as the C runtime splits them: words

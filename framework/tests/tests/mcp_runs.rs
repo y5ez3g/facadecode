@@ -365,15 +365,16 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
             .is_some_and(|credential| !credential.is_empty())
     );
     let hook = given(&ada, "hooks").unwrap();
-    // On Windows the command is encoded PowerShell, its script `& '…' 'hook' 'instructions' 'muse'`.
-    let command = hook["SessionStart"][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
+    // One hook reports the session and gives the instructions. On Windows its command is encoded
+    // PowerShell, its script `& '…' 'hook' 'session-start' …`.
+    let starts = hook["SessionStart"].as_array().unwrap();
+    assert_eq!(starts.len(), 1, "{hook}");
+    let command = starts[0]["hooks"][0]["command"].as_str().unwrap();
     #[cfg(windows)]
     let command = powershell_script(command).unwrap_or_default();
     assert!(
-        command.ends_with("hook instructions muse")
-            || command.ends_with("'hook' 'instructions' 'muse'; exit $LASTEXITCODE"),
+        command.contains(" --cli muse --instructions --home ")
+            || command.contains(" '--cli' 'muse' '--instructions' '--home' "),
         "{hook}"
     );
     assert_eq!(
@@ -470,7 +471,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort_unstable();
-    assert_eq!(files, ["hooks.json", "mcp_config.json", "plugin.json"]);
+    assert_eq!(files, ["mcp_config.json", "plugin.json", "rules"]);
     assert!(!root.join(".agents/plugins.json").exists());
     assert!(!workspace.exists(), "the workspace is not written");
     let manifest: Value =
@@ -525,32 +526,6 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
                 .contains(facade_kernel::mcp::RUN_CREDENTIAL_ARG)
         );
     }
-    let hooks: Value =
-        serde_json::from_str(&std::fs::read_to_string(private.join("hooks.json")).unwrap())
-            .unwrap();
-    let hook = hooks["facade"]["PreInvocation"][0]["command"]
-        .as_str()
-        .unwrap_or_default();
-    // Quoted for sh on Unix ('…'), and for cmd.exe on Windows (@"…").
-    let program = hook.strip_suffix(" hook instructions agy").map(|program| {
-        program
-            .trim_start_matches('@')
-            .trim_matches('"')
-            .trim_matches('\'')
-    });
-    assert_eq!(
-        program,
-        Some(
-            home.path
-                .join("framework")
-                .join("bin")
-                .join(program_name("facade"))
-                .display()
-                .to_string()
-                .as_str()
-        ),
-        "and its hook: {hook}"
-    );
     assert!(
         wait_until(secs(15), || row("ada")["tools_state"] == "available"),
         "{}",
@@ -572,11 +547,11 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         home.screen("ada")
     );
     home.run_facade_ok(&["send", "ada", "hello"]);
-    // The hook says where the agent works, as facade-mcp's instructions say it to the other CLIs.
+    // START-27: the plugin's rules say where the agent works, as facade-mcp's instructions say it to the other CLIs.
     let address = row("ada")["address"].as_str().unwrap().to_owned();
     let instructions = |messages: Vec<String>| {
         messages.iter().any(|message| {
-            message.starts_with("PreInvocation ")
+            message.starts_with("Rules ")
                 && message.contains(&format!("Your address is {address}."))
         })
     };
@@ -937,8 +912,8 @@ fn run_hook(home: &TestHome, hook: &str, cli: &str, input: &str, env: &[(&str, &
 }
 
 /// The hook that gives the model of a CLI that shows it no server's instructions those its run's
-/// start wrote in the run's folder: Muse Code's to the session the run starts, and Antigravity's
-/// to each invocation. An existing run's old skill stays out of the hook output.
+/// start wrote in the run's folder: Muse Code's to the session the run starts, and, in a run that an
+/// earlier version started, Antigravity's to each invocation. An existing run's old skill stays out of the hook output.
 #[test]
 fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() {
     let home = TestHome::new("instructionshook");
@@ -1000,11 +975,65 @@ fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() 
     assert_eq!(run_hook(&home, "instructions", "agy", "{}", &[]), "{}");
 }
 
-/// The instructions Muse Code's and Antigravity's runs take from their hook, which their start
-/// wrote, say where the run's agent works, as facade-mcp's instructions say it to the other CLIs:
+/// START-5, START-17: one hook at a Muse Code session's start both reports the run's own session and
+/// gives the model the run's instructions. For another session, such as a subagent's, it does
+/// neither, and without `--instructions` it only reports.
+#[test]
+fn start_5_the_session_hook_of_a_muse_code_run_also_gives_its_instructions() {
+    let home = TestHome::new("starthook");
+    let folder = home.path.join("framework/runs/a3/5a1f00d1c0ffee00");
+    std::fs::create_dir_all(&folder).unwrap();
+    let instructions = "You are Facade agent a3.";
+    std::fs::write(folder.join("instructions.md"), instructions).unwrap();
+    let file = folder.join("session");
+    let own = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let run = |session: &str, instructs: &[&str]| {
+        std::fs::write(&file, "").unwrap();
+        let mut hook = home
+            .command(&test_binaries().facade)
+            .args(["hook", "session-start"])
+            .arg(&file)
+            .args(["--cli", "muse"])
+            .args(instructs)
+            .env("FACADE_AGENT", "a3")
+            .env("MUSE_SESSION_ID", own)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = json!({ "hook_event_name": "SessionStart", "session_id": session });
+        write!(hook.stdin.take().unwrap(), "{input}").unwrap();
+        let output = hook.wait_with_output().unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let saved = std::fs::read_to_string(&file).unwrap();
+        (String::from_utf8(output.stdout).unwrap(), saved)
+    };
+    let (printed, saved) = run(own, &["--instructions"]);
+    let given: Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(
+        given["hookSpecificOutput"]["additionalContext"],
+        instructions
+    );
+    assert!(saved.contains(own), "{saved}");
+    let (printed, saved) = run(own, &[]);
+    assert_eq!(printed, "");
+    assert!(saved.contains(own), "{saved}");
+    let another = "96da4482-2bae-4a45-b193-a5664c19826b";
+    assert_eq!(
+        run(another, &["--instructions"]),
+        (String::new(), String::new())
+    );
+}
+
+/// The instructions a Muse Code run takes from its hook, and an Antigravity run from its plugin's
+/// rules, say where the run's agent works, as facade-mcp's instructions say it to the other CLIs:
 /// its folder, machine, creator and the reach of its YOLO setting.
 #[test]
-fn the_instructions_hook_says_where_the_run_s_agent_works() {
+fn a_run_s_own_instructions_say_where_its_agent_works() {
     let home = TestHome::new("instructionsplace");
     let programs = home.project.parent().unwrap().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
@@ -1039,18 +1068,19 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
         let address = record["address"].as_str().unwrap();
         let (_, machine) = address.split_once('@').expect("a complete address");
         let run = [("FACADE_AGENT", id), ("MUSE_SESSION_ID", "s1")];
-        let given: Value = serde_json::from_str(&run_hook(
-            &home,
-            "instructions",
-            cli,
-            if cli == "muse" { starts } else { "{}" },
-            &run,
-        ))
-        .unwrap();
-        let told = given["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .or(given["injectSteps"][0]["ephemeralMessage"].as_str())
-            .unwrap_or_default();
+        let told = if cli == "muse" {
+            let printed = run_hook(&home, "instructions", cli, starts, &run);
+            let given: Value = serde_json::from_str(&printed).unwrap();
+            given["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        } else {
+            let runs = home.path.join("framework/runs").join(id);
+            let folder = std::fs::read_dir(runs).unwrap().next().unwrap().unwrap();
+            let rules = "agy-plugin/.agents/plugins/facade/rules/AGENTS.md";
+            std::fs::read_to_string(folder.path().join(rules)).unwrap()
+        };
         assert_eq!(
             told.lines().last().unwrap(),
             format!(
@@ -1137,7 +1167,7 @@ fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
     let kill_end = reconnect_time(started);
     let replacement_begin = reconnect_time(started);
     let replacement = home
-        .wait_for_daemon_after(old, secs(30))
+        .wait_for_daemon_after(old.clone(), secs(30))
         .expect("a replacement daemon");
     let replacement_end = reconnect_time(started);
     let available = wait_until(secs(10), || {
@@ -1154,9 +1184,9 @@ fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
                 json!({
                     "agent_id": agent.id, "agent_pid": agent.pid, "polls": polls,
                     "before_kill": before_kill,
-                    "kill": { "begin": kill_begin, "end": kill_end, "returned_old_pid": old },
+                    "kill": { "begin": kill_begin, "end": kill_end, "returned_old_pid": old.pid },
                     "replacement": { "begin": replacement_begin, "end": replacement_end,
-                        "hello_returned_new_pid": replacement },
+                        "hello_returned_new_pid": replacement.pid },
                     "original_failure": failure,
                     "limits": "pre-kill sampling window, not kill instant or recovery input; sampling affects scheduling; late inspect is current public state",
                 }),

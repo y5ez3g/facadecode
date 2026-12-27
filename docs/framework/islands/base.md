@@ -17,17 +17,19 @@ to speak of, so every other crate can depend on it and it depends on none of the
   and the error shows the path received. An implicit installation uses the
   default spelling when it names that same directory. If it already has a daemon, the Shell can use the
   v1 spelling supplied by the process named in that home's lock.
-- The services' sockets: on macOS and Linux the socket folder `/tmp/facade-framework-<uid>/` and
-  `keeper-<key>.sock` and `daemon-<key>.sock` in it; on Windows the named pipes
-  `\\.\pipe\facade-framework-keeper-<key>` and `\\.\pipe\facade-framework-daemon-<key>`, which let in
-  the service's account alone, across Windows logon sessions (SEC-14).
+- The services' sockets. On macOS and Linux, `/tmp/facade-framework-<uid>/` contains `keeper-<key>.sock`
+  and `daemon-<key>.sock`. Its `ssh-<key>/` subfolder holds the control sockets for shared SSH
+  connections (NET-58). On Windows, the named pipes `\\.\pipe\facade-framework-keeper-<key>` and
+  `\\.\pipe\facade-framework-daemon-<key>` let in the service's account alone, across Windows logon
+  sessions (SEC-14).
 - `framework/keeper.lock` and `framework/daemon.lock`, and the record in each. Both services use the same
   30-day retention policy for their own log in `framework/logs/`.
 - `framework/startup/` holds local startup attempts, with progress and outcomes tied to a generation and
   the PID and birth of the service. Startup order verifies the live candidates, seals the previous
   attempt and issues a claim. A separate inherited file reference keeps the claim until the Keeper
   takes its lock, even if the launcher ends first. The `programs.lock` section selects and publishes
-  the program set after the claim.
+  the program set after the claim. After restoring the saved agent records, the daemon asks Base to
+  delete obsolete startup folders (LIFE-49).
 - `framework/clean-end` holds the departing daemon's build ID after a clean takeover drain.
   Base owns the note's path, format and access. Daemon Lifecycle determines when the terminal
   output has drained and when recovery consumes the note.
@@ -162,7 +164,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 **Every program**
 - Build and version helpers include `build_id()`, `version()`, `VERSION`, `build_version(build)`,
-  `version_of(build)`, `compare_builds(left, right)` and `takes_over(newer, running)`.
+  `version_of(build)`, `compare_builds(left, right)`, `takes_over(newer, running)` and
+  `needs_own_home(build, installed)`. `needs_own_home` returns true if a development build is newer
+  than the installed release.
   Builds from the Framework version line carry `+framework.<time>.<hash>` or
   `+framework.dev`. They sort after every pre-split build. Within each line, compare
   the stable version and then the source commit time. Equal ranks keep the selected set.
@@ -188,7 +192,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 - `programs::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
   home. `programs::start_daemon(framework, attempt)` starts the selected daemon build and records
-  each attempted image path in the supplied startup attempt.
+  each attempted image path in the supplied startup attempt. `programs::keeper_program(home)` gives
+  the program that the daemon of `home` starts a keeper from.
 - A pre-split daemon can only rank the build names it already understands. To use its
   normal takeover and drain, Shell offers the Framework pair under a name ranked after that
   daemon's build. The replacement publishes its actual marked build after starting with the
@@ -199,17 +204,21 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Windows, the keeper uses `programs::clean_takeover_published(framework)` to check for a
   published build newer than the one in the note. The check leaves the note available for recovery.
 - `service`: `create_private_home`, `lock_home(framework, Service)`, `lock_record`, `live_holder`,
-  `launch(service, program, words) -> Candidate` and `Candidate::into_process() ->
+  `launch(service, home, program, words) -> Candidate`, whose service gets `home` as its
+  `FACADE_HOME` and its log there, and `Candidate::into_process() ->
   ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
   `authenticate_server(socket, framework, service)`, `termination_requested()`, `redirect_stderr(file)`,
-  and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`). Unix only: `authenticate`,
-  `peer`, `close_inherited_fds`, `lock_keeper_if_unowned`; Windows only: `authenticate_client`.
+  `blocking_in_place`, and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`,
+  `failing_for_test`). Unix only: `authenticate`, `peer`, `close_inherited_fds`,
+  `lock_keeper_if_unowned`; Windows only: `authenticate_client`.
 - `unix_process` (named before Windows): identities and births, `presence`, `ProcessObservation`
   with `until_ended` and `wait_for_end`, `environment(identity)`, `calling_program_of(pid)`,
   `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups
   (`group_members`, `signal_group`), `reap_child`, `peer_pid(socket)`; Windows only: `WaitPacket`,
   and `AsHandle` and `exit` on `ProcessObservation`.
-  On macOS, an `EPERM` from a verified group signal can mean the group has already exited.
+  `signal_group` sends no signal if the only remaining group member is the leader and it has exited,
+  even though Linux would accept it. On macOS, `EPERM` can mean the group exited between verification
+  and the signal.
   `signal_group` confirms the leader's identity and exit state, requires it in the kernel's group
   listing and checks the exit of each remaining member. Inconclusive evidence preserves the
   original signal error.
@@ -301,13 +310,15 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `Held` (`open`, `restore`, `facade_mcp`, `facade_launcher`), and path lookup:
   `program_of(command, env, cwd)`, `on_path(program, path, folder)`, `runnable(file)`,
   `direct_command(program, env, cwd)`, `program_name(path)`; `command(program)`, which opens no
-  window on Windows;
+  window on Windows; `output_within(command, limit, max)`;
   `CONPTY_FOLDER`; on Windows, `quoted_command` for the keeper.
+  On timeout, `output_within(command, limit, max)` kills the command's entire process group on macOS
+  and Linux and only the command on Windows.
 - `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`,
   `make_private`, `is_private` (Unix modes; nothing on Windows, where files inherit their folder's
-  access), `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
+  access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
   the running machine.
-- `settings::{read, settings_file, shown, is_space, Settings, SourceLocation}`. The settings path
+- `settings::{read, settings_file, shown, is_space, location_in, Settings, SourceLocation}`. The settings path
   is available before the file exists.
 - `instructions::{for_connection, for_managed, ManagedRun, Creator}` and
   `tools::DEFINITIONS` describe Facade API v1's MCP entry point and its eight tools.
@@ -324,8 +335,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `programs::{install_running, current_build, point_launchers_at, launcher, start_keeper}` manages
   the installed services. `service::{create_private_home, live_holder}` prepares the home and
   observes services. `service::alternate_daemon_socket` gives Shell the endpoint and lock identity of
-  a live daemon that uses an equivalent spelling of the home path. `unix_process::calling_program()`
-  identifies a hook's CLI.
+  a running daemon that uses a different path to the same home, for example through a symbolic link
+  (LIFE-44).
+  `unix_process::calling_program()` identifies a hook's CLI.
 - `ssh` prepares the selected-home administration bootstrap and SSH arguments for Shell. It resolves the SSH account
   and the source IP observed by the remote sshd. Dedicated keys live in the Facade home's `framework/ssh/` folder,
   with owner-only access to the private file. `SshKeyProof` checks the dedicated key used by an independent
@@ -387,7 +399,9 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 - One limit for a protocol line, `MAX_LINE_BYTES` (64 MiB, newline included), for both protocols
   and for lines that carry descriptors.
 - A build takes over from a running one only when both versions are three numbers and its own are
-  higher (`takes_over`). The command that asks and the daemon that is asked both decide by it.
+  higher. The command and the daemon both use `takes_over` to check that the proposed build ranks
+  higher and that a development build replaces only another development build. Both use
+  `programs::refuse_over_release` to report the error.
 - An authenticated connection selects the highest common version offered in hello. The daemon
   and keeper support sets each begin at `[1]`. Daemon hello lists operations and topics available
   to that caller. The external MCP relay keeps its own `relay:1` boundary. Its authenticated

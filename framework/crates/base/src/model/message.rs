@@ -155,6 +155,8 @@ pub struct WindowDeliveryFailure {
     pub reason: String,
 }
 
+/// The person, as a message's sender or recipient names it.
+pub const HUMAN: &str = "human";
 /// The sender of Facade Framework's own results.
 pub const FACADE: &str = "facade";
 
@@ -166,6 +168,23 @@ pub fn sender_role_label(from: &str) -> Option<&'static str> {
         "human" | "command_line" => Some(COMMAND_LINE_LABEL),
         FACADE => Some(FACADE_LABEL),
         _ => None,
+    }
+}
+
+/// Who said something to an agent: an agent, by ID and its name then, or the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    /// An agent ID, or [`HUMAN`].
+    pub from: String,
+    pub from_name: Option<String>,
+}
+
+impl Sender {
+    pub fn person() -> Sender {
+        Sender {
+            from: HUMAN.into(),
+            from_name: None,
+        }
     }
 }
 
@@ -507,6 +526,16 @@ pub struct Delivery {
     /// When the message was delivered. Omitted unless it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<String>,
+}
+
+/// MSG-54: how the daemon's warning for a failed message begins, as
+/// `#a1 m4 to #a2 failed (timeout)`.
+pub fn failure_warning(from: &str, number: u64, to: &str, reason: DeliveryFailure) -> String {
+    let reason = serde_json::to_value(reason)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    format!("#{from} m{number} to #{to} failed ({reason})")
 }
 
 impl Delivery {

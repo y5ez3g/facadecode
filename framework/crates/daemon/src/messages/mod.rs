@@ -41,19 +41,19 @@ use facade_base::{
 use facade_base::{
     model::agent::ManagedAgent,
     model::message::{
-        DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, Message, SendOutcome, TextWritten,
+        DeliveredVia, Delivery, DeliveryStatus, HUMAN, Message, SendOutcome, TextWritten,
     },
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::store::{Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding};
-use crate::{Cancel, HUMAN, REQUEST_HOUR, blocking_in_place};
+use crate::{Cancel, REQUEST_HOUR, blocking_in_place};
 
 pub(crate) use handle::DeliveryHandle;
 pub(crate) use human::human_result;
 pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
-pub(crate) use outcome::{Due, Outcome};
+pub(crate) use outcome::Due;
 pub(crate) use restart::{Recipient, TakeUp, decide};
 
 /// How long messages are kept (MSG-9, STORE-12).
@@ -195,21 +195,6 @@ fn parse_number(id: &str) -> Option<u64> {
 
 fn warn(message: &str) {
     facade_base::log::write("daemon", "warn", message);
-}
-
-/// MSG-54: how the daemon's warning for a failed message begins, as
-/// `#a1 m4 to #a2 failed (timeout)`.
-pub(crate) fn failure_warning(
-    from: &str,
-    number: u64,
-    to: &str,
-    reason: DeliveryFailure,
-) -> String {
-    let reason = serde_json::to_value(reason)
-        .ok()
-        .and_then(|word| word.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    format!("#{from} m{number} to #{to} failed ({reason})")
 }
 
 /// A message being delivered.
@@ -689,6 +674,7 @@ pub(crate) mod tests {
     use crate::store::{AgentRecord, Store};
     use crate::{DELIVERY_TIME, delivery_ceiling, delivery_limit};
     use facade_base::test_support::TestFolder;
+    use facade_kernel::runtime::ledger::{Ledger, Outcome};
 
     /// Posts `message` with no request ID, as a new message: its numbered self and the receiver its
     /// settlement reaches.
@@ -838,8 +824,9 @@ pub(crate) mod tests {
         assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
     }
 
-    /// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, with
-    /// what Facade Framework saw of the input, also from a daemon that opens the store again.
+    /// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, also
+    /// from a daemon that opens the store again, with what an earlier Facade Framework, which kept
+    /// that, saw of the input.
     #[test]
     fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
         let folder = TestFolder::new("messages-request-seen");
@@ -856,22 +843,27 @@ pub(crate) mod tests {
         else {
             panic!("a new message")
         };
-        post.settle(
-            &[1],
-            Outcome::Failed {
-                reason: DeliveryFailure::SubmissionUnconfirmed,
-                text_written: TextWritten::Full,
-                enter_written: Some(true),
-                seen: Some(DeliverySeen::LineBreak),
-            },
-        );
+        let delivery = Delivery {
+            status: DeliveryStatus::Failure,
+            reason: Some(DeliveryFailure::SubmissionUnconfirmed),
+            seen: Some(DeliverySeen::LineBreak),
+            text_written: TextWritten::Full,
+            enter_written: Some(true),
+            deadline: None,
+            delivered_via: None,
+            delivered_at: None,
+        };
+        let table = &post.deliveries.table;
+        table.settle_messages(&[(1, &delivery)], &[]).unwrap();
+        drop((post, store));
+        let (post, store) = messages_on_disk(&folder);
         let Some(Earlier::Settled(first)) = post
             .find_request(&machine_id, HUMAN, "a2", "r1", None)
             .unwrap()
         else {
             panic!("settled")
         };
-        assert_eq!(first.delivery.seen, Some(DeliverySeen::LineBreak));
+        assert_eq!(first.delivery, delivery);
         let again = |post: &Messages| match post
             .post(fresh(), Some("r1"), Some("win-1"), false)
             .unwrap()
@@ -915,7 +907,7 @@ pub(crate) mod tests {
             "not kept, and withdrawn once"
         );
         assert_eq!(
-            typist.begin_paste(&[1]),
+            typist.reserve_paste(&[1]),
             Some(Vec::new()),
             "its paste never begins"
         );
@@ -931,7 +923,7 @@ pub(crate) mod tests {
             && receipt.text.is_empty())
         );
         let pasting = self::post(&post, 2, "a2");
-        assert_eq!(typist.begin_paste(&[2]), Some(vec![2]));
+        assert_eq!(typist.reserve_paste(&[2]), Some(vec![2]));
         assert!(!post.withdraw(2), "a message whose paste began goes on");
         let _typed = self::post(&post, 3, "a2");
         post.settle(&[3], Outcome::Typed);
@@ -940,11 +932,8 @@ pub(crate) mod tests {
 
         typist.settle(
             &[2],
-            Outcome::Withdrawn {
+            Outcome::Unissued {
                 reason: DeliveryFailure::Timeout,
-                text_written: TextWritten::None,
-                enter_written: Some(false),
-                seen: None,
             },
         );
         let receipt = withdrawn(&pasting).delivery;
@@ -1013,7 +1002,7 @@ pub(crate) mod tests {
             "what was not delivered, a page at a time"
         );
         assert_eq!(
-            typist.begin_paste(&[1]),
+            typist.reserve_paste(&[1]),
             Some(Vec::new()),
             "a message read before its paste is never typed"
         );
@@ -1110,14 +1099,13 @@ pub(crate) mod tests {
         let typist = post.delivery_handle();
         let settled = self::post(&post, 1, "a2");
         self::post(&post, 2, "a2");
-        assert_eq!(typist.begin_paste(&[1, 2]), Some(vec![1, 2]));
+        assert_eq!(typist.reserve_paste(&[1, 2]), Some(vec![1, 2]));
         typist.settle(
             &[2],
             Outcome::Failed {
                 reason: DeliveryFailure::SubmissionUnconfirmed,
                 text_written: TextWritten::Full,
                 enter_written: Some(true),
-                seen: None,
             },
         );
         let read = post.read("a2", &MessagesWatchArgs::default()).unwrap();
@@ -1205,7 +1193,7 @@ pub(crate) mod tests {
         let typing = post_for_read(1);
         let read = post_for_read(2);
         let later = post_for_read(3);
-        assert_eq!(typist.begin_paste(&[1]), Some(vec![1]));
+        assert_eq!(typist.reserve_paste(&[1]), Some(vec![1]));
         assert!(
             !typist.still_to_type(1),
             "once its paste began, it is not to be typed again"
@@ -1230,7 +1218,7 @@ pub(crate) mod tests {
             Some(DeliveredVia::ReadByRecipient)
         );
         assert!(!typist.still_to_type(2), "once read, it is never typed");
-        assert_eq!(typist.begin_paste(&[2]), Some(Vec::new()));
+        assert_eq!(typist.reserve_paste(&[2]), Some(Vec::new()));
         assert!(later.borrow().is_none());
         let continued = post
             .read_inbox(
@@ -1269,7 +1257,7 @@ pub(crate) mod tests {
         let table = store.message_table();
         let kept = |number| table.message(number).unwrap().unwrap();
         assert_eq!(kept(1).delivery.status, DeliveryStatus::Pending);
-        assert_eq!(typist.begin_paste(&[2, 1]), Some(vec![2, 1]));
+        assert_eq!(typist.reserve_paste(&[2, 1]), Some(vec![2, 1]));
         let pasted: Vec<(String, Option<u64>)> = post
             .pending()
             .unwrap()
@@ -1311,10 +1299,10 @@ pub(crate) mod tests {
         let typist = post.delivery_handle();
         self::post(&post, 1, "a2");
         store.set_read_only(true);
-        assert_eq!(typist.begin_paste(&[1]), None);
+        assert_eq!(typist.reserve_paste(&[1]), None);
         assert!(typist.still_to_type(1), "it waits to be typed");
         store.set_read_only(false);
-        assert_eq!(typist.begin_paste(&[1]), Some(vec![1]));
+        assert_eq!(typist.reserve_paste(&[1]), Some(vec![1]));
     }
 
     /// Dropping an inbox the daemon deleted tells a send waiting on one of its messages that it
@@ -1422,7 +1410,7 @@ pub(crate) mod tests {
         let (post, _store) = messages();
         let mut settled = self::post(&post, 1, "a2");
         assert_eq!(
-            post.delivery_handle().begin_paste(&[1]),
+            post.delivery_handle().reserve_paste(&[1]),
             Some(vec![1]),
             "its typist began typing it"
         );
@@ -1463,7 +1451,7 @@ pub(crate) mod tests {
         let (post, _store) = messages();
         let mut settled = self::post(&post, 1, "a2");
         let handle = post.delivery_handle();
-        assert_eq!(handle.begin_paste(&[1]), Some(vec![1]));
+        assert_eq!(handle.reserve_paste(&[1]), Some(vec![1]));
         let deadline = Instant::now() + Duration::from_millis(50);
         let moved = deadline + Duration::from_secs(10);
         let last = moved + Duration::from_secs(10);
@@ -1755,7 +1743,6 @@ pub(crate) mod tests {
             reason: DeliveryFailure::Ended,
             text_written: TextWritten::Unknown,
             enter_written: None,
-            seen: None,
         };
         assert_eq!(
             decide(&soon, Some(4), Recipient::Ended, now),

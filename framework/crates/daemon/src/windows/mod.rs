@@ -11,12 +11,6 @@ use facade_base::model::machine::WorkingLocation;
 
 use locations::Creations;
 
-/// Where an agent starts: its folder, and the ID of the location that holds the folder.
-pub(crate) struct Destination {
-    pub(crate) cwd: String,
-    pub(crate) location_id: String,
-}
-
 /// The worktree creations under way on this machine.
 #[derive(Default)]
 pub(crate) struct Windows {

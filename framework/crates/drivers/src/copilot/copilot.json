@@ -1,4 +1,5 @@
 {
+	"format": 1,
 	"catalog": {
 		"cli": "copilot",
 		"display_name": "GitHub Copilot CLI",
@@ -83,6 +84,7 @@
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume=${session_id}"],
+		"new": ["--session-id=${session_id}"],
 		"resume_requires_saved_session": true,
 		"options": [
 			"--resume",

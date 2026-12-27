@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::arguments::{ArgsGrammar, Choices};
 use crate::environment::EnvironmentRule;
+use crate::rule_text::Wrong;
 use crate::{launch, mcp, project, reading, session, typing};
 
 /// The `type` of a bare program: Facade Framework runs it in a terminal and adds only the
@@ -30,13 +31,29 @@ pub const PROGRAM_TYPE: &str = "custom";
 /// The program's catalog, once `main` has installed it.
 static INSTALLED: OnceLock<&'static Catalog> = OnceLock::new();
 
+/// The version of the rule file format that this build reads. It goes up with each change to the
+/// format that would make an earlier build refuse or misread a file (SET-19).
+const FORMAT: u64 = 1;
+
 /// An environment: each variable and its value.
 pub type Env = BTreeMap<String, String>;
+
+/// The one key of a CLI's JSON file that every version of the format has.
+#[derive(Deserialize)]
+struct FormatOf {
+    #[serde(default, deserialize_with = "given")]
+    format: Option<Value>,
+}
 
 /// One CLI's JSON file. Every section but `own` is written, an empty one as `{}`, in this order.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CliFile {
+    /// The format version, currently `1`. This build rejects any other version. Increment the
+    /// version whenever a change would cause an earlier build to reject or misinterpret a rule
+    /// file.
+    #[serde(rename = "format")]
+    _format: u64,
     /// Which CLI this is.
     catalog: CatalogRule,
     /// Which program the CLI is.
@@ -85,8 +102,9 @@ pub struct Profile {
 impl Profile {
     /// Reads the text of a CLI's JSON file and checks it, all but `own`, which comes as it is
     /// written.
-    fn read(json: &str) -> Result<(Profile, Option<Box<RawValue>>), String> {
-        let file: CliFile = serde_json::from_str(json).map_err(|err| err.to_string())?;
+    fn read(json: &str) -> Result<(Profile, Option<Box<RawValue>>), Wrong> {
+        check_format(json)?;
+        let file: CliFile = serde_json::from_str(json).map_err(unread(""))?;
         let profile = Profile {
             catalog: file.catalog,
             program: file.program,
@@ -116,7 +134,7 @@ impl Profile {
         &self.launch.choices
     }
 
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> Result<(), Wrong> {
         self.catalog.check()?;
         self.program.check()?;
         self.launch.check()?;
@@ -149,25 +167,30 @@ pub struct CatalogRule {
 }
 
 impl CatalogRule {
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> Result<(), Wrong> {
         let mut chars = self.cli.chars();
         let named = chars.next().is_some_and(|first| first.is_ascii_lowercase())
             && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if !named {
-            return Err(format!(
+            let problem = format!(
                 "catalog.cli {:?} must start with a lowercase ASCII letter and contain only \
                  lowercase ASCII letters, digits and hyphens",
                 self.cli
-            ));
+            );
+            return Err(Wrong::value("catalog.cli", problem));
         }
         if self.cli == PROGRAM_TYPE {
-            return Err(format!(
+            let problem = format!(
                 "catalog.cli cannot be {PROGRAM_TYPE:?}, the type of an entry for a program \
                  without a rule"
-            ));
+            );
+            return Err(Wrong::value("catalog.cli", problem));
         }
         if self.display_name.is_empty() {
-            return Err("catalog.display_name is empty".into());
+            return Err(Wrong::value(
+                "catalog.display_name",
+                "catalog.display_name is empty",
+            ));
         }
         Ok(())
     }
@@ -185,16 +208,21 @@ pub struct ProgramRule {
 }
 
 impl ProgramRule {
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> Result<(), Wrong> {
         if !is_inside(&self.name) || self.name.contains('/') {
-            return Err(format!(
+            let problem = format!(
                 "program.name {:?} must be a program file name without a path",
                 self.name
-            ));
+            );
+            return Err(Wrong::value("program.name", problem));
         }
-        match self.home_paths.iter().find(|path| !is_inside(path)) {
-            Some(path) => Err(format!(
-                "program.home_paths contains {path:?}. Use a relative path within the home folder"
+        match self.home_paths.iter().position(|path| !is_inside(path)) {
+            Some(index) => Err(Wrong::value(
+                format!("program.home_paths[{index}]"),
+                format!(
+                    "program.home_paths contains {:?}. Use a relative path within the home folder",
+                    self.home_paths[index]
+                ),
             )),
             None => Ok(()),
         }
@@ -237,14 +265,13 @@ pub trait Program {
         None
     }
 
-    /// The command that tells the version, where a launch with `args` needs to know it. An error
-    /// refuses the launch.
+    /// The command that tells the version, where a launch of `command` with `args` needs to know it.
+    /// `command` starts the program itself, never a wrapper ([`direct_command`]). An error refuses the
+    /// launch.
     fn version_probe(
         &self,
         _profile: &Profile,
-        _file: &Path,
-        _cwd: &Path,
-        _env: &Env,
+        _command: &[String],
         _args: &[String],
     ) -> Result<Option<Vec<String>>, String> {
         Ok(None)
@@ -273,6 +300,18 @@ struct All {
     /// The CLIs, in display order.
     clis: Box<[&'static Cli]>,
     broken: Box<[CatalogError]>,
+}
+
+/// The program's catalog, as [`Catalog::installed`] gives it.
+pub fn catalog() -> &'static Catalog {
+    Catalog::installed()
+}
+
+/// The CLI with this rule name in the program's catalog. None for a program without a rule, and for
+/// a rule this build does not have. A rule that cannot be read counts as none here too, which only
+/// a broken build has.
+pub fn cli(rule: Option<&str>) -> Option<&'static Cli> {
+    catalog().get(rule?).ok().flatten()
 }
 
 impl Catalog {
@@ -413,7 +452,7 @@ pub struct Registration {
 }
 
 /// Reads a driver from the `own` section, None where the JSON has none.
-type ReadDriver = fn(Option<&RawValue>) -> Result<Box<dyn Driver>, String>;
+type ReadDriver = fn(Option<&RawValue>) -> Result<Box<dyn Driver>, Wrong>;
 
 impl Registration {
     /// `D` is read from the JSON's `own` section, or from an empty one where the JSON has none, so
@@ -439,17 +478,18 @@ impl Registration {
     /// Reads and checks the CLI's JSON. What CLIs may not share is checked as the drivers crate is
     /// built.
     fn read(&self) -> Result<Cli, CatalogError> {
-        let fail = |problem: String| CatalogError {
+        let fail = |wrong: Wrong| CatalogError {
             cli: self.cli.into(),
-            problem,
+            problem: wrong.said(&format!("{}.json", self.cli), self.json),
         };
         let (profile, own) = Profile::read(self.json).map_err(fail)?;
         if profile.catalog.cli != self.cli {
-            return Err(fail(format!(
+            let problem = format!(
                 "catalog.cli is {:?} but must match the file name without the .json extension \
                  ({:?})",
                 profile.catalog.cli, self.cli
-            )));
+            );
+            return Err(fail(Wrong::value("catalog.cli", problem)));
         }
         let driver = (self.driver)(own.as_deref()).map_err(fail)?;
         Ok(Cli { profile, driver })
@@ -461,7 +501,8 @@ impl Registration {
 pub struct CatalogError {
     /// The identifier of the CLI whose rule failed validation.
     pub cli: String,
-    /// The first problem found in that rule.
+    /// The first problem found in that rule, after the file's name and the problem's line, column
+    /// and key (SET-9).
     pub problem: String,
 }
 
@@ -487,13 +528,10 @@ pub fn direct_command(cli: Option<&Cli>, file: &Path, env: &Env, cwd: &Path) -> 
 /// See [`Program::version_probe`]. The caller runs the command.
 pub(crate) fn version_probe(
     cli: &Cli,
-    file: &Path,
-    cwd: &Path,
-    env: &Env,
+    command: &[String],
     args: &[String],
 ) -> Result<Option<Vec<String>>, String> {
-    cli.driver()
-        .version_probe(cli.profile(), file, cwd, env, args)
+    cli.driver().version_probe(cli.profile(), command, args)
 }
 
 /// See [`Program::check_version`].
@@ -537,20 +575,42 @@ pub(crate) fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 /// field written twice is refused.
 fn driver_of<D: Driver + DeserializeOwned>(
     own: Option<&RawValue>,
-) -> Result<Box<dyn Driver>, String> {
+) -> Result<Box<dyn Driver>, Wrong> {
     let text = own.map(RawValue::get);
     if let Some(text) = text {
         // A type also reads its fields from a list, and one without fields from an empty one.
         let Some(fields) = text.strip_prefix('{') else {
-            return Err("own must be an object".into());
+            return Err(Wrong::value("own", "own must be an object"));
         };
         if fields.trim_start() == "}" {
-            return Err("own cannot be empty. Omit it if the driver has no fields".into());
+            return Err(Wrong::value(
+                "own",
+                "own cannot be empty. Omit it if the driver has no fields",
+            ));
         }
     }
-    let driver: D =
-        serde_json::from_str(text.unwrap_or("{}")).map_err(|error| format!("own: {error}"))?;
+    let driver: D = serde_json::from_str(text.unwrap_or("{}")).map_err(unread("own"))?;
     Ok(Box::new(driver))
+}
+
+/// SET-19. Checks the version of the format before anything else is read, so that a file in another
+/// version is refused for its version alone.
+fn check_format(json: &str) -> Result<(), Wrong> {
+    let file: FormatOf = serde_json::from_str(json).map_err(unread(""))?;
+    let problem = match file.format {
+        Some(version) if version == FORMAT => return Ok(()),
+        Some(Value::Number(version)) => {
+            format!("format {version} is not supported. This build requires format {FORMAT}")
+        }
+        Some(_) => "format must be a whole number".into(),
+        None => format!("format is missing. This build requires format {FORMAT}"),
+    };
+    Err(Wrong::value("format", problem))
+}
+
+/// An error in the JSON of `section`, empty for the whole file.
+fn unread(section: &'static str) -> impl Fn(serde_json::Error) -> Wrong {
+    move |error| Wrong::Json { section, error }
 }
 
 /// Whether `file` is a `.cmd` file, by its name.
@@ -605,6 +665,7 @@ pub(crate) mod tests {
     /// The least JSON a CLI can have, with `more` merged into it.
     pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
         let mut profile = json!({
+            "format": FORMAT,
             "catalog": { "cli": cli, "display_name": cli, "order": 1 },
             "program": { "name": cli },
             "launch": { "arguments": { "reserved": [] } },
@@ -642,7 +703,8 @@ pub(crate) mod tests {
     }
 
     fn read(json: &str) -> Result<Profile, String> {
-        Profile::read(json).map(|(profile, _)| profile)
+        let read = Profile::read(json).map(|(profile, _)| profile);
+        read.map_err(|wrong| wrong.said("sample.json", json))
     }
 
     fn parse(more: Value) -> Result<Profile, String> {
@@ -659,14 +721,15 @@ pub(crate) mod tests {
         assert!(profile.arguments().equals_value);
         assert_eq!(profile.typing, typing::Typing::default());
         assert_eq!(profile.reading, reading::ReadingRule::default());
-        let written = serde_json::to_string(&profile).unwrap();
-        assert_eq!(read(&written).unwrap(), profile);
+        let mut written = json!({ "format": FORMAT });
+        merge(&mut written, &serde_json::to_value(&profile).unwrap());
+        assert_eq!(read(&written.to_string()).unwrap(), profile);
     }
 
     #[test]
     fn every_section_is_required_and_neither_null_nor_an_unknown_field_is_read() {
         let whole = profile_json("sample", &json!({}));
-        for section in whole.as_object().unwrap().keys() {
+        for section in whole.as_object().unwrap().keys().skip(1) {
             let mut without = whole.clone();
             without.as_object_mut().unwrap().remove(section);
             let error = read(&without.to_string()).unwrap_err();
@@ -876,7 +939,8 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(entries[0].problems, [""; 0]);
-        let problem = "the built-in rule for two is invalid: unknown field `odd`";
+        let problem = "the built-in rule for two is invalid: two.json:1:193: typing.odd: unknown \
+                       field `odd`";
         for (entry, place) in [(&entries[1], ""), (&entries[2], "facade.json:1:51: ")] {
             let [said] = &entry.problems[..] else {
                 panic!("{:?}", entry.problems)
@@ -936,31 +1000,120 @@ pub(crate) mod tests {
             ">1"
         );
         for (more, problem) in [
-            (json!({}), "own: missing field `mark`"),
-            (json!({ "own": { "mark": 1 } }), "own: invalid type"),
+            (json!({}), ": own: missing field `mark`"),
+            (json!({ "own": { "mark": 1 } }), ": own.mark: invalid type"),
             (
                 json!({ "own": { "mark": ">", "odd": 1 } }),
-                "own: unknown field `odd`",
+                ": own.odd: unknown field `odd`",
             ),
         ] {
             let error = read::<Marked>(more).unwrap_err();
-            assert!(error.starts_with(problem), "{error}");
+            assert!(error.contains(problem), "{error}");
         }
         for own in [json!(null), json!([]), json!([">"]), json!("mark")] {
             let error = read::<Marked>(json!({ "own": own })).unwrap_err();
-            assert_eq!(error, "own must be an object");
+            assert!(error.ends_with(": own must be an object"), "{error}");
         }
         let error = problem(&[("one", json!({ "own": {} }))]);
-        assert!(error.starts_with("own cannot be empty"), "{error}");
+        assert!(error.contains(": own cannot be empty"), "{error}");
         // The text of the file, as a JSON value holds each field once.
         let once = profile_json("one", &json!({ "own": { "mark": ">" } })).to_string();
         let twice = once.replace(r#""mark":">""#, r#""mark":">","mark":"<""#);
         let registered = Registration::new::<Marked>("one", twice.leak());
         let catalog = Catalog::new(vec![registered].leak());
         let error = &catalog.broken()[0].problem;
-        assert!(error.starts_with("own: duplicate field `mark`"), "{error}");
+        assert!(
+            error.contains(": own.mark: duplicate field `mark`"),
+            "{error}"
+        );
         let error = problem(&[("one", json!({ "own": { "odd": 1 } }))]);
-        assert!(error.starts_with("own: unknown field `odd`"), "{error}");
+        assert!(error.contains(": own.odd: unknown field `odd`"), "{error}");
+    }
+
+    /// SET-19. The version is checked before anything else, so a file in another version is refused
+    /// for its version alone.
+    #[test]
+    fn set_19_a_rule_file_in_another_format_is_refused_for_its_version() {
+        for (format, problem) in [
+            (
+                "\"format\": 2,",
+                "2:2: format 2 is not supported. This build requires format 1",
+            ),
+            (
+                "\"format\": 1.5,",
+                "2:2: format 1.5 is not supported. This build requires format 1",
+            ),
+            ("\"format\": \"1\",", "2:2: format must be a whole number"),
+            ("\"format\": null,", "2:2: format must be a whole number"),
+            ("", "1:1: format is missing. This build requires format 1"),
+        ] {
+            let json = format!("{{\n\t{format}\n\t\"new_section\": {{}}\n}}");
+            assert_eq!(read(&json).unwrap_err(), format!("sample.json:{problem}"));
+        }
+        let twice = r#"{ "format": 1, "format": 1 }"#;
+        let error = read(twice).unwrap_err();
+        assert_eq!(error, "sample.json:1:3: format: duplicate field `format`");
+    }
+
+    /// SET-9. An error in a rule file names the file, the whole path of the key, and its line and
+    /// column.
+    #[test]
+    fn set_9_an_error_in_a_rule_file_names_its_key_and_place() {
+        let pretty = |more: Value| format!("{:#}", profile_json("sample", &more));
+        let variables = json!([{ "name": "A", "set": "1" }, { "name": "", "set": "2" }]);
+        for (more, at, key, problem) in [
+            (
+                json!({ "launch": { "args": ["-a", 1] } }),
+                "1",
+                "launch.args[1]: ",
+                "invalid type: integer `1`, expected a string",
+            ),
+            (
+                json!({ "launch": { "args": [["-a"]] } }),
+                "[",
+                "launch.args[0]: ",
+                "invalid type: sequence, expected a string",
+            ),
+            (
+                json!({ "session": { "resume": "--resume" } }),
+                "\"resume\"",
+                "session.resume: ",
+                "invalid type: string \"--resume\", expected a sequence",
+            ),
+            (
+                // The JSON reader places what a type refuses in an object's last field at the object.
+                json!({ "reading": { "composer": { "starting": "(" } } }),
+                "\"composer\"",
+                "reading.composer: ",
+                "",
+            ),
+            (
+                json!({ "launch": { "env": { "variables": variables } } }),
+                "{",
+                "",
+                "launch.env.variables: \"\" is not a valid variable name",
+            ),
+            (
+                json!({ "session": { "capture": "session_start" } }),
+                "\"capture\"",
+                "",
+                "a CLI whose session is captured needs session.resume",
+            ),
+        ] {
+            let json = pretty(more);
+            let error = read(&json).unwrap_err();
+            let mut parts = error.splitn(4, ':');
+            assert_eq!(parts.next(), Some("sample.json"), "{error}");
+            let mut number = || parts.next().unwrap().parse::<usize>().unwrap();
+            let (line, column) = (number(), number());
+            let place = &json.lines().nth(line - 1).unwrap()[column - 1..];
+            assert!(place.starts_with(at), "{error}: {place}");
+            let said = parts.next().unwrap();
+            assert!(said.starts_with(&format!(" {key}{problem}")), "{error}");
+        }
+        // Text that is not JSON is wrong where the reader stopped.
+        let error = read("{\n\t\"format\": 1,\n\t\"catalog\": { \"cli\": ? }\n}").unwrap_err();
+        assert_eq!(error, "sample.json:3:22: catalog.cli: expected value");
     }
 
     const SCHEMA: &str = "framework/crates/kernel/schema.json";
@@ -1000,11 +1153,12 @@ pub(crate) mod tests {
         let mut page = String::from(
             "<!-- Generated by framework/crates/kernel/src/catalog.rs. Do not edit. -->\n\n\
              # CLI rule format\n\n\
-             Each built-in CLI has one JSON file, `framework/crates/drivers/src/<cli>/<cli>.json`. \
-             Every file has the first eight of these sections, in this order, and an empty one is \
-             `{}`. The last, `own`, is there only where the CLI's driver reads data of its own. A \
-             field that has its default is left out. An unknown field and `null` are errors. The \
-             JSON Schema is `framework/crates/kernel/schema.json`.\n",
+             Each built-in CLI has one JSON rule file, \
+             `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the \
+             eight required sections in the order shown below. Write an empty required section as \
+             `{}`. Include the final section, `own`, only if the driver needs additional data. \
+             Omit fields whose values match their defaults. Unknown fields and `null` values are \
+             errors. The JSON Schema is in `framework/crates/kernel/schema.json`.\n",
         );
         for (section, value) in schema["properties"].as_object().unwrap() {
             tables.fields(section, value);

@@ -600,7 +600,7 @@ impl Store {
         notice: Option<&Message>,
     ) -> anyhow::Result<(bool, Option<Message>)> {
         #[cfg(debug_assertions)]
-        if failing_for_test("fail-exit-commit") {
+        if facade_base::service::failing_for_test("fail-exit-commit") {
             facade_base::service::mark_for_test("failed-exit-commit");
             anyhow::bail!("the exit store is temporarily unavailable");
         }
@@ -658,7 +658,7 @@ impl Store {
         command: Option<&str>,
     ) -> anyhow::Result<()> {
         #[cfg(debug_assertions)]
-        if failing_for_test("fail-restart-commit") {
+        if facade_base::service::failing_for_test("fail-restart-commit") {
             anyhow::bail!("the agent store is temporarily unavailable");
         }
         self.with(
@@ -804,7 +804,7 @@ impl Store {
         session: Option<&str>,
     ) -> anyhow::Result<()> {
         #[cfg(debug_assertions)]
-        if failing_for_test("fail-session-commit") {
+        if facade_base::service::failing_for_test("fail-session-commit") {
             anyhow::bail!("the agent store is temporarily unavailable");
         }
         self.with(
@@ -1022,12 +1022,6 @@ impl NumberTable {
         )?;
         Ok(number as u64)
     }
-}
-
-/// Whether a test enabled a fault or hold by a file in `framework/`.
-#[cfg(debug_assertions)]
-pub(crate) fn failing_for_test(name: &str) -> bool {
-    facade_base::paths::framework_dir().is_ok_and(|framework| framework.join(name).exists())
 }
 
 /// Makes `framework/`, the database and its WAL and SHM files private: they name each agent's CLI and

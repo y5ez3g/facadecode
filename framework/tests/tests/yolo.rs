@@ -767,13 +767,16 @@ fn yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call() {
 }
 
 #[cfg(unix)]
-/// A stand-in for Claude Code 2.1.322 in `bin`: it asks its question about trusting the folder as
-/// Claude Code does, behind a hidden cursor. It draws the question, its selection on the answer
-/// that refuses, asks the terminal for its attributes, and draws the question again 150 ms after
-/// the reply, its selection reset; the keys that came before then are lost, and it writes them to
-/// `lost` in `keys`. Then it writes each key it takes to a file there: Down to `down`, then, its
-/// selection moved to the answer that trusts, Enter to `enter`. Answered, it does as `answered`
-/// says, then asks once more, and writes what it takes then to `again`.
+/// Installs a stand-in for Claude Code 2.1.322 in `bin`. It hides the cursor and draws the folder
+/// trust question with "No, exit" selected. It asks the terminal for its attributes, reads the
+/// reply and waits up to 200 ms for a key. It saves any input from that last read in `lost` under
+/// `keys` and redraws the question with the original selection.
+///
+/// The daemon sends a key after one second without a screen change. To avoid losing that key on a
+/// busy machine, the stand-in normally starts just two processes between draws, both running `dd`.
+///
+/// After the redraw, the stand-in records Down in `down` and Enter in `enter`. The `answered`
+/// argument controls how it responds. If it asks again, it records the next key in `again`.
 fn claude_asking(bin: &Path, keys: &Path, answered: Answered) {
     std::fs::create_dir_all(bin).unwrap();
     std::fs::create_dir_all(keys).unwrap();
@@ -801,11 +804,11 @@ fn claude_asking(bin: &Path, keys: &Path, answered: Answered) {
         Answered::UnrecognizedSelection => "exec sleep 600".to_string(),
     };
     let script = format!(
-        "#!/bin/sh\nstty raw -echo\n{question}'❯ ' '  '\nprintf '\\033[c'\nwhile [ \"$(dd bs=1 \
-         count=1 2>/dev/null)\" != c ]; do :; done\n\
-         sleep 0.15\nstty min 0 time 0\ndd bs=64 count=1 of='{keys}/lost' 2>/dev/null\nstty min 1 \
-         time 0\n\
-         {question}'❯ ' '  '\ndd bs=1 count=3 of='{keys}/down' 2>/dev/null\n{selection}\n\
+        "#!/bin/sh\nstty raw -echo min 0 time 2\n{question}'❯ ' '  '\nprintf '\\033[c'\n\
+         while :; do case $(dd bs=64 count=1 2>/dev/null) in *c*) break ;; esac; done\n\
+         dd bs=64 count=1 of='{keys}/lost' 2>/dev/null\n\
+         {question}'❯ ' '  '\nstty min 1 time 0\n\
+         dd bs=1 count=3 of='{keys}/down' 2>/dev/null\n{selection}\n\
          dd bs=1 count=1 of='{keys}/enter' 2>/dev/null\n\
          {after}\n{again}'❯ ' '  '\ndd bs=1 count=1 of='{keys}/again' 2>/dev/null\n\
          exec sleep 600\n"

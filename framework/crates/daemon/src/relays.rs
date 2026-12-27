@@ -22,7 +22,7 @@ use facade_kernel::session;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::agent::{AgentHandle, ToolsStage};
+use crate::agents::AgentHandle;
 use crate::catalog::{self, catalog};
 use crate::delivery::missing_reply_inbox;
 use crate::guests::{GuestJoin, RelayProcess};
@@ -33,9 +33,9 @@ use crate::mcp::{
     InboxOutput, Initialization, Relay, RelayHelloParams,
 };
 use crate::messages::{InboxRead, InboxSelection};
-use crate::runs::RunIdentity;
 use crate::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::{Cancel, Daemon, api, blocking_in_place, log};
+use facade_kernel::runtime::{RunId, RunIdentity, ToolsStage};
 
 struct RelayEvidence {
     process: RelayProcess,
@@ -62,7 +62,7 @@ impl RelayEvidence {
 
 struct BoundActor {
     reference: AgentRef,
-    run: Option<(u64, u32)>,
+    run: Option<(RunId, u32)>,
 }
 
 struct CurrentActor {
@@ -82,19 +82,19 @@ enum RelayRole<T> {
 
 struct ManagedRun {
     current: CurrentActor,
-    generation: u64,
+    generation: RunId,
 }
 
 /// A managed run whose process is a relay's ancestor.
 struct RelayAncestor {
     cli: &'static Cli,
-    run: u64,
+    run: RunId,
     info: ManagedAgent,
     process: ProcessIdentity,
     version: u32,
 }
 
-type VerifiedRelayRun = watch::Sender<Option<(AgentHandle, u64)>>;
+type VerifiedRelayRun = watch::Sender<Option<(AgentHandle, RunId)>>;
 
 impl BoundActor {
     fn managed(run: &RunIdentity, machine_id: &str) -> Self {
@@ -128,10 +128,10 @@ impl BoundActor {
         let current = match self.run {
             Some((run, pid)) => {
                 !info.guest
-                    && generation == run
+                    && generation == Some(run)
                     && info.pid == Some(pid)
                     && info.process == ProcessState::Running
-                    && handle.exit().borrow().is_none()
+                    && info.exit.is_none()
             }
             None => {
                 info.guest
@@ -207,8 +207,8 @@ impl Daemon {
                     .await
                     .ok()
                     .and_then(|run| run.clone());
-                if let Some((handle, number)) = verified {
-                    run_ended(&handle, number).await;
+                if let Some((handle, run)) = verified {
+                    handle.wait_for_exit(run).await;
                 } else {
                     std::future::pending().await
                 }
@@ -340,7 +340,7 @@ impl Daemon {
                         tokio::pin!(calling);
                         tokio::select! {
                             result = &mut calling => result,
-                            () = run_ended(&handle, run) => {
+                            () = handle.wait_for_exit(run) => {
                                 drop(tools);
                                 calling.await
                             }
@@ -485,7 +485,7 @@ impl Daemon {
                 let mut render = page.clone();
                 for message in &mut render.messages {
                     if let Some(result) = &message.result {
-                        message.text = crate::delivery::render_start_result(result, &machines)?;
+                        message.text = crate::notices::render_start_result(result, &machines)?;
                     }
                 }
                 Some(render)
@@ -507,10 +507,9 @@ impl Daemon {
             .messages
             .read_inbox(owner, guest, read, cancel, project);
         if let Some((run, _)) = actor.run {
-            let mut exit = handle.exit();
             tokio::select! {
                 biased;
-                _ = exit.wait_for(|exit| exit.is_some() || handle.run() != run) => {
+                () = handle.wait_for_exit(run) => {
                     Err(ErrorBody::new(Reason::Unavailable, "This relay's run has ended"))
                 }
                 result = read => result,
@@ -635,7 +634,7 @@ impl Daemon {
         let began = facade_base::perf_now!();
         let (proof, needs_binding) = match credential {
             Some(credential) => (
-                self.runs
+                self.runtime
                     .verify_credential(credential)
                     .await?
                     .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
@@ -670,6 +669,7 @@ impl Daemon {
         evidence.actor.set(actor).ok();
         current
             .handle
+            .runs()?
             .note_relay_connected(run.run, evidence.connected_at);
         evidence
             .verified_run
@@ -786,7 +786,9 @@ impl Daemon {
         handle: &AgentHandle,
         ancestry: &mut Ancestry,
     ) -> Result<Option<RelayAncestor>, ErrorBody> {
-        let (run, info) = handle.installed_record();
+        let (Some(run), info) = handle.installed_record() else {
+            return Ok(None);
+        };
         if info.guest || info.process != ProcessState::Running {
             return Ok(None);
         }
@@ -895,7 +897,7 @@ impl Daemon {
         }
         let id = self.records.next_id().await?;
         let names = crate::command_line::settings_names();
-        let name = self.reserve_name(names.as_deref()).await?;
+        let name = self.reserve_name(names.as_deref());
         let (info, record) = join.info(&id, &name);
         let info = self.project_guest(info);
         if let Err(err) = self.guests.keep_member(&record, info.yolo) {
@@ -969,18 +971,11 @@ fn legacy_run_matches(evidence: &RelayEvidence, info: &ManagedAgent) -> bool {
     )
 }
 
-async fn run_ended(handle: &AgentHandle, run: u64) {
-    let mut exit = handle.exit();
-    let _ = exit
-        .wait_for(|exit| exit.is_some() || handle.run() != run)
-        .await;
-}
-
 fn deferred_tool_list(agent: &AgentHandle) -> bool {
     catalog::cli(agent.rule()).is_some_and(cli_mcp::defers_tool_list)
 }
 
-fn prepare_tool_presence(agent: AgentHandle, run: u64, stage: ToolsStage) -> AcquirePresence {
+fn prepare_tool_presence(agent: AgentHandle, run: RunId, stage: ToolsStage) -> AcquirePresence {
     Box::new(move || {
         agent
             .hold_tools_connection(run, stage)

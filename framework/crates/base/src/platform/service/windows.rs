@@ -47,7 +47,12 @@ const REPORT_CHECK_INTERVAL: Duration = Duration::from_millis(10);
 /// Makes the home and its `framework/` and `framework/logs/` where they are missing, and returns `framework/`.
 /// They inherit their folders' access lists.
 pub fn create_private_home() -> anyhow::Result<PathBuf> {
-    let framework = crate::paths::facade_home()?.join("framework");
+    make_private_home(&crate::paths::facade_home()?)
+}
+
+/// See [`create_private_home`]; for `home`, whatever this process's `FACADE_HOME` is.
+fn make_private_home(home: &Path) -> anyhow::Result<PathBuf> {
+    let framework = home.join("framework");
     std::fs::create_dir_all(framework.join("logs"))?;
     Ok(framework)
 }
@@ -159,15 +164,22 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Starts `program`, a `facade.exe`, as `program <service> <words>`: detached, without a window,
-/// out of its starter's job where that job lets it leave, its output appended to its log, with a
-/// startup channel, inheriting those two handles alone.
-pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Result<Candidate> {
-    launch_with_startup(service, program, words, None, None)
+/// Starts `program`, a `facade.exe`, as `program <service> <words>` for the Facade home `home`:
+/// detached, without a window, out of its starter's job where that job lets it leave, its output
+/// appended to its log in that home, with a startup channel, inheriting those two handles alone. Its
+/// `FACADE_HOME` is `home` as written, which its sockets are named after.
+pub fn launch(
+    service: Service,
+    home: &Path,
+    program: &Path,
+    words: &[&str],
+) -> anyhow::Result<Candidate> {
+    launch_with_startup(service, home, program, words, None, None)
 }
 
 pub fn launch_with_startup(
     service: Service,
+    home: &Path,
     program: &Path,
     words: &[&str],
     attempt: Option<&Attempt>,
@@ -180,7 +192,7 @@ pub fn launch_with_startup(
         },
         1
     );
-    let framework = create_private_home()?;
+    let framework = make_private_home(home)?;
     let log_path = framework.join("logs").join(service.log_name());
     let log = OpenOptions::new()
         .append(true)
@@ -208,7 +220,7 @@ pub fn launch_with_startup(
     let lease_value = lease
         .as_ref()
         .map(|lease| (lease.as_raw_handle() as usize).to_string());
-    let environment = environment_block(&channel_value, attempt, lease_value.as_deref());
+    let environment = environment_block(home, &channel_value, attempt, lease_value.as_deref());
     let child = spawn(program, &line, &environment, &inherited, &framework)?;
     drop(their_end);
     drop(log);
@@ -333,17 +345,25 @@ impl Drop for AttributeList {
     }
 }
 
-/// This process's environment with the startup channel `channel`, as the block `CreateProcessW`
-/// takes: sorted by name without regard to case, each `name=value` ending with a NUL, and one NUL
-/// more at the end.
-fn environment_block(channel: &str, attempt: Option<&Attempt>, lease: Option<&str>) -> Vec<u16> {
+/// This process's environment for a service of `home` with the startup channel `channel`, as the
+/// block `CreateProcessW` takes: sorted by name without regard to case, each `name=value` ending
+/// with a NUL, and one NUL more at the end.
+fn environment_block(
+    home: &Path,
+    channel: &str,
+    attempt: Option<&Attempt>,
+    lease: Option<&str>,
+) -> Vec<u16> {
+    let replaced = [
+        "FACADE_HOME",
+        STARTUP_CHANNEL,
+        startup::GENERATION_ENV,
+        startup::LEASE_ENV,
+    ];
     let mut variables: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(name, _)| {
-            ![STARTUP_CHANNEL, startup::GENERATION_ENV, startup::LEASE_ENV]
-                .iter()
-                .any(|key| name.eq_ignore_ascii_case(key))
-        })
+        .filter(|(name, _)| !replaced.iter().any(|key| name.eq_ignore_ascii_case(key)))
         .collect();
+    variables.push(("FACADE_HOME".into(), home.into()));
     variables.push((STARTUP_CHANNEL.into(), channel.into()));
     if let Some(attempt) = attempt {
         variables.push((startup::GENERATION_ENV.into(), attempt.generation().into()));

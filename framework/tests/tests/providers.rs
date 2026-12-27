@@ -581,13 +581,12 @@ impl Stand {
                 provider.cli
             );
         }
-        if matches!(provider.native, Native::Devin | Native::Kiro) {
-            // The entry the runs in the project share holds no run's identity: Devin's
-            // and Kiro's environment carries the run's home and credential to its launcher.
-            assert!(server.get("env").is_none(), "{server}");
-        } else {
-            assert!(server["env"]["FACADE_HOME"].is_string());
-        }
+        // START-67: every entry names the run's home, a shared one too.
+        assert_eq!(
+            server["env"]["FACADE_HOME"],
+            json!(self.home.path),
+            "{server}"
+        );
         let inspection = self.home.inspect_agent(name);
         let notes = inspection["launch_notes"].as_array().unwrap();
         let describes = |fragment: &str| {
@@ -683,12 +682,12 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     assert_eq!(agent["cli"], provider.cli, "{agent}");
     let id = agent["reference"]["agent_id"].clone();
     let args = stand.arguments();
-    // Facade Framework names Grok Build's new session itself.
-    let session = match provider.native {
-        Native::Grok => option_value(&args, "-s")
+    // Facade Framework names Grok Build's and Qoder's new session itself.
+    let session = match provider.native.new_session_option() {
+        Some(option) => option_value(&args, option)
             .expect("a named session")
             .to_string(),
-        _ => session,
+        None => session,
     };
     stand.is_wired("ada", &args, true, false);
     assert_eq!(words_found(&args, &[resume]), 0, "a new session");
@@ -723,7 +722,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.send("ada", ANY_WRITING);
     stand.send("ada", "one line");
 
-    let pid = stand.row("ada")["pid"].clone();
+    let process = process_of(&stand.row("ada"));
     stand.facade(&["stop", "ada"], &[]);
     stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
@@ -754,7 +753,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.is_wired("ada", &args, true, true);
     let resumed = stand.row("ada");
     assert_eq!(resumed["reference"]["agent_id"], id, "{resumed}");
-    assert_ne!(resumed["pid"], pid, "{resumed}");
+    assert_ne!(process_of(&resumed), process, "{resumed}");
     assert!(wait_for_screen_text(
         &stand.home,
         "ada",
@@ -1084,12 +1083,12 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     );
     assert_eq!(std::fs::read(&config).unwrap(), managed);
 
-    let previous_pid = stand.home.daemon_pid().unwrap();
+    let previous = stand.home.daemon().unwrap();
     stand.home.kill_home_processes();
     let retried = stand.run(&["list", "--local"], &[]);
     assert!(retried.status.success(), "{}", stderr(&retried));
-    let restarted_pid = stand.home.daemon_pid().unwrap();
-    assert_ne!(restarted_pid, previous_pid);
+    let restarted = stand.home.daemon().unwrap();
+    assert_ne!(restarted, previous);
     let copy = backup.with_extension("original");
     let prefix = "Could not restore the project configuration at ";
     let instruction = ". Please copy it back to restore the configuration.";
@@ -1136,7 +1135,7 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     let restored = stand.run(&["list", "--local"], &[]);
     assert!(restored.status.success(), "{}", stderr(&restored));
     assert!(!stderr(&restored).contains(prefix));
-    assert_ne!(stand.home.daemon_pid().unwrap(), restarted_pid);
+    assert_ne!(stand.home.daemon().unwrap(), restarted);
     assert_eq!(std::fs::read(config).unwrap(), original);
     assert!(!backup.exists());
     assert!(!copy.exists());
@@ -1220,6 +1219,38 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
         assert_eq!(stand.row_of(&agent), ended);
         assert!(!stand.args_file().exists(), "Grok Build started again");
     }
+}
+
+/// START-39, SEC-42, STORE-16. Grok Build saves its settings before the CLI, daemon and keeper all
+/// stop, as in a computer restart. The next daemon takes out only Facade's table and deletes the
+/// hook file and write records.
+#[test]
+fn store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
+    let stand = Stand::new(&GROK, "saved-config");
+    let folder = stand.place.project.join(".grok");
+    let config = folder.join("config.toml");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&config, "[cli]\nchannel = \"unified\"\n").unwrap();
+    stand.start(None, None, (80, 24));
+    let read = || {
+        let text = std::fs::read_to_string(&config).unwrap();
+        text.parse::<toml::Table>().unwrap()
+    };
+    let mut saved = read();
+    assert!(saved["mcp_servers"]["facade"].is_table(), "{saved}");
+    assert!(folder.join("hooks/facade.json").is_file());
+    let ui: toml::Table = "permission_mode = \"ask\"".parse().unwrap();
+    saved.insert("ui".into(), ui.into());
+    std::fs::write(&config, saved.to_string()).unwrap();
+
+    stand.home.kill_home_processes();
+    stand.facade(&["list", "--local"], &[]);
+    let settings = "[cli]\nchannel = \"unified\"\n[ui]\npermission_mode = \"ask\"\n";
+    assert_eq!(read(), settings.parse().unwrap());
+    assert_eq!(files_in(&folder), std::slice::from_ref(&config));
+    assert!(!folder.join("hooks").exists());
+    let records = stand.home.path.join("framework/project-entries");
+    assert_eq!(files_in(&records), Vec::<PathBuf>::new());
 }
 
 /// The trust question waits for the person's permission and takes `y`; Grok Build queues early

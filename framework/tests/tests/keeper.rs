@@ -285,8 +285,7 @@ fn keeper_v1_native_fixture() {
     stage("starting the replacement keeper");
     let mut keeper = start_keeper();
     let after = home.lock_record("keeper").unwrap();
-    assert_ne!(after.0, before.0);
-    assert_ne!(after.1, before.1);
+    assert_ne!(after, before);
     stage("checking the replacement keeper hello");
     let mut wire = KeeperTestClient::open(&home);
     let (hello, resource) = wire.request("hello", json!({ "api_versions": [1] }), None);
@@ -493,7 +492,7 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
         wait_until(LOADED_TIMEOUT, || {
             replacement = home
                 .lock_record("keeper")
-                .filter(|record| record.0 != keeper.0);
+                .filter(|record| *record != keeper);
             replacement.is_some()
         }),
         "no replacement keeper: {}",
@@ -606,6 +605,43 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
             "watch": watch, "submissions": submissions, "exit": exit,
         })
     );
+}
+
+/// A keeper that took a CLI over from one that died also ends the processes the CLI leaves. Init
+/// reaps that CLI at once, so a process the keeper saw in its group before proves the group.
+#[cfg(unix)]
+#[test]
+fn life_16_a_replacement_keeper_ends_the_processes_a_cli_leaves() {
+    let home = TestHome::new("adoptedgroup");
+    let mut wire = connect(&home);
+    let id = start_script(
+        &mut wire,
+        &home,
+        "parent",
+        "sh -c 'trap \"\" HUP; echo $$ > left; exec sleep 600' & \
+         while [ ! -s left ]; do sleep 0.05; done; echo READY; read line; exit 0",
+    );
+    assert!(wait_for_screen_text(&home, &id, "READY"));
+    let left = std::fs::read_to_string(home.project.join("left")).unwrap();
+    let left = process_identity(left.trim().parse().unwrap());
+    kill_process(home.lock_record("keeper").expect("a running keeper").0);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home
+            .keeper_log()
+            .contains(&format!("holding {id}'s CLI"))),
+        "{}\n{}",
+        home.keeper_log(),
+        home.daemon_log()
+    );
+    type_raw(&mut wire, &id, "end\r");
+    assert!(
+        wait_until(secs(10), || !alive(&left)),
+        "a process outlived its CLI: {}",
+        home.keeper_log()
+    );
+    assert!(wait_until(secs(5), || home
+        .agent_record(&id)
+        .is_some_and(|agent| agent["process"] == "ended")));
 }
 
 /// START-66: on macOS the keeper runs from the home's fixed file as its own responsible process,
@@ -724,10 +760,9 @@ fn a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over() {
     );
     let keeper = home
         .lock_record("keeper")
-        .expect("the keeper recorded itself")
-        .0;
-    let keeper_process = process_identity(keeper);
-    kill_process(keeper);
+        .expect("the keeper recorded itself");
+    let keeper_process = process_identity(keeper.0);
+    kill_process(keeper.0);
     assert!(wait_until(secs(5), || !alive(&keeper_process)));
     resume_process(daemon);
     let started = wire
@@ -760,9 +795,9 @@ fn a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over() {
     let cli_process = process_identity(cli);
     assert_eq!(started["result"]["agent"]["pid"], cli);
     assert!(
-        wait_until(secs(10), || home
-            .keeper_pid()
-            .is_some_and(|pid| pid != keeper)),
+        wait_until(secs(10), || home.lock_record("keeper").is_some_and(
+            |record| record != keeper && home.keeper_pid() == Some(record.0)
+        )),
         "{}",
         home.daemon_log()
     );
@@ -878,24 +913,7 @@ fn an_explicit_start_refusal_preserves_every_other_pipelined_start() {
     // Establish the keeper connection before sending all thirty calls.
     start_script(&mut wire, &home, "warm", "sleep 600");
     let keeper = home.lock_record("keeper").unwrap();
-    let invalid = home
-        .project
-        .join(format!("invalid-program{}", std::env::consts::EXE_SUFFIX));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // The executable bit lets resolution reach the keeper. A missing interpreter makes
-        // exec fail, while an executable text file without a shebang can run under sh.
-        let interpreter = home.project.join("missing-interpreter");
-        let script = format!("#!{}\n", interpreter.display());
-        write_executable(
-            &invalid,
-            script.as_bytes(),
-            std::fs::Permissions::from_mode(0o700),
-        );
-    }
-    #[cfg(windows)]
-    std::fs::write(&invalid, "not an executable").unwrap();
+    let invalid = install_broken_program(&home.project);
     home.add_custom_cli("invalid-program", &invalid);
     let start_error = format!("Could not start {}", invalid.display());
     let requests: Vec<_> = (0..30)

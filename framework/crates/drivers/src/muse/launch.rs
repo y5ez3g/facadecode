@@ -27,15 +27,16 @@ use facade_kernel::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
     RunServer,
 };
-use facade_kernel::mcp::{MCP_FILE, Relay, SERVER, ServerEntry, is_server_program};
+use facade_kernel::mcp::{MCP_FILE, Relay, SERVER, ServerEntry, command_entry, is_server_program};
 use facade_kernel::session::{HookArg, encoded_powershell_words, hook_command, shell_words};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{Driver, MANAGED_ALIAS, settings_file};
 
 impl Launch for Driver {
-    /// The tools, by where the run's `facade` server comes from; the session hook; the effort, kept
-    /// to this run; and the run's hooks after the person's own.
+    /// The tools, by where the run's `facade` server comes from; the hook at a session's start,
+    /// which reports the session and gives the model the run's instructions; the effort, kept to
+    /// this run; and the run's hooks after the person's own.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut hooks = Vec::new();
         if let Some(tools) = plan.give_tools(run, |relay| tools(run, &relay)) {
@@ -52,9 +53,9 @@ impl Launch for Driver {
             hooks = tools.hooks;
         }
         let variables = run.relay.iter().flat_map(Relay::hook_variables);
-        let session_hook = run.session_hook(variables);
-        let reports = session_hook.is_some();
-        hooks.extend(session_hook.map(|hook| ("SessionStart".into(), hook)));
+        let start_hook = run.start_hook(variables, plan.tools.given());
+        let reports = start_hook.is_some();
+        hooks.extend(start_hook.map(|hook| ("SessionStart".into(), hook)));
         // The person's settings are read where the run has the tools, reports its session or has
         // YOLO on.
         let cwd = (run.settings_folder().is_some() || run.yolo).then_some(run.cwd);
@@ -93,8 +94,7 @@ struct Tools {
     server: RunServer,
     /// The person's configuration file whose `facade` server serves the run.
     config: Option<PathBuf>,
-    /// The hooks that give the run its instructions and approve its tools, each an event and its
-    /// command.
+    /// The hooks that approve the run's tools, each an event and its command.
     hooks: Vec<(String, String)>,
     /// The run's instructions.
     instructions: String,
@@ -126,13 +126,15 @@ fn tools(run: &Run, relay: &Relay) -> Result<Tools, String> {
     }
 }
 
+/// START-67: Muse Code refuses to start on a value in a server's `env` that is not one whole
+/// `${NAME}` of a variable set in its own environment, which holds the run's home (START-1).
 fn entry(entry: &ServerEntry) -> Value {
-    let env = entry
-        .env
-        .iter()
-        .map(|(name, _)| (name.to_string(), json!(format!("${{{name}}}"))))
-        .collect::<Map<_, _>>();
-    json!({ "command": entry.program, "args": entry.args, "env": env, "mode": "optional" })
+    let mut server = command_entry(entry);
+    for (name, _) in &entry.env {
+        server["env"][*name] = json!(format!("${{{name}}}"));
+    }
+    server["mode"] = json!("optional");
+    server
 }
 
 /// The tools of a server named `name`: `added`, the relay's entry, where the run registers its own.
@@ -152,16 +154,13 @@ fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> 
     let hook = |event| {
         hook_command(
             profile,
-            run.facade,
+            run.hook_host(),
             event,
             &[HookArg::Word(&profile.catalog.cli)],
             relay.hook_variables().chain(named),
         )
     };
-    let mut hooks = vec![
-        ("SessionStart".into(), hook("instructions")),
-        ("PermissionRequest".into(), hook("approve")),
-    ];
+    let mut hooks = vec![("PermissionRequest".into(), hook("approve"))];
     let instructions = if renamed.is_some() {
         hooks.push(("PreToolUse".into(), hook("approve")));
         let prefix = format!("mcp__{name}__");
@@ -678,14 +677,13 @@ mod tests {
     use facade_kernel::mcp::{RUN_CREDENTIAL_ARG, instructs_by_hook};
     use facade_kernel::project::serves_guest;
 
-    use super::super::tests::{muse_hook, muse_session_hook};
+    use super::super::tests::{muse_hook, muse_session_hook, muse_start_hook};
     use super::*;
     use crate::test_support::{
         PERSON, RUN_TOKEN, Server, adds_to_environment, built_in, by_system, choice_args, chosen,
-        config, describes, facade_server, given_tools, hook, hooks_name_the_registered_cli,
-        hooks_word, json_of, launch, launch_in, launch_with_server, noted_values, recorded,
-        refusal, refused, report, reports_its_session, scratch, server_named, start,
-        starts_with_report, test_server, words, write, yolo_adds,
+        config, describes, facade_server, given_tools, hook, hooks_name_the_registered_cli, launch,
+        launch_in, launch_with_server, noted_values, recorded, refusal, refused, report,
+        reports_its_session, scratch, server_named, start, test_server, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -695,13 +693,14 @@ mod tests {
         assert!(tools.given(), "{tools:?}");
     }
 
-    /// START-16. The `hooks` override configures a `SessionStart` hook to report the run's session.
+    /// START-16, START-5. The `hooks` override configures one `SessionStart` hook, which reports the
+    /// run's session and gives the instructions.
     #[test]
     fn start_16_a_start_reports_its_session() {
         reports_its_session("muse", |launch| {
-            let run = [("FACADE_AGENT", "a3"), ("FACADE_HOME", "/home/.facade")];
-            let hooks = hooks_word(launch).and_then(|word| word.strip_prefix("hooks="));
-            hooks.is_some_and(|hooks| starts_with_report(&json_of(hooks), "muse", &run))
+            let starts = &config(launch, "hooks")["SessionStart"];
+            starts.as_array().is_some_and(|starts| starts.len() == 1)
+                && starts[0]["hooks"][0]["command"] == *muse_start_hook()
         });
     }
 
@@ -753,28 +752,33 @@ mod tests {
     fn muse_code_gets_an_optional_server_for_the_run_and_hooks_with_its_environment() {
         let muse = launch("muse", &["--model", "m"], &[("HOME", "/nowhere/home")]);
         assert_eq!(muse.tools, facade_server());
-        let references = json!({ "FACADE_HOME": "${FACADE_HOME}" });
         let entry = json!({
             "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
-            "env": references, "mode": "optional",
+            "env": { "FACADE_HOME": "${FACADE_HOME}" }, "mode": "optional",
         });
         assert_eq!(
             config(&muse, "mcpServers.facade"),
             entry,
-            "the run's variables reach it from the CLI's environment"
+            "START-67: Muse Code takes only a whole reference to its own variable"
         );
+        for (name, value) in config(&muse, "mcpServers.facade")["env"]
+            .as_object()
+            .unwrap()
+        {
+            assert_eq!(value, &json!(format!("${{{name}}}")), "{name}");
+        }
         let hook = |command: &str| {
             json!({
                 "hooks": [{ "type": "command", "command": command, "timeout": 5 }],
             })
         };
-        let ours = hook(&muse_hook("instructions muse", "'instructions' 'muse'"));
+        let starts = hook(&muse_start_hook());
         let approves = hook(&muse_hook("approve muse", "'approve' 'muse'"));
-        let session = hook(&muse_session_hook());
         assert_eq!(
             config(&muse, "hooks"),
-            json!({ "SessionStart": [ours, session], "PermissionRequest": [approves] }),
-            "Facade Framework's tools approved where Muse Code would ask, and the run's session reported"
+            json!({ "SessionStart": [starts], "PermissionRequest": [approves] }),
+            "Facade Framework's tools approved where Muse Code would ask, and one hook that reports \
+             the session and gives the instructions"
         );
         assert_eq!(
             muse.command[muse.command.len() - 2..],
@@ -807,7 +811,7 @@ mod tests {
         assert_eq!(
             given,
             json!({
-                "SessionStart": [theirs, ours, session], "Stop": [theirs],
+                "SessionStart": [theirs, starts], "Stop": [theirs],
                 "PermissionRequest": [approves],
             })
         );
@@ -823,7 +827,7 @@ mod tests {
         assert_eq!(
             config(&passed, "hooks"),
             json!({
-                "Stop": [theirs], "SessionStart": [ours, session], "PermissionRequest": [approves],
+                "Stop": [theirs], "SessionStart": [starts], "PermissionRequest": [approves],
             })
         );
         assert_eq!(
@@ -1386,8 +1390,8 @@ mod tests {
         let hooks = config(&run, "hooks");
         assert_eq!(
             hooks["SessionStart"].as_array().unwrap().len(),
-            2,
-            "the run's instructions and session report: {hooks}"
+            1,
+            "one hook for the run's instructions and session report: {hooks}"
         );
         assert_eq!(
             hooks["PermissionRequest"].as_array().unwrap().len(),

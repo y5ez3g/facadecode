@@ -1,8 +1,9 @@
 //! A newer Facade Framework taking over while every agent runs on (`daemon.upgrade`): a command of a newer
 //! build that finds this daemon asks it to hand over.
 //!
-//! 1. Check: the build must be newer and share a daemon API version. While the keeper holds CLIs,
-//!    the build must also support that keeper's negotiated API version.
+//! 1. Check: the build must be newer and share a daemon API version, and a development build
+//!    replaces only another. While the keeper holds CLIs, the build must also support that keeper's
+//!    negotiated API version.
 //! 2. Install the build, settle the relay effects and await their closing confirmations. Point
 //!    the launchers at the build only after the relay cut is confirmed.
 //! 3. Drain: new calls answer `upgrading`; an attached terminal's keys go on; calls under way get
@@ -111,6 +112,8 @@ impl Lifecycle {
         activity: &impl LifecycleActivity,
     ) -> Result<(DaemonUpgradeResult, RelayFreeze), ErrorBody> {
         let ours = facade_base::build_id();
+        facade_base::programs::refuse_over_release(&args.build, &ours)
+            .map_err(|error| operation_error(Reason::Refused, error.to_string()))?;
         if !facade_base::takes_over(&args.build, &ours) {
             return Err(operation_error(
                 Reason::Refused,
@@ -220,16 +223,14 @@ impl Lifecycle {
         let drain_deadline = tokio::time::Instant::now() + DRAIN_TIME;
         // A paste that began is settled first, its agent reading meanwhile, and no other begins:
         // no message is delivered without its outcome known.
-        let pastes = activity.settle_pastes().await;
+        let pastes = activity.pause_pastes().await;
         self.settle(DRAIN_TIME).await;
-        for settled in pastes {
-            let _ = tokio::time::timeout_at(drain_deadline, settled).await;
-        }
+        pastes.wait_settled(drain_deadline).await;
         crate::gate_for_test("upgrade-drained");
         // Every agent stops reading its terminal, so its screen log holds every byte read and the
         // next daemon reads the rest. Where all did in time, the end is clean.
         if activity
-            .quiet_agents(tokio::time::Instant::now() + QUIET_TIME)
+            .quiesce_agents(tokio::time::Instant::now() + QUIET_TIME)
             .await
             && let Ok(framework) = facade_base::paths::framework_dir()
         {
@@ -242,7 +243,7 @@ impl Lifecycle {
         // write them before this daemon ends.
         self.settle(QUIET_TIME).await;
         activity
-            .quiet_agents(tokio::time::Instant::now() + QUIET_TIME)
+            .quiesce_agents(tokio::time::Instant::now() + QUIET_TIME)
             .await;
         crate::gate_for_test("upgrade-before-end");
         self.finish_and_exit(activity.as_ref()).await

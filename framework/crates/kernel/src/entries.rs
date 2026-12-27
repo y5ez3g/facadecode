@@ -318,19 +318,17 @@ impl Entry {
         self.find_program(folder, env, Some(login_shell))
     }
 
-    /// Returns the command to run if the driver needs one to check the version. The driver can also
-    /// read the version from package metadata.
+    /// Returns the command to run if the driver needs one to check the version of what `command`
+    /// starts. The driver can also read the version from package metadata.
     pub fn launch_version_probe(
         &self,
-        program: &Path,
-        folder: &Path,
-        env: &Env,
+        command: &[String],
         launch_args: &[String],
     ) -> Result<Option<Vec<String>>, ErrorBody> {
         let Some(cli) = self.cli() else {
             return Ok(None);
         };
-        catalog::version_probe(cli, program, folder, env, launch_args)
+        catalog::version_probe(cli, command, launch_args)
             .map_err(|reason| self.error(Reason::Unsupported, reason))
     }
 

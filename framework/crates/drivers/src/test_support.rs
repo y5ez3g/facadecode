@@ -19,7 +19,7 @@ use facade_kernel::mcp::{Relay, session_evidence};
 use facade_kernel::reading::{
     Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
 };
-use facade_kernel::session::{HookArg, canonical_id, hook_command, resume_args};
+use facade_kernel::session::{HookArg, HookHost, canonical_id, hook_command, resume_args};
 use facade_kernel::typing::{self, LineBreakKey};
 use facade_screen::Screen;
 use serde_json::{Value, json};
@@ -86,17 +86,24 @@ pub const YOLO_FOLDER: &str = "/work/app.worktrees/it's \"quoted\"";
 
 pub const RUN_TOKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-pub const HOOK: &str =
-    "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session'";
+/// What the hooks in these tests run, and the home they name.
+pub const HOST: HookHost<'static> = HookHost {
+    facade: "/opt/facade",
+    home: Some("/home/.facade"),
+};
+
+/// What a session-start hook in these tests runs, up to the name of its CLI.
+const HOOK: &str =
+    "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session' --cli ";
 
 /// The session-start hook of `cli`'s runs in these tests, for the shell `cli` runs it with.
 pub fn hook(cli: &str) -> String {
     if SYSTEM == System::Windows && cli != "claude" {
-        facade_kernel::config::encoded_powershell(
-            "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session'; exit $LASTEXITCODE",
-        )
+        facade_kernel::config::encoded_powershell(&format!(
+            "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
+        ))
     } else {
-        HOOK.to_string()
+        format!("{HOOK}{cli} --home '/home/.facade'")
     }
 }
 
@@ -406,6 +413,7 @@ impl Asked<'_> {
             folder: folder.unwrap_or(Path::new("/nowhere/run")),
             env: self.env,
             facade: facade.unwrap_or("/opt/facade"),
+            home: server.map_or("/home/.facade", |server| server.home),
             session_file: session.map(|session| session.file),
             relay: server.map(|server| Relay {
                 program: server.program,
@@ -478,17 +486,13 @@ pub fn reports_its_session(cli: &str, reports: impl Fn(&CommandLine) -> bool) {
     );
 }
 
-/// The command by which a hook of `cli` runs `facade hook <event>`.
+/// The command by which a hook of `cli` runs `facade hook <event>`, which names the CLI after the
+/// run's file, where it names one.
 pub fn reporting(name: &str, event: &str, args: &[&str], variables: &[(&str, &str)]) -> String {
-    let args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
+    let mut args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
+    args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
     let variables = variables.iter().copied();
-    hook_command(
-        built_in(name).profile(),
-        "/opt/facade",
-        event,
-        &args,
-        variables,
-    )
+    hook_command(built_in(name).profile(), HOST, event, &args, variables)
 }
 
 /// Whether a `SessionStart` hook among `hooks` reports the session of a run of `cli`.
@@ -651,6 +655,7 @@ pub fn given_tools(cli: &str) -> GivenTools {
         folder: &folder,
         env: &env,
         facade: "/opt/facade",
+        home: "/home/.facade",
         session_file: Some(&folder.join("session")),
         relay: Some(Relay {
             program: "/opt/facade-mcp",
@@ -717,7 +722,16 @@ pub fn yolo_adds(cli: &str, added: &[&str], settings: Option<Value>) {
         ..PERSON
     };
     let args = 1 + rule.profile().launch.args.len();
-    let started = |policy| start(rule, &[], Some(&report()), None, &environment, policy);
+    // Two starts are alike apart from the session IDs Facade Framework picks (LIFE-48).
+    let started = |policy| {
+        let mut launch = start(rule, &[], Some(&report()), None, &environment, policy);
+        if let Some(picked) = launch.new_session.replace(ID.into()) {
+            for text in launch.command.iter_mut().chain(&mut launch.notes) {
+                *text = text.replace(&picked, ID);
+            }
+        }
+        launch
+    };
     let off = started(PERSON);
     let on = without_yolo(started(yolo), args, &off, added, settings.as_ref());
     assert!(on == off, "{:?}", on.command);
@@ -1065,6 +1079,7 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
         folder: &run,
         env: &Default::default(),
         facade: "/opt/facade",
+        home: "/home/.facade",
         session_file: Some(&run.join("session")),
         relay: Some(Relay {
             program: "/opt/facade-mcp",
@@ -1080,6 +1095,16 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     if let Some(entry) = launch.entries.session {
         texts.extend(entry.add(&project.join(&entry.file), None).unwrap());
     }
+    // On Windows a command can be an encoded PowerShell script, which quotes each word.
+    let scripts: Vec<String> = (texts.iter())
+        .flat_map(|text| text.split("-EncodedCommand ").skip(1))
+        .filter_map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !"+/=".contains(c));
+            powershell_script(&rest[..end.unwrap_or(rest.len())])
+        })
+        .map(|script| script.replace('\'', ""))
+        .collect();
+    texts.extend(scripts);
     assert!(
         texts.iter().any(|text| text.contains(named)),
         "{known}: {texts:?}"
@@ -1098,17 +1123,20 @@ pub fn launcher_text(server: &serde_json::Value) -> String {
     let encoded = args
         .iter()
         .position(|arg| *arg == "-EncodedCommand")
-        .and_then(|at| args.get(at + 1))
-        .and_then(|text| facade_base::base64::decode(text).ok());
-    match encoded {
-        Some(bytes) => {
-            let (pairs, rest) = bytes.as_chunks::<2>();
-            assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
-            let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-            String::from_utf16(&units).expect("encoded PowerShell is UTF-16")
-        }
-        None => args.join(" "),
-    }
+        .and_then(|at| args.get(at + 1));
+    encoded
+        .and_then(|text| powershell_script(text))
+        .unwrap_or_else(|| args.join(" "))
+}
+
+/// The script in `encoded`, the word after PowerShell's `-EncodedCommand`; none where it is not
+/// base64.
+fn powershell_script(encoded: &str) -> Option<String> {
+    let bytes = facade_base::base64::decode(encoded).ok()?;
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
+    let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+    Some(String::from_utf16(&units).expect("encoded PowerShell is UTF-16"))
 }
 
 /// Runs `script`, an ES module, with Node, and returns whether it ran: false where this machine

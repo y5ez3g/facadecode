@@ -21,7 +21,7 @@ flowchart LR
 - The public Shell: command syntax, argument validation, help pages, tables, receipts and exit codes.
 - The person's console while an attachment lasts, and the foreground SSH session while `machine add` or
   `machine connect` runs.
-- What a CLI's managed hooks run: `facade hook …` writes only the run's own session file.
+- What a CLI's managed hooks run: the only run file `facade hook …` can change is the run's own session file.
 - The entry points of the services and the remote endpoint: `facade daemon`, `facade keeper` and the hidden
   `facade machine serve`.
 - Bounded Shell startup and upgrade waits (`daemon_client.rs`) and the installer's takeover entry.
@@ -30,7 +30,8 @@ flowchart LR
 
 - Persistent agent, machine and message records belong to Facade Framework's daemon; the Shell keeps none.
 - A `facade` invocation from an agent's terminal has the same identity as any other invocation.
-- Hooks always exit 0, read only local run artifacts and write only the run's own session file.
+- Hooks always exit 0 and read only local run artifacts. The only run file a hook can change is the run's own session
+  file.
 - CLI-specific input and output belong to [drivers](drivers.md); platform commands belong to [base](base.md).
 
 ### Who it talks to
@@ -124,10 +125,10 @@ from a program missing on PATH.
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.
 
-`daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and a live daemon use spellings
-with the same path components, including redundant separators, Shell can use the daemon's original socket after
-verifying the selected home's daemon lock. For an ordinary command, it starts a keeper when neither service is
-running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
+`daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and the running daemon use
+different paths to the same home, Shell uses the daemon's original socket after verifying that the process there
+holds the home's daemon lock (LIFE-44). The paths can differ because of redundant separators or symbolic links. For
+an ordinary command, it starts a keeper when neither service is running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
 daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
 not. An awake machine has 10 seconds to list its CLIs, so one that went silent with its session still open shows
 that the request timed out, and the others are listed. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
@@ -306,20 +307,30 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>]`, `session-prompt <file> <cli>`
-and `title <file> [command]` write the session report only to the current run's private session file.
-`session-start` uses `FACADE_AGENT` when called without a file, as the shared hooks do.
-For Grok Build, `--cli grok` cannot be combined with an explicit session file and additionally reads the active run's existing PID and birth identity through
+`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>] [--instructions]`, `session-prompt <file> <cli>`
+and `title <file> [command] [--cli <cli>]` write the session report only to the current run's private session file.
+With `--instructions`, `session-start` also prints the run's managed instructions for Muse Code (START-5).
+Kiro's shared hook calls `session-start` without a session file. It uses `FACADE_RUN` to locate the run folder
+(START-36). When Grok Build's shared hook or a hook from an earlier version calls `session-start` without a file, it
+uses `FACADE_AGENT` to find the agent's current run.
+The `session-start` and `session-prompt` hooks look for the run's folder before reading their input or any CLI rules.
+If they cannot find the folder, they exit. If the command names a CLI, the hook reads only that CLI's rule file. For
+compatibility with earlier versions, the hook reads all built-in rule files if the command omits the CLI (START-17).
+A hook uses the home that `--home` names in its command. `main.rs` selects it before anything reads `FACADE_HOME`. A
+run of another home is left alone and noted in `framework/logs/hook.log` (START-67).
+For Grok Build, the shared hook's `--cli grok` without a session file additionally reads the active run's existing PID and birth identity through
 `facade_daemon::session_hook_run`. The nearest CLI ancestor must match that exact identity before the
 hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
-configured title command. `instructions <cli>` uses
-the local run hint to read only the managed instructions file. `approve <cli>` uses the rule for approval of
+configured title command.
+Antigravity and Muse Code agents still running from earlier versions continue to use `instructions <cli> [<file>]`. If
+the command specifies an `instructions.md` file, the Shell verifies the run folder before reading the file (START-27).
+If the command omits the file, Shell uses `FACADE_AGENT` to locate the run folder. `approve <cli>` uses the rule for approval of
 Facade Framework tools. Drivers owns the CLI-specific input and output.
 
-Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts
-and write only the run's own session file. The inherited run hint is separate from Facade Framework's MCP identity.
+Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts.
+The only run file a hook can change is the run's own session file. The inherited run hint is separate from Facade Framework's MCP identity.
 
 #### machine
 
@@ -386,7 +397,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
 - Help and `--version` run without starting services.
 - A start and a send keep their business request ID across an eligible reconnect.
 - Attach restores the console's modes, title and measured colors before it reports a failure or an ended run.
-- Hooks read up to 1 MiB within one second, always exit 0 and write only the run's own session file.
+- Hooks read up to 1 MiB within one second, and always exit 0. The only run file a hook can change
+  is the run's own session file.
 - `machine serve` validates the first machine hello before it opens the daemon socket.
 
 ### Change guide

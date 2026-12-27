@@ -1,24 +1,22 @@
 //! What a run of Antigravity adds: a plugin with the tools, which it reads from a workspace root in
 //! the run's private folder, and settings in a file of the run's that `--settings` names. The plugin
-//! holds no run's identity: the run's variables reach its server and hook through the CLI's
-//! environment. Its tools are allowed for the run by the settings, beside the person's own rules.
+//! holds no credential: the run's variables reach its server through the CLI's environment. Its
+//! rules file gives the model the run's instructions, as Antigravity puts the rules of its plugins
+//! in the prompt and only saves the instructions of an MCP server (START-27). Its tools are allowed for the run by the settings, beside the person's own rules.
 //! Antigravity reads MCP servers only from plugins and its global configuration, and names a
 //! plugin's server `<plugin>_<server>`, so the run's is `facade_facade`.
 //! Antigravity overrides the saved value of each key in `--settings` for the session, so the
 //! driver first merges the run's settings with the person's settings.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
 use facade_kernel::arguments::{spans, values, without_spans};
-use facade_kernel::catalog::Profile;
 use facade_kernel::config::{home, merge_settings, parse_jsonc};
-use facade_kernel::launch::{FilePart, INSTRUCTIONS_FILE, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::mcp::{RUN_TOKEN, SERVER, ServerEntry, command_entry, launcher};
+use facade_kernel::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::mcp::{RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher};
 use facade_kernel::session::{HookArg, hook_command};
 use serde_json::{Map, Value, json};
 
@@ -33,10 +31,6 @@ impl Launch for Driver {
             plan.env
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
-            plan.add_file(
-                FilePart::Tools,
-                (INSTRUCTIONS_FILE.into(), relay.instructions.into()),
-            );
         }
         if let Some(yolo) = run.yolo_settings() {
             merge_settings(ours.get_or_insert_with(|| json!({})), &yolo);
@@ -51,21 +45,10 @@ impl Launch for Driver {
         }
         if let Some(relay) = tools {
             let naming = naming(run.cwd);
-            let files = plugin_files(run.profile(), naming.name, relay.program, run.facade);
+            let files = plugin_files(naming.name, &relay);
             place_plugin(plan, &naming, files, run.folder);
         }
         Ok(())
-    }
-
-    fn end_run(&self, run: &Path) -> Result<(), String> {
-        let plugin = run.join(PLUGIN_ROOT);
-        match fs::remove_dir_all(&plugin) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(format!(
-                "could not remove the private plugin at {}: {error}",
-                plugin.display()
-            )),
-            _ => Ok(()),
-        }
     }
 }
 
@@ -82,37 +65,30 @@ fn plugin_description(version: &str) -> String {
     )
 }
 
-/// The files of Antigravity's plugin called `name`, each its name in the plugin's folder and its text: its
-/// manifest, which names this version; the MCP configuration of Facade Framework's server, `program`; a
-/// `PreInvocation` hook that has `facade`, this program, give the model the instructions. The server
-/// finds the daemon's socket from its Facade home. The launcher takes the current run's relay
-/// credential from the CLI's environment, so the files hold no run's identity.
-fn plugin_files(
-    profile: &Profile,
-    name: &str,
-    program: &str,
-    facade: &str,
-) -> Vec<(String, String)> {
-    let (launcher, args) = launcher(program, false);
+/// The files of Antigravity's plugin called `name`, each its name in the plugin's folder and its
+/// text: its manifest, which names this version; the MCP configuration of Facade Framework's
+/// server, which names its Facade home (START-67); and the run's instructions, as its rules. The
+/// launcher takes the current run's relay credential from the CLI's environment, so the files hold
+/// no credential.
+fn plugin_files(name: &str, relay: &Relay) -> Vec<(String, String)> {
+    let (launcher, args) = launcher(relay.program, false);
     let entry = ServerEntry {
         program: &launcher,
         args,
-        env: Vec::new(),
+        env: vec![("FACADE_HOME", relay.home)],
     };
-    let cli = [HookArg::Word(&profile.catalog.cli)];
-    let instructions = hook_command(profile, facade, "instructions", &cli, []);
     let manifest =
         json!({ "name": name, "description": plugin_description(&facade_base::version()) });
     let servers = json!({ "mcpServers": { SERVER: command_entry(&entry) } });
-    let hooks = json!({
-        SERVER: { "PreInvocation": [{ "type": "command", "command": instructions }] },
-    });
     vec![
         ("plugin.json".into(), pretty(manifest)),
         ("mcp_config.json".into(), pretty(servers)),
-        ("hooks.json".into(), pretty(hooks)),
+        (RULES_FILE.into(), relay.instructions.into()),
     ]
 }
+
+/// The plugin's rules, which Antigravity puts in the prompt as they are.
+const RULES_FILE: &str = "rules/AGENTS.md";
 
 fn pretty(value: Value) -> String {
     format!("{value:#}\n")
@@ -129,24 +105,20 @@ fn place_plugin(plan: &mut LaunchPlan, naming: &Naming, files: Vec<(String, Stri
         "Added --add-dir {} so Antigravity loads the Facade Framework plugin from this run's private folder.",
         root.display()
     ));
-    plan.note(
-        NoteAt::End,
-        "Added a PreInvocation hook to provide Facade Framework instructions to the model.",
-    );
     if let Some((theirs, filter)) = &naming.skips {
         plan.note(NoteAt::End, format!(
             "Wrote {} in this run's private folder to exclude the facade plugin at {}. The existing plugin was left unchanged. Facade Framework removes the filter when the run ends.",
             filter.0,
             theirs.display()
         ));
-        plan.add_file(FilePart::WhileRunning, filter.clone());
+        plan.add_file(FilePart::Noted, filter.clone());
     }
     for (file, text) in files {
         let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
         plan.note(NoteAt::End, format!(
             "Wrote {relative} in this run's private folder for the plugin. Facade Framework removes this file when the run ends."
         ));
-        plan.add_file(FilePart::WhileRunning, (relative, text));
+        plan.add_file(FilePart::Noted, (relative, text));
     }
     if naming.skips.is_some()
         && let Some(file) = (plan.files.iter_mut()).find(|file| file.name == RUN_FILE)
@@ -321,7 +293,8 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
         let session_file = session_file.to_string_lossy();
         let mut args = vec![HookArg::Literal(&session_file)];
         args.extend(theirs.map(HookArg::Literal));
-        let command = hook_command(profile, run.facade, "title", &args, []);
+        args.extend([HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)]);
+        let command = hook_command(profile, run.hook_host(), "title", &args, []);
         title.insert("type".into(), json!("command"));
         title.insert("enabled".into(), json!(true));
         title.insert("command".into(), json!(command));
@@ -347,12 +320,11 @@ struct Merged {
 #[cfg(test)]
 mod tests {
     use facade_base::model::error::Reason;
-    use facade_kernel::config::encoded_powershell;
     use facade_kernel::environment::remove_run_environment;
     use facade_kernel::launch::{CommandLine, LaunchOrigin, plan};
-    use facade_kernel::mcp::{Relay, instructs_by_hook};
+    use facade_kernel::mcp::instructs_by_hook;
 
-    use super::super::tests::{TITLE, agy_command, title_hook};
+    use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
@@ -385,8 +357,7 @@ mod tests {
     /// words the Facade Extension takes for its own plugin's.
     #[test]
     fn the_plugin_s_manifest_names_facade_framework_and_its_version() {
-        let cli = crate::catalog().get("agy").unwrap().unwrap();
-        let files = plugin_files(cli.profile(), SERVER, "/opt/facade-mcp", "/opt/facade");
+        let files = plugin_files(SERVER, &relay("/opt/facade-mcp"));
         let manifest: Value = serde_json::from_str(&files[0].1).unwrap();
         let description = manifest["description"].as_str().unwrap();
         assert!(
@@ -431,14 +402,9 @@ mod tests {
                 folder: run,
                 env: &Default::default(),
                 facade: "my/bin/facade",
+                home: "/home/.facade",
                 session_file: None,
-                relay: Some(Relay {
-                    program: "my/bin/facade-mcp",
-                    credential: "test-credential",
-                    agent: "a3",
-                    home: "/home/.facade",
-                    instructions: "Instructions",
-                }),
+                relay: Some(relay("my/bin/facade-mcp")),
             };
             plan(&run, || true).unwrap()
         };
@@ -460,9 +426,9 @@ mod tests {
                 std::fs::write(project_plugin.join("plugin.json"), r#"{"name":"facade"}"#).unwrap();
             }
             let launch = compose();
-            let plugin = plugin_files(cli.profile(), name, "my/bin/facade-mcp", "my/bin/facade");
+            let plugin = plugin_files(name, &relay("my/bin/facade-mcp"));
             let names: Vec<_> = plugin.iter().map(|(name, _)| name.as_str()).collect();
-            assert_eq!(names, ["plugin.json", "mcp_config.json", "hooks.json"]);
+            assert_eq!(names, ["plugin.json", "mcp_config.json", "rules/AGENTS.md"]);
             assert!(launch.command.ends_with(&[
                 "--add-dir".into(),
                 extra.to_string_lossy().into_owned(),
@@ -532,6 +498,17 @@ mod tests {
             std::fs::read_to_string(project_plugin.join("plugin.json")).unwrap(),
             r#"{"name":"facade"}"#
         );
+    }
+
+    /// The relay of a run, with the server `program`.
+    fn relay(program: &str) -> Relay<'_> {
+        Relay {
+            program,
+            credential: "test-credential",
+            agent: "a3",
+            home: "/home/.facade",
+            instructions: "Instructions",
+        }
     }
 
     /// The files of the plugin in `launch`, one of Antigravity's.
@@ -652,35 +629,23 @@ mod tests {
         let files = plugin_of(&launch("agy", &[], &[("HOME", "/nowhere/home")]));
         let plugin: BTreeMap<&str, Value> = files
             .iter()
+            .filter(|(name, _)| name.ends_with(".json"))
             .map(|(name, text)| (name.as_str(), serde_json::from_str(text).unwrap()))
             .collect();
         let relay = &plugin["mcp_config.json"]["mcpServers"]["facade"];
         assert_eq!(relay["command"], by_system("/bin/sh", "powershell.exe"));
-        assert_eq!(relay["env"], json!({}));
+        assert_eq!(relay["env"], json!({ "FACADE_HOME": "/home/.facade" }));
         assert!(
             files.iter().all(|(_, text)| !text.contains(RUN_TOKEN)),
             "the plugin contains no run credential"
         );
-        let command = by_system(
-            "'/opt/facade' hook instructions agy",
-            r#"@"/opt/facade" hook instructions agy"#,
-        );
-        let hook = json!({ "type": "command", "command": command });
-        assert_eq!(
-            plugin["hooks.json"],
-            json!({ "facade": { "PreInvocation": [hook] } })
-        );
         assert_eq!(plugin["plugin.json"]["name"], "facade");
-        assert!(
-            files.iter().all(|(_, text)| text.ends_with("\n")),
-            "each file ends its last line"
-        );
         assert_eq!(
             files
                 .iter()
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["plugin.json", "mcp_config.json", "hooks.json"]
+            ["plugin.json", "mcp_config.json", "rules/AGENTS.md"]
         );
         let title = json!({ "type": "command", "enabled": true, "command": title_hook() });
         assert_eq!(
@@ -693,23 +658,22 @@ mod tests {
             [("FACADE_RUN_TOKEN".to_owned(), RUN_TOKEN.to_owned())].into()
         );
         assert_eq!(
-            agy.files[0],
+            files[2],
             (
-                INSTRUCTIONS_FILE.to_string(),
+                "rules/AGENTS.md".to_string(),
                 "You are Facade agent #a3.".to_string()
             ),
-            "the run's instructions, which the hook gives"
+            "START-27: the run's instructions, which Antigravity puts in the prompt"
         );
         assert_eq!(
             agy.files.iter().map(|(name, _)| name).collect::<Vec<_>>(),
             [
-                INSTRUCTIONS_FILE,
                 "settings.json",
                 "agy-plugin/.agents/plugins/facade/plugin.json",
                 "agy-plugin/.agents/plugins/facade/mcp_config.json",
-                "agy-plugin/.agents/plugins/facade/hooks.json",
+                "agy-plugin/.agents/plugins/facade/rules/AGENTS.md",
             ],
-            "and its settings, then the plugin"
+            "its settings, then the plugin"
         );
 
         // `--settings` replaces each key for the session: the person's own rules go in it, from
@@ -824,7 +788,6 @@ mod tests {
         let config: Value = serde_json::from_str(file("mcp_config.json")).unwrap();
         let relay = launcher_text(&config["mcpServers"]["facade"]);
         assert!(relay.contains(server.program), "{relay}");
-        assert!(file("hooks.json").contains(server.facade));
         assert_eq!(plugin, plugin_of(&resumed));
         for (launch, credential) in [(managed, first), (resumed, second)] {
             let mut environment = launch.env.own;
@@ -961,11 +924,11 @@ mod tests {
 
     #[test]
     fn the_hooks_name_the_cli_as_it_is_registered() {
-        hooks_name_the_registered_cli("agy", "hook instructions copied");
+        hooks_name_the_registered_cli("agy", "--cli copied");
     }
 
     #[test]
-    fn a_hook_gives_the_run_its_instructions() {
+    fn its_server_gives_the_run_no_instructions() {
         assert!(instructs_by_hook(built_in("agy")));
     }
 
@@ -1008,12 +971,7 @@ mod tests {
             file.clone(),
             r#"{ "title": { "type": "command", "command": "echo mine", "refresh": 5 } }"#,
         );
-        let theirs = by_system(
-            &format!("{TITLE} 'echo mine'"),
-            &encoded_powershell(
-                "& '/opt/facade' 'hook' 'title' '/home/.facade/framework/runs/a3/1f/session' 'echo mine'; exit $LASTEXITCODE",
-            ),
-        );
+        let theirs = title_hook_before(" 'echo mine'");
         assert_eq!(
             title(&launch("agy", &[], &environment)),
             json!({ "type": "command", "enabled": true, "command": theirs, "refresh": 5 })
@@ -1025,12 +983,7 @@ mod tests {
         );
         assert_eq!(
             title(&passed)["command"],
-            by_system(
-                &format!("{TITLE} 'echo passed'"),
-                &encoded_powershell(
-                    "& '/opt/facade' 'hook' 'title' '/home/.facade/framework/runs/a3/1f/session' 'echo passed'; exit $LASTEXITCODE",
-                ),
-            ),
+            title_hook_before(" 'echo passed'"),
             "theirs for the session goes first"
         );
         write(

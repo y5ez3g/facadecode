@@ -110,7 +110,8 @@ type MachineNames = dyn Fn(&str) -> Option<String> + Send + Sync;
 
 struct Inner {
     state: Mutex<Topology>,
-    control_dir: Option<PathBuf>,
+    /// The Facade home used to locate SSH control sockets. `None` in tests.
+    home: Option<PathBuf>,
     events: mpsc::UnboundedSender<Event>,
     session_work: OnceLock<Arc<BeginSessionWork>>,
     dispatch_target: OnceLock<Box<DispatchTarget>>,
@@ -194,17 +195,30 @@ impl Network {
 
     pub(crate) fn new(
         local: ConnectedMachine,
-        control_dir: Option<PathBuf>,
+        home: Option<PathBuf>,
         events: mpsc::UnboundedSender<Event>,
     ) -> Self {
         Self(Arc::new(Inner {
             state: Mutex::new(Topology::new(local)),
-            control_dir,
+            home,
             events,
             session_work: OnceLock::new(),
             dispatch_target: OnceLock::new(),
             machine_names: OnceLock::new(),
         }))
+    }
+
+    /// Returns the control folder for this attempt, creating it if needed. Without it, OpenSSH
+    /// decides whether to share a connection (NET-58).
+    fn control_dir(&self) -> Option<PathBuf> {
+        let home = self.0.home.as_deref()?;
+        facade_base::ssh::ssh_control_dir(home).unwrap_or_else(|error| {
+            crate::log(
+                "warn",
+                &format!("could not use the private SSH control folder: {error:#}"),
+            );
+            None
+        })
     }
 
     pub(crate) fn set_session_work(

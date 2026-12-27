@@ -1,15 +1,23 @@
 //! Messages between agents and to the person, as `agent.send` asks: records resolve the recipient,
 //! messages keep the message and settle it, and the recipient's typist types it. A start's prompt
-//! and the results messages write go the same way. Input of any kind reaches an agent through
-//! [`Daemon::hand_input`].
+//! goes the same way, and so does what Facade Framework itself tells an agent (`notices.rs`). Input
+//! of any kind reaches an agent through its [`Agent`](facade_kernel::runtime::Agent).
+//!
+//! Before it serves clients, the daemon takes up the messages that the daemon before it left
+//! pending.
+//!
+//! MSG-41. Settle a running agent's unfinished pastes before queuing messages that have not
+//! started, in their original order and with their remaining budgets. Each agent has its own
+//! task so serving does not wait for room in an input.
 
 mod order;
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use facade_base::address::selector as addresses;
 use facade_base::api_v1::daemon as wire;
@@ -17,37 +25,36 @@ use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::AgentLabel;
 use facade_base::model::message::{
     COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
-    FACADE_LABEL, Message, SendOutcome, StartOutcome, TextWritten, start_result_text_at,
+    FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
 };
 use facade_base::{
     jsonrpc::decode_arguments,
     model::error::{ErrorBody, Reason, SendFailure},
 };
 use facade_base::{
-    model::agent::AgentRef,
-    model::machine::{ExecutionOutcome, MachineIdentity},
-    model::message::MessageRef,
+    model::agent::AgentRef, model::machine::ExecutionOutcome, model::message::MessageRef,
 };
-use tokio::sync::{OwnedRwLockReadGuard, mpsc, oneshot, watch};
+use tokio::sync::{OwnedRwLockReadGuard, watch};
 use tokio::time::Instant;
 
-use crate::agent::{
-    self, AgentCommand, AgentHandle, Input, InputRejection, MessageTyping, Submission,
-};
+use crate::agents::AgentHandle;
 use crate::api;
 use crate::command_replies::{Answer, CommandWait};
 use crate::lifecycle::{RelayLink, Work};
-use crate::machine_service::machine_address_part;
-use crate::messages::{self, Due, Earlier, Outcome, Posted, PostedResult, Settled};
+use crate::messages::{
+    self, Due, Earlier, OwedResult, Posted, PromptWatch, Recipient, Settled, TakeUp,
+};
+use crate::notices::render_start_result;
 use crate::operations::{check_request_id, request_words};
 use crate::records::{OperationTarget, Reach};
-use crate::result_waits::{reply_key, start_key};
+use crate::result_waits::reply_key;
 use crate::service::{Forwarded, sender_from};
-use crate::store::{SendRoute, SendRouteBinding};
+use crate::store::{KeptMessage, SendRoute, SendRouteBinding};
 use crate::{
-    Cancel, Daemon, MAX_TERMINAL_SEND, Sender, delivery_limit, gate_for_test, log,
-    send_route_cutoff,
+    Cancel, Daemon, MAX_TERMINAL_SEND, delivery_limit, gate_for_test, log, send_route_cutoff,
 };
+use facade_kernel::runtime::ledger::Outcome;
+use facade_kernel::runtime::{Letter, PromptHold, Submission};
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
 
@@ -94,6 +101,12 @@ pub(crate) struct SendControl {
     pub(crate) relay: Option<Arc<RelayLink>>,
 }
 
+/// A message delivered again, with the receiver of its settlement.
+type Delivering = (Message, watch::Receiver<Option<Settled>>);
+
+/// Deadline, message with its settlement, and whether it is the first prompt.
+type TypistWork = Vec<(Instant, Delivering, bool)>;
+
 async fn send_effect(
     relay: Option<&RelayLink>,
     until: Instant,
@@ -135,16 +148,6 @@ fn terminal_send_window(remaining: Duration, wait: wire::SendWait) -> Duration {
     remaining.saturating_sub(messages::RESPONSE_GRACE * periods)
 }
 
-/// How input waits where its agent has no room for it now, or a resize waits to take effect.
-pub(crate) enum InputWait {
-    /// It does not wait: a call with an ID fails with `capacity_exceeded`.
-    Refuse,
-    /// It waits until its call is cancelled: a notification, which its connection's end cancels.
-    UntilCancelled(Cancel),
-    /// It waits as long as its caller does: a message, which its deadline bounds.
-    Always,
-}
-
 /// A message from `from` to `to`, pending until `deadline`, or with no deadline: a start's prompt
 /// until its delivery begins, or a guest's until its next turn. The store numbers it.
 pub(crate) fn pending_message(
@@ -184,7 +187,7 @@ pub(crate) fn pending_message(
 
 /// The message, its withdrawal status, and any reply the Guest was waiting for. A cancel and
 /// a removed inbox still answer with their respective errors.
-fn settled_answer(
+pub(crate) fn settled_answer(
     settled: Option<Settled>,
     to: &str,
     message_id: &str,
@@ -209,8 +212,8 @@ fn settled_answer(
     }
 }
 
-/// What the typist says an agent said: the message's text, from its sender.
-pub(crate) fn submission_of(message: &Message) -> Submission {
+/// What the recipient's status says it was told by `message`: its own text, by its sender.
+fn submission_of(message: &Message) -> Submission {
     Submission {
         text: message.text.clone(),
         sender: Sender {
@@ -218,24 +221,6 @@ pub(crate) fn submission_of(message: &Message) -> Submission {
             from_name: message.from_name.clone(),
         },
     }
-}
-
-/// Projects the result's agent and prompt, which both belong to the machine that started it.
-pub(crate) fn render_start_result(
-    result: &StartOutcome,
-    visible: &[MachineIdentity],
-) -> Result<String, ErrorBody> {
-    let agent = result.agent.reference();
-    let selector = machine_address_part(&agent.machine_id, visible)?;
-    let prompt = MessageRef {
-        machine_id: agent.machine_id.clone(),
-        message_id: result.prompt.message_id.clone(),
-    };
-    Ok(start_result_text_at(
-        result,
-        &addresses::format_agent_address(&agent.agent_id, &selector),
-        &addresses::format_message_address(&prompt.message_id, &selector),
-    ))
 }
 
 impl Daemon {
@@ -350,77 +335,6 @@ impl Daemon {
             "📨 Message {} from {sender}{reply}\n{}",
             message.message_id, message.text
         )
-    }
-
-    /// Hands input to `agent`'s current run, waiting for room as `wait` says, until the run takes
-    /// it or ends. Input waiting for a run that ended never reaches the next one.
-    pub(crate) async fn hand_input(
-        &self,
-        agent: &AgentHandle,
-        mut input: Input,
-        wait: InputWait,
-    ) -> Result<(), ErrorBody> {
-        let id = agent.id().to_string();
-        let run = agent.run();
-        let room_changed = agent.input_room_changed();
-        let mut cancel = match wait {
-            InputWait::UntilCancelled(ref cancel) => Some(cancel.clone()),
-            _ => None,
-        };
-        loop {
-            // Listening before the input goes, so that no change of room is missed.
-            let room = room_changed.notified();
-            tokio::pin!(room);
-            room.as_mut().enable();
-            let (reply, taken) = oneshot::channel();
-            if !agent
-                .send(AgentCommand::WriteInput { input, run, reply })
-                .await
-            {
-                return Err(crate::operations::agent_stopped(&id));
-            }
-            match taken
-                .await
-                .map_err(|_| crate::operations::agent_stopped(&id))?
-            {
-                Ok(()) => return Ok(()),
-                Err(InputRejection::AgentExited) => {
-                    return Err(ErrorBody::new(Reason::Ended, format!("{id} ended")));
-                }
-                Err(InputRejection::Backpressured(back)) => input = back,
-                Err(InputRejection::TooLarge(bytes)) => {
-                    return Err(ErrorBody::new(
-                        Reason::CapacityExceeded,
-                        format!(
-                            "Input is limited to 1 MiB per call; in agent {id}'s terminal this \
-                             input uses {bytes} bytes"
-                        ),
-                    ));
-                }
-            }
-            match (&wait, cancel.as_mut()) {
-                (InputWait::Refuse, _) => {
-                    return Err(ErrorBody::new(
-                        Reason::CapacityExceeded,
-                        format!(
-                            "Agent {id} cannot accept input: its {} KiB input queue is full, or \
-                             a resize is pending",
-                            agent::MAX_INPUT_BYTES / 1024
-                        ),
-                    ));
-                }
-                (InputWait::UntilCancelled(_), Some(cancel)) => {
-                    tokio::select! {
-                        () = room => {}
-                        () = cancel.requested() => {
-                            return Err(ErrorBody::new(Reason::Unavailable, "The connection closed"));
-                        }
-                    }
-                }
-                _ => room.await,
-            }
-            gate_for_test("before-input-retry");
-        }
     }
 
     pub(crate) async fn route_send(
@@ -1219,7 +1133,7 @@ impl Daemon {
                 .into());
             }
         };
-        if to.exit().borrow().is_some() || to.stop_pending(to.run()) {
+        if to.exit().is_some() || to.pending_stop(to.run()).is_some() {
             let error = ErrorBody::new(
                 Reason::Ended,
                 format!(
@@ -1341,7 +1255,9 @@ impl Daemon {
                         }
                         None => None,
                     };
-                    daemon.hand_to_typist(&agent, &deliver, deadline).await
+                    daemon
+                        .hand_to_typist(&agent, &deliver, deadline, false)
+                        .await
                 };
                 let handed = agent.is_guest()
                     || tokio::select! {
@@ -1424,56 +1340,6 @@ impl Daemon {
         }))
     }
 
-    /// Reports the settlement of an Inbox send marked at admission for its verified sender.
-    pub(crate) fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
-        let (delivery, withdrawn) = match settled {
-            Some(Settled::Kept(message)) => (message.delivery, false),
-            Some(Settled::Withdrawn(message) | Settled::WithdrawnWhileWaiting { message, .. }) => {
-                (message.delivery, true)
-            }
-            Some(Settled::Cancelled) => return,
-            // The inbox was removed after admission, so the submission is unconfirmed.
-            None => (
-                Delivery {
-                    status: DeliveryStatus::Failure,
-                    reason: Some(DeliveryFailure::Ended),
-                    seen: None,
-                    text_written: TextWritten::Unknown,
-                    enter_written: None,
-                    deadline: None,
-                    delivered_via: None,
-                    delivered_at: None,
-                },
-                false,
-            ),
-        };
-        if delivery.status != DeliveryStatus::Failure {
-            return;
-        }
-        let sender = AgentRef {
-            machine_id: sent
-                .from_machine_id
-                .clone()
-                .unwrap_or_else(|| self.machine_id.clone()),
-            agent_id: sent.from.clone(),
-        };
-        self.route_notice(
-            sender,
-            wire::Notice::SendFailed {
-                target: wire::AgentRef {
-                    machine_id: self.machine_id.clone(),
-                    agent_id: sent.to.clone(),
-                },
-                message: wire::MessageRef {
-                    machine_id: self.machine_id.clone(),
-                    message_id: sent.message_id.clone(),
-                },
-                delivery,
-                withdrawn,
-            },
-        );
-    }
-
     async fn deliver_message(
         &self,
         agent: &AgentHandle,
@@ -1481,7 +1347,7 @@ impl Daemon {
         settled: &mut watch::Receiver<Option<Settled>>,
         deadline: Instant,
     ) {
-        if agent.is_guest() || self.hand_to_typist(agent, message, deadline).await {
+        if agent.is_guest() || self.hand_to_typist(agent, message, deadline, false).await {
             self.messages
                 .settle_by_deadline(messages::number(message), settled, deadline)
                 .await;
@@ -1627,7 +1493,7 @@ impl Daemon {
         error
     }
 
-    /// Delivers `agent`'s start prompt once its start settled (`started`): its CLI's tools
+    /// Delivers `agent`'s start prompt once its start settled, as `place` tells: its CLI's tools
     /// connected or will not. It goes before every message held for it until it starts or settles.
     /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
     /// and the log say how it went. A prompt not delivered in time fails: withdrawn where nothing
@@ -1636,48 +1502,43 @@ impl Daemon {
         self: Arc<Self>,
         agent: AgentHandle,
         prompt: Message,
-        text: String,
         mut settled: watch::Receiver<Option<Settled>>,
-        started: oneshot::Receiver<()>,
+        mut place: PromptHold,
     ) {
         let (id, number) = (agent.id().to_string(), messages::number(&prompt));
-        let mut exit = agent.exit();
         let started = tokio::select! {
             biased;
             _ = settled.wait_for(Option::is_some) => false,
-            _ = exit.wait_for(Option::is_some) => false,
-            started = started => started.is_ok(),
+            started = place.wait_ready() => started,
         };
         let already_settled = settled.borrow().is_some();
         if started {
             gate_for_test("before-prompt-delivery");
             let due = Due::now();
-            let typing = self
+            let begun = self
                 .messages
-                .begin_prompt(number, &due.at, prompt.from_name)
-                .map(|begun| {
-                    MessageTyping::start_prompt(text, number, due.instant, submission_of(&begun))
-                });
-            let prompt_command = AgentCommand::StartPrompt {
-                run: agent::FIRST_RUN,
-                prompt: typing,
+                .begin_prompt(number, &due.at, prompt.from_name);
+            let handed = match begun {
+                Some(begun) => {
+                    let said = submission_of(&begun);
+                    place.enqueue(number, said, due.instant).await
+                }
+                None => {
+                    drop(place);
+                    Ok(())
+                }
             };
-            if agent.send(prompt_command).await {
-                self.messages
-                    .settle_by_deadline(number, &mut settled, due.instant)
-                    .await;
-            } else {
-                self.messages
-                    .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));
+            match handed {
+                Ok(()) => {
+                    self.messages
+                        .settle_by_deadline(number, &mut settled, due.instant)
+                        .await;
+                }
+                Err(reason) => self.messages.settle(&[number], Outcome::untyped(reason)),
             }
         } else if already_settled {
             // The prompt cannot take its reserved room after settlement.
-            agent
-                .send(AgentCommand::StartPrompt {
-                    run: agent::FIRST_RUN,
-                    prompt: None,
-                })
-                .await;
+            drop(place);
         } else {
             self.messages
                 .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));
@@ -1710,198 +1571,165 @@ impl Daemon {
         }
     }
 
-    /// Selects the current member subscriptions before keeping one message under one number.
-    pub(crate) async fn accept_start_result(
-        self: &Arc<Self>,
-        caller: &Caller,
-        forwarded: wire::InternalDeliverStartResultArgs,
-        remaining: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let mut args = facade_base::model::message::AgentDeliverStartResultArgs {
-            recipient: api::agent_ref(forwarded.recipient),
-            message: crate::service::stored_message(forwarded.message),
-        };
-        if !matches!(caller, Caller::Terminal { .. })
-            || args.recipient.machine_id != self.machine_id
-            || args.message.from != facade_base::model::message::FACADE
-            || args
-                .message
-                .result
-                .as_ref()
-                .is_none_or(|result| result.agent.machine_id != caller.machine_id())
-        {
-            return Err(ErrorBody::refused(
-                "The start result does not belong to the forwarding machine and local recipient",
-            ));
-        }
-        self.result_waits
-            .release(&start_key(&self.machine_id, &args.message.message_id));
-        args.message.from_machine_id = Some(caller.machine_id().to_string());
-        let due = Due::within(remaining.map(|time| time.as_millis().min(u64::MAX as u128) as u64));
-        args.message.delivery.deadline = Some(due.at);
-        let Some(posted) = self
-            .messages
-            .accept_reserved_result(&args.recipient, &args.message)?
-        else {
-            return Err(ErrorBody::new(
-                Reason::NotFound,
-                "The original creator or its reserved result is gone",
-            ));
-        };
-        let to = &args.recipient.agent_id;
-        let id = &args.message.message_id;
-        let delivered = match posted {
-            Posted::New(message, settled) => {
-                let outcome = self
-                    .deliver_local_result(message, due.instant, settled)
-                    .await;
-                settled_answer(outcome, to, id)?.0
-            }
-            Posted::Earlier(Earlier::Delivering(_, mut settled)) => {
-                let outcome = settled
-                    .wait_for(Option::is_some)
-                    .await
-                    .ok()
-                    .and_then(|outcome| outcome.clone());
-                settled_answer(outcome, to, id)?.0
-            }
-            Posted::Earlier(Earlier::Settled(message) | Earlier::Withdrawn(message)) => message,
-            Posted::Earlier(Earlier::HumanReady(_)) => {
-                return Err(ErrorBody::internal(
-                    "A start result was addressed to the person",
-                ));
-            }
-        };
-        if delivered.delivery.status != DeliveryStatus::Success {
-            return Err(ErrorBody::new(
-                Reason::Unavailable,
-                delivered.delivery.failure_words(to),
-            ));
-        }
-        Ok(())
-    }
-
-    async fn deliver_local_result(
-        &self,
-        message: Message,
-        deadline: tokio::time::Instant,
-        mut settled: watch::Receiver<Option<Settled>>,
-    ) -> Option<Settled> {
-        gate_for_test(if message.result.is_some() {
-            "before-result-delivery"
-        } else {
-            "before-end-notice-delivery"
-        });
-        let to = self.get_agent(&message.to)?;
-        if to.is_guest() || self.hand_to_typist(&to, &message, deadline).await {
-            self.messages
-                .settle_by_deadline(messages::number(&message), &mut settled, deadline)
-                .await;
-        }
-        settled.borrow().clone()
-    }
-
-    /// Hands a pending message to `to`'s typist, which settles it. False where the typist could
-    /// not take it: it then fails as `timeout` by `deadline`, or as `ended`.
+    /// Hands a pending message to `to`'s typist, which settles it. `first` says that it is the
+    /// agent's start prompt, which goes before every other. False where the typist could not take
+    /// it: it then fails as `timeout` by `due`, or as `ended`.
     pub(crate) async fn hand_to_typist(
         &self,
         to: &AgentHandle,
         message: &Message,
-        deadline: tokio::time::Instant,
+        due: Instant,
+        first: bool,
     ) -> bool {
-        let number = messages::number(message);
         facade_base::perf_mark!("c1.daemon.handed", message.message_id);
-        let typing = MessageTyping::new(
-            self.message_text(message),
-            number,
-            deadline,
-            submission_of(message),
-        );
-        self.hand_message_typing(to, number, typing, deadline).await
-    }
-
-    pub(crate) async fn hand_message_typing(
-        &self,
-        to: &AgentHandle,
-        number: u64,
-        typing: MessageTyping,
-        deadline: Instant,
-    ) -> bool {
-        let handed = tokio::time::timeout_at(
-            deadline,
-            self.hand_input(to, Input::Message(typing), InputWait::Always),
-        )
-        .await;
-        let failure = match handed {
-            Ok(Ok(())) => return true,
-            Err(_late) => DeliveryFailure::Timeout,
-            Ok(Err(_ended)) => DeliveryFailure::Ended,
+        let letter = Letter {
+            number: messages::number(message),
+            text: self.message_text(message),
+            said: submission_of(message),
+            due,
         };
-        self.messages.settle(&[number], Outcome::untyped(failure));
+        let handed = match to.runs() {
+            Ok(runs) if first => runs.enqueue_start_prompt(letter).await,
+            Ok(runs) => runs.enqueue(letter).await,
+            Err(_) => Err(DeliveryFailure::Ended),
+        };
+        let Err(failure) = handed else {
+            return true;
+        };
+        self.messages
+            .settle(&[messages::number(message)], Outcome::untyped(failure));
         false
     }
-}
 
-/// Delivers each result messages wrote, as a message is: to its recipient's typist by its
-/// deadline. A guest's waits for its next turn to take it.
-pub(crate) async fn deliver_results(
-    daemon: Arc<Daemon>,
-    mut results: mpsc::UnboundedReceiver<PostedResult>,
-) {
-    while let Some(result) = results.recv().await {
-        let daemon = daemon.clone();
-        tokio::spawn(async move {
-            match result {
-                PostedResult::Local {
-                    message,
-                    deadline,
-                    settled,
-                } => {
-                    daemon
-                        .deliver_local_result(message, deadline, settled)
-                        .await;
-                }
-                PostedResult::Remote { args, deadline } => {
-                    let target = args.recipient.machine_id.clone();
-                    let owed =
-                        args.message.message_ref.as_ref().map(|reference| {
-                            start_key(&reference.machine_id, &reference.message_id)
-                        });
-                    let caller = Caller::Terminal {
-                        machine_id: daemon.machine_id.clone(),
-                    };
-                    let message = match daemon.public_message(args.message) {
-                        Ok(message) => message,
-                        Err(error) => {
-                            log("warn", &error.message);
-                            if let Some(owed) = owed {
-                                daemon.result_waits.release(&owed);
-                            }
-                            return;
-                        }
-                    };
-                    if let Err(error) = daemon
-                        .routed_call::<wire::InternalDeliverStartResult>(
-                            &target,
-                            &caller,
-                            wire::InternalDeliverStartResultArgs {
-                                recipient: api::wire_ref(&args.recipient),
-                                message,
-                            },
-                            deadline,
-                        )
-                        .await
-                    {
-                        log(
-                            "warn",
-                            &format!("could not deliver the start result: {}", error.message),
-                        );
-                    }
-                    if let Some(owed) = owed {
-                        daemon.result_waits.release(&owed);
-                    }
-                }
+    /// Takes up messages left pending before clients can issue any new input.
+    pub(crate) async fn take_up_messages(
+        self: &Arc<Self>,
+        recovered_prompts: &HashSet<u64>,
+    ) -> anyhow::Result<()> {
+        // Deadlines are fixed now: time waiting for room in an input never lengthens a later one.
+        let (now, started) = (SystemTime::now(), Instant::now());
+        let mut typists: BTreeMap<String, TypistWork> = BTreeMap::new();
+        let mut first_prompts = HashMap::new();
+        for kept in self.messages.pending()? {
+            let is_prompt = recovered_prompts.contains(&messages::number(&kept.message));
+            if let Some((id, prompt)) = self.take_up(kept, is_prompt, now, started, &mut typists) {
+                first_prompts.insert(id, prompt);
             }
+        }
+        for agent in self.agents() {
+            self.watch_creator(&agent, first_prompts.remove(agent.id()));
+        }
+        for (id, work) in typists {
+            let agent = self.get_agent(&id).expect("a running recipient");
+            tokio::spawn(self.clone().feed_typist(agent, work));
+        }
+        Ok(())
+    }
+
+    /// Takes up one pending message: settles it, leaves it waiting, or gives it to its typist.
+    fn take_up(
+        self: &Arc<Self>,
+        KeptMessage {
+            message,
+            paste,
+            result_owed,
+            notify_failure,
+            ..
+        }: KeptMessage,
+        is_prompt: bool,
+        now: SystemTime,
+        started: Instant,
+        typists: &mut BTreeMap<String, TypistWork>,
+    ) -> Option<(String, PromptWatch)> {
+        let recipient = self.get_agent(&message.to);
+        let guest = recipient.as_ref().is_some_and(AgentHandle::is_guest);
+        // Recover a Guest's bounded delivery so a replay can wait for its read or timeout.
+        if guest && message.delivery.deadline.is_none() {
+            return None;
+        }
+        let whereabouts = match &recipient {
+            Some(agent) if agent.exit().is_some() => Recipient::Ended,
+            Some(_) if !guest => Recipient::Running,
+            _ => Recipient::NotListed,
+        };
+        let decided = messages::decide(&message, paste, whereabouts, now);
+        // A start's prompt still owes its result, which describes its agent as the prompt settles.
+        let number = messages::number(&message);
+        let mut first_prompt = None;
+        let owes = result_owed.zip(recipient).map(|(reference, agent)| {
+            let prompt = PromptWatch::new(number);
+            first_prompt = Some((agent.id().to_owned(), prompt.clone()));
+            OwedResult::new(reference, prompt, move || agent.prompt_result_facts())
+        });
+        let settled = self
+            .messages
+            .take_up(message.clone(), paste.is_some(), is_prompt, owes);
+        if notify_failure && let Some(work) = self.lifecycle.begin(Work::Send) {
+            let daemon = self.clone();
+            let sent = message.clone();
+            let mut settled = settled.clone();
+            tokio::spawn(async move {
+                let _work = work;
+                let answer = settled
+                    .wait_for(Option::is_some)
+                    .await
+                    .ok()
+                    .and_then(|result| result.clone());
+                daemon.report_send_failure(&sent, answer);
+            });
+        }
+        if message.delivery.deadline.is_none() && !matches!(decided, TakeUp::Settle(_)) {
+            // A prompt whose delivery had not begun begins it now; a later restart keeps the rest.
+            let deadline = facade_base::time::iso_time(now + crate::delivery_limit());
+            self.messages.begin_prompt(number, &deadline, None);
+        }
+        match decided {
+            TakeUp::Settle(outcome) => {
+                if let Some(paste) = paste
+                    && outcome == Outcome::UNCONFIRMED
+                {
+                    log(
+                        "warn",
+                        &format!(
+                            "#{}'s CLI may still be inside a paste: the daemon before this one ended while pasting #m{paste} into it",
+                            message.to
+                        ),
+                    );
+                }
+                self.messages.settle(&[number], outcome);
+            }
+            TakeUp::Wait(left) => self.await_settlement((message, settled), started + left),
+            TakeUp::Type(left) => typists.entry(message.to.clone()).or_default().push((
+                started + left,
+                (message, settled),
+                is_prompt,
+            )),
+        }
+        first_prompt
+    }
+
+    /// Feeds `agent`'s typist the messages that still need pasting. Each waits for room in the
+    /// agent's input until its deadline, as a sent message does.
+    async fn feed_typist(self: Arc<Self>, agent: AgentHandle, messages: TypistWork) {
+        for (deadline, (message, settled), first_prompt) in messages {
+            if self
+                .hand_to_typist(&agent, &message, deadline, first_prompt)
+                .await
+            {
+                self.await_settlement((message, settled), deadline);
+            }
+        }
+    }
+
+    /// Settles a message taken up at the restart, in a task of its own, where nothing else settles
+    /// it by `deadline` and the graces. Nobody waits for its response.
+    fn await_settlement(self: &Arc<Self>, (message, mut settled): Delivering, deadline: Instant) {
+        let (daemon, number) = (self.clone(), messages::number(&message));
+        tokio::spawn(async move {
+            daemon
+                .messages
+                .settle_by_deadline(number, &mut settled, deadline)
+                .await;
         });
     }
 }

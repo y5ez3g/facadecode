@@ -4,20 +4,29 @@
 //!
 //! Hooks of a run Facade Framework started:
 //!
-//! - `session-start [<session-file>]` saves the session the input names in the run's session file.
-//!   By default it uses the private folder of `FACADE_AGENT`. The run's environment can restrict
-//!   this to its own session. The old `--skill` flag is accepted and ignored.
+//! - `session-start [<session-file>] [--cli <cli>] [--instructions]` saves the session the input
+//!   names in the run's session file. Without a file it uses the run's folder in `FACADE_RUN`, or
+//!   that of `FACADE_AGENT` for a CLI whose process it checks (LIFE-48) and for hooks of earlier
+//!   versions. The run's environment can restrict this to its own session. With `--instructions` it then prints the
+//!   managed instructions as `instructions` does. The old `--skill` flag is accepted and ignored.
 //! - `session-prompt <session-file> <cli>` saves the session the CLI names when a prompt is
 //!   submitted, using the same run folder and session checks.
-//! - `title <session-file> [<command>]` saves the session the title input names in the same way,
+//! - `title <session-file> [<command>] [--cli <cli>]` saves the session the title input names in the same way,
 //!   then hands the same input to `command`, the person's own title command, whose output alone
 //!   reaches the CLI.
-//! - `instructions <cli>` prints the managed instructions that the run's start wrote in the
-//!   folder of the run's agent, where the CLI wants them at that hook.
+//! - `instructions <cli> [<instructions-file>]` prints the managed instructions that the run's start
+//!   wrote in the run's folder, where the CLI wants them at that hook. Without a file it uses the
+//!   folder of `FACADE_AGENT`.
 //! - `approve <cli>` prints an approval for a call of one of Facade Framework's own tools, and decides
 //!   nothing about any other tool.
 //!
-//! The session-start hook skips background jobs of its session.
+//! START-67: `--home <home>` names the Facade home of the run, whatever `FACADE_HOME` holds. A hook
+//! given a run of another home leaves it alone and writes a line to `framework/logs/hook.log` in its
+//! own. Hooks of runs that earlier versions started name no home.
+//!
+//! A hook that finds no run does nothing more. One that finds a run reads only the rule of the CLI
+//! it names. Hooks of runs that earlier versions started name none and go by every CLI's rule. The
+//! session hooks skip background jobs of their session.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -27,11 +36,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use facade_base::process::ProcessIdentity;
-use facade_base::{paths, unix_process};
+use facade_base::{log, paths, programs, unix_process};
 use facade_kernel::catalog::{Catalog, Cli};
-use facade_kernel::environment;
+use facade_kernel::environment::{self, RUN_FOLDER};
 use facade_kernel::launch::INSTRUCTIONS_FILE;
-use facade_kernel::session::{self, Reported, RunStart, SessionChange};
+use facade_kernel::session::{self, HookRules, Reported, RunStart, SessionChange};
 use serde_json::Value;
 
 /// The most hook input read.
@@ -44,14 +53,17 @@ pub(crate) enum HookEvent {
     /// Record the session the CLI selected. Reads the hook's input from standard input and exits 0
     /// whatever happens.
     SessionStart {
-        /// The run's session file. Defaults to the run of FACADE_AGENT.
+        /// The run's session file. Defaults to the run of FACADE_RUN or FACADE_AGENT.
         file: Option<PathBuf>,
         /// Accepted and ignored for older run hooks.
         #[arg(long)]
         skill: bool,
-        /// Verify the native CLI process before accepting a shared session hook.
+        /// The CLI whose hook runs it. Older run hooks leave it out.
         #[arg(long, hide = true)]
         cli: Option<String>,
+        /// Also print the instructions of the run's agent, as `instructions` does.
+        #[arg(long, hide = true, requires = "cli")]
+        instructions: bool,
     },
     /// Record the session the CLI reports when a prompt is submitted.
     SessionPrompt {
@@ -68,6 +80,9 @@ pub(crate) enum HookEvent {
         file: PathBuf,
         /// The person's own title command, a shell command.
         command: Option<String>,
+        /// The CLI whose hook runs it. Older run hooks leave it out.
+        #[arg(long, hide = true)]
+        cli: Option<String>,
     },
     /// Print the instructions of the run's agent, as its run's start wrote them in the run's
     /// folder, as the CLI's hook output, for a CLI that shows its model no MCP server's
@@ -75,6 +90,9 @@ pub(crate) enum HookEvent {
     Instructions {
         /// The CLI whose hook runs it: muse or agy.
         cli: String,
+        /// The run's instructions, an absolute path in the private run folder. Defaults to those of
+        /// the run of FACADE_AGENT.
+        file: Option<PathBuf>,
     },
     /// Approve, as the CLI's hook output, a call of one of Facade Framework's own tools that the CLI would
     /// ask the person about, for a CLI with no rule that approves one server's tools. Reads the
@@ -85,24 +103,114 @@ pub(crate) enum HookEvent {
     },
 }
 
+/// START-67: the Facade home that a hook's command names, which `FACADE_HOME` holds by now.
+pub(crate) struct NamedHome {
+    pub(crate) home: PathBuf,
+    /// Another home that `FACADE_HOME` held, whose agent `FACADE_AGENT` then names.
+    pub(crate) foreign: Option<PathBuf>,
+}
+
+impl NamedHome {
+    fn framework(&self) -> PathBuf {
+        self.home.join("framework")
+    }
+
+    /// Whether `file`, a run's session file or another in its folder, lies where this home keeps
+    /// its runs. The run itself can be gone.
+    fn holds(&self, file: &Path) -> bool {
+        (file.ancestors().nth(3))
+            .is_some_and(|runs| programs::same_path(runs, &self.framework().join("runs")))
+    }
+
+    /// Notes that the hook was given `received`, a run's file or the home of a run's environment,
+    /// which is another home's.
+    fn note_mismatch(&self, received: &Path) {
+        log::append(
+            &self.framework().join("logs/hook.log"),
+            "hook",
+            "warn",
+            &format!(
+                "ignored hook for a run in another Facade home (received {})",
+                received.display()
+            ),
+        );
+    }
+}
+
 /// Runs a hook: reads its input and prints its output in the CLI's format, never failing. `agent`
-/// is the run's `FACADE_AGENT`, whose folder holds the run's instructions.
-pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
+/// is the run's `FACADE_AGENT`, whose folder holds the run's instructions. `named` is the home that
+/// the hook's command names.
+pub(crate) fn run(event: HookEvent, agent: Option<&str>, named: Option<&NamedHome>) {
+    // START-36: the session file of the run whose folder the environment names to a shared hook.
+    let shared = match &event {
+        HookEvent::SessionStart {
+            file: None,
+            cli: Some(_),
+            ..
+        } => std::env::var_os(RUN_FOLDER)
+            .filter(|folder| !folder.is_empty())
+            .map(|folder| Path::new(&folder).join(session::SESSION_FILE)),
+        _ => None,
+    };
+    let file = match &event {
+        HookEvent::SessionStart { file, .. } => file.as_deref(),
+        HookEvent::SessionPrompt { file, .. } | HookEvent::Title { file, .. } => Some(&**file),
+        HookEvent::Instructions { file, .. } => file.as_deref(),
+        HookEvent::Approve { .. } => None,
+    };
+    // A file says which run it is, so only a hook without one goes by the run's environment.
+    let foreign = named.and_then(|named| match file {
+        Some(file) => (!named.holds(file)).then_some(file),
+        None if matches!(event, HookEvent::Approve { .. }) => None,
+        None => (shared.as_deref().filter(|file| !named.holds(file)))
+            .or(agent.and(named.foreign.as_deref())),
+    });
+    if let (Some(named), Some(foreign)) = (named, foreign) {
+        named.note_mismatch(foreign);
+    }
+    let agent = agent.filter(|_| file.is_some() || foreign.is_none());
     match event {
-        HookEvent::SessionStart { file, cli, .. } => {
-            if cli.is_none() || file.is_none() {
-                report_run_session(file.as_deref(), agent, cli.as_deref(), |input| {
-                    session::session_from_hook(Catalog::installed(), input)
-                })
+        HookEvent::SessionStart {
+            file,
+            cli,
+            instructions,
+            ..
+        } => {
+            let run = match file {
+                Some(file) => HookRun::File(file),
+                None => HookRun::Shared {
+                    file: shared,
+                    agent,
+                },
+            };
+            let start = report_run_session(run, cli.as_deref(), session::session_from_hook);
+            if instructions
+                && let Some((folder, input)) = start
+                && let Some(cli) = cli.as_deref().and_then(built_in)
+            {
+                print_run_start(cli, serde_json::from_slice(&input).ok(), Some(&folder));
             }
         }
         HookEvent::SessionPrompt { file, cli } => {
-            report_run_session(Some(&file), agent, None, |input| {
+            report_run_session(HookRun::File(file), Some(&cli), |_, input| {
                 session::session_from_prompt(built_in(&cli)?, input).map(Some)
-            })
+            });
         }
-        HookEvent::Title { file, command } => retitle(&file, command.as_deref()),
-        HookEvent::Instructions { cli } => print_run_start(&cli, agent),
+        HookEvent::Title { file, command, cli } => {
+            retitle(&file, command.as_deref(), cli.as_deref())
+        }
+        HookEvent::Instructions { cli, file } => {
+            let input = read_json();
+            // START-27: a hook that names the run's file reads it only from the agent's sole run
+            // folder.
+            let folder = match file {
+                Some(file) => run_folder(&file, INSTRUCTIONS_FILE),
+                None => agent_run_folder(agent),
+            };
+            if let Some(cli) = built_in(&cli) {
+                print_run_start(cli, input, folder.as_deref());
+            }
+        }
         HookEvent::Approve { cli } => print_approval(&cli),
     }
 }
@@ -110,6 +218,15 @@ pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
 /// The CLI a hook names. None where this build has no such CLI.
 fn built_in(cli: &str) -> Option<&'static Cli> {
     Catalog::installed().get(cli).ok().flatten()
+}
+
+/// START-17: the rules a hook goes by: those of the CLI its command names, or of every CLI where
+/// it names none. None where this build has no such CLI.
+fn rules(cli: Option<&str>) -> Option<HookRules<'static>> {
+    match cli {
+        Some(cli) => built_in(cli).map(HookRules::Of),
+        None => Some(HookRules::Every(Catalog::installed())),
+    }
 }
 
 /// LIFE-48: an inherited agent hint only selects a candidate. The nearest native CLI must be
@@ -149,44 +266,71 @@ fn nearest_session_process_is_run(
     false
 }
 
-/// Saves the run's own session the hook input names in `file` or the run of `agent`.
+/// What tells a session hook its run.
+enum HookRun<'a> {
+    /// The session file its command names.
+    File(PathBuf),
+    /// The CLI's environment, for a hook that the runs in a project share: the session file in the
+    /// folder that [`RUN_FOLDER`] names, and the agent.
+    Shared {
+        file: Option<PathBuf>,
+        agent: Option<&'a str>,
+    },
+}
+
+/// Saves the run's own session the hook input names in its session file. START-17: the run is
+/// looked for before anything is read, so that a hook without one costs its CLI no more. Returns
+/// the run's folder and the input, where it read one.
 fn report_run_session(
-    file: Option<&Path>,
-    agent: Option<&str>,
+    run: HookRun,
     cli: Option<&str>,
-    report: impl FnOnce(&[u8]) -> Option<Option<Reported>>,
-) {
-    if in_background_job() {
-        return;
+    report: impl FnOnce(HookRules, &[u8]) -> Option<Option<Reported>>,
+) -> Option<(PathBuf, Vec<u8>)> {
+    let named = |file: &Path| run_folder(file, session::SESSION_FILE);
+    let (by_file, by_agent, agent) = match &run {
+        HookRun::File(file) => (named(file), None, None),
+        HookRun::Shared { file, agent } => (
+            file.as_deref().and_then(named),
+            agent_run_folder(*agent),
+            *agent,
+        ),
+    };
+    if by_file.is_none() && by_agent.is_none() {
+        return None;
     }
-    // START-36: the shared Kiro hook gets its run from FACADE_AGENT, with no path in the entry.
-    let folder = match file {
-        Some(file) => session_folder(file),
-        None => agent_run_folder(agent),
-    };
-    let Some(folder) = folder else {
-        return;
-    };
-    let Some(input) = read_input() else { return };
-    let Some(reported) = report(&input) else {
-        return;
-    };
+    let rules = rules(cli)?;
+    // LIFE-48, START-36: only a CLI whose process is checked, or a command of an earlier version,
+    // goes by the agent.
+    let shared = matches!(run, HookRun::Shared { .. });
+    let checked =
+        cli.filter(|name| shared && built_in(name).is_some_and(session::needs_hook_process));
+    let by_agent_alone = shared && (cli.is_none() || checked.is_some());
+    let folder = if by_agent_alone { by_agent } else { by_file }?;
+    if in_background_job(rules) {
+        return None;
+    }
+    let input = read_input()?;
     // Bind the folder before checking the source. A resume removes that folder rather than
     // reusing its name, so a late event can never resolve the replacement run after attribution.
-    if cli.is_none_or(|cli| session_hook_is_current_run(cli, agent)) {
-        write_own_session(&folder, reported.as_ref());
+    if let Some(reported) = report(rules, &input)
+        && checked.is_none_or(|name| session_hook_is_current_run(name, agent))
+    {
+        write_own_session(rules, &folder, reported.as_ref());
     }
+    Some((folder, input))
 }
 
 /// `title <file> [<command>]`: saves the session the title input names in `file`, then hands the
 /// same input to the person's own title command `command`.
-fn retitle(file: &Path, command: Option<&str>) {
+fn retitle(file: &Path, command: Option<&str>, cli: Option<&str>) {
     let input = read_input().unwrap_or_default();
-    if let Some(folder) = session_folder(file) {
-        match session::title_hook(Catalog::installed(), &input) {
+    if let Some(folder) = run_folder(file, session::SESSION_FILE)
+        && let Some(rules) = rules(cli)
+    {
+        match session::title_hook(rules, &input) {
             SessionChange::Ignore => {}
-            SessionChange::Clear => write_own_session(&folder, None),
-            SessionChange::Set(reported) => write_own_session(&folder, Some(&reported)),
+            SessionChange::Clear => write_own_session(rules, &folder, None),
+            SessionChange::Set(reported) => write_own_session(rules, &folder, Some(&reported)),
         }
     }
     if let Some(command) = command.filter(|command| !command.is_empty()) {
@@ -218,9 +362,10 @@ fn agent_run_folder(agent: Option<&str>) -> Option<PathBuf> {
     private_run_folder(&runs_root()?, agent)
 }
 
-/// Resolves the parent of an absolute session file to the agent's private run folder.
-fn session_folder(file: &Path) -> Option<PathBuf> {
-    if !file.is_absolute() || file.file_name() != Some(OsStr::new(session::SESSION_FILE)) {
+/// The folder of `file`, an absolute path of a run's file called `name`, where that is the agent's
+/// sole run folder in this home.
+fn run_folder(file: &Path, name: &str) -> Option<PathBuf> {
+    if !file.is_absolute() || file.file_name() != Some(OsStr::new(name)) {
         return None;
     }
     let runs = runs_root()?;
@@ -230,14 +375,10 @@ fn session_folder(file: &Path) -> Option<PathBuf> {
 }
 
 /// Records a session the CLI chose for this run, or clears its file when the CLI chose none.
-fn write_own_session(folder: &Path, reported: Option<&Reported>) {
-    if reported.is_none_or(|reported| {
-        session::owns_session(
-            Catalog::installed(),
-            &crate::launch_environment().0,
-            &reported.id,
-        )
-    }) {
+fn write_own_session(rules: HookRules, folder: &Path, reported: Option<&Reported>) {
+    if reported
+        .is_none_or(|reported| rules.owns_session(&crate::launch_environment().0, &reported.id))
+    {
         let file = folder.join(session::SESSION_FILE);
         let _ = session::write_session_file(&file, reported);
     }
@@ -263,13 +404,11 @@ fn pipe_to_shell(command: &str, input: &[u8]) {
     }
 }
 
-/// `instructions <cli>`: prints the managed instructions from the run's folder in the CLI's hook
-/// format.
-fn print_run_start(cli: &str, agent: Option<&str>) {
-    let input = read_json();
-    let instructions = agent_run_folder(agent)
-        .and_then(|folder| std::fs::read_to_string(folder.join(INSTRUCTIONS_FILE)).ok());
-    let Some(cli) = built_in(cli) else { return };
+/// Prints the managed instructions in `folder`, the run's, in the format of `cli`'s hooks. `input`
+/// is the hook's.
+fn print_run_start(cli: &Cli, input: Option<Value>, folder: Option<&Path>) {
+    let instructions =
+        folder.and_then(|folder| std::fs::read_to_string(folder.join(INSTRUCTIONS_FILE)).ok());
     let own_session =
         environment::own_session_variable(cli).and_then(|name| std::env::var(name).ok());
     let start = RunStart {
@@ -295,8 +434,9 @@ fn print_approval(cli: &str) {
 }
 
 /// Whether the hook runs in a background job of its session.
-fn in_background_job() -> bool {
-    environment::background_job_variables(Catalog::installed())
+fn in_background_job(rules: HookRules) -> bool {
+    rules
+        .background_job_variables()
         .any(|name| std::env::var_os(name).is_some_and(|dir| !dir.is_empty()))
 }
 

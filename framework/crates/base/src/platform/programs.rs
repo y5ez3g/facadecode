@@ -15,10 +15,12 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail, ensure};
+use tokio::io::AsyncReadExt;
 
 #[cfg(unix)]
 use std::fs::{OpenOptions, Permissions};
@@ -222,6 +224,49 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     }
 }
 
+/// Runs `command` without input and returns how it ended and at most `max` bytes of what it wrote;
+/// None where that took longer than `limit`. Then, and where the caller stops waiting, it is killed:
+/// on macOS and Linux with every process in the group it gets for this, on Windows alone. What a
+/// command that ends in time leaves running stays.
+pub async fn output_within(
+    mut command: tokio::process::Command,
+    limit: Duration,
+    max: u64,
+) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut command = Timed(command.spawn()?);
+    let stdout = command.0.stdout.take();
+    let ended = async {
+        let mut output = Vec::new();
+        if let Some(stdout) = stdout {
+            stdout.take(max).read_to_end(&mut output).await?;
+        }
+        // Reaped last: until then no other process or group can get its ID.
+        Ok((command.0.wait().await?, output))
+    };
+    tokio::time::timeout(limit, ended).await.ok().transpose()
+}
+
+/// A command under way, killed when dropped unless it was waited for.
+struct Timed(tokio::process::Child);
+
+// Its process group goes with it.
+#[cfg(unix)]
+impl Drop for Timed {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.id().and_then(|pid| i32::try_from(pid).ok()) {
+            // SAFETY: kill takes plain numbers. The command is not reaped, so the group is its own.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
+    }
+}
+
 // Facade Framework's installed programs.
 
 /// `framework/bin/`, where the programs are installed.
@@ -288,6 +333,18 @@ pub fn install(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
 /// The build the launchers point at, if any.
 pub fn current_build() -> Option<String> {
     Bin::here().ok()?.current()
+}
+
+/// Fails where `build` is a development build that would have to replace the release `installed` in
+/// this home (LIFE-43), and says to use another home.
+pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
+    if crate::needs_own_home(build, installed) {
+        bail!(
+            "Development build {build} cannot replace release {installed} in {}.\n  Tip: Set FACADE_HOME to the absolute path of a temporary folder, then try again.",
+            crate::paths::facade_home()?.display()
+        );
+    }
+    Ok(())
 }
 
 /// Checks the invoked build before a daemon command can take service locks.
@@ -454,10 +511,11 @@ fn launch_selected(
     attempt: &crate::startup::Attempt,
     lease: Option<&File>,
 ) -> anyhow::Result<(PathBuf, crate::service::Candidate)> {
+    let home = crate::paths::facade_home()?;
     let launch = |build: &str| {
         let start = |image: &Path| {
             attempt.image(service, build, image)?;
-            crate::service::launch_with_startup(service, image, &[], Some(attempt), lease)
+            crate::service::launch_with_startup(service, &home, image, &[], Some(attempt), lease)
                 .with_context(|| {
                     format!(
                         "Could not start {} from {}",
@@ -496,19 +554,19 @@ fn launch_selected(
     })
 }
 
-/// The program a keeper that the daemon starts runs from: on macOS the home's one fixed file, given
-/// the selected build's `facade` first, as macOS remembers folder access by the path of the
-/// keeper's program (START-66); elsewhere the `facade` launcher.
-pub fn keeper_program() -> anyhow::Result<PathBuf> {
+/// The program a keeper that the daemon of the Facade home `home` starts runs from: on macOS the
+/// home's one fixed file, given the selected build's `facade` first, as macOS remembers folder
+/// access by the path of the keeper's program (START-66); elsewhere the home's `facade` launcher.
+pub fn keeper_program(home: &Path) -> anyhow::Result<PathBuf> {
+    let bin = Bin::of(home);
     #[cfg(target_os = "macos")]
     {
-        let bin = Bin::here()?;
         let build = bin.current().context(NO_PUBLISHED_VERSION)?;
         let image = bin.build(&build)?.join(PROGRAMS[0]);
         bin.keeper_image(&image)
     }
     #[cfg(not(target_os = "macos"))]
-    launcher("facade")
+    Ok(bin.0.join(PROGRAMS[0]))
 }
 
 /// Checks and installs a candidate before asking the running relay connections to close.
@@ -621,8 +679,14 @@ pub fn run_in_selected_home() -> anyhow::Result<Option<i32>> {
 struct Bin(PathBuf);
 
 impl Bin {
+    /// The programs' folder of the home that this process's `FACADE_HOME` names.
     fn here() -> anyhow::Result<Bin> {
-        Ok(Bin(crate::paths::framework_dir()?.join("bin")))
+        Ok(Bin::of(&crate::paths::facade_home()?))
+    }
+
+    /// The programs' folder of the Facade home `home`.
+    fn of(home: &Path) -> Bin {
+        Bin(home.join("framework").join("bin"))
     }
 
     fn lock(&self) -> anyhow::Result<File> {
@@ -673,6 +737,7 @@ impl Bin {
         let Some(current) = self.current() else {
             return Ok(true);
         };
+        refuse_over_release(candidate, &current)?;
         match crate::compare_builds(candidate, &current) {
             Some(order) => Ok(order == Ordering::Greater),
             None => bail!(
@@ -1139,6 +1204,59 @@ mod tests {
         names
     }
 
+    /// A command that takes too long ends with the processes it started, even where it ended itself
+    /// and one of them still holds its output. What one that ends in time leaves running stays.
+    #[tokio::test]
+    async fn a_timed_command_ends_with_what_it_started_only_at_its_limit() {
+        let folder = TestFolder::new("programs-timed");
+        let script = |script: &str| {
+            let mut command = tokio::process::Command::from(command("/bin/sh"));
+            command
+                .args(["-c", script])
+                .current_dir(&folder)
+                .env("FACADE_HOME", &folder);
+            command
+        };
+        let runs = |pid: u32| {
+            let found = crate::unix_process::snapshot(pid).unwrap();
+            found.is_some_and(|found| found.exited != Some(true))
+        };
+        let child = folder.join("child");
+        for then in ["wait", "exit 0"] {
+            // A busy machine may not have started the child by a short limit.
+            let mut limit = Duration::from_millis(200);
+            let pid = loop {
+                let started = script(&format!("sleep 60 & echo $! > child; {then}"));
+                assert_eq!(output_within(started, limit, 64).await.unwrap(), None);
+                let started = std::fs::read_to_string(&child).unwrap_or_default();
+                if let Ok(pid) = started.trim().parse() {
+                    break pid;
+                }
+                limit *= 3;
+                assert!(limit < Duration::from_secs(60), "the child did not start");
+            };
+            std::fs::remove_file(&child).unwrap();
+            let until = SystemTime::now() + Duration::from_secs(5);
+            while runs(pid) {
+                assert!(SystemTime::now() < until, "'{then}' left its child running");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        let in_time = script("sleep 60 >/dev/null & echo $!; echo more; exit 3");
+        let (status, output) = output_within(in_time, Duration::from_secs(60), 64)
+            .await
+            .unwrap()
+            .expect("it ends in time");
+        let output = String::from_utf8(output).unwrap();
+        let (pid, rest) = output.split_once('\n').unwrap();
+        assert_eq!((status.code(), rest), (Some(3), "more\n"));
+        let pid: u32 = pid.parse().unwrap();
+        assert!(runs(pid), "it ended in time, so its child stays");
+        // SAFETY: the test started this process, which runs.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+
     /// Makes every folder in `bin` an hour old, so that only the rules keep it.
     fn age(bin: &Path) {
         let old = SystemTime::now() - Duration::from_secs(3600);
@@ -1172,6 +1290,19 @@ mod tests {
         age(&bin.0);
         bin.remove_builds_but(&["0.2.1"], &[]).unwrap();
         assert_eq!(names(&bin.0), [".keeper", "0.2.1"]);
+    }
+
+    /// The keeper's program is the one of the home it is asked for, whatever this process's own is.
+    #[test]
+    fn the_keeper_s_program_is_of_the_home_it_is_started_for() {
+        let home = TestFolder::new("programs-keeper-home");
+        assert_ne!(crate::paths::facade_home().unwrap(), *home);
+        let bin = Bin::of(&home);
+        bin.install(&sources(&home, "its facade"), "0.2.0").unwrap();
+        bin.point_at("0.2.0", &[]).unwrap();
+        let keeper = keeper_program(&home).unwrap();
+        assert!(keeper.starts_with(&bin.0), "{}", keeper.display());
+        assert_eq!(std::fs::read_to_string(&keeper).unwrap(), "its facade");
     }
 
     /// START-66: a copy failure names both files and keeps the system's reason without a prefix.

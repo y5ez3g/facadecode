@@ -7,7 +7,7 @@ use facade_base::{
     model::terminal::TerminalColors,
 };
 
-use crate::agent::AgentHandle;
+use crate::agents::AgentHandle;
 use crate::{Daemon, an_hour_ago, blocking_in_place, gate_for_test, log};
 
 impl Daemon {

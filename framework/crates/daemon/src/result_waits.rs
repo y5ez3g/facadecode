@@ -18,7 +18,7 @@ use crate::network::RouteHold;
 /// to connect as a start may take, and the first message then a send's whole time to arrive. The
 /// hold ends as soon as the result is handed over.
 pub(crate) const START_RESULT_WAIT: Duration =
-    crate::agent::MAX_START_TIME.saturating_add(crate::messages::SEND_TIME);
+    facade_kernel::runtime::MAX_START_TIME.saturating_add(crate::messages::SEND_TIME);
 
 #[derive(Default)]
 pub(crate) struct ResultWaits(Mutex<HashMap<String, oneshot::Sender<()>>>);

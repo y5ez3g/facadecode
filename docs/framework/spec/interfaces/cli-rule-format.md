@@ -2,7 +2,11 @@
 
 # CLI rule format
 
-Each built-in CLI has one JSON file, `framework/crates/drivers/src/<cli>/<cli>.json`. Every file has the first eight of these sections, in this order, and an empty one is `{}`. The last, `own`, is there only where the CLI's driver reads data of its own. A field that has its default is left out. An unknown field and `null` are errors. The JSON Schema is `framework/crates/kernel/schema.json`.
+Each built-in CLI has one JSON rule file, `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the eight required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
+
+## `format`
+
+The format version, currently `1`. This build rejects any other version. Increment the version whenever a change would cause an earlier build to reject or misinterpret a rule file.
 
 ## `catalog`
 
@@ -126,10 +130,10 @@ How the CLI's session is reported and resumed.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `session.capture` | [Capture](#capture) | required | How a running CLI's session is known. |
-| `session.id` | list of [IdForm](#idform) | `["uuid"]` | The forms of the CLI's session IDs. Where the session is captured at launch, `uuid` is one of them, the form of the ID Facade Framework picks. |
+| `session.id` | list of [IdForm](#idform) | `["uuid"]` | The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must include `uuid` because Facade Framework generates UUIDs. |
 | `session.resume` | list of strings | none | The arguments that resume a session, with one `${session_id}`, before the CLI's other arguments. |
 | `session.new` | list of strings | none | The arguments that start a session with the ID Facade Framework picks, with one `${session_id}`. |
-| `session.resume_requires_saved_session` | boolean | `false` | Whether a stopped run resumes only if the CLI has saved the session in its history. |
+| `session.resume_requires_saved_session` | boolean | `false` | Whether the daemon must find a session in the CLI's history before it can reopen that session. |
 | `session.options` | list of strings | `[]` | The options that choose a session at start, in every spelling (START-64). |
 | `session.subcommands` | list of strings | `[]` | The subcommands that choose a session at start (START-64). |
 | `session.needs_id` | list of strings | `[]` | Options a start may hold only with a session ID as their value (LIFE-48). |
@@ -282,8 +286,8 @@ How a running CLI's session is known.
 | Word | Meaning |
 | --- | --- |
 | `none` | It is not. |
-| `launch` | Facade Framework picks a new session's ID and gives it to the CLI with `session.new`. |
-| `session_start` | The CLI reports the session it selects. |
+| `launch` | Facade Framework generates an ID for a new session and passes it to the CLI using `session.new`. Each option listed in `session.needs_id` requires an explicit session ID. |
+| `session_start` | The CLI reports the session it opens. If the rule specifies `session.new` and the launch arguments do not select a session, Facade Framework supplies the initial ID. The CLI still reports later changes. |
 
 ### IdForm
 

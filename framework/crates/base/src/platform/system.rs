@@ -109,7 +109,6 @@ pub async fn login_environment(timeout: Duration) -> anyhow::Result<BTreeMap<Str
     #[cfg(unix)]
     {
         use anyhow::Context as _;
-        use std::process::Stdio;
 
         let account = nix::unistd::User::from_uid(nix::unistd::geteuid())?
             .context("the current user has no login account")?;
@@ -124,25 +123,17 @@ pub async fn login_environment(timeout: Duration) -> anyhow::Result<BTreeMap<Str
         } else {
             command.arg("-l");
         }
-        command
-            .args(["-c", COMMAND])
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        let output = tokio::time::timeout(timeout, command.output())
-            .await
-            .context("the login shell did not return its environment in time")??;
-        anyhow::ensure!(
-            output.status.success(),
-            "the login shell exited with {}",
-            output.status
-        );
+        command.args(["-c", COMMAND]);
+        let (status, output) = super::programs::output_within(command, timeout, u64::MAX)
+            .await?
+            .context("the login shell did not return its environment in time")?;
+        anyhow::ensure!(status.success(), "the login shell exited with {status}");
         let start = output
-            .stdout
             .windows(MARKER.len())
             .position(|bytes| bytes == MARKER)
             .context("the login shell did not return its environment")?
             + MARKER.len();
-        Ok(output.stdout[start..]
+        Ok(output[start..]
             .split(|byte| *byte == 0)
             .filter_map(|entry| {
                 let (key, value) = std::str::from_utf8(entry).ok()?.split_once('=')?;

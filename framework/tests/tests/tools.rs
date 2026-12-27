@@ -1627,7 +1627,7 @@ mod relay {
 
     use facade_scenarios::serde_json::{self, Value, json};
     use facade_scenarios::{
-        TestHome, install_machine_ssh, secs, stderr, test_binaries, wait_until,
+        LOADED_TIMEOUT, TestHome, install_machine_ssh, secs, stderr, test_binaries, wait_until,
     };
 
     #[derive(Default)]
@@ -1782,14 +1782,20 @@ mod relay {
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
             .unwrap();
-            let left: i64 = db
-                .query_row(
+            let left = || -> i64 {
+                db.query_row(
                     "SELECT count(*) FROM agents WHERE exit_at IS NULL",
                     [],
                     |r| r.get(0),
                 )
-                .unwrap();
-            assert_eq!(left, 0);
+                .unwrap()
+            };
+            // `facade stop` returns once the stop is accepted. The daemon saves the exit later.
+            assert!(
+                wait_until(LOADED_TIMEOUT, || left() == 0),
+                "{} agents have no saved exit",
+                left()
+            );
         }
     }
 }

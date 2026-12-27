@@ -94,9 +94,11 @@ impl QueriedAgents {
                 self.remote_session_names
                     .insert(record.agent.reference.clone(), name);
             }
+            let renews = crate::catalog::renews_unsaved_session(Some(&record.agent.cli));
             self.agents.push(LookupCandidate {
                 info: record.agent,
                 has_rule: record.has_rule,
+                renews,
                 stop_pending: record.stop_pending,
             });
         }
@@ -499,19 +501,6 @@ impl Daemon {
                 stop_pending: candidate.stop_pending,
             })
             .collect())
-    }
-
-    pub(crate) async fn list_active_agents(
-        self: &Arc<Self>,
-        caller: &Caller,
-        machine: Option<&str>,
-    ) -> Result<wire::AgentListResult, ErrorBody> {
-        let machine = self.machine_for(machine)?;
-        Ok(agent_list_result(
-            &self.machine_id,
-            self.query_agents(caller, machine.as_deref(), true, false)
-                .await?,
-        ))
     }
 
     pub(crate) async fn list_scoped_agents(
@@ -945,7 +934,7 @@ pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::Path;
     use std::sync::atomic::Ordering;
@@ -954,16 +943,16 @@ mod tests {
     use facade_base::programs::Held;
     use serde_json::json;
 
-    use crate::agent::AgentHandle;
+    use crate::agents::AgentHandle;
     use crate::network::Network;
     use crate::resume::ResumeFilter;
-    use crate::runs::Runs;
     use crate::store::Store;
     use facade_base::test_support::TestFolder;
+    use facade_kernel::runtime::Connected;
 
     const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 
-    fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
+    pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
         let store = Store::in_memory();
         let network = Network::new(
             wire::ConnectedMachine {
@@ -981,8 +970,11 @@ mod tests {
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, []).unwrap();
         let held = Arc::new(Held::open(&program, "test-build").unwrap());
-        let runs = Runs::new(folder, held, mpsc::unbounded_channel().0);
-        let daemon = Arc::new(Daemon::new(folder, store, HOLDER.into(), network, runs));
+        let framework = folder.join("framework");
+        std::fs::create_dir_all(&framework).unwrap();
+        let connected = Connected::unconnected(folder, held);
+        let (daemon, _recovery) = Daemon::new(&framework, store, HOLDER.into(), network, connected);
+        let daemon = Arc::new(daemon);
         for number in 1..=count {
             let id = format!("a{number}");
             let name = format!("Worker {number}");

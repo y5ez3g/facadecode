@@ -235,6 +235,7 @@ effective_config=no
 identify=no
 identity=
 proof=
+control=
 identities_only=no
 identity_agent=default
 strict_host=no
@@ -301,6 +302,7 @@ while [ "$#" -gt 0 ]; do
           IdentityAgent=none) identity_agent=none ;;
           StrictHostKeyChecking=yes) strict_host=yes ;;
           ControlPath=none) fresh=yes ;;
+          ControlPath=*) control=${{2#ControlPath=}}; control=${{control%/*}} ;;
         esac
         shift 2 ;;
     -o*=*) shift ;;
@@ -329,6 +331,11 @@ fi
 case "$1" in
 {targets}  *) printf '%s\n' 'SSH destination does not name a test machine' >&2; exit 64 ;;
 esac
+# As OpenSSH does once it has logged in (NET-58).
+if [ -n "$control" ] && [ ! -d "$control" ]; then
+  printf 'unix_listener: cannot bind to path %s: No such file or directory\n' "$control" >&2
+  exit 255
+fi
 if [ -n "$source_ip" ]; then export SSH_CONNECTION="$source_ip 22222 $target_ip 22"; fi
 shift
 if [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "facade machine serve --home-hex $encoded_home" ]; then

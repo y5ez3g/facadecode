@@ -1,18 +1,78 @@
-//! On Windows, the current build must recognize and remove shared project entries that version
-//! 0.0.3 created for the same Facade home.
-#![cfg(windows)]
+//! The current build must recognize and remove the shared project entries that earlier versions
+//! created for the same Facade home.
 
-use facade_kernel::project::{EntryFormat, ProjectEntry, recover};
+use facade_kernel::project::recover;
+#[cfg(windows)]
+use facade_kernel::project::{EntryFormat, ProjectEntry};
+use facade_kernel::session::{HookHost, encoded_powershell_words};
 
 /// The entry that gives the tools to the runs of `cli` in one project.
+#[cfg(windows)]
 fn tools_entry(
     cli: &facade_kernel::catalog::Cli,
     program: &str,
     facade: &str,
 ) -> Option<ProjectEntry> {
-    recover(cli, None, program, facade).entries.tools
+    let host = HookHost {
+        facade,
+        home: Some(r"C:\test"),
+    };
+    recover(cli, None, program, host).entries.tools
 }
 
+/// The `text` of an entry with its hook command as words. Windows encodes that command.
+fn readable(text: &str) -> String {
+    text.split('"')
+        .map(|part| encoded_powershell_words(part).map_or(part.into(), |words| words.join(" ")))
+        .collect::<Vec<String>>()
+        .join("\"")
+}
+
+/// SEC-42, START-67: runs that 0.1.1 started keep their entries, which name no home. A new run
+/// beside them shares those, and they come out once the last run ends.
+#[test]
+fn start_67_a_new_run_shares_the_entries_0_1_1_wrote_without_the_home() {
+    let host = HookHost {
+        facade: "/opt/facade",
+        home: Some("/home/.facade"),
+    };
+    let mut files = Vec::new();
+    for cli in facade_drivers::catalog().clis() {
+        let entries = recover(cli, None, "/opt/facade-mcp", host).entries;
+        for current in entries.tools.into_iter().chain(entries.session) {
+            let file = &current.file;
+            let fresh = current.add(file, None).unwrap().unwrap();
+            assert!(readable(&fresh).contains("/home/.facade"), "{fresh}");
+            let before = current
+                .earlier()
+                .next()
+                .unwrap()
+                .add(file, None)
+                .unwrap()
+                .unwrap();
+            let text = readable(&before);
+            assert!(!text.contains("/home/.facade"), "{text}");
+            assert!(!text.contains("-EncodedCommand"), "decoded: {text}");
+            assert_eq!(
+                current.add(file, Some(before.as_bytes())),
+                Ok(None),
+                "shared"
+            );
+            assert!(current.take_out(before.as_bytes()).unwrap().1, "{before}");
+            files.push(file.clone());
+        }
+    }
+    let expected = [
+        ".devin/mcp_config.local.json",
+        ".grok/config.toml",
+        ".grok/hooks/facade.json",
+        ".kiro/agents/facade.json",
+    ];
+    files.sort();
+    assert_eq!(files, expected.map(std::path::PathBuf::from));
+}
+
+#[cfg(windows)]
 #[test]
 fn the_same_home_recognizes_and_removes_its_0_0_3_shared_entries() {
     let program = r"C:\test\facade-mcp.exe";
@@ -22,7 +82,7 @@ fn the_same_home_recognizes_and_removes_its_0_0_3_shared_entries() {
         let Some(current) = tools_entry(cli, program, facade) else {
             continue;
         };
-        let previous = current.earlier().unwrap();
+        let previous = current.earlier().last().unwrap();
         let format = current.format();
         formats.push(format);
         let file = &current.file;

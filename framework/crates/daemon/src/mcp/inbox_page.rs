@@ -3,7 +3,7 @@
 use facade_base::address::selector;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::MachineIdentity;
-use facade_base::model::message::{FACADE, Message, MessagesSnapshot, sender_role_label};
+use facade_base::model::message::{FACADE, HUMAN, Message, MessagesSnapshot, sender_role_label};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -11,7 +11,6 @@ use super::{
     addresses::{inbox_role, machine_selector, qualified},
     envelope,
 };
-use crate::HUMAN;
 
 const PAGE_TARGET: usize = 8000;
 

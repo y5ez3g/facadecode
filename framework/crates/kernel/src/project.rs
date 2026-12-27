@@ -17,8 +17,10 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::config::toml_string;
-use crate::environment::own_session_variable;
+use crate::environment::{RUN_FOLDER, own_session_variable};
 use crate::mcp::{RUN_TOKEN, SERVER, launcher};
+use crate::rule_text::Wrong;
+use crate::session::HookHost;
 
 /// What the runs in one project share.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -42,9 +44,13 @@ pub struct ProjectRule {
 }
 
 impl ProjectRule {
-    pub(crate) fn check(&self) -> Result<(), String> {
-        if (self.entry_args.iter()).any(|arg| arg.is_empty() || !is_literal(arg)) {
-            return Err("each entry in project.entry_args must be nonempty literal text".into());
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
+        let wrong = |arg: &String| arg.is_empty() || !is_literal(arg);
+        if let Some(index) = self.entry_args.iter().position(wrong) {
+            return Err(Wrong::value(
+                format!("project.entry_args[{index}]"),
+                "each entry in project.entry_args must be nonempty literal text",
+            ));
         }
         Ok(())
     }
@@ -52,14 +58,14 @@ impl ProjectRule {
 
 /// What a CLI's driver knows of the projects its runs work in.
 pub trait Project {
-    /// What a run found after a restart uses of its project, for the relay `program` and `facade`.
-    /// `run` is its folder, None where that is gone.
+    /// What a run found after a restart uses of its project, for the relay `program` and `host`,
+    /// the program and home of its hooks. `run` is its folder, None where that is gone.
     fn recover(
         &self,
         _profile: &Profile,
         _run: Option<&Path>,
         _program: &str,
-        _facade: &str,
+        _host: HookHost<'_>,
     ) -> RecoveredProject {
         RecoveredProject::default()
     }
@@ -114,8 +120,9 @@ pub struct ProjectEntry {
     value: Value,
     /// Where a TOML file holds the server: the keys of its table, outermost first.
     table: &'static [&'static str],
-    /// The entry written by 0.0.3 on Windows, which still belongs to this home (SEC-42).
-    previous: Option<Value>,
+    /// The entry as earlier versions wrote it, latest first, which still belongs to this home
+    /// (SEC-42).
+    previous: Vec<Value>,
     /// A program that owns a whole profile supplies its conflict reason and launch note.
     profile: Option<ProfileTexts>,
     /// See [`selected_by`](Self::selected_by).
@@ -131,7 +138,7 @@ impl ProjectEntry {
             format: EntryFormat::Json,
             value: server,
             table: &[],
-            previous: None,
+            previous: Vec::new(),
             profile: None,
             selection: None,
         }
@@ -177,18 +184,18 @@ impl ProjectEntry {
         }
     }
 
-    /// This entry, which also counts as this home's where it is as an earlier version wrote it,
-    /// `previous`.
-    fn or_earlier(mut self, previous: Value) -> Self {
-        self.previous = Some(previous);
+    /// This entry, which also counts as this home's where it is as an earlier version wrote it:
+    /// one of `previous`, latest first.
+    pub fn or_earlier(mut self, previous: impl IntoIterator<Item = Self>) -> Self {
+        self.previous = previous.into_iter().map(|entry| entry.value).collect();
         self
     }
 
-    /// The entry as an earlier version wrote it.
-    pub fn earlier(&self) -> Option<Self> {
-        Some(Self {
-            value: self.previous.clone()?,
-            previous: None,
+    /// The entry as earlier versions wrote it, latest first.
+    pub fn earlier(&self) -> impl Iterator<Item = Self> {
+        self.previous.iter().map(|value| Self {
+            value: value.clone(),
+            previous: Vec::new(),
             ..self.clone()
         })
     }
@@ -222,7 +229,7 @@ impl ProjectEntry {
 
     /// Whether `value` is this entry, as this version or an earlier one writes it.
     pub fn matches_value(&self, value: &Value) -> bool {
-        &self.value == value || self.previous.as_ref() == Some(value)
+        &self.value == value || self.previous.contains(value)
     }
 
     /// START-39. Leave links in place and keep whole files inside the project.
@@ -367,7 +374,7 @@ impl ProjectEntry {
     fn matching_toml_block(&self, config: &toml::Table) -> Option<String> {
         let theirs = table_in(config, self.table)?;
         std::iter::once(&self.value)
-            .chain(self.previous.as_ref())
+            .chain(&self.previous)
             .map(|value| self.toml_block(value))
             .find(|block| {
                 block
@@ -442,11 +449,12 @@ impl Withdrawal {
         }
     }
 
-    /// Takes the run's credential out of `env` (SEC-42) and, for a CLI that selects the entry's
-    /// profile, the selection out of `args` (START-36). Returns whether that CLI now starts without
-    /// its profile, so that it reports no session and its shown command changes.
+    /// Takes the run's credential and folder out of `env` (SEC-42) and, for a CLI that selects the
+    /// entry's profile, the selection out of `args` (START-36). Returns whether that CLI now starts
+    /// without its profile, so that it reports no session and its shown command changes.
     pub fn apply(&self, args: &mut Vec<String>, env: &mut Env) -> bool {
         remove_env_var(env, RUN_TOKEN);
+        remove_env_var(env, RUN_FOLDER);
         let Some(selection) = &self.args else {
             return false;
         };
@@ -461,14 +469,26 @@ impl Withdrawal {
 
 /// SEC-21, SEC-43: a Windows relay validates the credential before connecting. Older entries
 /// use PowerShell for the same gate and may still be in use by agents in the project.
-pub fn shared(program: &str, entry: impl Fn(Value) -> ProjectEntry) -> ProjectEntry {
+///
+/// `entry` makes the CLI's entry of a server and the home that it names (START-67). It is given
+/// None for the entries of 0.1.1 and earlier, which named none.
+pub fn shared(
+    program: &str,
+    home: &str,
+    entry: impl Fn(Value, Option<&str>) -> ProjectEntry,
+) -> ProjectEntry {
     let (command, args) = launcher(program, true);
-    let shell = entry(json!({ "command": command, "args": args }));
-    if SYSTEM != System::Windows {
-        return shell;
+    let shell = json!({ "command": command, "args": args });
+    let direct = json!({ "command": program, "args": ["--run-credential-from-env"] });
+    let named = |server: &Value| {
+        let mut server = server.clone();
+        server["env"] = json!({ "FACADE_HOME": home });
+        entry(server, Some(home))
+    };
+    match SYSTEM {
+        System::Unix => named(&shell).or_earlier([entry(shell, None)]),
+        System::Windows => named(&direct).or_earlier([entry(direct, None), entry(shell, None)]),
     }
-    entry(json!({ "command": program, "args": ["--run-credential-from-env"] }))
-        .or_earlier(shell.value().clone())
 }
 
 /// The `entry`, where the runs in `cwd` can have it as its file is now, or why they cannot.
@@ -487,8 +507,13 @@ pub fn checked_in(entry: ProjectEntry, cwd: &Path) -> Result<ProjectEntry, Strin
 }
 
 /// See [`Project::recover`].
-pub fn recover(cli: &Cli, run: Option<&Path>, program: &str, facade: &str) -> RecoveredProject {
-    (cli.driver()).recover(cli.profile(), run, program, facade)
+pub fn recover(
+    cli: &Cli,
+    run: Option<&Path>,
+    program: &str,
+    host: HookHost<'_>,
+) -> RecoveredProject {
+    (cli.driver()).recover(cli.profile(), run, program, host)
 }
 
 /// Whether a relay with environment `env` carries the marker of the run `info` that an earlier
@@ -1090,7 +1115,7 @@ mod tests {
             ),
         ] {
             let mut args = words.to_vec();
-            let mut env = Env::from([(RUN_TOKEN.into(), "token".into())]);
+            let mut env = Env::from([RUN_TOKEN, RUN_FOLDER].map(|name| (name.into(), "x".into())));
             assert_eq!(Withdrawal::of(&entry).apply(&mut args, &mut env), changed);
             assert_eq!(args, left);
             assert!(env.is_empty());

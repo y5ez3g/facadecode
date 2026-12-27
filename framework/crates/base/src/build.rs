@@ -76,9 +76,19 @@ pub fn legacy_handover_build(framework: &str, legacy: &str) -> Option<String> {
     Some(format!("{}+{time}.{hash}", build_version(legacy)))
 }
 
-/// Whether a running Facade Framework of build `running` can hand over to the newer build.
+/// Whether a running Facade Framework of build `running` can hand over to the newer build
+/// (NET-36, LIFE-43).
 pub fn takes_over(newer: &str, running: &str) -> bool {
-    compare_builds(newer, running) == Some(Ordering::Greater)
+    compare_builds(newer, running) == Some(Ordering::Greater) && !needs_own_home(newer, running)
+}
+
+/// Whether `build` is a development build, which has no source commit time, and newer than the
+/// release `installed`. It cannot replace the release (LIFE-43), so it runs only in a home of its
+/// own.
+pub fn needs_own_home(build: &str, installed: &str) -> bool {
+    compare_builds(build, installed) == Some(Ordering::Greater)
+        && build_time(build).is_none()
+        && build_time(installed).is_some()
 }
 
 /// The version `build` names, its three numbers before any `+` (`[0, 2, 1]` for `0.2.1+4f2a`).
@@ -236,6 +246,24 @@ mod tests {
         ] {
             assert!(!takes_over(newer, running), "{newer} over {running}");
         }
+    }
+
+    /// Only another development build hands over to a development build. One that is no newer than
+    /// a release uses the release as it is, as any older build does.
+    #[test]
+    fn life_43_a_development_build_replaces_only_a_development_build() {
+        let (release, development) = ("0.1.1+framework.1700000000.a", "0.1.2+framework.dev");
+        assert!(needs_own_home(development, release));
+        assert!(!takes_over(development, release));
+        for (newer, running) in [
+            ("0.1.3+framework.dev", development),
+            ("0.1.2+framework.1700000001.b", release),
+            ("0.1.2+framework.1700000001.b", development),
+        ] {
+            assert!(takes_over(newer, running), "{newer} over {running}");
+            assert!(!needs_own_home(newer, running), "{newer} over {running}");
+        }
+        assert!(!needs_own_home("0.1.1+framework.dev", release));
     }
 
     #[test]

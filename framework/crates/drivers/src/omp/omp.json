@@ -1,4 +1,5 @@
 {
+	"format": 1,
 	"catalog": {
 		"cli": "omp",
 		"display_name": "Oh My Pi",

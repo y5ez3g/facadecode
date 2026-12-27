@@ -107,7 +107,8 @@ fn perf_process(command: &Command) -> Option<&'static str> {
 fn main() {
     facade_base::take_test_build();
     facade_drivers::catalog().install();
-    if std::env::var_os("FACADE_HOME").is_none_or(|home| home.is_empty()) {
+    let given = std::env::var_os("FACADE_HOME").filter(|home| !home.is_empty());
+    if given.is_none() {
         select_home(facade_base::paths::installed_facade_home());
     }
     let arguments = match cli::parse() {
@@ -133,6 +134,17 @@ fn main() {
         print_help(help::page("").expect("root help page"));
         std::process::exit(0)
     };
+    // START-67: a hook works in the home its command names, before anything reads the variable.
+    let hook_home = match &command {
+        Command::Hook { home, .. } => home.clone().map(|home| hooks::NamedHome {
+            foreign: given
+                .map(PathBuf::from)
+                .filter(|given| !facade_base::programs::same_path(given, &home)),
+            home,
+        }),
+        _ => None,
+    };
+    select_home(hook_home.as_ref().map(|named| named.home.clone()));
     if let Some(process) = perf_process(&command) {
         facade_base::perf::start(process);
     }
@@ -165,7 +177,7 @@ fn main() {
                     | MachineAction::AuthorizedKeys { .. }
             }
     );
-    let code = dispatch(command).unwrap_or_else(|error| {
+    let code = dispatch(command, hook_home).unwrap_or_else(|error| {
         if hidden {
             eprintln!("facade: {error:#}");
             errors::exit_code(&error)
@@ -178,7 +190,7 @@ fn main() {
     std::process::exit(code)
 }
 
-fn dispatch(command: Command) -> anyhow::Result<i32> {
+fn dispatch(command: Command, hook_home: Option<hooks::NamedHome>) -> anyhow::Result<i32> {
     if !matches!(
         command,
         Command::PrintVersion
@@ -201,7 +213,7 @@ fn dispatch(command: Command) -> anyhow::Result<i32> {
     {
         return Ok(code);
     }
-    run(command)
+    run(command, hook_home.as_ref())
 }
 
 /// Writes `text` to standard output, for [`print_or_end`] and [`println_or_end`]. Where the reader
@@ -541,8 +553,8 @@ fn select_home(home: Option<PathBuf>) {
     }
 }
 
-/// Runs a command and returns its exit code.
-fn run(command: Command) -> anyhow::Result<i32> {
+/// Runs a command and returns its exit code. `hook_home` is the home that a hook's command names.
+fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result<i32> {
     match command {
         Command::Help(page) => {
             print_help(page);
@@ -552,9 +564,9 @@ fn run(command: Command) -> anyhow::Result<i32> {
             println_or_end!("facade {}", facade_base::build_id());
             Ok(0)
         }
-        Command::Hook { event } => {
+        Command::Hook { event, .. } => {
             let agent = std::env::var("FACADE_AGENT").ok();
-            hooks::run(event, agent.as_deref());
+            hooks::run(event, agent.as_deref(), hook_home);
             Ok(0)
         }
         Command::Keeper => facade_keeper::serve().map(|()| 0),

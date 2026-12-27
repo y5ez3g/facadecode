@@ -7,7 +7,7 @@
 //! status 0 even on error so the CLI can continue.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use facade_kernel::environment;
@@ -52,7 +52,7 @@ fn start_23_a_codex_session_start_hook_runs_in_powershell_and_the_session_resume
     assert!(resumed.status.success(), "{}", stderr(&resumed));
     let second = home.started_agent(&stdout(&resumed));
     assert_eq!(second.id, first.id);
-    assert_ne!(second.pid, first.pid);
+    assert_ne!(second.process, first.process);
     let resumed_session = session_file(&home, &second.id);
     assert_ne!(
         resumed_session, first_session,
@@ -257,7 +257,7 @@ fn start_16_a_session_counts_once_its_cli_saved_it() {
 #[test]
 fn the_session_hook_accepts_the_old_skill_flag_and_records_the_session() {
     let home = TestHome::new("hookskill");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
+    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST), KEEPS_WRITING]);
     assert!(records_session(&home, "worker", Some(FIRST)));
     let file = session_file(&home, "a1");
     // An earlier run left its skill beside the session file.
@@ -274,8 +274,10 @@ fn the_session_hook_accepts_the_old_skill_flag_and_records_the_session() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if background {
-            for name in environment::background_job_variables(facade_drivers::catalog()) {
-                command.env(name, home.folder());
+            for cli in facade_drivers::catalog().clis() {
+                for name in environment::background_job_variables(cli) {
+                    command.env(name, home.folder());
+                }
             }
         }
         let mut child = command.spawn().unwrap();
@@ -311,8 +313,8 @@ fn arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are
     home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
     let file = session_file(&home, "a1");
-    let daemon_pid = home.hello_result().unwrap()["pid"].as_i64().unwrap() as i32;
-    pause_process(daemon_pid);
+    let daemon = home.daemon().unwrap();
+    pause_process(daemon.pid as i32);
     let reported = run_hook(
         &home,
         &file,
@@ -320,8 +322,8 @@ fn arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are
         &[],
     );
     assert!(reported.status.success() && reported.stdout.is_empty() && reported.stderr.is_empty());
-    kill_process(daemon_pid);
-    home.wait_for_daemon_after(daemon_pid, secs(30))
+    kill_process(daemon.pid as i32);
+    home.wait_for_daemon_after(daemon, secs(30))
         .expect("a replacement daemon");
     // The first list after recovery already shows the session.
     assert_eq!(inspected_agent(&home, "worker")["session"], SECOND);
@@ -541,12 +543,25 @@ fn inspected_session(home: &TestHome, name: &str) -> Value {
     home.inspect_agent(name)["agent"]["session"].clone()
 }
 
+/// Waits for the daemon to record [`SESSION`] for this agent. On timeout, the session file and
+/// daemon log help distinguish a failed hook write from a missed read.
+#[track_caller]
+fn expect_session(home: &TestHome, name: &str, file: impl AsRef<Path>) {
+    assert!(
+        wait_until(secs(10), || inspected_session(home, name) == SESSION),
+        "the run's session: {}, its file: {:?}\n{}",
+        inspected_session(home, name),
+        std::fs::read_to_string(file),
+        home.daemon_log()
+    );
+}
+
 /// In a run Facade Framework started, the run's hooks record its own session and do nothing else: they join
 /// no guest and take nothing, and its typist delivers its messages.
 #[test]
 fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
     let home = TestHome::new("ownrun");
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let file = file.to_str().unwrap();
     let own = [("FACADE_AGENT", ada.id.as_str())];
@@ -560,11 +575,7 @@ fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
         started.status.success() && started.stdout.is_empty(),
         "{started:?}"
     );
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "ada") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "ada")
-    );
+    expect_session(&home, "ada", file);
     for (args, input) in [
         (&["title", file][..], "{}".to_string()),
         (
@@ -597,12 +608,159 @@ fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
     );
 }
 
+/// START-67: a hook works in the home its command names, whatever `FACADE_HOME` holds. Given a run
+/// of another home, by its file or by the run's environment, it records nothing in either home and
+/// says so in the log of its own.
+#[test]
+fn start_67_a_hook_works_only_in_the_home_its_command_names() {
+    let home = TestHome::new("hookhome");
+    let other = TestHome::new("hookotherhome");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
+    let file = hook_session_file(&home, &ada.id);
+    let file = file.to_str().unwrap();
+    let start = input("SessionStart", SESSION, json!({}));
+    let named = |home: &TestHome| home.path.to_str().unwrap().to_string();
+    let log = other.path.join("framework/logs/hook.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+
+    // The run's file, handed to a hook of the other home.
+    let line = [
+        "session-start",
+        file,
+        "--cli",
+        "fake",
+        "--home",
+        &named(&other),
+    ];
+    let own = [("FACADE_AGENT", ada.id.as_str())];
+    // The run's environment, inherited by a shared hook of the other home.
+    let environment = [
+        ("FACADE_AGENT", ada.id.as_str()),
+        ("FACADE_HOME", &named(&home)),
+    ];
+    let shared = ["session-start", "--home", &named(&other)];
+    let before = std::fs::read(file).unwrap();
+    for (args, env, received) in [
+        (&line[..], &own[..], file.to_string()),
+        (&shared[..], &environment[..], named(&home)),
+    ] {
+        let output = hook(&other, args, env, &start);
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        let text = std::fs::read_to_string(&log).unwrap();
+        let why = format!("ignored hook for a run in another Facade home (received {received})");
+        assert!(text.trim_end().ends_with(&why), "{text}");
+    }
+    assert_eq!(std::fs::read(file).unwrap(), before, "the run's report");
+
+    // A run of the home itself is recorded, though the environment names the other home.
+    let line = [
+        "session-start",
+        file,
+        "--cli",
+        "fake",
+        "--home",
+        &named(&home),
+    ];
+    let recorded = hook(&other, &line, &own, &start);
+    assert!(recorded.status.success(), "{recorded:?}");
+    expect_session(&home, "ada", file);
+    // A run that is gone is no other home's.
+    let gone = home.path.join("framework/runs/a9/gone/session");
+    let line = [
+        "session-start",
+        gone.to_str().unwrap(),
+        "--home",
+        &named(&home),
+    ];
+    assert!(hook(&home, &line, &[], &start).status.success());
+    assert!(!home.path.join("framework/logs/hook.log").exists());
+}
+
+/// START-36: Kiro's shared hook names no run. It records only in the run whose folder `FACADE_RUN`
+/// names, and never goes by the agent alone: that could be a later run of the agent's.
+#[test]
+fn start_36_kiro_s_shared_hook_reports_only_for_the_run_its_folder_names() {
+    let home = TestHome::new("kirorun");
+    let ada = home.start_fake("ada");
+    let file = hook_session_file(&home, &ada.id);
+    let run = file.parent().unwrap();
+    let earlier = run.with_file_name("0123456789abcdef");
+    let here = home.path.to_str().unwrap();
+    let id = format!("sess_{SESSION}");
+    let start = input("SessionStart", &id, json!({}));
+    let line = ["session-start", "--cli", "kiro-cli", "--home", here];
+    let agent = ("FACADE_AGENT", ada.id.as_str());
+    let before = std::fs::read(&file).unwrap();
+    for env in [
+        &[agent][..],
+        &[agent, ("FACADE_RUN", "")],
+        &[agent, ("FACADE_RUN", earlier.to_str().unwrap())],
+        &[
+            agent,
+            ("FACADE_RUN", run.parent().unwrap().to_str().unwrap()),
+        ],
+    ] {
+        let output = hook(&home, &line, env, &start);
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before, "{env:?}");
+    }
+    let output = hook(
+        &home,
+        &line,
+        &[("FACADE_RUN", run.to_str().unwrap())],
+        &start,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{id}\n"));
+}
+
+/// START-27: Antigravity's instructions hook names the run's file and gives the model that text
+/// alone: none of a run that is gone, of another home, or of the agent in its environment.
+#[test]
+fn start_27_antigravity_s_instructions_come_only_from_its_own_run() {
+    let home = TestHome::new("agyrun");
+    let other = TestHome::new("agyotherhome");
+    let ada = home.start_fake("ada");
+    let run = hook_session_file(&home, &ada.id).with_file_name("instructions.md");
+    std::fs::write(&run, "of this run").unwrap();
+    let earlier = run
+        .parent()
+        .unwrap()
+        .with_file_name("0123456789abcdef")
+        .join("instructions.md");
+    let answer = |home: &TestHome, file: &std::path::Path| {
+        let named = home.path.to_str().unwrap();
+        let line = [
+            "instructions",
+            "agy",
+            file.to_str().unwrap(),
+            "--home",
+            named,
+        ];
+        let output = hook(home, &line, &[("FACADE_AGENT", ada.id.as_str())], "{}");
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(answer(&home, &run).contains("of this run"));
+    assert_eq!(answer(&home, &earlier).trim(), "{}");
+    assert_eq!(answer(&other, &run).trim(), "{}");
+}
+
 /// Qoder's prompt hook records the run's own session from a prompt's input, which names the
 /// session and its transcript.
 #[test]
 fn the_prompt_hook_records_the_session_a_prompt_names() {
     let home = TestHome::new("prompthook");
-    let bea = home.start_fake("bea");
+    let bea = home.start_fake_with("bea", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &bea.id);
     let file = file.to_str().unwrap();
     let own = [("FACADE_AGENT", bea.id.as_str())];
@@ -623,11 +781,7 @@ fn the_prompt_hook_records_the_session_a_prompt_names() {
         prompted.status.success() && prompted.stdout.is_empty(),
         "{prompted:?}"
     );
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "bea") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "bea")
-    );
+    expect_session(&home, "bea", file);
 }
 
 /// A hook exits 0 whatever its variables and words: one with a variable that is not UTF-8 records
@@ -637,7 +791,7 @@ fn the_prompt_hook_records_the_session_a_prompt_names() {
 fn a_hook_with_a_variable_or_a_word_that_is_not_utf8_exits_0() {
     use std::os::unix::ffi::OsStrExt;
     let home = TestHome::new("notutf8hook");
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let not_utf8 = std::ffi::OsStr::from_bytes(b"caf\xe9");
     let run = |words: &[&std::ffi::OsStr], input: &str| {
@@ -659,11 +813,7 @@ fn a_hook_with_a_variable_or_a_word_that_is_not_utf8_exits_0() {
     let start = [std::ffi::OsStr::new("session-start"), file.as_os_str()];
     let recorded = run(&start, &input("SessionStart", SESSION, json!({})));
     assert!(recorded.status.success(), "{recorded:?}");
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "ada") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "ada")
-    );
+    expect_session(&home, "ada", &file);
     let other = "0c5d1f6e-8a51-4f8e-9a3b-6f0e2d7c4b19";
     let unknown = run(
         &[start[0], start[1], not_utf8],
@@ -707,7 +857,7 @@ fn shell_22_hooks_never_start_facade_and_always_exit_0() {
         !socket_exists(&home.daemon_socket()),
         "a hook started Facade Framework"
     );
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let job = hook(
         &home,

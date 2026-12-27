@@ -27,6 +27,9 @@ const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);
 pub(super) struct Cli {
     agent: String,
     process: ProcessIdentity,
+    /// Processes seen in its group while it ran. Once a CLI the keeper did not fork has ended, only
+    /// one of these still shows that the group is its own.
+    members: Vec<ProcessIdentity>,
     master: OwnedFd,
     tie: Tie,
     /// While a stop is under way: when the group gets SIGKILL.
@@ -119,6 +122,7 @@ impl Cli {
         let cli = Cli {
             agent: args.agent.clone(),
             process,
+            members: Vec::new(),
             master: terminal.master,
             tie: Tie::Parent,
             kill_deadline: None,
@@ -175,9 +179,13 @@ impl Cli {
                 Tie::Blind
             }
         };
+        let mut members = Vec::new();
+        // A group that cannot be read now cannot be proved at the CLI's end, which is logged then.
+        let _ = unix_process::refresh_group_members(process.pid as i32, &process, &mut members);
         Ok(Some(Cli {
             agent,
             process,
+            members,
             master,
             tie,
             kill_deadline: None,
@@ -245,11 +253,11 @@ impl Cli {
         };
     }
 
-    /// Signals the process group, but only after the leader's pid, birth and group prove the
-    /// group still belongs to this CLI.
-    fn signal_group(&self, signal: Signal) -> io::Result<unix_process::GroupSignal> {
+    /// Signals the process group, but only after the leader's pid, birth and group, or those of a
+    /// process seen in it before, prove the group still belongs to this CLI.
+    fn signal_group(&mut self, signal: Signal) -> io::Result<unix_process::GroupSignal> {
         let group = self.process.pid as i32;
-        let result = unix_process::signal_group(group, &self.process, signal);
+        let result = unix_process::signal_group(group, &self.process, &mut self.members, signal);
         unix_process::log_group_signal("keeper", &self.agent, signal, &result);
         result
     }

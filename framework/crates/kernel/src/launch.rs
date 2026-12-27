@@ -18,13 +18,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::arguments::{Added, ArgsGrammar, Choices, named_session, replayable};
+use crate::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session, replayable};
 use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::config::{merge_settings, toml_string};
 use crate::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::mcp::{Relay, SERVER};
 use crate::project::ProjectEntries;
-use crate::session::{self, Capture, HookArg, hook_command};
+use crate::rule_text::Wrong;
+use crate::session::{self, Capture, HookArg, HookHost, hook_command};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
@@ -211,17 +212,19 @@ pub enum Permission {
 }
 
 impl LaunchRule {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         for (field, args) in [
             ("args", &self.args),
             ("unattended_args", &self.unattended_args),
             ("yolo.off_args", &self.yolo.off_args),
         ] {
-            if let Some(arg) = args.iter().find(|arg| !is_literal(arg)) {
-                return Err(format!(
-                    "launch.{field} contains {arg:?}. Use literal text without NUL characters \
-                     or placeholders"
-                ));
+            if let Some(index) = args.iter().position(|arg| !is_literal(arg)) {
+                let problem = format!(
+                    "launch.{field} contains {:?}. Use literal text without NUL characters or \
+                     placeholders",
+                    args[index]
+                );
+                return Err(Wrong::value(format!("launch.{field}[{index}]"), problem));
             }
         }
         self.choices.check()?;
@@ -256,12 +259,16 @@ impl RunOptions {
         Some(settings)
     }
 
-    fn check(&self, section: &str) -> Result<(), String> {
-        let open = |arg: &&String| !is_literal(&FOLDER.replace_all(arg, ""));
-        match self.args.iter().find(open) {
-            Some(arg) => Err(format!(
-                "launch.yolo.{section}.args contains {arg:?}. Remove any NUL characters and \
-                 use only ${{folder}} or ${{folder_toml}} as placeholders"
+    fn check(&self, section: &str) -> Result<(), Wrong> {
+        let open = |arg: &String| !is_literal(&FOLDER.replace_all(arg, ""));
+        match self.args.iter().position(open) {
+            Some(index) => Err(Wrong::value(
+                format!("launch.yolo.{section}.args[{index}]"),
+                format!(
+                    "launch.yolo.{section}.args contains {:?}. Remove any NUL characters and use \
+                     only ${{folder}} or ${{folder_toml}} as placeholders",
+                    self.args[index]
+                ),
             )),
             None => Ok(()),
         }
@@ -304,8 +311,9 @@ pub trait Launch {
     /// is a run's beyond doubt may go.
     fn leave_run(&self, _profile: &Profile, _env: &mut Env, _own_run: bool) {}
 
-    /// Removes the files that only the running CLI needed. A run may never have created them, so
-    /// missing files are harmless.
+    /// Removes what an ended run of this CLI left outside its folder `run`, whose files say what
+    /// that is. Every driver is asked about every run, and most have nothing to remove. The folder's
+    /// own files are the caller's to delete once this is done.
     fn end_run(&self, _run: &Path) -> Result<(), String> {
         Ok(())
     }
@@ -343,6 +351,8 @@ pub struct Run<'a> {
     pub env: &'a Env,
     /// The `facade` program, which the CLI's hooks run.
     pub facade: &'a str,
+    /// The Facade home of the run, which its hooks and tool entries name (START-67).
+    pub home: &'a str,
     /// The run's session file, to which the CLI reports the session it selects: `facade` writes it
     /// for the CLI's hooks, and a plugin or extension of the run's writes it itself. None for a run
     /// that reports none.
@@ -380,20 +390,44 @@ impl<'a> Run<'a> {
         settings
     }
 
+    /// What the run's hooks run and the home they name.
+    pub fn hook_host(&self) -> HookHost<'a> {
+        HookHost {
+            facade: self.facade,
+            home: Some(self.home),
+        }
+    }
+
     /// The command of the CLI's session-start hook, with `variables` set. None for a run that
     /// reports no session.
     pub fn session_hook<'v>(
         &self,
         variables: impl IntoIterator<Item = (&'v str, &'v str)>,
     ) -> Option<String> {
+        self.start_hook(variables, false)
+    }
+
+    /// The same command, which where `instructs` also gives the model the run's instructions, for a
+    /// CLI that takes them from this hook (START-5).
+    pub fn start_hook<'v>(
+        &self,
+        variables: impl IntoIterator<Item = (&'v str, &'v str)>,
+        instructs: bool,
+    ) -> Option<String> {
         let file = self.session_file?.to_string_lossy();
-        let args = [HookArg::Literal(&file)];
         let profile = self.profile();
+        let args = [
+            HookArg::Literal(&file),
+            HookArg::Word("--cli"),
+            HookArg::Word(&profile.catalog.cli),
+            HookArg::Word("--instructions"),
+        ];
+        let args = &args[..if instructs { 4 } else { 3 }];
         Some(hook_command(
             profile,
-            self.facade,
+            self.hook_host(),
             "session-start",
-            &args,
+            args,
             variables,
         ))
     }
@@ -509,8 +543,7 @@ pub struct RunFile {
     pub text: String,
 }
 
-/// What a file in a run's folder is for. Each stays until the run resumes or is removed, but for
-/// one that only the running CLI needs.
+/// What a file in a run's folder is for. It goes when the run ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FilePart {
     /// It gives the CLI the tools.
@@ -519,9 +552,8 @@ pub enum FilePart {
     Report,
     /// It holds the run's settings.
     Settings,
-    /// Only the running CLI needs it, and the driver removes it as the CLI ends
-    /// ([`Launch::end_run`]). The driver writes its launch note.
-    WhileRunning,
+    /// A note of the driver's describes it, so it gets no general one.
+    Noted,
 }
 
 /// The place of a driver's note among the launch notes.
@@ -596,9 +628,9 @@ pub struct CommandLine {
     pub entries: ProjectEntries,
     /// Whether the CLI reports its session to the run's session file, or starts in `new_session`.
     pub captures: bool,
-    /// The session a CLI whose session is captured at launch starts in: the ID Facade Framework
-    /// picked and gave it, or the one the person's words name. The run's session file records it
-    /// from the start.
+    /// The session the CLI starts in, where it is known from the launch: the ID Facade Framework
+    /// picked and gave it, or, for a CLI whose session is captured at launch, the one the person's
+    /// words name. The run's session file records it from the start.
     pub new_session: Option<String>,
     pub tools: GivenTools,
     /// Whether the relay configuration that the command loads holds the run's credential.
@@ -659,7 +691,8 @@ pub fn check(
     }
 }
 
-/// Asks every driver to clean up the run folder and returns all failures ([`Launch::end_run`]).
+/// Has every driver remove what the ended run of the folder `run` left outside it
+/// ([`Launch::end_run`]). Returns all failures.
 pub fn end_run(catalog: &Catalog, run: &Path) -> Vec<String> {
     let results = catalog.drivers().map(|driver| driver.end_run(run));
     results.filter_map(Result::err).collect()
@@ -728,7 +761,10 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
     plan.args.words = run.words.to_vec();
     run.cli.driver().prepare(&run, &mut plan)?;
     let uses_run_credential = holds_credential(&run, &plan.tools);
-    plan.captures |= new_session.is_some();
+    let captures = plan.captures || new_session.is_some();
+    if profile.session.capture == Capture::Launch {
+        plan.captures = captures;
+    }
     plan.env.settings = settings_variables(&run, std::mem::take(&mut plan.env.settings));
     plan.files.sort_by_key(|file| file.part);
     let overrides = overrides(&run);
@@ -747,7 +783,7 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
         env: plan.env,
         files: files.collect(),
         entries: plan.entries,
-        captures: plan.captures,
+        captures,
         new_session,
         tools: plan.tools,
         uses_run_credential,
@@ -767,17 +803,19 @@ fn rule_args(run: &Run) -> Vec<String> {
     [launch.args.clone(), mode].concat()
 }
 
-/// A new session's ID and the arguments that give it to the CLI, for a CLI whose session is
-/// captured at launch: a random UUID, version 4. Where the person's `words` name the session, it
-/// is theirs, and nothing is added (LIFE-48).
+/// A new session's ID and the arguments that give it to the CLI, for a CLI that takes one: a
+/// random UUID, version 4. Where the person's `words` choose the session, nothing is added: it is
+/// the one they name for a CLI whose session is captured at launch, and the one the CLI reports
+/// for any other (LIFE-48).
 fn picked_session(profile: &Profile, words: &[String]) -> Option<(String, Vec<String>)> {
-    if profile.session.capture != Capture::Launch {
+    let new = profile.session.new.as_deref()?;
+    if profile.session.capture == Capture::Launch {
+        if let Some(named) = named_session(profile, words) {
+            return Some((named, Vec::new()));
+        }
+    } else if chooses_session(profile, words) {
         return None;
     }
-    if let Some(named) = named_session(profile, words) {
-        return Some((named, Vec::new()));
-    }
-    let new = profile.session.new.as_deref()?;
     let id = random_uuid();
     Some((id.clone(), session::with_id(new, &id)))
 }
@@ -1023,10 +1061,10 @@ impl Notes<'_> {
 
     fn files(&mut self) {
         let files = self.plan.files.iter();
-        for RunFile { name, .. } in files.filter(|file| file.part != FilePart::WhileRunning) {
+        for RunFile { name, .. } in files.filter(|file| file.part != FilePart::Noted) {
             self.push(format!(
-                "Wrote {name} in this run's private folder. Facade Framework removes it when the \
-                 agent resumes or is removed."
+                "Wrote {name} in this run's private folder. Facade Framework removes this file \
+                 when the run ends."
             ));
         }
     }
@@ -1199,6 +1237,7 @@ mod tests {
             folder: Path::new("/nowhere/run"),
             env: &NO_VARIABLES,
             facade: "facade",
+            home: "/home/.facade",
             session_file: None,
             relay: None,
         }
@@ -1370,6 +1409,45 @@ mod tests {
             }
             assert_eq!(run.settings_folder(), file.map(|_| run.folder));
         }
+    }
+
+    /// LIFE-48: a CLI that reports its session gets an ID only at a start that chooses none, and
+    /// the run knows that session even where nothing could be added to report later changes.
+    #[test]
+    fn life_48_a_cli_that_reports_its_session_starts_in_the_one_it_is_given() {
+        const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let more = json!({ "session": {
+            "capture": "session_start", "new": ["--id=${session_id}"],
+            "resume": ["-r", "${session_id}"], "options": ["-r", "--continue"],
+            "subcommands": ["fork"],
+        } });
+        let json = profile_json("sample", &more).to_string().leak();
+        let plain = Registration::new::<Plain>("sample", json);
+        let catalog = Catalog::new(vec![plain].leak());
+        let cli = catalog.get("sample").unwrap().unwrap();
+        let started = |words: &[&str], resume| {
+            let words: Vec<_> = words.iter().map(|word| word.to_string()).collect();
+            let run = Run {
+                session_file: Some(Path::new("/nowhere/run/session")),
+                words: &words,
+                resume,
+                ..plain_run(cli)
+            };
+            plan(&run, || panic!("looks for a relay it does not use")).unwrap()
+        };
+        let launch = started(&["go"], None);
+        let id = launch.new_session.expect("a picked session");
+        assert_eq!(launch.command, ["sample", &format!("--id={id}"), "go"]);
+        assert!(launch.captures);
+        for words in [&["-r", ID][..], &["--continue"], &["fork", ID]] {
+            let launch = started(words, None);
+            assert_eq!(launch.new_session, None, "{words:?}");
+            assert_eq!(launch.command[1..], *words);
+            assert!(!launch.captures, "{words:?}");
+        }
+        let resumed = started(&[], Some(ID));
+        assert_eq!(resumed.new_session, None);
+        assert_eq!(resumed.command, ["sample", "-r", ID]);
     }
 
     #[test]

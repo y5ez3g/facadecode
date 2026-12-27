@@ -1,16 +1,21 @@
 //! The CLIs this build knows, as the program that runs this daemon registered them.
 
-use facade_kernel::catalog::{Catalog, Cli};
+use facade_kernel::catalog::{self as installed, Catalog, Cli};
 
-/// Every CLI.
+/// Every CLI. A test that comes first installs them.
 pub(crate) fn catalog() -> &'static Catalog {
     #[cfg(test)]
     facade_drivers::catalog().install();
-    Catalog::installed()
+    installed::catalog()
 }
 
-/// The CLI with this rule name. None for a program without a rule, and for a rule this build does
-/// not have. A rule that cannot be read counts as none here too, which only a broken build has.
+/// The CLI with this rule name, as [`installed::cli`] finds it.
 pub(crate) fn cli(rule: Option<&str>) -> Option<&'static Cli> {
-    catalog().get(rule?).ok().flatten()
+    catalog();
+    installed::cli(rule)
+}
+
+/// Whether a resume under `rule` starts a new session where the CLI saved none (LIFE-24).
+pub(crate) fn renews_unsaved_session(rule: Option<&str>) -> bool {
+    cli(rule).is_some_and(facade_kernel::session::renews_unsaved_session)
 }

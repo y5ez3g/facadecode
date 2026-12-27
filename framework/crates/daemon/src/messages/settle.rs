@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 
 use facade_base::model::message::{
-    Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, PromptOutcome, StartOutcome,
-    TextWritten, start_result_text,
+    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, PromptOutcome,
+    StartOutcome, TextWritten, failure_warning, start_result_text,
 };
 use facade_base::process::ProcessExit;
 use facade_base::{
@@ -15,11 +15,12 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{
-    Deliveries, Due, Messages, OpenMap, Outcome, OwedResult, PostedResult, RESPONSE_GRACE, Settled,
-    warn,
+    Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
+    RESPONSE_GRACE, Settled, warn,
 };
 use crate::blocking_in_place;
 use crate::store::{Settlement, Store};
+use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
     /// Saves an exit with its local notice or the result owed by its failed first prompt.
@@ -43,7 +44,6 @@ impl Messages {
                     reason: DeliveryFailure::Ended,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
-                    seen: None,
                 }
             } else {
                 Outcome::untyped(DeliveryFailure::Ended)
@@ -66,6 +66,42 @@ impl Messages {
     /// Ends the deliveries among `numbers` still open, as `outcome` says.
     pub(crate) fn settle(&self, numbers: &[u64], outcome: Outcome) {
         self.deliveries.settle(numbers, outcome, true);
+    }
+
+    /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
+    pub(crate) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
+        self.deliveries.still_to_type(prompt.number)
+    }
+
+    /// Gives a due incident to the startup prompt under the paste fence. A paste already in
+    /// flight keeps its real outcome and may leave the watchdog to report after success.
+    pub(crate) fn prompt_notice(
+        &self,
+        prompt: &PromptWatch,
+        agent: &ManagedAgent,
+        incident: u64,
+        reason: DeliveryFailure,
+    ) -> PromptNotice {
+        let mut open = self.deliveries.lock();
+        if let Some(delivery) = open.agents.get_mut(&prompt.number) {
+            if let Some(owed) = &mut delivery.owes {
+                owed.incident = Some((agent.clone(), incident));
+            }
+            if delivery.pasted {
+                return PromptNotice::InFlight(delivery.settled.subscribe());
+            }
+            self.deliveries.settle_open(
+                &mut open.agents,
+                &[prompt.number],
+                Outcome::untyped(reason),
+                true,
+            );
+        }
+        if prompt.failed_incident.load(Ordering::Relaxed) == incident {
+            PromptNotice::Owned
+        } else {
+            PromptNotice::Report
+        }
     }
 
     /// If delivery is still open one grace period after `deadline`, time out an unstarted
@@ -118,7 +154,67 @@ async fn ended_by(settled: &mut watch::Receiver<Option<Settled>>, until: Instant
     }
 }
 
+/// The delivery that `outcome` records, ending at `at`.
+fn delivery_of(outcome: Outcome, at: &str) -> Delivery {
+    let (reason, text_written, enter_written) = match outcome {
+        Outcome::Typed => {
+            return Delivery {
+                status: DeliveryStatus::Success,
+                reason: None,
+                seen: None,
+                text_written: TextWritten::Full,
+                enter_written: Some(true),
+                deadline: None,
+                delivered_via: Some(DeliveredVia::TypedIntoInput),
+                delivered_at: Some(at.to_string()),
+            };
+        }
+        Outcome::Unissued { reason } => (reason, TextWritten::None, Some(false)),
+        Outcome::Failed {
+            reason,
+            text_written,
+            enter_written,
+        } => (reason, text_written, enter_written),
+    };
+    Delivery {
+        status: DeliveryStatus::Failure,
+        reason: Some(reason),
+        seen: None,
+        text_written,
+        enter_written,
+        deadline: None,
+        delivered_via: None,
+        delivered_at: None,
+    }
+}
+
+/// Whether `outcome` takes a message out of its inbox: it expired before any of it was written.
+/// `pasted` says whether its paste is recorded as begun.
+fn withdraws(outcome: Outcome, pasted: bool) -> bool {
+    match outcome {
+        Outcome::Unissued { .. } => pasted,
+        Outcome::Failed {
+            reason:
+                DeliveryFailure::Timeout
+                | DeliveryFailure::InputDraft
+                | DeliveryFailure::InputInteraction
+                | DeliveryFailure::InputUnknown,
+            text_written: TextWritten::None,
+            ..
+        } => !pasted,
+        _ => false,
+    }
+}
+
 impl Deliveries {
+    /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
+    pub(super) fn still_to_type(&self, number: u64) -> bool {
+        self.lock()
+            .agents
+            .get(&number)
+            .is_some_and(|delivery| !delivery.pasted)
+    }
+
     /// The deadline set at paste start, if later than `deadline` (MSG-55).
     fn moved_past(&self, number: u64, deadline: Instant) -> Option<Instant> {
         let open = self.lock();
@@ -126,12 +222,21 @@ impl Deliveries {
         (later > deadline).then_some(later)
     }
 
-    pub(super) fn settle(&self, numbers: &[u64], outcome: Outcome, warns: bool) -> bool {
-        if numbers.is_empty() {
-            return true;
-        }
+    /// Ends the deliveries among `numbers` still open, as [`Deliveries::settle_open`] does.
+    pub(super) fn settle(
+        &self,
+        numbers: &[u64],
+        outcome: Outcome,
+        warns: bool,
+    ) -> ledger::Settlement {
         let mut open = self.lock();
-        self.settle_open(&mut open.agents, numbers, outcome, warns)
+        let still_open = numbers
+            .iter()
+            .filter(|number| open.agents.contains_key(number));
+        ledger::Settlement {
+            open_before: still_open.copied().collect(),
+            retry: !self.settle_open(&mut open.agents, numbers, outcome, warns),
+        }
     }
 
     /// Ends the open deliveries among `numbers` as `outcome` says, `open` held: writes them and the
@@ -146,7 +251,7 @@ impl Deliveries {
         outcome: Outcome,
         warns: bool,
     ) -> bool {
-        let unissued = matches!(outcome, Outcome::Withdrawn { .. });
+        let unissued = matches!(outcome, Outcome::Unissued { .. });
         let ending: Vec<u64> = numbers
             .iter()
             .copied()
@@ -159,7 +264,7 @@ impl Deliveries {
             return true;
         }
         let at = facade_base::time::iso_now();
-        let delivery = outcome.delivery(&at);
+        let delivery = delivery_of(outcome, &at);
         let writes: Vec<(u64, &Delivery)> =
             ending.iter().map(|number| (*number, &delivery)).collect();
         let mut withdrawals: Vec<u64> = ending
@@ -167,7 +272,7 @@ impl Deliveries {
             .copied()
             .filter(|number| {
                 let delivery = &open[number];
-                delivery.message.from != FACADE && outcome.withdraws(delivery.pasted)
+                delivery.message.from != FACADE && withdraws(outcome, delivery.pasted)
             })
             .collect();
         let due = Due::now();
@@ -257,7 +362,7 @@ impl Deliveries {
                 && delivery.status == DeliveryStatus::Failure
                 && let Some(reason) = delivery.reason
             {
-                warn(&super::failure_warning(
+                warn(&failure_warning(
                     &ended.message.from,
                     number,
                     &ended.message.to,

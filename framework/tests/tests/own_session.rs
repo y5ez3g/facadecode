@@ -5,9 +5,10 @@
 //! the start and not at a resume.
 
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
 
+use facade_scenarios::resume::KEEPS_WRITING;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -25,41 +26,55 @@ struct Run {
 }
 
 impl Run {
+    /// Has `cli` run `program`, the test CLI, in `home`.
+    fn of(home: TestHome, cli: &str, program: &Path) -> Run {
+        let entry = json!({ "clis": { cli: { "type": cli, "program": program } } });
+        std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
+        Run {
+            args: home.folder().join("launch.args"),
+            home,
+        }
+    }
+
     /// Starts `cli` as `worker` with `words`; the CLI got them unchanged, among its arguments.
     fn start(cli: &str, words: &[&str]) -> (Run, Vec<String>) {
         let home = TestHome::new(&format!("own-{cli}"));
-        let entry = json!({ "clis": { cli: { "type": cli, "program": test_binaries().fakecli } } });
-        std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
-        let run = Run {
-            args: home.folder().join("launch.args"),
-            home,
-        };
-        let mut start = vec!["start", "-d", "--name", "worker", cli];
-        start.extend_from_slice(words);
-        run.facade(&start);
-        let started = run.launched();
-        assert!(
-            started.windows(words.len()).any(|at| at == words),
-            "{started:?}"
-        );
+        let run = Run::of(home, cli, &test_binaries().fakecli);
+        let started = run.starts(cli, words);
         (run, started)
     }
 
+    fn starts(&self, cli: &str, words: &[&str]) -> Vec<String> {
+        let mut start = vec!["start", "-d", "--name", "worker", cli];
+        start.extend_from_slice(words);
+        self.facade(&start);
+        let started = self.launched();
+        assert!(
+            words.is_empty() || started.windows(words.len()).any(|at| at == words),
+            "{started:?}"
+        );
+        started
+    }
+
     fn facade(&self, args: &[&str]) {
-        let output = self
-            .home
-            .command(&test_binaries().facade)
-            .env("FAKECLI_ARGS", &self.args)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
+        let output = self.output(args);
         assert!(
             output.status.success(),
             "facade {args:?}: {}{}",
             stdout(&output),
             stderr(&output)
         );
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        self.home
+            .command(&test_binaries().facade)
+            .env("FAKECLI_ARGS", &self.args)
+            .envs([KEEPS_WRITING])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
     }
 
     /// The arguments of the latest launch; the file goes, for the next one. OpenCode's version
@@ -87,6 +102,12 @@ impl Run {
 
     /// Reports `session` as the CLI's session-start hook does, into the run's session file.
     fn report(&self, session: &str) {
+        self.hook(session, None);
+        self.records(session);
+    }
+
+    /// Runs the session-start hook with `session`, which the CLI keeps in `saved_in` if given.
+    fn hook(&self, session: &str, saved_in: Option<&std::path::Path>) {
         let runs = self.home.path.join("framework/runs/a1");
         let run = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
         let mut hook = self
@@ -99,14 +120,15 @@ impl Run {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let input = json!({ "hook_event_name": "SessionStart", "session_id": session });
+        let input = json!({
+            "hook_event_name": "SessionStart", "session_id": session, "transcript_path": saved_in,
+        });
         hook.stdin
             .take()
             .unwrap()
             .write_all(input.to_string().as_bytes())
             .unwrap();
         assert!(hook.wait().unwrap().success());
-        self.records(session);
     }
 
     fn records(&self, session: &str) {
@@ -149,11 +171,114 @@ impl Run {
         resumed
     }
 
+    /// Saves `session` with a first message, as `cli` does. Qoder keeps its sessions as Claude Code
+    /// does, in a folder of its own.
+    fn saves_session(&self, cli: &str, session: &str) {
+        if cli == "copilot" {
+            return self.saves_copilot_session(session);
+        }
+        self.home.save_claude_session(session, PROMPT);
+        if cli == "qoder" {
+            let user = self.home.user_home();
+            let _ = std::fs::remove_dir_all(user.join(".qoder/projects"));
+            std::fs::create_dir_all(user.join(".qoder")).unwrap();
+            std::fs::rename(user.join(".claude/projects"), user.join(".qoder/projects")).unwrap();
+        }
+    }
+
+    /// Saves `session` as Copilot does, which resumes only a session it saved (START-51).
+    fn saves_copilot_session(&self, session: &str) {
+        let saved = self
+            .home
+            .user_home()
+            .join(".copilot/session-state")
+            .join(session);
+        std::fs::create_dir_all(&saved).unwrap();
+        let cwd = facade_base::files::real_path(&self.home.project).unwrap();
+        let workspace = format!("id: {session}\ncwd: {}\n", cwd.display());
+        std::fs::write(saved.join("workspace.yaml"), workspace).unwrap();
+        let message = json!({
+            "type": "user.message", "id": "e1", "timestamp": "2026-12-04T00:00:00Z", "parentId": null,
+            "data": { "content": "Hello" },
+        });
+        std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
+    }
+
     fn stopped_and_resumed(&self) -> Vec<String> {
         self.facade(&["stop", "worker"]);
         self.home.wait_for_agent_end("worker");
         self.facade(&["resume", "-d", "worker"]);
         self.launched()
+    }
+}
+
+/// The session ID that `args` give a new session, in either way of writing an option's value.
+fn given_session(args: &[String]) -> String {
+    let glued = args
+        .iter()
+        .find_map(|word| word.strip_prefix("--session-id="));
+    glued
+        .or_else(|| option_value(args, "--session-id"))
+        .unwrap_or_else(|| panic!("no session ID in {args:?}"))
+        .to_owned()
+}
+
+/// LIFE-48: a start that chooses no session records the ID Facade Framework gives the CLI, and a
+/// resume uses it though no hook ever reported one. A report during the run, as after `/clear`,
+/// takes its place.
+#[test]
+fn life_48_a_new_session_resumes_without_a_report_from_its_cli() {
+    for cli in ["claude", "copilot", "qoder"] {
+        // Copilot takes both options with the value glued on.
+        let resume = |session: &str| match cli {
+            "copilot" => vec![format!("--resume={session}")],
+            _ => vec!["--resume".to_owned(), session.to_owned()],
+        };
+        let resumes = |run: &Run, session: &str| {
+            let words = resume(session);
+            let words: Vec<_> = words.iter().map(String::as_str).collect();
+            run.resumes(&[], session, &words);
+        };
+        let (run, started) = Run::start(cli, &[]);
+        let session = given_session(&started);
+        run.records(&session);
+        run.saves_session(cli, &session);
+        resumes(&run, &session);
+        run.report(REPORTED);
+        run.saves_session(cli, REPORTED);
+        resumes(&run, REPORTED);
+    }
+}
+
+/// LIFE-24: a run of these CLIs that ended before its first message has no conversation to resume,
+/// so a resume starts a new session with an ID of its own: where no hook reported the session, and
+/// where one named the file the CLI had yet to write.
+#[test]
+fn life_24_a_resume_of_a_conversation_that_never_began_starts_a_new_session() {
+    for cli in ["claude", "copilot", "qoder"] {
+        let (run, started) = Run::start(cli, &[]);
+        let mut session = given_session(&started);
+        run.records(&session);
+        let file = run.home.folder().join("not-written.jsonl");
+        for report in [false, true] {
+            if report {
+                run.hook(&session, Some(&file));
+                assert!(
+                    wait_until(secs(30), || run.agent()["session"].is_null()),
+                    "{}",
+                    run.agent()
+                );
+            }
+            let resumed = run.stopped_and_resumed();
+            assert!(
+                !resumed
+                    .iter()
+                    .any(|word| word.contains("--resume") || word.contains(&session)),
+                "{cli}: {resumed:?}"
+            );
+            session = given_session(&resumed);
+            run.records(&session);
+        }
     }
 }
 
@@ -256,21 +381,7 @@ fn oh_my_pi_resumes_after_its_own_resume_option() {
 fn copilot_resumes_after_its_own_resume_option() {
     let (run, _) = Run::start("copilot", &[&format!("--resume={CHOSEN}")]);
     run.report(REPORTED);
-    // Copilot resumes only a session it saved (START-51).
-    let saved = run
-        .home
-        .user_home()
-        .join(".copilot/session-state")
-        .join(REPORTED);
-    std::fs::create_dir_all(&saved).unwrap();
-    let cwd = facade_base::files::real_path(&run.home.project).unwrap();
-    let workspace = format!("id: {REPORTED}\ncwd: {}\n", cwd.display());
-    std::fs::write(saved.join("workspace.yaml"), workspace).unwrap();
-    let message = json!({
-        "type": "user.message", "id": "e1", "timestamp": "2026-12-04T00:00:00Z", "parentId": null,
-        "data": { "content": "Hello" },
-    });
-    std::fs::write(saved.join("events.jsonl"), format!("{message}\n")).unwrap();
+    run.saves_copilot_session(REPORTED);
     run.resumes(&[], REPORTED, &[&format!("--resume={REPORTED}")]);
 }
 
@@ -465,4 +576,87 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
         &format!("session {REPORTED}")
     ));
     run.records(REPORTED);
+}
+
+/// How a launch refuses the OpenCode that [`install_opencode`] puts in place as version 1.19.6.
+const TOO_OLD: &str = "Error: OpenCode 1.19.6 is not supported. Facade Framework requires OpenCode \
+                       2.x or later. If installed through npm, please run npm uninstall -g \
+                       opencode-ai, then npm install -g @opencode/cli.\n";
+
+/// Puts OpenCode `version` into `home`'s folder as npm installs it, with a `package.json` that says
+/// the version. Returns its program, the test CLI.
+fn install_opencode(home: &TestHome, version: &str) -> PathBuf {
+    let folder = home.folder().join("opencode");
+    let program = folder.join(format!("opencode{}", std::env::consts::EXE_SUFFIX));
+    if !program.exists() {
+        std::fs::create_dir_all(&folder).unwrap();
+        copy_executable(&test_binaries().fakecli, &program);
+    }
+    let package = json!({ "name": "opencode-ai", "version": version });
+    std::fs::write(folder.join("package.json"), package.to_string()).unwrap();
+    program
+}
+
+/// START-68, LIFE-24: a resume refuses a CLI that became too old since the start, and leaves the
+/// agent as it ended. With a supported version again, the agent resumes.
+#[test]
+fn start_68_life_24_a_resume_refuses_a_cli_that_became_too_old() {
+    let home = TestHome::new("own-too-old");
+    let program = install_opencode(&home, "2.1.4");
+    let run = Run::of(home, "opencode", &program);
+    run.starts("opencode", &[]);
+    run.report(REPORTED);
+    run.facade(&["stop", "worker"]);
+    run.home.wait_for_agent_end("worker");
+    let ended = run.agent();
+    install_opencode(&run.home, "1.19.6");
+    let refused = run.output(&["resume", "-d", "worker"]);
+    assert!(!refused.status.success(), "{}", stdout(&refused));
+    assert!(
+        stderr(&refused).starts_with(TOO_OLD),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(run.agent(), ended);
+    install_opencode(&run.home, "2.1.4");
+    run.facade(&["resume", "-d", "worker"]);
+    let resumed = run.launched();
+    let session = ["--session", REPORTED];
+    assert!(resumed.windows(2).any(|at| at == session), "{resumed:?}");
+}
+
+/// START-68, LIFE-27: a saved session that opens as a new agent needs a supported CLI as any start
+/// does, and the refusal comes before the agent has a number.
+#[test]
+fn start_68_life_27_a_saved_session_is_refused_a_cli_that_is_too_old() {
+    const SAVED: &str = "ses_1F2e3D";
+    let home = TestHome::new("own-saved-too-old");
+    let program = install_opencode(&home, "1.19.6");
+    let run = Run::of(home, "opencode", &program);
+    let folder = run.home.user_home().join(".local/share/opencode");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = facade_base::files::real_path(&run.home.project).unwrap();
+    let sessions = rusqlite::Connection::open(folder.join("opencode.db")).unwrap();
+    let table = "CREATE TABLE session (id, parent_id, directory, title, time_updated)";
+    sessions.execute(table, []).unwrap();
+    let row = "INSERT INTO session VALUES (?, NULL, ?, 'Fix the bug', 1)";
+    let values = [SAVED, project.to_str().unwrap()];
+    sessions.execute(row, values).unwrap();
+    drop(sessions);
+    let refused = run.output(&["resume", "-d", SAVED]);
+    assert!(!refused.status.success(), "{}", stdout(&refused));
+    assert!(
+        stderr(&refused).starts_with(TOO_OLD),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(run.home.agents().is_empty(), "{:?}", run.home.agents());
+    install_opencode(&run.home, "2.1.4");
+    run.facade(&["resume", "-d", SAVED]);
+    let resumed = run.launched();
+    let session = ["--session", SAVED];
+    assert!(resumed.windows(2).any(|at| at == session), "{resumed:?}");
+    let agents = run.home.agents();
+    assert_eq!(agents.len(), 1, "{agents:?}");
+    assert_eq!(agents[0]["reference"]["agent_id"], "a1", "{agents:?}");
 }

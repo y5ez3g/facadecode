@@ -145,11 +145,11 @@ Remove-Item -LiteralPath $env:FACADE_HOME -Recurse -Force
 | --- | --- | --- |
 | `crates/base` | `facade-base` | What every part shares: both protocols and their framing, the daemon client, what Facade Framework asks of the operating system, the settings file, and the texts a model reads |
 | `crates/screen` | `facade-screen` | A headless terminal for one agent: its screen and scrollback, replies to terminal queries, and full redraws |
-| `crates/kernel` | `facade-kernel` | The driver interface and shared logic for starting and resuming CLIs, configuring tools, managing sessions, encoding input and reading the screen. The kernel names no CLI |
+| `crates/kernel` | `facade-kernel` | The driver interface and shared logic for starting and resuming CLIs, configuring tools, managing sessions, encoding input and reading the screen, and the running agents with their terminals, screens and states. The kernel names no CLI |
 | `crates/drivers` | `facade-drivers` | What Facade Framework knows of each CLI: how it starts and resumes, how the screen shows dialogs and state, its session files, and Facade Framework's way into it |
 | `crates/keeper` | `facade-keeper` | `facade keeper`: the parent of every CLI. It holds each terminal so the terminal outlives a daemon, and keeps a daemon running |
 | `crates/relay` | `facade-relay` | `facade-mcp`: passes each MCP line between a CLI and the daemon |
-| `crates/daemon` | `facade-daemon` | `facade daemon`: the agents, their screens, state and messages, windows and guests, the store, and the protocol server |
+| `crates/daemon` | `facade-daemon` | `facade daemon`: the list of agents, their messages, windows and guests, the store, and the protocol server |
 | `crates/facade` | `facade` | The `facade` program: its commands, `attach`, the hooks, and the entry points of both services |
 | `tests` | `facade-scenarios` | Scenario tests, the test CLI `facade-fakecli`, and the stress test `facade-stress` |
 | `vendor/alacritty_terminal` | `alacritty_terminal` | The terminal emulator, with the changes [vendor/README.md](vendor/README.md) lists |
@@ -159,8 +159,8 @@ Remove-Item -LiteralPath $env:FACADE_HOME -Recurse -Force
 | `scripts` | — | The full test run, the check for leftover processes, the check of each commit, and the check that agents outlive an SSH login |
 
 Production dependencies point from higher layers to lower ones. The base and screen crates form the lowest layer,
-followed by kernel, then drivers, keeper and daemon, with facade at the top. The daemon uses the drivers crate only in
-its tests. The relay depends on no other Facade Framework crate.
+followed by kernel, then drivers, keeper and daemon, with facade at the top. The kernel and the daemon use the drivers
+crate only in their tests. The relay depends on no other Facade Framework crate.
 
 ## Read next
 

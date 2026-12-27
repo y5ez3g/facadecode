@@ -1,17 +1,16 @@
-//! What a run's command line is made of, before runs prepares it: its configured CLI entry
+//! What a run's command line is made of, before the runtime prepares it: its configured CLI entry
 //! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
 //!
-//! `facade_kernel::entries` reads the entry, locates the program and prepares arguments to save
-//! and replay. `facade_kernel::arguments` parses the command line. `facade_kernel::environment`
-//! defines which variables the run adds or omits. The `runs` module assembles the final command
-//! line with `facade_kernel::launch::plan`.
+//! `facade_kernel::entries` reads the entry and prepares arguments to save and replay.
+//! `facade_kernel::arguments` parses the command line. `facade_kernel::runtime` finds the program
+//! ([`Want::resolve`]), adds the variables and arguments of the run itself, such as those of its
+//! tools, and assembles the final command line.
 
 #[cfg(unix)]
 mod login_inventory;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
 
 use crate::operations::StartRequest;
@@ -22,10 +21,10 @@ use facade_base::settings::Settings;
 use facade_kernel::arguments;
 use facade_kernel::catalog::Cli;
 use facade_kernel::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::runtime::{Resolved, Want};
 use facade_kernel::session;
 
 use crate::catalog::catalog;
-use tokio::io::AsyncReadExt;
 
 use crate::{Daemon, blocking_in_place};
 
@@ -55,12 +54,7 @@ pub(crate) struct Configured {
     pub(crate) built_in: Option<&'static Cli>,
     /// The settings file entry that supplies this CLI.
     entry: Entry,
-    /// The program its entry names in place of its rule's, once found where it starts
-    /// ([`Configured::find_program`]).
-    pub(crate) program: Option<String>,
-    pub(crate) options: LaunchOptions,
-    /// The start's environment with its entry's `env` over it.
-    pub(crate) env: BTreeMap<String, String>,
+    options: LaunchOptions,
 }
 
 /// Selects the configured CLI for a start. Unknown entries get the choices available here.
@@ -94,9 +88,7 @@ pub(crate) fn configure(
         cli: entry.name.clone(),
         built_in: entry.cli(),
         entry: entry.clone(),
-        program: None,
         options,
-        env: entry.environment(&args.env),
     })
 }
 
@@ -127,14 +119,6 @@ fn with_available_clis(mut error: ErrorBody, available: &[String]) -> ErrorBody 
     error
 }
 
-/// What this machine's login shell reads for its PATH, where a start's environment came from it,
-/// as on a start from another machine, rather than from a terminal: a CLI set up in `~/.zshrc` or
-/// `~/.bashrc` runs in a terminal but not there. None on Windows, which has no login shell.
-fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
-    let shell = facade_base::system::login_shell()?;
-    Some(facade_base::system::login_path_hint(&shell, env))
-}
-
 impl Configured {
     /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
     /// session and without its start prompt, which the CLI still gets at start (START-64).
@@ -146,100 +130,26 @@ impl Configured {
         options
     }
 
-    /// The variables its entry's `env` sets or removes (SET-10).
-    pub(crate) fn entry_variables(&self) -> Vec<String> {
-        entry_variables(&self.entry)
-    }
-
-    /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
-    /// (a worktree it asks for: SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry
-    /// or its type names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45).
-    /// Where `from_login_shell`, `env` came from the login shell, and a program missing from its
-    /// PATH says which file that shell reads.
-    pub(crate) fn find_program(
-        &mut self,
+    /// Finds what the start `args` runs in `cwd`, once that folder is made (a worktree it asks for:
+    /// SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry or its type
+    /// names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45), with the CLIs that can.
+    pub(crate) fn resolve(
+        &self,
         cwd: &str,
         settings: &Settings,
-        env: &BTreeMap<String, String>,
-        from_login_shell: bool,
-    ) -> Result<(), ErrorBody> {
-        let folder = Path::new(cwd);
-        let program =
-            blocking_in_place(
-                || match from_login_shell.then(|| login_shell_hint(env)).flatten() {
-                    Some(hint) => self
-                        .entry
-                        .resolve_program_from_login_shell(folder, &self.env, &hint),
-                    None => self.entry.resolve_program(folder, &self.env),
-                },
-            )
-            .map_err(|error| {
-                with_available_clis(
-                    error,
-                    &available_clis(&entries::read(catalog(), settings), env, folder),
-                )
-            })?;
-        self.program = Some(program.to_string_lossy().into_owned());
-        Ok(())
-    }
-
-    /// Checks the explicit launch's supported version before any run is created.
-    pub(crate) async fn check_launch_version(
-        &self,
-        folder: &str,
-        budget: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let Some(program) = self.program.as_deref() else {
-            return Ok(());
+        args: &StartRequest,
+    ) -> Result<Resolved, ErrorBody> {
+        let want = Want {
+            entry: &self.entry,
+            options: self.options.clone(),
+            env: &args.env,
+            from_login_shell: args.from_login_shell,
+            folder: cwd,
         };
-        let words = blocking_in_place(|| {
-            self.entry.launch_version_probe(
-                Path::new(program),
-                Path::new(folder),
-                &self.env,
-                &self.options.args,
-            )
-        })?;
-        let Some(words) = words else {
-            return Ok(());
-        };
-        let Some((runner, args)) = words.split_first() else {
-            return Ok(());
-        };
-        let mut env = self.env.clone();
-        crate::runs::clean_inherited(&mut env);
-        let mut command = tokio::process::Command::from(facade_base::programs::command(runner));
-        command
-            .args(args)
-            .current_dir(folder)
-            .env_clear()
-            .envs(env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        let limit = Duration::from_secs(2);
-        facade_base::perf_count!("spawn.version", 1);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(_) => return Ok(()),
-        };
-        let read = async {
-            const MAX_VERSION_BYTES: u64 = 4096;
-            let mut output = Vec::new();
-            let mut stdout = child.stdout.take()?.take(MAX_VERSION_BYTES + 1);
-            stdout.read_to_end(&mut output).await.ok()?;
-            if output.len() as u64 > MAX_VERSION_BYTES || !child.wait().await.ok()?.success() {
-                return None;
-            }
-            String::from_utf8(output).ok()
-        };
-        if let Ok(Some(output)) =
-            tokio::time::timeout(budget.map_or(limit, |budget| budget.min(limit)), read).await
-        {
-            self.entry.check_launch_version(&output)?;
-        }
-        Ok(())
+        blocking_in_place(|| want.resolve()).map_err(|error| {
+            let entries = entries::read(catalog(), settings);
+            with_available_clis(error, &available_clis(&entries, &args.env, Path::new(cwd)))
+        })
     }
 }
 
@@ -263,33 +173,18 @@ fn by_entry(mut error: ErrorBody, entry: &Entry) -> ErrorBody {
     error
 }
 
-/// What a resume runs (SET-16, LIFE-25): the entry `cli` names in `settings` as they are now,
-/// which must still run `rule`'s CLI, with its words and program found from `cwd` in the
-/// environment `env` its entry gives.
-pub(crate) struct Resumed {
-    pub(crate) words: Vec<String>,
-    pub(crate) program: Option<String>,
-    pub(crate) env: BTreeMap<String, String>,
-    /// The variables its entry's `env` sets or removes in `env` (SET-10).
-    pub(crate) entry_variables: Vec<String>,
-}
-
-/// The entry an agent of `rule`, that ran entry `cli`, resumes with in `cwd` and environment
-/// `env`: refused where the entry is gone, its settings stop it, its program cannot run there,
-/// or it runs another CLI now. Where `from_login_shell`, `env` came from the login shell, and a
-/// program missing from its PATH says which file that shell reads, as for a start. A resume takes
-/// no model or effort of its own.
+/// The entry with which an agent of `built_in` that ran entry `cli` resumes in `cwd` with `env`
+/// (SET-16, LIFE-25). Refused where `settings`, as they are now, no longer have it, its settings
+/// stop it or it runs another CLI now.
 pub(crate) fn resume_entry(
     settings: &Settings,
     built_in: &'static Cli,
     cli: &str,
     cwd: &str,
     env: &BTreeMap<String, String>,
-    from_login_shell: bool,
-    saved: LaunchOptions,
-) -> Result<Resumed, ErrorBody> {
+) -> Result<Entry, ErrorBody> {
     let all = entries::read(catalog(), settings);
-    let Some(entry) = entries::find(&all, cli) else {
+    if entries::find(&all, cli).is_none() {
         let file = facade_base::settings::settings_file()
             .map(|file| facade_base::settings::shown(&file))
             .unwrap_or_default();
@@ -299,14 +194,8 @@ pub(crate) fn resume_entry(
             quoted(cli)
         );
         return Err(ErrorBody::new(Reason::Unavailable, message));
-    };
-    entries::select(&all, cli, Path::new(cwd), env)?;
-    let hint = from_login_shell.then(|| login_shell_hint(env)).flatten();
-    let env = entry.environment(env);
-    let program = blocking_in_place(|| match &hint {
-        Some(hint) => entry.resolve_program_from_login_shell(Path::new(cwd), &env, hint),
-        None => entry.resolve_program(Path::new(cwd), &env),
-    })?;
+    }
+    let entry = entries::select(&all, cli, Path::new(cwd), env)?;
     let runs_now = entry.cli();
     if runs_now.is_none_or(|now| now.name() != built_in.name()) {
         let now = runs_now.map_or("a program", Cli::display_name);
@@ -321,46 +210,12 @@ pub(crate) fn resume_entry(
             entry,
         ));
     }
-    arguments::check_managed_options(built_in, &saved.args).map_err(ErrorBody::invalid_argument)?;
-    let mut words = arguments::replay_choices(
-        built_in,
-        saved.model.as_deref(),
-        saved.effort.as_deref(),
-        &saved.args,
-    );
-    words.extend(saved.args);
-    Ok(Resumed {
-        words,
-        program: Some(program.to_string_lossy().into_owned()),
-        env,
-        entry_variables: entry_variables(entry),
-    })
-}
-
-/// The variables `entry`'s `env` sets or removes (SET-10).
-fn entry_variables(entry: &Entry) -> Vec<String> {
-    entry.env.iter().map(|(name, _)| name.clone()).collect()
+    Ok(entry.clone())
 }
 
 /// `text` quoted as a problem quotes it: a JSON string.
 fn quoted(text: &str) -> String {
     serde_json::to_string(text).expect("a string is JSON")
-}
-
-/// The environment a creator's CLI started with, `read` from its process, less the wiring and
-/// launch settings its rule added and what its entry's `env` set or removed, so one CLI's settings
-/// never reach another's (START-41, START-57). The caller read the running process by its
-/// keeper-verified identity.
-pub(crate) fn creator_environment(
-    read: Option<BTreeMap<String, String>>,
-    cli: Option<&Cli>,
-) -> Result<BTreeMap<String, String>, &'static str> {
-    let Some(mut env) = read else {
-        return Err("its CLI is not running");
-    };
-    crate::runs::restore_launch_environment(&mut env, cli);
-    env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
-    Ok(env)
 }
 
 impl Daemon {
@@ -371,13 +226,12 @@ impl Daemon {
     ) -> Result<CliListResult, ErrorBody> {
         #[cfg(unix)]
         if environment.is_empty() {
+            let runtime = self.runtime.clone();
             let login = self
                 .login_inventory
-                .context(async {
+                .context(async move {
                     let (mut environment, home) = read_login_environment().await?;
-                    blocking_in_place(|| {
-                        crate::runs::restore_launch_environment(&mut environment, None);
-                    });
+                    blocking_in_place(|| runtime.restore_environment(&mut environment));
                     Ok(login_inventory::LoginContext { environment, home })
                 })
                 .await?;
@@ -406,7 +260,7 @@ impl Daemon {
                 (environment, folder.unwrap_or(home))
             }
         };
-        blocking_in_place(|| crate::runs::restore_launch_environment(&mut environment, None));
+        blocking_in_place(|| self.runtime.restore_environment(&mut environment));
         Ok((environment, folder))
     }
 
@@ -498,74 +352,4 @@ fn cli_problem(
     let program =
         blocking_in_place(|| entry.resolve_program(Path::new(folder), &entry.environment(env)));
     Some(program.map(|_| ()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A verified run supplies its ordinary environment without relay wiring or old identity.
-    #[test]
-    fn a_creator_s_environment_comes_without_what_its_rule_added() {
-        let fake = crate::catalog::cli(Some("fake")).unwrap();
-        let read: BTreeMap<String, String> = [
-            ("FACADE_AGENT", "a1"),
-            ("FAKECLI_MCP", "/opt/facade-mcp"),
-            ("FAKECLI_SESSION_HOOK", "/opt/facade hook"),
-            ("MINE", "kept"),
-        ]
-        .into_iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect();
-        let env = creator_environment(Some(read.clone()), Some(fake)).unwrap();
-        assert_eq!(
-            env.keys().collect::<Vec<_>>(),
-            ["MINE"],
-            "the person's own stays and the rule's goes"
-        );
-        assert_eq!(
-            creator_environment(Some(read.clone()), None).unwrap(),
-            read.iter()
-                .filter(|(name, _)| name.as_str() != "FACADE_AGENT")
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-            "only the legacy identity is removed without a rule"
-        );
-        let hidden = read
-            .into_iter()
-            .filter(|(name, _)| name != "FACADE_AGENT")
-            .collect();
-        assert_eq!(creator_environment(Some(hidden), Some(fake)).unwrap(), env);
-        assert_eq!(
-            creator_environment(None, Some(fake)),
-            Err("its CLI is not running")
-        );
-    }
-
-    /// START-57: The source agent ID identifies the private directory Copilot added.
-    #[test]
-    fn a_copilot_child_keeps_only_the_person_s_instruction_directories() {
-        let read = BTreeMap::from([
-            ("FACADE_HOME".into(), "/home/.facade".into()),
-            ("FACADE_AGENT".into(), "a1".into()),
-            (
-                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS".into(),
-                "/person,/home/.facade/framework/runs/a1/1f/copilot-instructions,/project".into(),
-            ),
-        ]);
-        let copilot = crate::catalog::cli(Some("copilot")).unwrap();
-        let inherited = creator_environment(Some(read.clone()), Some(copilot)).unwrap();
-        assert_eq!(
-            inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
-            "/person,/project"
-        );
-        assert!(!inherited.contains_key("FACADE_AGENT"));
-
-        let mut shell = read;
-        facade_kernel::environment::leave_runs(crate::catalog::catalog(), &mut shell);
-        assert_eq!(
-            shell["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
-            "/person,/project"
-        );
-    }
 }

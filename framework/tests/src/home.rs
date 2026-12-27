@@ -6,6 +6,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use facade_base::process::ProcessIdentity;
 use serde_json::{Value, json};
 
 use crate::*;
@@ -87,7 +88,7 @@ pub struct TestAgent {
     /// reachable machine; the address names this agent alone.
     pub address: String,
     pub pid: i32,
-    pub process: facade_base::process::ProcessIdentity,
+    pub process: ProcessIdentity,
 }
 
 static HOMES: AtomicU64 = AtomicU64::new(0);
@@ -518,6 +519,33 @@ impl TestHome {
         );
     }
 
+    /// The folder of agent `id`'s run.
+    pub fn run_folder(&self, id: &str) -> PathBuf {
+        facade_kernel::session::run_folder(&self.path.join("framework/runs"), id)
+            .expect("the agent has one run folder")
+    }
+
+    /// The names in the folder of agent `id`'s run, in order.
+    pub fn run_files(&self, id: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(self.run_folder(id)).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Waits until the folder of agent `id`'s ended run holds `files` alone.
+    #[track_caller]
+    pub fn expect_run_files(&self, id: &str, files: &[&str]) {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || self.run_files(id) == files),
+            "{id}'s run keeps {:?}\n{}",
+            self.run_files(id),
+            self.daemon_log()
+        );
+    }
+
     /// `facade`, run with an empty home folder of the test's own, so that no CLI settings of the
     /// person running the tests are read.
     pub fn facade_in_an_empty_home(&self) -> Command {
@@ -641,15 +669,12 @@ impl TestHome {
         let record = self
             .agent_record(&id)
             .unwrap_or_else(|| panic!("{id} is not listed"));
-        let pid = record["pid"]
-            .as_i64()
-            .unwrap_or_else(|| panic!("{id}'s record names no process: {record}"))
-            as i32;
+        let process = process_of(&record);
         TestAgent {
-            process: process_identity(pid),
             id,
             address,
-            pid,
+            pid: process.pid as i32,
+            process,
         }
     }
 
@@ -703,11 +728,23 @@ impl TestHome {
             .collect()
     }
 
-    /// The PID of the daemon that answers `hello`, if one does. It starts nothing.
+    /// The PID of the daemon that answers `hello`, if one does. It starts nothing. To tell two daemons
+    /// apart, use [`TestHome::daemon`].
     pub fn daemon_pid(&self) -> Option<i32> {
         self.hello_result()
             .and_then(|hello| hello["pid"].as_i64())
             .map(|pid| pid as i32)
+    }
+
+    /// The daemon that answers `hello`, if one does, as its lock records it. It starts nothing. On
+    /// Windows the next daemon can have the same PID; its birth value still differs.
+    pub fn daemon(&self) -> Option<ProcessIdentity> {
+        let answers = self.daemon_pid()?;
+        let (pid, birth) = self.lock_record("daemon")?;
+        (pid == answers).then_some(ProcessIdentity {
+            pid: pid as u32,
+            birth,
+        })
     }
 
     /// Finds this test's processes: those whose environment selects its Facade home, and those
@@ -776,6 +813,7 @@ impl Drop for TestHome {
         // Remove sockets left by killed processes.
         let _ = std::fs::remove_file(self.keeper_socket());
         let _ = std::fs::remove_file(self.daemon_socket());
+        facade_base::ssh::remove_ssh_control_dir(&self.path);
         if std::env::var_os("FACADE_SCENARIO_KEEP").is_none()
             && let Some(base) = self.path.parent()
         {
@@ -873,27 +911,24 @@ impl TestHome {
         );
     }
 
-    /// Kills the daemon at once and returns its process ID.
-    pub fn kill_daemon(&self) -> i32 {
-        let pid = self
-            .hello_result()
-            .and_then(|hello| hello["pid"].as_i64())
-            .expect("expected a running daemon") as i32;
-        kill_process(pid);
-        pid
+    /// Kills the daemon at once and returns which process it was.
+    pub fn kill_daemon(&self) -> ProcessIdentity {
+        let daemon = self.daemon().expect("expected a running daemon");
+        kill_process(daemon.pid as i32);
+        daemon
     }
 
     /// Waits for a replacement daemon to respond to hello after recovery finishes, for `timeout` or
     /// as long as a loaded machine may take, whichever is longer: each caller waits for one that
-    /// has to come. Returns its process ID.
-    pub fn wait_for_daemon_after(&self, old: i32, timeout: std::time::Duration) -> Option<i32> {
+    /// has to come. Returns the replacement.
+    pub fn wait_for_daemon_after(
+        &self,
+        old: ProcessIdentity,
+        timeout: std::time::Duration,
+    ) -> Option<ProcessIdentity> {
         let mut found = None;
         wait_until(timeout.max(LOADED_TIMEOUT), || {
-            found = self
-                .hello_result()
-                .and_then(|hello| hello["pid"].as_i64())
-                .map(|pid| pid as i32)
-                .filter(|pid| *pid != old);
+            found = self.daemon().filter(|daemon| *daemon != old);
             found.is_some()
         });
         found
@@ -953,7 +988,7 @@ impl TestHome {
         );
         for service in ["keeper", "daemon"] {
             if let Some((pid, birth)) = self.lock_record(service) {
-                let identity = facade_base::process::ProcessIdentity {
+                let identity = ProcessIdentity {
                     pid: pid as u32,
                     birth,
                 };
@@ -966,12 +1001,13 @@ impl TestHome {
     }
 }
 
-/// A stand-in for `cli` in `bin` that writes the arguments it was given to the file `argv`, one a
-/// line, and waits. It moves the file into place once whole, so a test never reads part of it.
+/// Installs a stand-in for `cli` in `bin`. It writes one argument per line and moves the completed
+/// file to `argv` so a test never reads a partial list. It then writes a blank line every half
+/// second to prompt the daemon to check the session file.
 pub fn stand_in(bin: &Path, cli: &str, argv: &Path) {
     let script = format!(
         "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > '{0}.part'\nmv \
-         '{0}.part' '{0}'\nexec sleep 600\n",
+         '{0}.part' '{0}'\nwhile echo; do sleep 0.5; done\n",
         argv.display()
     );
     install_script(bin, cli, &script);

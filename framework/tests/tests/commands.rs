@@ -966,7 +966,8 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
     let _ = foreground.wait();
     let next = home
         .wait_for_daemon_after(old, secs(20))
-        .expect("the keeper starts the daemon again");
+        .expect("the keeper starts the daemon again")
+        .pid as i32;
     assert!(
         command_of(next).starts_with(&format!("{} daemon", daemon_image.display())),
         "the next daemon runs {}",

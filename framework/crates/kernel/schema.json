@@ -2,6 +2,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "format": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "The format version, currently `1`. This build rejects any other version. Increment the\nversion whenever a change would cause an earlier build to reject or misinterpret a rule\nfile."
+    },
     "catalog": {
       "$ref": "#/$defs/CatalogRule",
       "description": "Which CLI this is."
@@ -42,6 +48,7 @@
     }
   },
   "required": [
+    "format",
     "catalog",
     "program",
     "launch",
@@ -157,12 +164,12 @@
         {
           "type": "string",
           "const": "launch",
-          "description": "Facade Framework picks a new session's ID and gives it to the CLI with `session.new`."
+          "description": "Facade Framework generates an ID for a new session and passes it to the CLI using\n`session.new`. Each option listed in `session.needs_id` requires an explicit session ID."
         },
         {
           "type": "string",
           "const": "session_start",
-          "description": "The CLI reports the session it selects."
+          "description": "The CLI reports the session it opens. If the rule specifies `session.new` and the launch\narguments do not select a session, Facade Framework supplies the initial ID. The CLI still\nreports later changes."
         }
       ],
       "description": "How a running CLI's session is known."
@@ -1171,7 +1178,7 @@
           "items": {
             "$ref": "#/$defs/IdForm"
           },
-          "description": "The forms of the CLI's session IDs. Where the session is captured at launch, `uuid` is one\nof them, the form of the ID Facade Framework picks.",
+          "description": "The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must\ninclude `uuid` because Facade Framework generates UUIDs.",
           "default": [
             "uuid"
           ]
@@ -1192,7 +1199,7 @@
         },
         "resume_requires_saved_session": {
           "type": "boolean",
-          "description": "Whether a stopped run resumes only if the CLI has saved the session in its history.",
+          "description": "Whether the daemon must find a session in the CLI's history before it can reopen that\nsession.",
           "default": false
         },
         "options": {

@@ -60,6 +60,8 @@
 //! `agy.exe` runs the title command of its `--settings` with the conversation, as Antigravity's
 //! status line does; both run each command as Muse Code 1.4.14 and Antigravity 1.5.10 do, as one
 //! argument of `cmd.exe /C` quoted the standard way (`stand_in_shell`).
+//! On every system, it refuses a server entry in `-c mcpServers.<name>=...` as Muse Code does
+//! (`refused_by_muse`).
 //!
 //! Status: by default it reports idle once over OSC 7501, with its first frame, as a CLI that
 //! reports its state does once it is ready. `FAKECLI_STATUS=0` keeps it silent, as a CLI that
@@ -124,8 +126,8 @@
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
 //! folder's `.agents/plugins/facade/` only from that panel, which shows the server ready once
-//! started and closes on Escape, and it runs the plugin's `PreInvocation` hook as each message it
-//! takes begins a turn, logging what the hook gives the model. The panel shows the server ready
+//! started and closes on Escape. As each message it takes begins a turn, it logs the plugin's
+//! `rules/AGENTS.md`, which Antigravity puts in the prompt. The panel shows the server ready
 //! once it answered the start of its MCP session, and a turn that begins before that is logged as
 //! `turn without Facade Framework's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
 //! panel opens, as a server that starts slowly does.
@@ -915,7 +917,7 @@ impl FakeCli {
             if !self.server_ready() {
                 self.log_line("turn without Facade Framework's server");
             }
-            self.run_plugin_hook();
+            self.log_plugin_rules();
         }
         if let Some(title) = first
             .trim()
@@ -1046,13 +1048,13 @@ impl FakeCli {
 
     /// Antigravity receives Facade's private plugin from an additional workspace root, named
     /// `facaderun` beside a project's own `facade` plugin.
-    fn plugin_file(name: &str) -> Option<serde_json::Value> {
+    fn plugin_folder() -> PathBuf {
         let words: Vec<_> = std::env::args_os()
             .skip(1)
             .take_while(|word| word != "--")
             .collect();
         let relative = std::path::Path::new(AGY_PLUGIN);
-        let folder = words
+        words
             .windows(2)
             .rev()
             .filter(|pair| pair[0] == "--add-dir")
@@ -1061,8 +1063,12 @@ impl FakeCli {
                 [root.join(".agents/plugins/facaderun"), root.join(relative)]
             })
             .find(|folder| folder.join("plugin.json").is_file())
-            .unwrap_or_else(|| relative.into());
-        let text = std::fs::read_to_string(folder.join(name)).ok()?;
+            .unwrap_or_else(|| relative.into())
+    }
+
+    /// The JSON file `name` of that plugin.
+    fn plugin_file(name: &str) -> Option<serde_json::Value> {
+        let text = std::fs::read_to_string(FakeCli::plugin_folder().join(name)).ok()?;
         serde_json::from_str(&text).ok()
     }
 
@@ -1107,33 +1113,11 @@ impl FakeCli {
         self.server.is_some() && self.server_answered.load(Ordering::SeqCst)
     }
 
-    /// Runs the plugin's `PreInvocation` hooks with the hook's input, `{}`, and logs what each
-    /// gives the model.
-    fn run_plugin_hook(&mut self) {
-        let Some(hooks) = FakeCli::plugin_file("hooks.json") else {
-            return;
-        };
-        for hook in hooks["facade"]["PreInvocation"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    /// Logs the plugin's rules, which Antigravity puts in the prompt.
+    fn log_plugin_rules(&mut self) {
+        if let Ok(rules) = std::fs::read_to_string(FakeCli::plugin_folder().join("rules/AGENTS.md"))
         {
-            let Some(command) = hook["command"].as_str() else {
-                continue;
-            };
-            let ran = shell_command(command)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn();
-            let Ok(mut child) = ran else { continue };
-            if let Some(mut input) = child.stdin.take() {
-                let _ = input.write_all(b"{}");
-            }
-            let given = child
-                .wait_with_output()
-                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-                .unwrap_or_default();
-            self.log_line(&format!("PreInvocation {given}"));
+            self.log_line(&format!("Rules {rules}"));
         }
     }
 
@@ -2046,7 +2030,37 @@ fn main() -> anyhow::Result<()> {
         }
         unreachable!("SYS_exit does not return");
     }
+    if let Some(why) = refused_by_muse(std::env::args_os().skip(1)) {
+        eprintln!("{why}");
+        std::process::exit(2);
+    }
     run()
+}
+
+/// Why Muse Code does not start with `arguments`, in its words: it takes an environment value of a
+/// server in `-c mcpServers.<name>=<JSON>` only where the whole value is one reference, such as
+/// `${FACADE_HOME}`, to a variable that it has.
+fn refused_by_muse(arguments: impl Iterator<Item = std::ffi::OsString>) -> Option<String> {
+    let refers = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .and_then(|value| value.strip_prefix("${")?.strip_suffix('}'))
+            .is_some_and(|variable| std::env::var_os(variable).is_some())
+    };
+    arguments
+        .filter_map(|word| word.into_string().ok())
+        .find_map(|word| {
+            let (key, entry) = word.split_once('=')?;
+            key.strip_prefix("mcpServers.")?;
+            let entry: serde_json::Value = serde_json::from_str(entry).ok()?;
+            let env = entry["env"].as_object()?;
+            (!env.values().all(refers)).then(|| {
+                format!(
+                    "invalid TUI options: -c {key}: refusing run: secret leaves need exactly one \
+                     whole-value `${{VAR}}` naming a set variable"
+                )
+            })
+        })
 }
 
 fn attach_exit() -> anyhow::Result<i32> {
@@ -2561,10 +2575,10 @@ fn run() -> anyhow::Result<()> {
     if native == Some(Native::Grok) && !app.grok_trust && !app.grok_start.is_zero() {
         app.grok_starting = Some(Instant::now() + app.grok_start);
     }
-    // Grok Build starts a new session with the ID `-s` gives it.
-    let named = (native == Some(Native::Grok))
-        .then(|| option_value(&arguments, "-s").map(str::to_string))
-        .flatten();
+    // Grok Build starts a new session with the ID `-s` gives it, and Qoder with `--session-id`'s.
+    let named = native
+        .and_then(Native::new_session_option)
+        .and_then(|option| option_value(&arguments, option).map(str::to_string));
     match (
         resumed,
         named.or_else(|| std::env::var("FAKECLI_SESSION").ok()),

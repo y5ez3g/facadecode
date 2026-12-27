@@ -11,7 +11,6 @@
 //! folder and renames it over the session file. It never creates the run's folder, so a late hook
 //! cannot recreate a folder that the daemon has removed.
 
-use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,9 +24,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
+use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal, is_uuid};
 use crate::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
+use crate::environment::background_job_variables;
 use crate::history::{Folder, History, SavedSession, uuid};
+use crate::rule_text::Wrong;
 
 /// What the session file is called inside a run's folder.
 pub const SESSION_FILE: &str = "session";
@@ -57,8 +58,8 @@ const POSIX_SYNTAX: &str = "\"$`;&|<>()*?[#~{";
 pub struct SessionRule {
     /// How a running CLI's session is known.
     pub capture: Capture,
-    /// The forms of the CLI's session IDs. Where the session is captured at launch, `uuid` is one
-    /// of them, the form of the ID Facade Framework picks.
+    /// The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must
+    /// include `uuid` because Facade Framework generates UUIDs.
     #[serde(default = "uuids")]
     pub(crate) id: Vec<IdForm>,
     /// The arguments that resume a session, with one `${session_id}`, before the CLI's other
@@ -79,7 +80,8 @@ pub struct SessionRule {
     )]
     #[schemars(with = "Vec<String>")]
     pub(crate) new: Option<Vec<String>>,
-    /// Whether a stopped run resumes only if the CLI has saved the session in its history.
+    /// Whether the daemon must find a session in the CLI's history before it can reopen that
+    /// session.
     #[serde(default)]
     pub(crate) resume_requires_saved_session: bool,
     /// The options that choose a session at start, in every spelling (START-64).
@@ -109,43 +111,44 @@ impl SessionRule {
         self.id.iter().find_map(|form| form.canonical(text))
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         let prefixes = self.id.iter().filter_map(|form| match form {
             IdForm::PrefixedUuid(prefix) | IdForm::PrefixedWord(prefix) => Some(prefix),
             IdForm::Uuid | IdForm::WordPair => None,
         });
         if self.id.is_empty() || prefixes.into_iter().any(String::is_empty) {
-            return Err(
+            return Err(Wrong::value(
+                "session.id",
                 "session.id must contain at least one ID format. For prefixed_uuid and \
-                 prefixed_word, use a nonempty prefix"
-                    .into(),
-            );
+                 prefixed_word, use a nonempty prefix",
+            ));
         }
-        if self.capture == Capture::Launch && !self.id.contains(&IdForm::Uuid) {
-            return Err(
-                "a CLI whose session is captured at launch needs uuid in session.id, \
-                 as the ID Facade Framework picks is a UUID"
-                    .into(),
-            );
+        if self.new.is_some() && !self.id.contains(&IdForm::Uuid) {
+            return Err(Wrong::value(
+                "session.id",
+                "session.new needs uuid in session.id, as the ID Facade Framework picks is a UUID",
+            ));
         }
-        if let Some(option) = self
-            .prompt
-            .options
-            .iter()
-            .find(|option| !option.starts_with('-'))
-        {
-            return Err(format!(
-                "session.prompt.options contains {option:?}. Include the leading dash or dashes"
+        let options = &self.prompt.options;
+        if let Some(index) = options.iter().position(|option| !option.starts_with('-')) {
+            let problem = format!(
+                "session.prompt.options contains {:?}. Include the leading dash or dashes",
+                options[index]
+            );
+            return Err(Wrong::value(
+                format!("session.prompt.options[{index}]"),
+                problem,
             ));
         }
         for (field, words) in [("resume", &self.resume), ("new", &self.new)] {
             let Some(words) = words else {
                 continue;
             };
+            let at = |problem: String| Wrong::value(format!("session.{field}"), problem);
             if words.iter().any(|word| word.contains('\0')) {
-                return Err(format!(
+                return Err(at(format!(
                     "session.{field} contains a NUL character. Remove all NUL characters"
-                ));
+                )));
             }
             let named: usize = words
                 .iter()
@@ -155,22 +158,28 @@ impl SessionRule {
                 .iter()
                 .all(|word| is_literal(&word.replace(SESSION_ID, "")));
             if named != 1 || !literal {
-                return Err(format!(
+                return Err(at(format!(
                     "session.{field} must contain exactly one placeholder. Use {SESSION_ID}"
-                ));
+                )));
             }
         }
         match (self.capture, &self.resume, &self.new) {
-            (Capture::None, Some(_), _) => Err("session.resume needs a captured session".into()),
-            (Capture::None | Capture::SessionStart, _, Some(_)) => {
-                Err("session.new needs a session captured at launch".into())
-            }
-            (Capture::Launch, _, None) => {
-                Err("a CLI whose session is captured at launch needs session.new".into())
-            }
-            (Capture::Launch | Capture::SessionStart, None, _) => {
-                Err("a CLI whose session is captured needs session.resume".into())
-            }
+            (Capture::None, Some(_), _) => Err(Wrong::value(
+                "session.resume",
+                "session.resume needs a captured session",
+            )),
+            (Capture::None, _, Some(_)) => Err(Wrong::value(
+                "session.new",
+                "session.new needs a captured session",
+            )),
+            (Capture::Launch, _, None) => Err(Wrong::value(
+                "session.capture",
+                "a CLI whose session is captured at launch needs session.new",
+            )),
+            (Capture::Launch | Capture::SessionStart, None, _) => Err(Wrong::value(
+                "session.capture",
+                "a CLI whose session is captured needs session.resume",
+            )),
             _ => Ok(()),
         }
     }
@@ -182,9 +191,12 @@ impl SessionRule {
 pub enum Capture {
     /// It is not.
     None,
-    /// Facade Framework picks a new session's ID and gives it to the CLI with `session.new`.
+    /// Facade Framework generates an ID for a new session and passes it to the CLI using
+    /// `session.new`. Each option listed in `session.needs_id` requires an explicit session ID.
     Launch,
-    /// The CLI reports the session it selects.
+    /// The CLI reports the session it opens. If the rule specifies `session.new` and the launch
+    /// arguments do not select a session, Facade Framework supplies the initial ID. The CLI still
+    /// reports later changes.
     SessionStart,
 }
 
@@ -362,7 +374,7 @@ pub enum HookEvent<'a> {
     /// The person submitted a prompt: `facade hook session-prompt <file> <cli>`. The driver answers
     /// with the session its input names, as the CLI wrote it.
     Prompt { input: &'a Value },
-    /// The CLI wants its title: `facade hook title`, which does not name the CLI.
+    /// The CLI wants its title: `facade hook title`.
     Title {
         /// The raw input to the title hook.
         input: &'a [u8],
@@ -450,6 +462,22 @@ pub fn requires_saved_session(cli: &Cli) -> bool {
     cli.profile().session.resume_requires_saved_session
 }
 
+/// Whether a resume of a run whose session the CLI never saved starts a new session: the CLI
+/// reports its session and takes the ID Facade Framework picks for a new one (LIFE-24).
+pub fn renews_unsaved_session(cli: &Cli) -> bool {
+    let session = &cli.profile().session;
+    session.capture == Capture::SessionStart && session.new.is_some()
+}
+
+/// Whether `command`, the command line of a run, gave the CLI `session` as a new session's ID.
+pub fn starts_session(cli: &Cli, command: &str, session: &str) -> bool {
+    (cli.profile().session.new.as_deref()).is_some_and(|new| {
+        with_id(new, session)
+            .iter()
+            .all(|word| command.contains(word))
+    })
+}
+
 /// Whether the CLI can tell its session to a run that started without one.
 pub fn captures_on_start(cli: &Cli) -> bool {
     cli.profile().session.capture != Capture::None
@@ -521,27 +549,62 @@ pub fn is_live(
     cli.driver().is_live(folder, env, id, pid, started)
 }
 
-/// Whether every CLI takes `session` for the run's own ([`Session::owns_session`]). None does
-/// where a rule cannot be read: that CLI could not deny it.
-pub fn owns_session(catalog: &Catalog, env: &Env, session: &str) -> bool {
-    catalog.broken().is_empty()
-        && (catalog.clis().iter()).all(|cli| cli.driver().owns_session(cli.profile(), env, session))
+/// The CLIs whose rules a hook reads. A hook is a process of its own, so each rule file it reads
+/// costs the CLI that much time at every event.
+#[derive(Clone, Copy)]
+pub enum HookRules<'a> {
+    /// The CLI that the hook's command names.
+    Of(&'a Cli),
+    /// Every CLI, for a command from an earlier version, which names none.
+    Every(&'a Catalog),
+}
+
+impl<'a> HookRules<'a> {
+    fn clis(&self) -> &[&'a Cli] {
+        match self {
+            Self::Of(cli) => std::slice::from_ref(cli),
+            Self::Every(catalog) => catalog.clis(),
+        }
+    }
+
+    /// The variables that mark a background job of the CLI's session.
+    pub fn background_job_variables(&self) -> impl Iterator<Item = &str> {
+        (self.clis().iter()).flat_map(|cli| background_job_variables(cli))
+    }
+
+    /// Whether every CLI takes `session` for the run's own ([`Session::owns_session`]). None does
+    /// where a rule cannot be read: that CLI could not deny it.
+    pub fn owns_session(&self, env: &Env, session: &str) -> bool {
+        let readable = match self {
+            Self::Of(_) => true,
+            Self::Every(catalog) => catalog.broken().is_empty(),
+        };
+        readable
+            && (self.clis().iter())
+                .all(|cli| cli.driver().owns_session(cli.profile(), env, session))
+    }
 }
 
 /// LIFE-48: whether this image is a root process for the shared native session hook. A configured
 /// executable also counts, so a nested copy of the managed program cannot report for its parent.
 /// This identifies CLI processes only; the caller compares their PID and birth identity.
 pub fn is_hook_process(cli: &Cli, image: &Path, managed: &Path) -> bool {
-    let profile = cli.profile();
-    profile.session.report.parent_is_program
-        && (image == managed || program_name(image) == profile.program.name)
+    needs_hook_process(cli)
+        && (image == managed || program_name(image) == cli.profile().program.name)
+}
+
+/// LIFE-48: whether a session hook of the CLI's counts only from the run's own process, as
+/// [`is_hook_process`] finds it.
+pub fn needs_hook_process(cli: &Cli) -> bool {
+    cli.profile().session.report.parent_is_program
 }
 
 /// The session file update a `SessionStart` hook asks for. `Some(Some(_))`: the session the CLI
 /// picked. `Some(None)`: none is picked. None: anything else, which leaves the file alone. The
 /// input's `hook_event_name` must be `SessionStart` and its `session_id` a session ID, or null or
-/// empty for none; an absolute one-line `transcript_path` says where the session is kept.
-pub fn session_from_hook(catalog: &Catalog, input: &[u8]) -> Option<Option<Reported>> {
+/// empty for none; an absolute one-line `transcript_path` says where the session is kept
+/// ([`own_transcript`]).
+pub fn session_from_hook(rules: HookRules, input: &[u8]) -> Option<Option<Reported>> {
     let input: Value = serde_json::from_slice(input).ok()?;
     let event = input.get("hook_event_name")?.as_str()?;
     if event != "SessionStart" {
@@ -549,11 +612,31 @@ pub fn session_from_hook(catalog: &Catalog, input: &[u8]) -> Option<Option<Repor
     }
     let picked = match input.get("session_id")? {
         Value::Null => None,
-        Value::String(text) => picked_id(text, |id| registered_id(catalog, id))?,
+        Value::String(text) => picked_id(text, |id| {
+            rules.clis().iter().find_map(|cli| canonical_id(cli, id))
+        })?,
         _ => return None,
     };
-    let saved_in = hook_transcript(&input);
-    Some(picked.map(|id| Reported { id, saved_in }))
+    Some(picked.map(|id| Reported {
+        saved_in: hook_transcript(&input).map(|file| own_transcript(file, &id)),
+        id,
+    }))
+}
+
+/// START-16. Where the file a hook names is another session's, as Qoder names the earlier one's
+/// after `/clear`, the file of the session `id` beside it. A file is a session's by its name, a
+/// UUID; one with any other name stays.
+fn own_transcript(file: PathBuf, id: &str) -> PathBuf {
+    let named = file.file_stem().and_then(|name| name.to_str());
+    let another = named.is_some_and(|name| is_uuid(name) && !name.eq_ignore_ascii_case(id));
+    if !another || !is_uuid(id) {
+        return file;
+    }
+    let mut own = file.with_file_name(id);
+    if let Some(extension) = file.extension() {
+        own.set_extension(extension);
+    }
+    own
 }
 
 /// The absolute one-line path where a hook's `input` says the session is kept.
@@ -593,10 +676,9 @@ pub fn approval_reply(cli: &Cli, input: &Value, server: Option<&str>) -> Option<
 }
 
 /// What the title hook's `input` says of the session: the answer of the first CLI that knows it.
-pub fn title_hook(catalog: &Catalog, input: &[u8]) -> SessionChange {
-    catalog
-        .drivers()
-        .map(|driver| driver.on_hook(&HookEvent::Title { input }).session)
+pub fn title_hook(rules: HookRules, input: &[u8]) -> SessionChange {
+    (rules.clis().iter())
+        .map(|cli| cli.driver().on_hook(&HookEvent::Title { input }).session)
         .find(|change| *change != SessionChange::Ignore)
         .unwrap_or_default()
 }
@@ -623,12 +705,21 @@ pub enum HookArg<'a> {
     Literal(&'a str),
 }
 
-/// Writes `<program> hook <event> <args>` with `variables` set, in the form the CLI passes intact
+/// The `facade` program that hooks run, and the Facade home that their commands name.
+#[derive(Clone, Copy, Debug)]
+pub struct HookHost<'a> {
+    pub facade: &'a str,
+    /// START-67: the home of the run. None writes the command as versions before 0.1.2 did, to
+    /// recognize what they left in a project.
+    pub home: Option<&'a str>,
+}
+
+/// Writes `<program> hook <event> <args> --home <home>` with `variables` set, in the form the CLI passes intact
 /// to its shell. Unix takes POSIX words, and Windows the form in which the CLI runs that event's
 /// command (`session.windows`).
 pub fn hook_command<'a>(
     profile: &Profile,
-    facade: &str,
+    host: HookHost<'_>,
     event: &str,
     args: &[HookArg<'_>],
     variables: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -655,10 +746,12 @@ pub fn hook_command<'a>(
         HookShell::Verbatim => command.push('@'),
         HookShell::Shell => {}
     }
-    command.push_str(&literal(facade));
+    command.push_str(&literal(host.facade));
+    let home = (host.home).map(|home| [HookArg::Word("--home"), HookArg::Literal(home)]);
     for arg in [HookArg::Word("hook"), HookArg::Word(event)]
         .iter()
         .chain(args)
+        .chain(home.iter().flatten())
     {
         command.push(' ');
         match arg {
@@ -750,38 +843,11 @@ pub fn read_session_file(catalog: &Catalog, path: &Path) -> SessionFile {
     }
 }
 
-/// Why writing a session file failed.
-#[derive(Debug)]
-pub enum WriteFailure {
-    /// The file was not replaced; it holds what it held before.
-    NotWritten(io::Error),
-    /// The file was replaced, but syncing its folder failed, so a machine crash could lose the
-    /// change.
-    NotDurable(io::Error),
-}
-
-impl fmt::Display for WriteFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            WriteFailure::NotWritten(err) => write!(f, "the session file was not written: {err}"),
-            WriteFailure::NotDurable(err) => write!(
-                f,
-                "the session file was written, but its folder could not be synced: {err}"
-            ),
-        }
-    }
-}
-
 /// Makes the session file at `path` record `session`, or no session. Its folder must already
-/// exist.
-pub fn write_session_file(path: &Path, session: Option<&Reported>) -> Result<(), WriteFailure> {
+/// exist. On an error the file holds what it held before.
+pub fn write_session_file(path: &Path, session: Option<&Reported>) -> io::Result<()> {
     let text = session.map(file_text).unwrap_or_default();
-    replace_with(
-        path,
-        &text,
-        &|from, to| fs::rename(from, to),
-        &files::sync_folder,
-    )
+    replace_with(path, &text, &|from, to| fs::rename(from, to))
 }
 
 fn uuids() -> Vec<IdForm> {
@@ -913,7 +979,7 @@ fn take_powershell_word(rest: &mut &str) -> Option<String> {
 }
 
 /// The absolute native file reported for this session of `cli`, if the report can supply one.
-fn reported_path(cli: &Cli, report: &Path, id: &str) -> Option<PathBuf> {
+pub fn reported_path(cli: &Cli, report: &Path, id: &str) -> Option<PathBuf> {
     let text = read_limited(report, SESSION_FILE_LIMIT).ok()?;
     let record = recorded(&text, |id| canonical_id(cli, id))?;
     if record.id != id {
@@ -973,25 +1039,22 @@ fn file_text(session: &Reported) -> String {
     }
 }
 
-/// Puts `text` at `path` through a synced temporary file, moved over it by `rename`, then has the
-/// move made durable by `sync_folder`.
+/// Puts `text` at `path` through a synced temporary file, moved over it by `rename`. The folder is
+/// not synced: after a crash of the system the path holds the old file or the new one, whole.
 fn replace_with(
     path: &Path,
     text: &str,
     rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
-    sync_folder: &dyn Fn(&Path) -> io::Result<()>,
-) -> Result<(), WriteFailure> {
-    let folder = path.parent().ok_or_else(|| {
-        WriteFailure::NotWritten(io::Error::new(io::ErrorKind::InvalidInput, "no folder"))
-    })?;
-    let (temporary, file) = temporary_in(folder).map_err(WriteFailure::NotWritten)?;
+) -> io::Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
+    let (temporary, file) = temporary_in(folder)?;
     let moved = fill(file, text).and_then(|()| rename(&temporary, path));
-    if let Err(err) = moved {
+    if moved.is_err() {
         let _ = fs::remove_file(&temporary);
-        return Err(WriteFailure::NotWritten(err));
     }
-    // Readers may already see the new file, so a failed sync only reports.
-    sync_folder(folder).map_err(WriteFailure::NotDurable)
+    moved
 }
 
 /// A fresh owner-only file in `folder`, named after this process and a counter so that no two
@@ -1014,7 +1077,7 @@ fn temporary_in(folder: &Path) -> io::Result<(PathBuf, File)> {
 /// Writes `text` into `file` and syncs it.
 fn fill(mut file: File, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())?;
-    file.sync_all()
+    files::sync_to_disk(&file)
 }
 
 #[cfg(test)]
@@ -1091,12 +1154,14 @@ mod tests {
     }
 
     const PLAIN: &str = r#"{
+        "format": 1,
         "catalog": { "cli": "plain", "display_name": "Plain", "order": 1 },
         "program": { "name": "plain" }, "launch": { "arguments": { "reserved": [] } },
         "project": {}, "mcp": {}, "session": { "capture": "none" }, "typing": {}, "reading": {}
     }"#;
 
     const TITLED: &str = r#"{
+        "format": 1,
         "catalog": { "cli": "titled", "display_name": "Titled", "order": 2 },
         "program": { "name": "titled" }, "launch": { "arguments": { "reserved": [] } },
         "project": {}, "mcp": {}, "session": { "capture": "none", "windows": {
@@ -1111,7 +1176,7 @@ mod tests {
 
     static ONE: Catalog = Catalog::new(&[Registration::new::<Plain>(
         "one",
-        r#"{"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
+        r#"{"format":1,"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
             "launch":{"arguments":{"reserved":[]}},"project":{},"mcp":{},"session":{"capture":"none"},
             "typing":{},"reading":{}}"#,
     )]);
@@ -1178,8 +1243,21 @@ mod tests {
 
     #[test]
     fn a_session_is_the_run_s_own_only_where_no_cli_denies_it() {
-        assert!(owns_session(&CATALOG, &Env::new(), ID));
-        assert!(!owns_session(&CATALOG, &Env::new(), "ses_other"));
+        let every = HookRules::Every(&CATALOG);
+        assert!(every.owns_session(&Env::new(), ID));
+        assert!(!every.owns_session(&Env::new(), "ses_other"));
+    }
+
+    /// START-17: a hook that names its CLI takes that CLI's word alone, for the session's owner and
+    /// the ID's form.
+    #[test]
+    fn start_17_a_hook_that_names_its_cli_goes_by_that_cli_s_rule() {
+        let plain = HookRules::Of(CATALOG.get("plain").unwrap().unwrap());
+        assert!(plain.owns_session(&Env::new(), "ses_other"));
+        let titled = HookRules::Of(CATALOG.get("titled").unwrap().unwrap());
+        assert!(!titled.owns_session(&Env::new(), "ses_other"));
+        assert_eq!(title_hook(plain, b"mine"), SessionChange::Ignore);
+        assert_ne!(title_hook(titled, b"mine"), SessionChange::Ignore);
     }
 
     #[test]
@@ -1189,12 +1267,12 @@ mod tests {
             Registration::new::<Plain>("broken", "{"),
         ]);
         assert!(BROKEN.get("titled").unwrap().is_some());
-        assert!(!owns_session(&BROKEN, &Env::new(), ID));
+        assert!(!HookRules::Every(&BROKEN).owns_session(&Env::new(), ID));
     }
 
     #[test]
     fn only_a_session_start_with_a_uuid_or_no_session_is_written() {
-        let hook = |input: &str| session_from_hook(&ONE, input.as_bytes());
+        let hook = |input: &str| session_from_hook(HookRules::Every(&ONE), input.as_bytes());
         // An absolute path on this system.
         let transcript = match SYSTEM {
             System::Unix => "/x",
@@ -1218,6 +1296,37 @@ mod tests {
                 hook(&input),
                 Some(saved(ID)),
                 "{input}: only an absolute path on one line names the file"
+            );
+        }
+        // Beside a file named for another session, this one has a file of its own (START-16).
+        let another = "96da4482-2bae-4a45-b193-a5664c19826b";
+        for (named, kept) in [
+            (format!("{another}.jsonl"), format!("{ID}.jsonl")),
+            (
+                format!("{}.jsonl", ID.to_uppercase()),
+                format!("{}.jsonl", ID.to_uppercase()),
+            ),
+            (
+                format!("{another}/events.jsonl"),
+                format!("{another}/events.jsonl"),
+            ),
+            (
+                format!("rollout-{another}.jsonl"),
+                format!("rollout-{another}.jsonl"),
+            ),
+        ] {
+            let input = json!({
+                "hook_event_name": "SessionStart", "session_id": ID,
+                "transcript_path": format!("{transcript}/{named}"),
+            });
+            let saved_in = Path::new(transcript).join(kept);
+            assert_eq!(
+                hook(&input.to_string()),
+                Some(Some(Reported {
+                    id: ID.into(),
+                    saved_in: Some(saved_in)
+                })),
+                "{named}"
             );
         }
         assert_eq!(
@@ -1276,11 +1385,17 @@ mod tests {
 
     #[test]
     fn the_first_cli_that_knows_a_title_answers_for_its_session() {
-        assert_eq!(title_hook(&CATALOG, b""), SessionChange::Clear);
-        assert!(
-            matches!(title_hook(&CATALOG, b"mine"), SessionChange::Set(found) if found.id == ID)
+        assert_eq!(
+            title_hook(HookRules::Every(&CATALOG), b""),
+            SessionChange::Clear
         );
-        assert_eq!(title_hook(&CATALOG, b"other"), SessionChange::Ignore);
+        assert!(
+            matches!(title_hook(HookRules::Every(&CATALOG), b"mine"), SessionChange::Set(found) if found.id == ID)
+        );
+        assert_eq!(
+            title_hook(HookRules::Every(&CATALOG), b"other"),
+            SessionChange::Ignore
+        );
     }
 
     #[test]
@@ -1364,18 +1479,15 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_before_the_rename_keeps_the_old_file_and_one_after_it_keeps_the_new_one() {
+    fn a_failed_rename_keeps_the_old_file() {
         let dir = folder("failures");
         let path = dir.join(SESSION_FILE);
         write_session_file(&path, saved(ID).as_ref()).unwrap();
         let other = "96da4482-2bae-4a45-b193-a5664c19826a";
-        let refused = replace_with(
-            &path,
-            &file_text(&Reported::saved(other)),
-            &|_, _| Err(io::Error::other("rename refused")),
-            &|_| Ok(()),
-        );
-        assert!(matches!(refused, Err(WriteFailure::NotWritten(_))));
+        let refused = replace_with(&path, &file_text(&Reported::saved(other)), &|_, _| {
+            Err(io::Error::other("rename refused"))
+        });
+        assert!(refused.is_err());
         assert_eq!(
             read_session_file(&ONE, &path),
             SessionFile::Session(ID.into()),
@@ -1386,18 +1498,6 @@ mod tests {
             1,
             "the temporary file is removed"
         );
-        let unsynced = replace_with(
-            &path,
-            &file_text(&Reported::saved(other)),
-            &|from, to| fs::rename(from, to),
-            &|_| Err(io::Error::other("sync refused")),
-        );
-        assert!(matches!(unsynced, Err(WriteFailure::NotDurable(_))));
-        assert_eq!(
-            read_session_file(&ONE, &path),
-            SessionFile::Session(other.into()),
-            "a published session is not taken back"
-        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1405,10 +1505,7 @@ mod tests {
     fn a_session_file_whose_folder_was_removed_is_not_written() {
         let dir = folder("removed");
         fs::remove_dir(&dir).unwrap();
-        assert!(matches!(
-            write_session_file(&dir.join(SESSION_FILE), saved(ID).as_ref()),
-            Err(WriteFailure::NotWritten(_))
-        ));
+        assert!(write_session_file(&dir.join(SESSION_FILE), saved(ID).as_ref()).is_err());
         assert!(!dir.exists(), "the folder is never created again");
     }
 }

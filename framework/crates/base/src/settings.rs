@@ -302,7 +302,7 @@ fn quoted(key: &str) -> String {
 
 /// Locates byte `at` in `text` as an editor does. Lines end with CR LF, LF or CR alone.
 /// `at` is where a character begins or where the text ends.
-fn location_in<'a>(text: &str, file: &'a str, at: usize) -> SourceLocation<'a> {
+pub fn location_in<'a>(text: &str, file: &'a str, at: usize) -> SourceLocation<'a> {
     let before = &text[..at.min(text.len())];
     let (mut line, mut line_begins) = (1, 0);
     for (index, char) in before.char_indices() {

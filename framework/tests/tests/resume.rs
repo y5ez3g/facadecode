@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Output, Stdio};
 
+use facade_base::process::ProcessIdentity;
 use facade_scenarios::resume::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
@@ -80,7 +81,7 @@ fn dapi_13_life_4_23_24_shell_14_a_resume_right_after_a_stop_waits_for_it_and_re
     assert!(resumed.status.success(), "{}", stderr(&resumed));
     let next = home.started_agent(&stdout(&resumed));
     assert_eq!(next.id, worker.id, "{}", stdout(&resumed));
-    assert_ne!(next.pid, worker.pid, "{}", stdout(&resumed));
+    assert_ne!(next.process, worker.process, "{}", stdout(&resumed));
     assert!(records_session(&home, "painter", Some(FIRST)));
 }
 
@@ -225,7 +226,7 @@ fn life_25_start_50_a_resumed_agent_keeps_its_id_name_and_session_and_starts_wit
     let second = home.started_agent(&stdout(&resumed));
     assert_eq!(second.id, first.id, "the agent keeps its ID");
     assert_eq!(second.address, first.address);
-    assert_ne!(second.pid, first.pid);
+    assert_ne!(second.process, first.process);
     let after = home.agent_record(&first.id).unwrap();
     for field in ["agent_id", "name", "cli", "cwd", "created_at", "session"] {
         assert_eq!(after[field], before[field], "{field}");
@@ -341,6 +342,7 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
         inspect()
     );
     let original = inspect();
+    let process = process_of(&original);
     assert_eq!(original["address"], address);
     assert_eq!(original["model"], "qa-original");
     assert_eq!(original["effort"], "low");
@@ -383,14 +385,15 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
         r#"{"clis":{"fake":{"model":"qa-new-default","effort":"high"}}}"#,
     )
     .unwrap();
-    let check_resume = |before: &Value| {
+    let check_resume = |before: &ProcessIdentity| {
         let resumed = inspect();
         for field in ["address", "cwd", "session", "model", "effort"] {
             assert_eq!(resumed[field], original[field], "the resume keeps {field}");
         }
         assert_eq!(resumed["process"], "running");
-        assert_ne!(resumed["pid"], before["pid"]);
-        resumed
+        let process = process_of(&resumed);
+        assert_ne!(process, *before);
+        process
     };
 
     let attached_args = home.folder().join("attached-resume-argv.json");
@@ -408,7 +411,7 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
         resume_terminal.text()
     );
     assert_args(&attached_args);
-    let attached = check_resume(&original);
+    let attached = check_resume(&process);
     resume_terminal.send(b"\x1d");
     assert_eq!(
         resume_terminal
@@ -417,7 +420,7 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
         Some(0),
         "Ctrl-] detaches the Shell without ending the agent"
     );
-    assert_eq!(inspect()["pid"], attached["pid"]);
+    assert_eq!(inspect()["pid"], attached.pid);
     home.run_facade_ok(&["stop", address]);
     home.wait_for_agent_end("ada");
 
@@ -731,8 +734,8 @@ fn recovery_commits_a_resume_the_interrupted_daemon_could_not_save() {
         "{recovered}"
     );
     assert_ne!(
-        recovered["pid"].as_i64().expect("the resumed process"),
-        i64::from(held.pid),
+        process_of(&recovered),
+        held.process,
         "the resumed process is the agent's now"
     );
     assert!(wait_for_screen_text(
@@ -853,7 +856,7 @@ fn life_28_two_editor_connections_resume_one_stopped_process() {
     let next_pid = a_result["result"]["agent"]["pid"]
         .as_i64()
         .expect("the first resume starts a process");
-    assert_ne!(next_pid, i64::from(pid));
+    assert_ne!(process_identity(next_pid as i32), original);
     for reply in [a_result, b_result] {
         let resumed = &reply["result"]["agent"];
         assert_eq!(resumed["reference"], *reference, "{reply}");
@@ -909,7 +912,7 @@ fn an_agent_whose_terminal_closed_resumes_and_keeps_logging_its_screen() {
     assert!(resumed.status.success(), "{}", stderr(&resumed));
     let resumed = home.started_agent(&stdout(&resumed));
     assert_eq!(resumed.address, agent.address);
-    assert_ne!(resumed.pid, agent.pid);
+    assert_ne!(resumed.process, agent.process);
     let mut wire = connect(&home);
     type_raw(&mut wire, &agent.id, "after the resume\r");
     assert!(wait_for_screen_text(&home, "worker", "> after the resume"));
@@ -1089,6 +1092,37 @@ fn life_28_a_resume_waits_for_the_ended_run_s_exit_to_be_saved_before_saving_its
         (new.pid as i64, None),
         "the earlier exit was saved first, then replaced by the resumed run"
     );
+}
+
+/// LIFE-25: a resume continues the session that the ended run saved last, also where that run
+/// switched to it just before it ended and has yet to save it.
+#[test]
+fn life_25_a_resume_continues_the_session_that_the_ended_run_saves_last() {
+    let home = TestHome::new("lastsession");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-last-session-commit")]);
+    let agent = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(records_session(&home, "worker", Some(FIRST)));
+    // While the CLI runs, the switch cannot be saved: only the last read, after its end, saves it.
+    home.fault("fail-session-commit", "");
+    let mut wire = connect(&home);
+    type_raw(&mut wire, &agent.id, &format!("/session {SECOND}\r"));
+    let switched = format!("session {SECOND}");
+    assert!(wait_for_screen_text(&home, "worker", &switched));
+    type_raw(&mut wire, &agent.id, "\x04");
+    home.wait_for_gate("before-last-session-commit");
+    home.wait_for_agent_end("worker");
+    std::fs::remove_file(home.path.join("framework/fail-session-commit")).unwrap();
+    let resuming = start_resume(&home, "worker");
+    home.wait_for_gate("waiting-for-previous-run");
+    home.release_gate("before-last-session-commit");
+    let resumed = resuming.wait_with_output().unwrap();
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    assert!(
+        wait_for_screen_text(&home, "worker", &switched),
+        "the CLI got the session of the switch: {}",
+        home.run_facade_ok(&["screen", "worker"])
+    );
+    assert_eq!(home.agent_record(&agent.id).unwrap()["session"], SECOND);
 }
 
 /// Resuming a saved session whose agent was removed creates a new agent and passes the original
@@ -1356,7 +1390,7 @@ fn dapi_17_22_every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
     assert!(wait_until(LOADED_TIMEOUT, || home
         .hello_result()
         .is_none_or(
-            |hello| hello["pid"].as_i64() != Some(i64::from(restarted))
+            |hello| hello["pid"].as_i64() != Some(i64::from(restarted.pid))
         )));
     for mut wire in [editor(), terminal()] {
         assert_eq!(inspected(&mut wire), "Renamed in the CLI");

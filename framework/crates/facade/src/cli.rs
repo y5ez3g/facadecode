@@ -1,6 +1,7 @@
 //! The Shell command line. Usage errors are resolved before dispatch can open a service.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -163,6 +164,10 @@ pub(crate) enum Command {
     Hook {
         #[command(subcommand)]
         event: HookEvent,
+        /// The Facade home of the run (START-67). Hooks of runs that earlier versions started
+        /// leave it out.
+        #[arg(long, global = true, hide = true, value_parser = absolute_path)]
+        home: Option<PathBuf>,
     },
     #[command(hide = true, override_help = KEEPER_HELP)]
     Keeper,
@@ -181,6 +186,16 @@ pub(crate) enum Command {
         #[arg(long, hide = true, requires = "detach")]
         home_hex: Option<String>,
     },
+}
+
+/// A path that does not depend on the folder the command runs in.
+fn absolute_path(text: &str) -> Result<PathBuf, &'static str> {
+    let path = PathBuf::from(text);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err("the path is not absolute")
+    }
 }
 
 // The hidden commands' help pages, written out: clap's own would add colons to the headings.

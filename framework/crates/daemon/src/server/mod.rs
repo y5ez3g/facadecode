@@ -281,14 +281,11 @@ pub(crate) async fn serve_connection<S: Service>(service: Arc<S>, socket: Server
     }
 }
 
-/// Once the daemon is asked to end, removes the daemon socket and exits.
+/// Once the daemon is asked to end, removes its endpoints and exits.
 async fn exit_on_signal() {
     facade_base::service::termination_requested().await;
     log("info", "shutdown requested; removing the daemon socket");
-    if let Ok(path) = facade_base::paths::daemon_socket() {
-        let _ = std::fs::remove_file(path);
-    }
-    std::process::exit(0)
+    crate::remove_endpoints_and_exit()
 }
 
 fn log(level: &str, message: &str) {

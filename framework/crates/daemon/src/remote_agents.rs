@@ -24,6 +24,19 @@ use crate::service::value_of;
 #[derive(Default)]
 pub(crate) struct RemoteAgents(BTreeMap<String, Source>);
 
+impl RemoteAgents {
+    /// Returns the names of running agents in the lists already received from connected machines
+    /// (LIFE-9).
+    pub(crate) fn running_names(&self) -> Vec<String> {
+        self.0
+            .values()
+            .flat_map(|source| source.agents.values())
+            .filter(|agent| agent.process == wire::ProcessState::Running)
+            .map(|agent| agent.name.clone())
+            .collect()
+    }
+}
+
 struct Source {
     route: Option<(String, Vec<String>)>,
     generation: u64,
@@ -296,5 +309,67 @@ impl Daemon {
             let _ = self.remote_changes.send(change);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::test_support::TestFolder;
+    use serde_json::json;
+
+    use super::*;
+    use crate::network_operations::tests::holder_with_records;
+
+    /// A connected machine's part of the view, with the agents its list named, each with its name
+    /// and process state. One that has not sent its list has none.
+    fn machine(id: &str, list: Option<&[(&str, &str)]>) -> (String, Source) {
+        let agents = list.unwrap_or_default().iter().enumerate();
+        let source = Source {
+            route: None,
+            generation: 1,
+            row: MachineStateRow {
+                machine_id: id.into(),
+                name: id.into(),
+                build: None,
+                state: match list {
+                    Some(_) => MachineResponseState::Responded,
+                    None => MachineResponseState::Waiting,
+                },
+                unreachable: false,
+                responded_at: None,
+            },
+            selector: id.into(),
+            agents: agents
+                .map(|(number, (name, process))| {
+                    let reference = json!({ "machine_id": id, "agent_id": format!("a{number}") });
+                    let agent = json!({
+                        "reference": reference, "root": reference, "address": format!("a{number}@{id}"),
+                        "type": "managed", "name": name, "cli": "claude", "args": [], "cwd": "/",
+                        "process": process, "state": "idle", "tools_state": "ready", "yolo": false,
+                        "created_at": "2026-12-26T00:00:00.000Z",
+                        "started_at": "2026-12-26T00:00:00.000Z",
+                    });
+                    (format!("a{number}"), serde_json::from_value(agent).unwrap())
+                })
+                .collect(),
+            task: None,
+        };
+        (id.into(), source)
+    }
+
+    #[tokio::test]
+    async fn life_9_a_default_name_avoids_those_of_agents_running_on_connected_machines() {
+        let folder = TestFolder::new("default-names");
+        let daemon = holder_with_records(&folder, 1);
+        let names = ["Worker 1", "Ada", "Bo"].map(String::from);
+        *daemon.remote_agents.lock().unwrap() = RemoteAgents(BTreeMap::from([
+            machine("devbox", Some(&[("ada", "running"), ("Bo", "ended")])),
+            machine("just-connected", None),
+        ]));
+        assert_eq!(
+            daemon.reserve_name(Some(&names)),
+            "Bo",
+            "Worker 1 runs here and Ada on devbox, where Bo has ended"
+        );
     }
 }

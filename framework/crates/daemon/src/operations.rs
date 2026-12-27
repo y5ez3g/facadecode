@@ -1,82 +1,40 @@
-//! The agent operations that join several parts of the daemon: start, resume, stop, remove,
-//! rename, a run's exit, and the environment an agent's CLI started with. Each keeps the order the
-//! parts are called in (docs/framework/islands/architecture.md): the number before the process,
-//! the process before the record, the record before the actor and the list, and the transaction
-//! before the list changes.
+//! The agent operations that join several parts of the daemon: start, resume, remove, rename, and
+//! the environment an agent's CLI started with. Each keeps the order the parts are called in
+//! (docs/framework/islands/architecture.md): the number before the process, the process before the
+//! record, the record before the actor and the list, and the transaction before the list changes.
 
 use std::collections::{BTreeMap, hash_map::Entry};
 use std::sync::Arc;
-use std::time::Duration;
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::instructions::{self, Creator, ManagedRun};
-use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::process::ProcessState;
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
 use facade_base::{
-    model::agent::{AgentsUpdate, ManagedAgent, ManagedAgentState, ToolsState},
+    model::agent::{ManagedAgent, ManagedAgentState, ToolsState},
     model::machine::location_id,
-    model::message::Message,
+    model::message::{Message, Sender},
 };
 use facade_kernel::launch::LaunchOrigin;
+use facade_kernel::runtime::{Launch, Resolved, StartSlot, Want};
 use std::path::Path;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::watch;
 
-use crate::agent::{self, ActorStart, AgentCommand, AgentHandle, Kept, ScreenStart, StateStart};
+use crate::agents::AgentHandle;
 use crate::command_line::{self, Configured};
 use crate::lifecycle::Work;
-use crate::messages::{self, Due, OwedResult, PromptWatch};
-use crate::resume::SessionNameRead;
-use crate::runs::{ExitSink, FirstRead, RunExit, RunKind, RunRequest};
+use crate::messages::{self, OwedResult, PromptWatch};
 use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
-use crate::windows::Destination;
 use crate::{
-    Cancel, Daemon, Sender, StartKey, agent_number, an_hour_ago, blocking, effect_time_left,
-    gate_for_test, log, pause_for_test,
+    Cancel, Daemon, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, gate_for_test,
+    log, pause_for_test,
 };
 
-/// The stop worker's wait for exit, including the keeper request and its hang-up grace.
-const STOP_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a resume waits for the ended run's exit to be saved and its session read.
-const PREVIOUS_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 /// The launch note of a child kept at YOLO off by the agent that started it (SEC-9).
 const YOLO_OFF_FOR_CREATOR: &str = "YOLO is off for this run because the agent that started it \
     has YOLO off, overriding this machine's setting.";
-struct RunInstructions<'a> {
-    address: String,
-    folder: &'a str,
-    machine: String,
-    source: Option<CreationSource>,
-    creator_address: Option<String>,
-    creator_name: Option<&'a str>,
-    yolo: bool,
-}
-
-impl RunInstructions<'_> {
-    fn context(&self) -> ManagedRun<'_> {
-        let creator = match self.source {
-            Some(CreationSource::Agent) => {
-                self.creator_address
-                    .as_deref()
-                    .map(|address| Creator::Agent {
-                        address,
-                        name: self.creator_name,
-                    })
-            }
-            Some(CreationSource::CommandLine) => Some(Creator::CommandLine),
-            Some(CreationSource::VsCode) => Some(Creator::VsCode),
-            None => None,
-        };
-        ManagedRun {
-            folder: self.folder,
-            machine: &self.machine,
-            creator,
-            yolo: self.yolo,
-        }
-    }
-}
 
 /// The CLI rule and session ID on this machine.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -114,11 +72,12 @@ struct AdmittedStart {
     slot: StartupSlot,
 }
 
-fn process_start_instant(process: &facade_base::process::ProcessIdentity) -> tokio::time::Instant {
-    facade_base::unix_process::started_at(process)
-        .ok()
-        .flatten()
-        .map_or_else(tokio::time::Instant::now, agent::instant_of)
+/// Where an agent starts: its folder, the ID of the location that holds the folder, and what runs
+/// there.
+struct Destination {
+    cwd: String,
+    location_id: String,
+    resolved: Resolved,
 }
 
 impl StartOrigin {
@@ -174,11 +133,6 @@ pub(crate) struct Started {
     pub(crate) repeated: bool,
 }
 
-pub(crate) struct StopResult {
-    pub(crate) exit: ProcessExit,
-    pub(crate) already_ended: bool,
-}
-
 pub(crate) struct RestartRequest {
     pub(crate) env: BTreeMap<String, String>,
     /// `env` came from this machine's login shell rather than from a terminal.
@@ -214,31 +168,6 @@ impl Drop for StartUnderWay {
     }
 }
 
-/// Where an early exit of a run goes: the actor's mailbox, made before the actor, so that an exit
-/// that comes first waits there for it.
-pub(crate) fn exit_sink(mailbox: mpsc::Sender<AgentCommand>) -> ExitSink {
-    Arc::new(
-        move |RunExit {
-                  run,
-                  exit,
-                  stopped,
-                  stopped_by,
-              }| {
-            let mailbox = mailbox.clone();
-            tokio::spawn(async move {
-                let _ = mailbox
-                    .send(AgentCommand::ProcessExited {
-                        run,
-                        exit,
-                        stopped,
-                        stopped_by,
-                    })
-                    .await;
-            });
-        },
-    )
-}
-
 /// How a log line names a call's request ID, where it has one.
 pub(crate) fn request_words(request_id: Option<&str>) -> String {
     request_id
@@ -255,14 +184,6 @@ pub(crate) fn check_request_id(request_id: &str) -> Result<(), ErrorBody> {
     Err(ErrorBody::invalid_argument(format!(
         "request_id must contain 1 to 200 characters; received {count}"
     )))
-}
-
-/// The error of an agent whose actor stopped.
-pub(crate) fn agent_stopped(id: &str) -> ErrorBody {
-    ErrorBody::new(
-        Reason::Unavailable,
-        format!("Agent {id} is unavailable: its internal actor stopped"),
-    )
 }
 
 impl Daemon {
@@ -283,35 +204,16 @@ impl Daemon {
         self.agents.lock().unwrap().get(id).cloned()
     }
 
-    /// Tells the `agents` topic that `info` is a guest's record now. A managed agent's record goes
-    /// through its handle (DAPI-13).
-    pub(crate) fn publish(&self, info: ManagedAgent) {
-        let _ = self.changes.send(AgentsUpdate::Updated {
-            agent: Box::new(info),
-        });
-    }
-
-    /// Uses the same active roster as list, then checks local names under the reservation lock.
-    pub(crate) async fn reserve_name(
-        self: &Arc<Self>,
-        names: Option<&[String]>,
-    ) -> Result<String, ErrorBody> {
-        let caller = Caller::Terminal {
-            machine_id: self.machine_id.clone(),
-        };
-        let snapshot = self.list_active_agents(&caller, None).await?;
-        let mut taken: Vec<String> = snapshot
-            .agents
-            .into_iter()
-            .filter(|agent| agent.reference.machine_id != self.machine_id)
-            .map(|agent| agent.name)
-            .collect();
+    /// Reserves a default name without querying other machines. Checks local reservations, running
+    /// agents here and the agent lists already received from connected machines (LIFE-9).
+    pub(crate) fn reserve_name(&self, names: Option<&[String]>) -> String {
+        let mut taken = self.remote_agents.lock().unwrap().running_names();
         let agents = self.agents.lock().unwrap();
         taken.extend(agents.values().filter_map(|agent| {
             let info = agent.info();
             (info.process == ProcessState::Running).then_some(info.name)
         }));
-        Ok(self.records.reserve_active_name(&taken, names))
+        self.records.reserve_active_name(&taken, names)
     }
 
     /// Starts and installs a managed run, with the same request key on retries.
@@ -442,8 +344,7 @@ impl Daemon {
         } else {
             None
         };
-        let (settings, mut configured, destination) =
-            self.check_local_start(&args, by_model).await?;
+        let (settings, configured, destination) = self.check_local_start(&args, by_model).await?;
         if session.is_some() {
             command_line::check_session(&configured)?;
         }
@@ -475,8 +376,8 @@ impl Daemon {
             .create_local_worktree(Path::new(&destination.cwd), &branch)
             .await?;
         let start = async {
-            configured.find_program(&made.path, &settings, &args.env, args.from_login_shell)?;
             let destination = Destination {
+                resolved: configured.resolve(&made.path, &settings, &args)?,
                 cwd: made.path.clone(),
                 location_id: made.location_id,
             };
@@ -516,7 +417,7 @@ impl Daemon {
             .ok_or_else(|| ErrorBody::internal("Could not resolve the starting folder"))?;
         crate::service::check_size(args.cols, args.rows)?;
         let settings = command_line::read_settings()?;
-        let mut configured = command_line::configure(&settings, args, folder, by_model)?;
+        let configured = command_line::configure(&settings, args, folder, by_model)?;
         if let Some(prompt) = args.prompt.as_deref() {
             facade_base::model::message::check_message_text(prompt).map_err(|why| {
                 ErrorBody::invalid_argument(format!(
@@ -535,15 +436,10 @@ impl Daemon {
         }
         crate::windows::preflight(Path::new(folder), args.worktree.as_deref()).await?;
         let destination = Destination {
+            resolved: configured.resolve(folder, &settings, args)?,
             cwd: folder.to_string(),
             location_id: location_id(folder),
         };
-        configured.find_program(
-            &destination.cwd,
-            &settings,
-            &args.env,
-            args.from_login_shell,
-        )?;
         Ok((settings, configured, destination))
     }
 
@@ -557,14 +453,15 @@ impl Daemon {
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
         let AdmittedStart { origin, slot } = admitted;
-        let folder = destination.cwd;
-        let location = destination.location_id;
-        if session.is_none() {
-            configured
-                .check_launch_version(&folder, effect_time_left(origin.deadline)?)
-                .await?;
-            effect_time_left(origin.deadline)?;
-        }
+        let Destination {
+            cwd: folder,
+            location_id: location,
+            resolved,
+        } = destination;
+        // START-68: before the agent gets its number, and never past the start's deadline.
+        let left = effect_time_left(origin.deadline)?;
+        let program = self.runtime.check_version(resolved, left).await?;
+        effect_time_left(origin.deadline)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
         // A person's start takes the setting.
@@ -574,9 +471,8 @@ impl Daemon {
             .then(|| YOLO_OFF_FOR_CREATOR.to_owned())
             .into_iter()
             .collect();
-        let allow_auto_trust = yolo && origin.unattended;
         let built_in = configured.built_in;
-        let reservation = self.runs.reserve_start();
+        let reservation = self.runtime.reserve_start();
         let id = self.records.next_id().await?;
         let _session = built_in
             .zip(session.as_deref())
@@ -610,62 +506,40 @@ impl Daemon {
             .filter(|name| !name.is_empty());
         let name = match given {
             Some(name) => name.to_string(),
-            None => self.reserve_name(settings.names.as_deref()).await?,
+            None => self.reserve_name(settings.names.as_deref()),
         };
         let release_name = || {
             if given.is_none() {
                 self.records.release_name(&name);
             }
         };
-        if let Err(error) = reservation.wait_for_keeper().await {
-            release_name();
-            return Err(error);
-        }
-        let creator_name = sender.from_name.as_deref();
-        let request = RunRequest {
-            id: &id,
-            built_in,
-            words: &configured.options.args,
-            program: configured.program.as_deref(),
-            plain_program: &args.cli,
-            inherited: configured.env.clone(),
-            entry_variables: configured.entry_variables(),
-            cwd: &folder,
-            origin: origin.launch,
-            unattended: origin.unattended,
+        let instructions = self.run_instructions(
+            &id,
+            &folder,
             yolo,
-            session: session.as_deref(),
-            kind: RunKind::Start,
-            notes,
-        };
-        let prepared = self
-            .prepare_run(
-                request,
-                Some(origin.source()),
-                creator.as_ref(),
-                creator_name,
-            )
-            .await;
-        let mut prepared = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                release_name();
-                return Err(error);
+            Some(origin.source()),
+            creator.as_ref(),
+            sender.from_name.as_deref(),
+        );
+        let started = match instructions {
+            Ok(instructions) => {
+                let launch = Launch {
+                    program,
+                    origin: origin.launch,
+                    unattended: origin.unattended,
+                    yolo,
+                    session: session.as_deref(),
+                    notes,
+                    instructions,
+                    cols: args.cols,
+                    rows: args.rows,
+                    colors: Some(args.colors),
+                    slot: StartSlot::new(slot),
+                };
+                reservation.start(&id, launch).await
             }
+            Err(error) => Err(error),
         };
-        let (tx, rx) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
-        let started = self
-            .runs
-            .start(
-                reservation,
-                &id,
-                agent::FIRST_RUN,
-                &mut prepared,
-                args.cols,
-                args.rows,
-                exit_sink(tx.clone()),
-            )
-            .await;
         let started = match started {
             Ok(started) => started,
             Err(error) => {
@@ -674,6 +548,7 @@ impl Daemon {
             }
         };
         pause_for_test("after-run-start");
+        let run = started.facts();
         let info = ManagedAgent {
             address: None,
             label: None,
@@ -686,7 +561,7 @@ impl Daemon {
             machine_id: self.machine_id.clone(),
             windows: Vec::new(),
             location_source_window: None,
-            pid: Some(started.pid),
+            pid: Some(run.process.pid),
             process: ProcessState::Running,
             cols: Some(args.cols),
             rows: Some(args.rows),
@@ -710,8 +585,8 @@ impl Daemon {
             name: name.clone(),
             cli: info.cli.clone(),
             cwd: info.cwd.clone(),
-            pid: started.pid,
-            run_birth: Some(started.process.birth.clone()),
+            pid: run.process.pid,
+            run_birth: Some(run.process.birth.clone()),
             created_at: info.created_at.clone(),
             exit: None,
             creator_stop: false,
@@ -735,14 +610,11 @@ impl Daemon {
         let store = self.store.clone();
         let source = origin.source();
         let options = configured.saved_options();
-        let launch_command = prepared.launch_command.clone();
+        let launch_command = run.launch_command.clone();
         let relay = RelayRunRecord {
-            process: started.process.clone(),
+            process: run.process.clone(),
             version: 3,
-            digest: started
-                .credential
-                .as_ref()
-                .map(|credential| credential.digest),
+            digest: run.credential_digest,
         };
         let kept = match args.prompt.clone() {
             None => {
@@ -801,50 +673,25 @@ impl Daemon {
             Ok(kept) => kept,
             Err(error) => {
                 release_name();
-                self.runs.remove_folders(&id);
-                self.runs.abandon(&id);
                 return Err(error);
             }
         };
         gate_for_test("after-start-record");
-        let screen = self.screens.folder(&id);
-        let actor = ActorStart {
-            colors: args.colors,
-            info: info.clone(),
-            master: Some(started.master),
-            screen: ScreenStart::New(screen.clone()),
-            untouched_input: info.session.is_none(),
-            rule: built_in.map(|cli| cli.name().to_owned()),
-            captures: prepared.captures,
-            launch_command: prepared.launch_command.take(),
-            deliveries: self.messages.delivery_handle(),
-            observed_loss: false,
-            state: StateStart {
-                trust_note: prepared.files.trust_note(),
-                tools_config: prepared.tools_config.take(),
-                file: agent::state_file(&screen),
-                kept: Kept::new_run(prepared.tools),
-                keeper_stopping: false,
-                started: process_start_instant(&started.process),
-                process: Some(started.process),
-                start_slot: Some(slot),
-            },
+        let installed = match started.install().await {
+            Ok(installed) => installed,
+            Err(error) => {
+                release_name();
+                let (store, removed) = (self.store.clone(), id.clone());
+                let _ = blocking(move || store.delete(&removed, an_hour_ago)).await;
+                return Err(error);
+            }
         };
-        let handle =
-            match agent::spawn_with_trust(actor, rx, tx, self.changes.clone(), allow_auto_trust) {
-                Ok(handle) => handle
-                    .with_start_prompt(kept.as_ref().map(|(prompt, _)| messages::number(prompt))),
-                Err(err) => {
-                    release_name();
-                    self.runs.remove_folders(&id);
-                    let (store, removed) = (self.store.clone(), id.clone());
-                    let _ = blocking(move || store.delete(&removed, an_hour_ago)).await;
-                    self.runs.abandon(&id);
-                    return Err(ErrorBody::internal(format!(
-                        "Could not read agent {id}'s terminal: {err}"
-                    )));
-                }
-            };
+        let handle = AgentHandle::new(
+            installed.agent().clone(),
+            info.clone(),
+            built_in.map(|cli| cli.name().to_owned()),
+            kept.as_ref().map(|(prompt, _)| messages::number(prompt)),
+        );
         // A prompt holds the run's messages from before the agent is listed, so that none goes
         // ahead of it.
         let mut watch_prompt = None;
@@ -859,57 +706,32 @@ impl Daemon {
                     })
                 });
                 let settled = self.messages.deliver_prompt(prompt.clone(), owes);
-                let (ready, started) = oneshot::channel();
                 if prompt.from_name.is_none() && prompt.from_machine_id.is_none() {
                     prompt.from_name = self.get_agent(&prompt.from).map(|agent| agent.info().name);
                 }
                 // The text the actor charges is the text it will paste once the start settles.
-                let text = self.message_text(&prompt);
-                handle
-                    .send(AgentCommand::AwaitPrompt {
-                        text: text.clone(),
-                        ready,
-                    })
-                    .await;
-                Some((prompt, owed, settled, started, text))
+                let place = installed.hold_for_prompt(self.message_text(&prompt)).await;
+                Some((prompt, owed, settled, place))
             }
             None => None,
         };
-        let early_exit = {
+        let events = {
             let mut agents = self.agents.lock().unwrap();
             agents.insert(id.clone(), handle.clone());
             release_name();
             handle.publish(&self.changes);
-            self.runs.installed_run(&id, agent::FIRST_RUN)
+            installed.mark_listed()
         };
-        self.watch_creator(&handle, watch_prompt).await;
-        // Listed now: the session is followed.
-        if self.runs.captures(&id) {
-            self.runs.follow_session(
-                &id,
-                agent::FIRST_RUN,
-                info.session.clone(),
-                handle.output_seen(),
-                FirstRead::Now,
-            );
-        }
+        self.watch_creator(&handle, watch_prompt);
+        self.follow_run(handle.clone(), events, false);
         let (prompt, result) = match prompt {
-            Some((prompt, owed, settled, started, text)) => {
-                tokio::spawn(self.clone().send_start_prompt(
-                    handle.clone(),
-                    prompt.clone(),
-                    text,
-                    settled,
-                    started,
-                ));
+            Some((prompt, owed, settled, place)) => {
+                let (daemon, sent) = (self.clone(), prompt.clone());
+                tokio::spawn(daemon.send_start_prompt(handle, sent, settled, place));
                 (Some(prompt), owed)
             }
             None => (None, None),
         };
-        // An exit that came before the agent was listed is saved now.
-        if let Some(exit) = early_exit {
-            self.settle_exit(id.clone(), exit, handle);
-        }
         let call = args
             .call_id
             .as_deref()
@@ -962,181 +784,13 @@ impl Daemon {
                 )
             });
         }
-        if agent.exit().borrow().is_some() {
+        if agent.exit().is_some() {
             return Err(unreadable("its CLI is not running".into()));
         }
-        let cli = crate::catalog::cli(agent.rule());
         crate::blocking_in_place(|| {
-            let read = self
-                .runs
-                .environment_of(id)
-                .map_err(|err| unreadable(err.to_string()))?;
-            command_line::creator_environment(read, cli).map_err(|why| unreadable(why.into()))
+            let environment = agent.runs()?.environment_for_child();
+            environment.map_err(|why| unreadable(why.to_string()))
         })
-    }
-
-    /// Stops `agent`'s run while the caller holds its run change: only the keeper signals a CLI.
-    /// Waits up to 30 seconds for its exit. A run that ended before is left as it was.
-    pub(crate) async fn stop_run(
-        &self,
-        agent: &AgentHandle,
-        stopped_by: Option<Stopper>,
-    ) -> Result<StopResult, ErrorBody> {
-        let id = agent.id().to_string();
-        let mut exit = agent.exit();
-        if let Some(exit) = exit.borrow().clone() {
-            return Ok(StopResult {
-                exit,
-                already_ended: true,
-            });
-        }
-        if agent.is_closed() {
-            return Err(ErrorBody::internal(format!(
-                "Agent {id} cannot be stopped: its internal actor stopped; no stop request was sent"
-            )));
-        }
-        // The console hangs up only once every copy of its signal pipe is closed: the actor's
-        // first, then keeper_link's, then the keeper's.
-        let (reply, let_go) = oneshot::channel();
-        if !agent.send(AgentCommand::LetGoBeforeStop { reply }).await || let_go.await.is_err() {
-            return Err(agent_stopped(&id));
-        }
-        let (run, info) = agent.installed_record();
-        let by_creator = info.creator_ref().is_some_and(|creator| {
-            stopped_by.as_ref().and_then(Stopper::agent_ref) == Some(creator)
-        });
-        let exit_by = tokio::time::Instant::now() + STOP_TIMEOUT;
-        let running = match self.runs.stop(&id, run, stopped_by, by_creator).await {
-            Ok(running) => running,
-            // LIFE-12, START-46: A lost reply can still be followed by the original run's exit.
-            Err(_) if self.runs.stop_in_progress(&id, run) => true,
-            Err(error) => {
-                agent.clear_tools_stop(run);
-                return Err(error);
-            }
-        };
-        match tokio::time::timeout_at(exit_by, exit.wait_for(Option::is_some)).await {
-            Ok(Ok(exit)) => Ok(StopResult {
-                exit: exit.clone().expect("a recorded exit"),
-                already_ended: !running,
-            }),
-            Ok(Err(_)) => Err(agent_stopped(&id)),
-            Err(_) => Err(ErrorBody::new(
-                Reason::Unavailable,
-                format!(
-                    "Agent {id} did not exit within the {}-second stop wait",
-                    STOP_TIMEOUT.as_secs()
-                ),
-            )),
-        }
-    }
-
-    /// Records the first exit the keeper reported for run `id`: runs hands it to the actor at once,
-    /// and a listed agent's exit is saved. A start or resume that has not committed its run saves
-    /// the exit itself once it does.
-    pub(crate) fn record_exit(self: &Arc<Self>, id: &str, exit: ProcessExit) {
-        let listed = {
-            let agents = self.agents.lock().unwrap();
-            let recorded = self.runs.record_exit(id, exit.clone());
-            if !recorded.known {
-                log(
-                    "warn",
-                    &format!("an exit was reported for unknown agent {id}"),
-                );
-            }
-            recorded
-                .committed
-                .then(|| agents.get(id).cloned())
-                .flatten()
-        };
-        if let Some(agent) = listed {
-            self.settle_exit(id.to_string(), exit, agent);
-        }
-    }
-
-    /// Saves the exit of `agent`'s run, retrying until the store takes it, then lets go of the run
-    /// once viewers had it. A resume waits for this.
-    pub(crate) fn settle_exit(self: &Arc<Self>, id: String, exit: ProcessExit, agent: AgentHandle) {
-        let daemon = self.clone();
-        let saving = self.lifecycle.begin(Work::ExitCommit);
-        let writer = id.clone();
-        let task = tokio::spawn(async move {
-            let mut observed = agent.exit();
-            let _ = observed.wait_for(Option::is_some).await;
-            pause_for_test("before-exit-commit");
-            let notice = daemon
-                .creator_end_notice(&agent)
-                .filter(|_| !daemon.runs.creator_stopped(&id, None));
-            let first_prompt = agent.start_prompt();
-            let mut delay = Duration::from_millis(500);
-            let saved = loop {
-                let (recorder, saved, exited) = (daemon.clone(), id.clone(), exit.clone());
-                let due = Due::now();
-                let local = notice
-                    .as_ref()
-                    .filter(|(creator, _)| creator.machine_id == daemon.machine_id)
-                    .map(|(creator, notice)| daemon.local_notice(creator, notice, &due));
-                let result = match local.transpose() {
-                    Ok(local) => {
-                        blocking(move || {
-                            recorder.messages.record_exit(
-                                &recorder.store,
-                                &saved,
-                                &exited,
-                                first_prompt,
-                                local,
-                                &due,
-                            )
-                        })
-                        .await
-                    }
-                    Err(error) => Err(error),
-                };
-                match result {
-                    Ok(saved) => break saved,
-                    Err(error) => {
-                        daemon.lifecycle.delay_exit(&format!(
-                            "could not save the exit of {id}: {}",
-                            error.message
-                        ));
-                        tokio::time::sleep(delay).await;
-                        delay = (delay * 2).min(Duration::from_secs(30));
-                    }
-                }
-            };
-            if saved
-                && let Some((creator, notice)) = notice
-                && creator.machine_id != daemon.machine_id
-            {
-                daemon.route_notice(creator, notice);
-            }
-            daemon.lifecycle.clear_exit_delay();
-            let mut settled = agent.settled();
-            let _ = settled.wait_for(|settled| *settled).await;
-            // DAPI-17: the agent's end is the last moment its session name is read.
-            let reader = daemon.clone();
-            tokio::spawn(async move {
-                reader
-                    .learn_session_name(&agent, SessionNameRead::Refresh)
-                    .await
-            });
-            daemon.release_ended_run(&id).await;
-            drop(saving);
-        });
-        let agents = self.agents.lock().unwrap();
-        self.runs
-            .keep_exit_task(&writer, task, || agents.contains_key(&writer));
-    }
-
-    /// Releases a run and gives unused display and database storage back once all runs settled.
-    pub(crate) async fn release_ended_run(&self, id: &str) {
-        if self.runs.release(id) && self.runs.busy().is_none() {
-            agent::release_view_storage();
-            let store = self.store.clone();
-            if let Err(error) = blocking(move || store.release_cache()).await {
-                log("warn", &error.message);
-            }
-        }
     }
 
     /// Removes an agent: stops it first, as `caller` asked, then deletes its record with its inbox
@@ -1147,12 +801,12 @@ impl Daemon {
         caller: &Caller,
     ) -> Result<(), ErrorBody> {
         let changing = agent.lock_run_change().await;
-        if agent.info().exit.is_some() {
+        if agent.exit().is_some() {
             return self.remove_stopped(agent, RemovalCause::Removed).await;
         }
         let stop = match self.accept_stop(agent, Some(caller), &Cancel::default(), None) {
             Ok((stop, _)) => stop,
-            Err(error) if error.data.reason == Reason::Ended && agent.info().exit.is_some() => {
+            Err(error) if error.data.reason == Reason::Ended && agent.exit().is_some() => {
                 return self.remove_stopped(agent, RemovalCause::Removed).await;
             }
             Err(error) => return Err(error),
@@ -1160,21 +814,16 @@ impl Daemon {
         drop(changing);
         stop.wait().await?;
         let _changing = agent.lock_run_change().await;
-        if agent.run() != stop.run {
-            return Err(agent_stopped(agent.id()));
+        if agent.run() != Some(stop.run) {
+            return Err(ErrorBody::agent_unavailable(agent.id()));
         }
         self.remove_stopped(agent, RemovalCause::Removed).await
     }
 
     /// Expires stopped records under the same run lock that protects a resume.
     pub(crate) async fn expire_agents(self: &Arc<Self>, before: &str) {
-        let expired = |agent: &AgentHandle| {
-            agent
-                .exit()
-                .borrow()
-                .as_ref()
-                .is_some_and(|exit| exit.at.as_str() < before)
-        };
+        let expired =
+            |agent: &AgentHandle| agent.exit().is_some_and(|exit| exit.at.as_str() < before);
         for agent in self.agents().into_iter().filter(expired) {
             let _changing = agent.lock_run_change().await;
             if expired(&agent)
@@ -1196,38 +845,14 @@ impl Daemon {
         cause: RemovalCause,
     ) -> Result<(), ErrorBody> {
         let id = agent.id().to_string();
-        if !self
-            .runs
-            .previous_run_ended(&id, PREVIOUS_RUN_TIMEOUT)
-            .await
-        {
-            return Err(ErrorBody::new(
-                Reason::Unavailable,
-                format!("{id}'s ended run is still being saved; retry after it is saved"),
-            ));
-        }
-        self.runs.end_session_following(&id).await;
+        let drained = agent.runs()?.wait_drained().await?;
         let (store, deleted) = (self.store.clone(), id.clone());
         blocking(move || store.delete_listed(&deleted, cause, an_hour_ago)).await?;
         pause_for_test("after-record-delete");
         if self.agents.lock().unwrap().remove(&id).is_some() {
-            let _ = self.changes.send(AgentsUpdate::Removed {
-                agent_id: id.clone(),
-                machine_id: self.machine_id.clone(),
-            });
+            agent.removed(&self.changes);
         }
-        let (reply, removed) = oneshot::channel();
-        if agent.send(AgentCommand::Remove { reply }).await {
-            let _ = removed.await;
-        }
-        self.runs.remove(&id);
-        if let Err(err) = crate::blocking_in_place(|| self.screens.remove(&id)) {
-            log(
-                "warn",
-                &format!("could not delete the screen folder of removed agent {id}: {err}"),
-            );
-        }
-        self.runs.remove_folders(&id);
+        drained.remove().await;
         // The transaction deleted the inbox already: nothing to tell watchers.
         self.messages.drop_inbox(&id, Vec::new());
         Ok(())
@@ -1288,7 +913,7 @@ impl Daemon {
         if let Some(owner) = self.agents().into_iter().find(|agent| {
             agent.id() != agent_id
                 && agent.rule() == Some(rule)
-                && agent.exit().borrow().is_none()
+                && agent.exit().is_none()
                 && agent.info().session.as_deref() == Some(session)
         }) {
             return Err(in_use(owner.id()));
@@ -1343,20 +968,13 @@ impl Daemon {
             .ok_or_else(|| {
                 unavailable(format!("{id}'s CLI rule {rule_name} is not in this build"))
             })?;
-        let no_saved_session = || {
-            unavailable(format!(
-                "{id} has no session to resume yet; the CLI has not saved one, which can happen before its first turn"
-            ))
-        };
-        let Some(session) = info.session.clone() else {
-            if self.runs.has_unsaved_session(&id).await {
-                return Err(no_saved_session());
-            }
-            return Err(unavailable(format!(
-                "{id} has no recorded session to resume"
-            )));
-        };
-        let _session_claim = self.claim_session(&id, rule_name, &session, true)?;
+        // LIFE-25: a resume continues the session that the ended run saved last, so the record is
+        // read once that run is over.
+        let drained = agent.runs()?.wait_drained().await?;
+        let info = agent.info();
+        let _session_claim = (info.session.as_deref())
+            .map(|session| self.claim_session(&id, rule_name, session, true))
+            .transpose()?;
         if !std::path::Path::new(&info.cwd).is_dir() {
             return Err(unavailable(format!(
                 "The folder {} no longer exists",
@@ -1364,109 +982,61 @@ impl Daemon {
             )));
         }
         // A resume is a new launch: YOLO and the entry come from the settings file as it is now,
-        // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16, ).
+        // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16).
         let settings = command_line::read_settings()?;
         let yolo = settings.yolo;
         let details = crate::blocking_in_place(|| self.store.launch_details(&id))
             .map_err(ErrorBody::internal)?;
+        let last_command = crate::blocking_in_place(|| self.store.launch_command(&id))
+            .map_err(ErrorBody::internal)?;
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
-        let resumed = command_line::resume_entry(
-            &settings,
-            cli,
-            &info.cli,
-            &info.cwd,
-            &args.env,
-            args.from_login_shell,
+        let entry = command_line::resume_entry(&settings, cli, &info.cli, &info.cwd, &args.env)?;
+        let want = Want {
+            entry: &entry,
             options,
-        )?;
-        if facade_kernel::session::requires_saved_session(cli)
-            && crate::blocking_in_place(|| {
-                self.saved_session(cli, &info, &resumed.env, &resumed.words)
-            })?
-            .is_none()
-        {
-            return Err(no_saved_session());
-        }
+            env: &args.env,
+            from_login_shell: args.from_login_shell,
+            folder: &info.cwd,
+        };
+        let resolved = crate::blocking_in_place(|| want.resolve())?;
+        // START-68: the CLI may be another version than the one the agent ran.
+        let program = self.runtime.check_version(resolved, None).await?;
         let slot = self
             .startup_slots
             .acquire(false, args.wait, &self.lifecycle)
             .await?;
         let (creator, creator_name) = self.recorded_creator(&info);
-        let request = RunRequest {
-            id: &id,
-            built_in: Some(cli),
-            words: &resumed.words,
-            program: resumed.program.as_deref(),
-            plain_program: cli.name(),
-            inherited: resumed.env.clone(),
-            entry_variables: resumed.entry_variables.clone(),
-            cwd: &info.cwd,
+        let instructions = self.run_instructions(
+            &id,
+            &info.cwd,
+            yolo,
+            details.source,
+            creator.as_ref(),
+            creator_name.as_deref(),
+        )?;
+        let launch = Launch {
+            program,
             origin: LaunchOrigin::Person,
             unattended: args.unattended,
             yolo,
-            session: Some(&session),
-            kind: RunKind::Resume,
+            session: info.session.as_deref(),
             notes: Vec::new(),
-        };
-        let mut prepared = self
-            .prepare_run(
-                request,
-                details.source,
-                creator.as_ref(),
-                creator_name.as_deref(),
-            )
-            .await?;
-        if !self
-            .runs
-            .previous_run_ended(&id, PREVIOUS_RUN_TIMEOUT)
-            .await
-        {
-            return Err(unavailable(format!(
-                "{id}'s ended run is still being saved; retry after it is saved"
-            )));
-        }
-        let reservation = self.runs.reserve_start();
-        reservation.wait_for_keeper().await?;
-        // Hooks and servers of earlier runs must not reach the new run's files.
-        crate::blocking_in_place(|| self.runs.replace_folders(&id, &prepared))?;
-        // Reserve the run before Keeper starts it so an early exit reaches the actor.
-        // The ended screen is kept until the committed terminal is installed.
-        let number = agent.run() + 1;
-        let (reply, restart_ready) = oneshot::channel();
-        let restart = AgentCommand::PrepareRestart {
-            run: number,
+            instructions,
             cols: args.cols,
             rows: args.rows,
-            reply,
+            colors: args.colors,
+            slot: StartSlot::new(slot),
         };
-        if !agent.send(restart).await {
-            return Err(agent_stopped(&id));
-        }
-        restart_ready.await.map_err(|_| agent_stopped(&id))?;
-        let started = self
-            .runs
-            .start(
-                reservation,
-                &id,
-                number,
-                &mut prepared,
-                args.cols,
-                args.rows,
-                exit_sink(agent.mailbox()),
-            )
-            .await?;
+        let started = drained.resume(launch, last_command.as_deref()).await?;
         gate_for_test("before-restart-commit");
         let (store, committed) = (self.store.clone(), id.clone());
         let started_at = facade_base::time::iso_now();
-        let launch_command = prepared.launch_command.clone();
-        let process = started.process.clone();
-        let digest = started
-            .credential
-            .as_ref()
-            .map(|credential| credential.digest);
-        if let Err(error) = blocking(move || {
+        let run = started.facts();
+        let (process, digest) = (run.process.clone(), run.credential_digest);
+        let launch_command = run.launch_command.clone();
+        blocking(move || {
             store.record_restart(
                 &committed,
                 &process,
@@ -1476,76 +1046,16 @@ impl Daemon {
                 launch_command.as_deref(),
             )
         })
-        .await
-        {
-            self.runs.abandon(&id);
-            return Err(error);
-        }
+        .await?;
         agent.set_yolo(yolo);
-        let (reply, installed) = oneshot::channel();
-        let install = AgentCommand::InstallRun {
-            run: number,
-            master: started.master,
-            pid: started.pid,
-            started: process_start_instant(&started.process),
-            birth: Some(started.process.birth),
-            start_slot: Some(slot),
-            captures: prepared.captures,
-            launch_command: prepared.launch_command.take(),
-            tools: prepared.tools,
-            tools_config: prepared.tools_config.take(),
-            colors: args.colors,
-            allow_auto_trust: args.unattended && yolo,
-            trust_note: prepared.files.trust_note(),
-            reply,
-        };
-        if !agent.send(install).await {
-            self.runs.abandon(&id);
-            return Err(agent_stopped(&id));
-        }
-        let info = installed.await.map_err(|_| {
-            self.runs.abandon(&id);
-            agent_stopped(&id)
-        })?;
-        let early_exit = {
+        let installed = started.install().await?;
+        let status = installed.status().clone();
+        let events = {
             let _agents = self.agents.lock().unwrap();
-            self.runs.installed_run(&id, number)
+            installed.mark_listed()
         };
-        let captures = prepared.captures;
-        if captures {
-            self.runs.follow_session(
-                &id,
-                number,
-                info.session.clone(),
-                agent.output_seen(),
-                FirstRead::Now,
-            );
-        }
-        // An exit that came before the resume committed its run is saved now.
-        if let Some(exit) = early_exit {
-            self.settle_exit(id, exit, agent.clone());
-        }
-        Ok(info)
-    }
-
-    async fn prepare_run(
-        &self,
-        request: RunRequest<'_>,
-        source: Option<CreationSource>,
-        creator: Option<&AgentRef>,
-        creator_name: Option<&str>,
-    ) -> Result<crate::runs::PreparedRun, ErrorBody> {
-        let projection = self.run_instructions(
-            request.id,
-            request.cwd,
-            request.yolo,
-            source,
-            creator,
-            creator_name,
-        )?;
-        self.runs
-            .prepare_managed(request, &projection.address, &projection.context())
-            .await
+        self.follow_run(agent.clone(), events, false);
+        Ok(agent.info_at(&status))
     }
 
     /// Renders instructions from the verified run's installed record and original creation source.
@@ -1557,18 +1067,14 @@ impl Daemon {
             .map_err(ErrorBody::internal)?
             .source;
         let (creator, creator_name) = self.recorded_creator(info);
-        let projection = self.run_instructions(
+        self.run_instructions(
             &info.agent_id,
             &info.cwd,
             info.yolo,
             source,
             creator.as_ref(),
             creator_name.as_deref(),
-        )?;
-        Ok(instructions::for_managed(
-            &projection.address,
-            &projection.context(),
-        ))
+        )
     }
 
     fn recorded_creator(&self, info: &ManagedAgent) -> (Option<AgentRef>, Option<String>) {
@@ -1587,15 +1093,16 @@ impl Daemon {
         (creator, name)
     }
 
-    fn run_instructions<'a>(
+    /// What Facade Framework tells the model of a run of agent `id` about itself.
+    fn run_instructions(
         &self,
         id: &str,
-        folder: &'a str,
+        folder: &str,
         yolo: bool,
         source: Option<CreationSource>,
         creator: Option<&AgentRef>,
-        creator_name: Option<&'a str>,
-    ) -> Result<RunInstructions<'a>, ErrorBody> {
+        creator_name: Option<&str>,
+    ) -> Result<String, ErrorBody> {
         let reference = AgentRef {
             machine_id: self.machine_id.clone(),
             agent_id: id.to_owned(),
@@ -1605,15 +1112,24 @@ impl Daemon {
         let creator_address = creator
             .map(|creator| self.agent_address(creator))
             .transpose()?;
-        Ok(RunInstructions {
-            address,
+        let creator = match source {
+            Some(CreationSource::Agent) => {
+                creator_address.as_deref().map(|address| Creator::Agent {
+                    address,
+                    name: creator_name,
+                })
+            }
+            Some(CreationSource::CommandLine) => Some(Creator::CommandLine),
+            Some(CreationSource::VsCode) => Some(Creator::VsCode),
+            None => None,
+        };
+        let run = ManagedRun {
             folder,
-            machine,
-            source,
-            creator_address,
-            creator_name,
+            machine: &machine,
+            creator,
             yolo,
-        })
+        };
+        Ok(instructions::for_managed(&address, &run))
     }
 
     /// Renames an agent and returns its record. A blank name gets a default name, as a start
@@ -1627,10 +1143,7 @@ impl Daemon {
         let name = name.trim_matches(facade_base::settings::is_space);
         let reserved = name.is_empty();
         let name = match name {
-            "" => {
-                self.reserve_name(command_line::settings_names().as_deref())
-                    .await?
-            }
+            "" => self.reserve_name(command_line::settings_names().as_deref()),
             name => name.to_string(),
         };
         if agent.is_guest() {
@@ -1647,9 +1160,7 @@ impl Daemon {
                 {
                     return Err(gone());
                 }
-                let renamed = guest.rename_guest(name.clone());
-                self.publish(renamed.clone());
-                Ok((renamed, previous))
+                Ok((guest.rename(name.clone(), &self.changes), previous))
             });
             if reserved {
                 self.records.release_name(&name);
@@ -1659,24 +1170,50 @@ impl Daemon {
         let _changing = agent.lock_run_change().await;
         let previous = agent.info().name;
         let (store, saved, saving) = (self.store.clone(), id.clone(), name.clone());
-        let renamed = match blocking(move || store.rename(&saved, &saving)).await {
-            Err(error) => Err(error),
-            Ok(()) => {
-                let (reply, renamed) = oneshot::channel();
-                let rename = AgentCommand::Rename {
-                    name: name.clone(),
-                    reply,
-                };
-                if agent.send(rename).await {
-                    renamed.await.map_err(|_| agent_stopped(&id))
-                } else {
-                    Err(agent_stopped(&id))
-                }
-            }
-        };
+        let renamed = blocking(move || store.rename(&saved, &saving)).await;
+        let renamed = renamed.map(|()| agent.rename(name.clone(), &self.changes));
         if reserved {
             self.records.release_name(&name);
         }
         renamed.map(|info| (info, previous))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::model::agent::AgentsUpdate;
+    use facade_base::test_support::TestFolder;
+
+    use super::*;
+    use crate::agents::tests::{MACHINE, daemon, exit_with, pixel, run_over};
+
+    /// An agent whose record the store does not delete stays as it was: listed, with its screen.
+    #[tokio::test]
+    async fn an_agent_whose_record_is_not_deleted_stays_listed_with_its_screen() {
+        let folder = TestFolder::new("removal-refused-by-store");
+        let daemon = daemon(&folder).await;
+        let (agent, _cli) = pixel(&daemon, None, false).await;
+        let screen = folder.join("framework").join("screens").join("a1");
+        daemon.runtime.report_exit("a1", exit_with(0));
+        let _drained = run_over(&agent).await;
+        assert!(screen.is_dir());
+
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        let mut published = daemon.changes.subscribe();
+        daemon.store.set_read_only(true);
+        let refused = daemon.remove(&agent, &caller).await;
+        assert_eq!(refused.unwrap_err().data.reason, Reason::Internal);
+        assert!(daemon.get_agent("a1").is_some());
+        assert!(screen.is_dir());
+        while let Ok(update) = published.try_recv() {
+            assert!(matches!(update, AgentsUpdate::Updated { .. }), "{update:?}");
+        }
+
+        daemon.store.set_read_only(false);
+        daemon.remove(&agent, &caller).await.unwrap();
+        assert!(daemon.get_agent("a1").is_none());
+        assert!(!screen.exists());
     }
 }

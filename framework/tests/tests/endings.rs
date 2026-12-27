@@ -1,12 +1,13 @@
 //! What ends leaves nothing open in the daemon: not the handles of an ended run's terminal, and not
 //! the connections that acted for it, however the run ends and whichever daemon and keeper held it.
+//! Of its files, a run leaves only its session and its launch notes.
 //!
-//! Each scenario ends many and counts the daemon's handles, which come back to what they were but for
-//! the few its threads hold for a while: what one would leave shows as many times.
+//! Each scenario of the handles ends many and counts the daemon's, which come back to what they were
+//! but for the few its threads hold for a while: what one would leave shows as many times.
 
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
-use facade_scenarios::serde_json::json;
+use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
 /// How many agents or Guests a scenario ends.
@@ -17,6 +18,10 @@ const RELAYS: usize = 24;
 const PASSING: usize = 10;
 
 const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
+const ANOTHER_SESSION: &str = "96da4482-2bae-4a45-b193-a5664c19826b";
+
+/// What an ended run leaves of its files.
+const KEPT: [&str; 2] = ["launch-notes.json", "session"];
 
 fn stop(home: &TestHome, agents: &[String]) {
     for agent in agents {
@@ -46,15 +51,19 @@ fn wait_for_ends(home: &TestHome, agents: &[String]) {
     );
 }
 
-/// Resumes `agent` in the background.
-fn resume(home: &TestHome, agent: &str) {
-    let resumed = home
-        .command(&test_binaries().facade)
+/// Asks to resume `agent` in the background.
+fn ask_to_resume(home: &TestHome, agent: &str) -> Output {
+    home.command(&test_binaries().facade)
         .env("PATH", home.path_with_test_programs())
         .args(["resume", "-d", agent])
         .stdin(Stdio::null())
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+/// Resumes `agent` in the background.
+fn resume(home: &TestHome, agent: &str) {
+    let resumed = ask_to_resume(home, agent);
     assert!(
         resumed.status.success(),
         "{}{}",
@@ -247,4 +256,123 @@ fn guests_that_leave_leave_no_handle() {
     let guests: Vec<_> = (0..MANY).map(|_| guest()).collect();
     drop(guests);
     home.expect_daemon_handles(before + PASSING);
+}
+
+/// Has `clis` be the CLIs of the home's settings.
+fn set_clis(home: &TestHome, clis: Value) {
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": clis }).to_string(),
+    )
+    .unwrap();
+}
+
+/// The launch notes that `facade inspect` shows for `agent`.
+fn launch_notes(home: &TestHome, agent: &str) -> Value {
+    home.inspect_agent(agent)["launch_notes"].clone()
+}
+
+/// START-55, START-56: a run of any built-in CLI leaves only its session and its launch notes,
+/// whether it is stopped or exits by itself.
+#[test]
+fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
+    const CLIS: [&str; 12] = [
+        "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
+        "omp", "copilot",
+    ];
+    let home = TestHome::new("endfiles");
+    let entry = json!({ "program": test_binaries().fakecli });
+    let entries = CLIS.map(|cli| (cli, entry.clone()));
+    set_clis(&home, entries.into_iter().collect());
+    let started = CLIS.map(|cli| {
+        let id = started_id(&home.run_facade_ok(&["start", "-d", cli]));
+        assert!(wait_for_screen_text(&home, &id, "❯"), "{cli}");
+        // These read what Facade Framework gives them from their arguments and the project alone.
+        let without_files = matches!(cli, "codex" | "grok" | "kiro-cli");
+        assert_eq!(home.run_files(&id) == KEPT, without_files, "{cli}");
+        let given = launch_notes(&home, &id);
+        (id, given)
+    });
+    let agents = started.each_ref().map(|(id, _)| id.clone());
+    let (stopped, exiting) = agents.split_at(CLIS.len() / 2);
+    stop(&home, stopped);
+    exit(&home, exiting);
+    for (id, given) in &started {
+        home.expect_run_files(id, &KEPT);
+        assert_eq!(launch_notes(&home, id), *given);
+    }
+}
+
+/// START-56: a resume whose CLI cannot be started leaves what the ended run left. The agent
+/// resumes once its CLI starts.
+#[test]
+fn a_resume_that_cannot_start_keeps_only_the_session_and_launch_notes() {
+    let home = TestHome::new("endnotstarted");
+    let agent = start_with_session(&home, "worker", SESSION);
+    assert_ne!(home.run_files(&agent), KEPT);
+    let ended = home.run_folder(&agent);
+    stop(&home, std::slice::from_ref(&agent));
+    let broken = install_broken_program(&home.project);
+    set_clis(&home, json!({ "fake": { "program": broken } }));
+    let refused = ask_to_resume(&home, &agent);
+    let said = stderr(&refused);
+    assert!(
+        said.contains(&format!("Could not start {}", broken.display())),
+        "{said}"
+    );
+    assert_ne!(home.run_folder(&agent), ended, "the resume wrote its files");
+    home.expect_run_files(&agent, &KEPT);
+    set_clis(&home, json!({}));
+    resume(&home, &agent);
+    assert_eq!(home.agent_record(&agent).unwrap()["session"], SESSION);
+}
+
+/// START-55, START-56: a daemon that starts deletes the files of the runs that ended with the one
+/// before, and of a run whose files an earlier version kept. That version's notes still show, and
+/// the agents resume. The files of an agent whose record it cannot read stay.
+#[test]
+fn a_starting_daemon_deletes_the_files_of_ended_runs() {
+    let home = TestHome::new("endrestart");
+    let ended = start_with_session(&home, "ended", SESSION);
+    stop(&home, std::slice::from_ref(&ended));
+    let running = start_with_session(&home, "running", ANOTHER_SESSION);
+    let unread = home.start_named_fake("unread", &[]).id;
+    let given = launch_notes(&home, &running);
+    home.kill_home_processes();
+    assert_ne!(home.run_files(&running), KEPT);
+    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let broken = "UPDATE agents SET pid = 'unreadable' WHERE agent_id = ?1";
+    assert_eq!(store.execute(broken, [&unread]).unwrap(), 1);
+    drop(store);
+    let earlier = home.run_folder(&ended);
+    std::fs::create_dir_all(earlier.join("plugin/hooks")).unwrap();
+    for (name, text) in [
+        ("mcp.json", "{}"),
+        ("plugin/hooks/hooks.json", "{}"),
+        ("automatic-trust", ""),
+        ("entry-refused", "it is not JSON"),
+    ] {
+        std::fs::write(earlier.join(name), text).unwrap();
+    }
+
+    home.start_facade_with(&[]);
+    home.expect_run_files(&running, &KEPT);
+    assert_eq!(launch_notes(&home, &running), given);
+    let kept = ["automatic-trust", "entry-refused", KEPT[0], KEPT[1]];
+    home.expect_run_files(&ended, &kept);
+    let unread = home.run_files(&unread);
+    assert!(unread.contains(&"mcp.json".to_string()), "{unread:?}");
+    let notes = launch_notes(&home, &ended);
+    let notes = notes.as_array().unwrap();
+    for note in [
+        "Answered the workspace trust prompt because YOLO was on.",
+        "Could not configure Facade Framework tools for this run: it is not JSON.",
+    ] {
+        assert!(notes.contains(&json!(note)), "{notes:?}");
+    }
+    for (agent, session) in [(&ended, SESSION), (&running, ANOTHER_SESSION)] {
+        resume(&home, agent);
+        assert_eq!(home.agent_record(agent).unwrap()["session"], session);
+        assert!(!home.run_files(agent).contains(&kept[0].to_string()));
+    }
 }

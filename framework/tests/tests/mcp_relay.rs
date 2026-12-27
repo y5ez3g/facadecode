@@ -289,7 +289,8 @@ request() {
 }
 request initial '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"codex-fixture","version":"1"}}}'
 request awaiting '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
-while [ ! -f "$QA_PROBE/session-ready" ]; do sleep 0.05; done
+# Keep writing to the terminal so the daemon checks for the session reported by the test.
+while [ ! -f "$QA_PROBE/session-ready" ]; do echo; sleep 0.05; done
 request catalog "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"sessionId\":\"$QA_SESSION\"}}}"
 while [ ! -f "$QA_PROBE/catalog-checked" ]; do sleep 0.05; done
 request mismatch '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'

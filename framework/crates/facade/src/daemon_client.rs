@@ -215,6 +215,10 @@ fn connect_with_takeover(
     opening: &mut dyn FnMut(&ClientSocket) -> bool,
 ) -> Result<DaemonClient, ConnectFailure> {
     let ours = facade_base::build_id();
+    // LIFE-43: asked before a sleeping home wakes, and again of the daemon that answers.
+    if let Some(selected) = programs::current_build() {
+        programs::refuse_over_release(&ours, &selected).map_err(permanent)?;
+    }
     let mut client = reach_daemon(
         if purpose == Purpose::Install {
             WaitMode::Existing
@@ -227,6 +231,7 @@ fn connect_with_takeover(
         |socket, until| connect_local(socket, until, opening),
     )?;
     let running = &client.hello_result.build;
+    programs::refuse_over_release(&ours, running).map_err(permanent)?;
     let selected = programs::current_build();
     if !facade_base::takes_over(&ours, running)
         || selected

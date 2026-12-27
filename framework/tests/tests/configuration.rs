@@ -566,6 +566,36 @@ fn facade_home_selects_only_its_own_settings_and_agents() {
     assert!(!left.project.join("relative-state").exists());
 }
 
+/// A command that spells the home's path another way than its daemon, here through a symbolic link
+/// or with a doubled slash, uses that daemon.
+#[cfg(unix)]
+#[test]
+fn life_44_a_command_reaches_a_home_s_daemon_under_another_spelling() {
+    let home = TestHome::new("config-home-spelled");
+    start(&home, "worker", "fake", &[]);
+    let daemon = home.daemon_pid();
+    let link = home.folder().join("link");
+    std::os::unix::fs::symlink(&home.path, &link).unwrap();
+    let name = home.path.file_name().unwrap().to_str().unwrap();
+    let doubled = format!("{}//{name}", home.folder().display());
+    for spelled in [link.to_str().unwrap(), &doubled] {
+        let run = |command| {
+            let output = facade(&home, &[command], &[("FACADE_HOME", spelled)]);
+            assert!(output.status.success(), "{spelled}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let listed = run("list");
+        assert!(listed.contains("worker"), "{listed}");
+        let status = run("status");
+        assert_eq!(
+            status_field(&status, "Active agents"),
+            Some("1"),
+            "{status}"
+        );
+    }
+    assert_eq!(home.daemon_pid(), daemon);
+}
+
 #[test]
 fn schema_is_metadata_and_a_non_string_schema_blocks_launch() {
     let home = TestHome::new("configschema");

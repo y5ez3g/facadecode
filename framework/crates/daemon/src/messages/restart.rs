@@ -2,12 +2,13 @@
 
 use std::time::{Duration, SystemTime};
 
-use facade_base::model::message::{DeliveryFailure, Message, TextWritten};
+use facade_base::model::message::{DeliveryFailure, HUMAN, Message, TextWritten};
 use tokio::sync::watch;
 
-use super::{Deliveries, Messages, Outcome, OwedResult, Settled};
+use super::{Deliveries, Messages, OwedResult, Settled};
 use crate::store::KeptMessage;
-use crate::{HUMAN, blocking_in_place, delivery_ceiling, delivery_limit};
+use crate::{blocking_in_place, delivery_ceiling, delivery_limit};
+use facade_kernel::runtime::ledger::Outcome;
 
 impl Messages {
     /// The agent messages the daemon before this one left pending, oldest first, each with the
@@ -70,7 +71,6 @@ pub(crate) fn decide(
                 reason: DeliveryFailure::Ended,
                 text_written: TextWritten::Unknown,
                 enter_written: None,
-                seen: None,
             },
             None => Outcome::untyped(DeliveryFailure::Ended),
         });

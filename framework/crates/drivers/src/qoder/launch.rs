@@ -7,13 +7,13 @@ use facade_base::model::error::ErrorBody;
 use facade_kernel::arguments::{path_argument, spans, values, without_spans};
 use facade_kernel::catalog::Profile;
 use facade_kernel::config::{merge_settings, parse_jsonc, parse_jsonc_strict, project_files};
-use facade_kernel::launch::{FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer};
+use facade_kernel::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
 use facade_kernel::mcp::{
     CALL_SECONDS, MCP_CONFIG, MCP_FILE, SERVER, mcp_config, runs_facade_mcp, stdio_entry,
 };
 use serde_json::{Value, json};
 
-use super::{Driver, PROMPT_HOOK, config_dir};
+use super::{Driver, config_dir};
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -136,8 +136,9 @@ fn check_server(place: &str, server: &Value) -> Result<(), String> {
 /// The file, in the run's folder, of Qoder's `--settings`.
 const RUN_FILE: &str = "settings.json";
 
-/// Has the run report its session to `file` from hooks added to `settings`, which hold the person's
-/// `--settings` and take its place. Changes nothing where their `SessionStart` hooks are no list.
+/// Has the run report its session to `file` from a hook added to `settings`, which hold the person's
+/// `--settings` and take its place. Qoder blocks the hook in a folder the person has not trusted
+/// yet, so a session it chose itself before that is not reported (START-37). Changes nothing where their `SessionStart` hooks are no list.
 fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value) {
     let (profile, file) = (run.profile(), file.to_string_lossy());
     if run.unattended {
@@ -153,26 +154,10 @@ fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value)
         "hooks": [{
             "type": "command",
             "command": run.facade,
-            "args": ["hook", "session-start", file],
+            "args": ["hook", "session-start", file, "--cli", profile.catalog.cli, "--home", run.home],
             "timeout": 10
         }]
     }));
-    // Qoder fires the startup hook before the person trusts a new folder. The first
-    // submitted prompt can report the same session after the person has trusted it.
-    if let Some(prompts) = event_hooks(&mut settings, PROMPT_HOOK) {
-        prompts.push(json!({
-            "hooks": [{
-                "type": "command",
-                "command": run.facade,
-                "args": ["hook", "session-prompt", file, profile.catalog.cli],
-                "timeout": 10
-            }]
-        }));
-        plan.note(
-            NoteAt::Report,
-            "Added a UserPromptSubmit hook to track the CLI session after workspace trust is accepted.",
-        );
-    }
     let given = profile.arguments().found(&plan.args.words, "--settings");
     let words = without_spans(&plan.args.words, spans(&given));
     plan.args.words = words;
@@ -217,7 +202,16 @@ mod tests {
             given_file(launch, "--settings", "settings.json").is_some_and(|text| {
                 let hook = &json_of(text)["hooks"]["SessionStart"][0]["hooks"][0];
                 hook["command"] == "/opt/facade"
-                    && hook["args"] == json!(["hook", "session-start", SESSION])
+                    && hook["args"]
+                        == json!([
+                            "hook",
+                            "session-start",
+                            SESSION,
+                            "--cli",
+                            "qoder",
+                            "--home",
+                            "/home/.facade"
+                        ])
             })
         });
     }
@@ -242,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn qoder_reports_the_session_at_start_and_on_a_submitted_prompt() {
+    fn start_37_qoder_reports_the_session_from_its_start_hook_alone() {
         let own = json!({"hooks": {
             "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "mine" }] }]
         }})
@@ -275,14 +269,23 @@ mod tests {
             let file = run.file.to_str().unwrap();
             let start = &hooks["SessionStart"][0]["hooks"][0];
             assert_eq!(start["command"], run.facade);
-            assert_eq!(start["args"], json!(["hook", "session-start", file]));
-            let submit = &hooks["UserPromptSubmit"];
-            assert_eq!(submit[0]["hooks"][0]["command"], "mine");
-            let capture = &submit[1]["hooks"][0];
-            assert_eq!(capture["command"], run.facade);
             assert_eq!(
-                capture["args"],
-                json!(["hook", "session-prompt", file, "qoder"])
+                start["args"],
+                json!([
+                    "hook",
+                    "session-start",
+                    file,
+                    "--cli",
+                    "qoder",
+                    "--home",
+                    "/home/.facade"
+                ])
+            );
+            assert_eq!(hooks["SessionStart"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                hooks["UserPromptSubmit"],
+                json!([{ "hooks": [{ "type": "command", "command": "mine" }] }]),
+                "a prompt runs the person's own hooks alone"
             );
         }
     }
@@ -344,7 +347,7 @@ mod tests {
             Some("settings.json"),
             &[
                 "Added --settings.",
-                "UserPromptSubmit",
+                "Added a SessionStart hook to track the CLI session.",
                 "Configured the facade MCP server",
             ],
         ) {

@@ -36,6 +36,7 @@ use nix::errno::Errno;
 #[cfg(unix)]
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg};
 
+use super::programs::same_path;
 use super::socket_paths::ClientSocket;
 #[cfg(unix)]
 use super::startup::{self, Attempt};
@@ -101,11 +102,13 @@ impl Service {
 /// symbolic link: what it leads to is checked.
 #[cfg(unix)]
 pub fn create_private_home() -> anyhow::Result<PathBuf> {
-    let home = crate::paths::facade_home()?;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&home)?;
+    make_private_home(&crate::paths::facade_home()?)
+}
+
+/// See [`create_private_home`]; for `home`, whatever this process's `FACADE_HOME` is.
+#[cfg(unix)]
+fn make_private_home(home: &Path) -> anyhow::Result<PathBuf> {
+    DirBuilder::new().recursive(true).mode(0o700).create(home)?;
     refuse_unless_ours(&home.canonicalize()?)?;
     let framework = home.join("framework");
     make_private_dir(&framework)?;
@@ -269,13 +272,14 @@ pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Resul
     windows::try_lock_unowned(folder, service)
 }
 
-/// Finds the socket named by a live daemon whose home has the same path components as `home`.
-/// The caller authenticates the connection against the returned lock holder before using it.
+/// Finds the socket named by a live daemon that spells the path of `home` another way, as through a
+/// symbolic link (LIFE-44). The caller authenticates the connection against the returned lock holder
+/// before using it.
 pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, ProcessIdentity)>> {
     let Some((running_home, holder)) = running_daemon_home(home)? else {
         return Ok(None);
     };
-    if running_home == home && running_home.as_os_str() != home.as_os_str() {
+    if running_home.as_os_str() != home.as_os_str() && same_path(&running_home, home) {
         let socket = crate::paths::daemon_socket_for(&running_home)?;
         Ok(Some((socket, holder)))
     } else {
@@ -375,22 +379,32 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
 
 // Starting a service.
 
-/// Starts `program`, a `facade`, as `program <service> <words>`: under the fork lock, in a session
-/// of its own, reading /dev/null, its output appended to its log, with a startup channel.
+/// Starts `program`, a `facade`, as `program <service> <words>` for the Facade home `home`: under
+/// the fork lock, in a session of its own, reading /dev/null, its output appended to its log in
+/// that home, with a startup channel. Its `FACADE_HOME` is `home` as written, which its sockets are
+/// named after.
 #[cfg(unix)]
-pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Result<Candidate> {
-    launch_with_startup(service, program, words, None, None)
+pub fn launch(
+    service: Service,
+    home: &Path,
+    program: &Path,
+    words: &[&str],
+) -> anyhow::Result<Candidate> {
+    launch_with_startup(service, home, program, words, None, None)
 }
 
 #[cfg(unix)]
 pub fn launch_with_startup(
     service: Service,
+    home: &Path,
     program: &Path,
     words: &[&str],
     attempt: Option<&Attempt>,
     lease: Option<&File>,
 ) -> anyhow::Result<Candidate> {
-    let log_path = create_private_home()?.join("logs").join(service.log_name());
+    let log_path = make_private_home(home)?
+        .join("logs")
+        .join(service.log_name());
     let log = OpenOptions::new()
         .append(true)
         .create(true)
@@ -398,7 +412,9 @@ pub fn launch_with_startup(
         .open(log_path)?;
     let _forks = fork_lock();
     let (channel, their_end) = std::io::pipe()?;
-    let mut command = service_command(service, program, words, &their_end, log, attempt, lease)?;
+    let mut command = service_command(
+        service, home, program, words, &their_end, log, attempt, lease,
+    )?;
     crate::perf_count!(
         match service {
             Service::Keeper => "spawn.keeper",
@@ -428,10 +444,13 @@ pub fn launch_with_startup(
     })
 }
 
-/// The command that starts `service`, given `channel` to report on and `log` for its output.
+/// The command that starts `service` for `home`, given `channel` to report on and `log` for its
+/// output.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 fn service_command(
     service: Service,
+    home: &Path,
     program: &Path,
     words: &[&str],
     channel: &PipeWriter,
@@ -446,10 +465,16 @@ fn service_command(
     let args: Vec<OsString> = std::iter::once(OsString::from(service.command()))
         .chain(words.iter().map(OsString::from))
         .collect();
-    let replaced = [STARTUP_CHANNEL, startup::GENERATION_ENV, startup::LEASE_ENV];
+    let replaced = [
+        "FACADE_HOME",
+        STARTUP_CHANNEL,
+        startup::GENERATION_ENV,
+        startup::LEASE_ENV,
+    ];
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
         .filter(|(name, _)| !replaced.iter().any(|ours| *name == *ours))
         .collect();
+    env.push(("FACADE_HOME".into(), home.into()));
     env.push((STARTUP_CHANNEL.into(), channel.to_string().into()));
     if let Some(attempt) = attempt {
         env.push((startup::GENERATION_ENV.into(), attempt.generation().into()));
@@ -781,7 +806,7 @@ pub fn mark_for_test(point: &str) {
 
 /// In a debug build where `FACADE_TEST_GATES` lists `point`, holds the calling thread the first
 /// time it reaches it, marked by `framework/reached-<point>`, until the test makes
-/// `framework/release-<point>`.
+/// `framework/release-<point>`. Blocks as [`blocking_in_place`] does.
 pub fn gate_for_test(point: &str) {
     let listed = || {
         let gates = std::env::var("FACADE_TEST_GATES");
@@ -790,12 +815,31 @@ pub fn gate_for_test(point: &str) {
     if !cfg!(debug_assertions) || !listed() {
         return;
     }
-    let Some(framework) = first_to_reach(&format!("reached-{point}")) else {
-        return;
-    };
-    let release = framework.join(format!("release-{point}"));
-    while !release.exists() {
-        std::thread::sleep(Duration::from_millis(10));
+    blocking_in_place(|| {
+        let Some(framework) = first_to_reach(&format!("reached-{point}")) else {
+            return;
+        };
+        let release = framework.join(format!("release-{point}"));
+        while !release.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+}
+
+/// Whether a test asked for a fault or a hold by making the file `framework/<name>`.
+#[cfg(debug_assertions)]
+pub fn failing_for_test(name: &str) -> bool {
+    test_file(name).is_some_and(|file| file.exists())
+}
+
+/// Runs blocking work, such as a store write, on this thread; on a worker of the multi-thread
+/// runtime, the worker's other tasks move to another thread first.
+pub fn blocking_in_place<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
     }
 }
 
@@ -956,6 +1000,31 @@ mod tests {
 
     fn framework(test: &str) -> TestFolder {
         TestFolder::new(&format!("service-{test}"))
+    }
+
+    /// A service belongs to the home it is started for, whatever this process's own is: it is told
+    /// that home, and its log is there.
+    #[test]
+    fn a_service_is_started_for_the_home_it_is_given() {
+        const TEST: &str =
+            "platform::service::tests::a_service_is_started_for_the_home_it_is_given";
+        // The service, which is this test started by itself.
+        if std::env::var_os(STARTUP_CHANNEL).is_some() {
+            println!("started for {}", std::env::var("FACADE_HOME").unwrap());
+            return;
+        }
+        let home = framework("given-home");
+        assert_ne!(crate::paths::facade_home().unwrap(), *home);
+        let program = std::env::current_exe().unwrap();
+        for service in [Service::Keeper, Service::Daemon] {
+            let words = [TEST, "--exact", "--nocapture"];
+            let started = launch(service, &home, &program, &words).unwrap();
+            assert!(started.into_child().wait().unwrap().success());
+            let log = home.join("framework/logs").join(service.log_name());
+            let written = std::fs::read_to_string(log).unwrap();
+            let told = format!("started for {}\n", home.display());
+            assert!(written.contains(&told), "{written}");
+        }
     }
 
     #[test]

@@ -22,7 +22,10 @@ use super::{Driver, project_entry, session_entry};
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| {
-            Ok((relay, checked_in(project_entry(relay.program), run.cwd)?))
+            Ok((
+                relay,
+                checked_in(project_entry(relay.program, relay.home), run.cwd)?,
+            ))
         });
         if let Some((relay, entry)) = tools {
             plan.args.tools = vec!["--rules".into(), relay.instructions.into()];
@@ -35,7 +38,7 @@ impl Launch for Driver {
             plan.entries.tools = Some(entry);
         }
         if run.session_file.is_some() {
-            plan.entries.session = Some(session_entry(run.profile(), run.facade));
+            plan.entries.session = Some(session_entry(run.profile(), run.hook_host()));
             plan.captures = true;
         }
         Ok(())
@@ -146,6 +149,7 @@ mod tests {
             folder: &run,
             env: &BTreeMap::new(),
             facade: "/opt/facade/bin/facade",
+            home: "/home/.facade",
             session_file: None,
             relay: Some(relay),
         };
@@ -156,7 +160,7 @@ mod tests {
         };
         let wired = prepared();
         let entry = wired.entries.tools.unwrap();
-        assert_eq!(entry, project_entry(relay.program));
+        assert_eq!(entry, project_entry(relay.program, relay.home));
         let added = entry
             .add(&cwd.join(PROJECT_ENTRY_FILE), None)
             .unwrap()

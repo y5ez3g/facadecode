@@ -775,19 +775,25 @@ mod tests {
     /// A Muse Code hook for this run, including the variables Muse Code omits.
     pub(super) fn muse_hook(unix_args: &str, windows_args: &str) -> String {
         by_system(
-            &format!(
-                "FACADE_AGENT='a3' FACADE_HOME='/home/.facade' '/opt/facade' hook {unix_args}"
-            ),
+            &format!("FACADE_AGENT='a3' '/opt/facade' hook {unix_args} --home '/home/.facade'"),
             &encoded_powershell(&format!(
-                "$env:FACADE_AGENT='a3'; $env:FACADE_HOME='/home/.facade'; & '/opt/facade' 'hook' {windows_args}; exit $LASTEXITCODE"
+                "$env:FACADE_AGENT='a3'; & '/opt/facade' 'hook' {windows_args} '--home' '/home/.facade'; exit $LASTEXITCODE"
             )),
         )
     }
 
     pub(super) fn muse_session_hook() -> String {
         muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session'",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session'",
+            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse",
+            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse'",
+        )
+    }
+
+    /// The same hook in a run with the tools, which also gives the instructions (START-5).
+    pub(super) fn muse_start_hook() -> String {
+        muse_hook(
+            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse --instructions",
+            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse' '--instructions'",
         )
     }
 
@@ -801,9 +807,12 @@ mod tests {
     fn an_own_section_that_cannot_be_used_is_refused() {
         for path in ["/own/working", "/own/idle_marks", "/own/sign_in"] {
             let refused = edited("muse", path, Some(json!([]))).unwrap_err();
-            let problem =
-                "own: working, idle_marks and sign_in must each contain at least one item";
-            assert!(refused.starts_with(problem), "{path}: {refused}");
+            let key = path[1..].replace('/', ".");
+            let problem = "working, idle_marks and sign_in must each contain at least one item";
+            assert!(
+                refused.contains(&format!(": {key}: {problem}")),
+                "{path}: {refused}"
+            );
         }
     }
 }

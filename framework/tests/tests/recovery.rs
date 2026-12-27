@@ -142,11 +142,9 @@ fn a_killed_daemon_is_replaced_and_takes_back_every_agent() {
 fn a_daemon_that_stops_answering_is_replaced() {
     let home = TestHome::new("stalled");
     let agent = home.start_fake("w1");
-    let old = home
-        .hello_result()
-        .and_then(|hello| hello["pid"].as_i64())
-        .unwrap() as i32;
-    pause_process(old);
+    let old = home.daemon().unwrap();
+    let old_pid = old.pid;
+    pause_process(old_pid as i32);
     let stalled = Instant::now();
     home.wait_for_daemon_after(old, secs(30))
         .expect("a replacement daemon");
@@ -157,7 +155,7 @@ fn a_daemon_that_stops_answering_is_replaced() {
     );
     assert!(
         home.keeper_log()
-            .contains(&format!("daemon {old} sent no ping for 15 seconds")),
+            .contains(&format!("daemon {old_pid} sent no ping for 15 seconds")),
         "{}",
         home.keeper_log()
     );
@@ -241,10 +239,7 @@ fn a_start_interrupted_before_its_record_is_undone_and_its_number_never_reused()
     let home = TestHome::new("halfstarted");
     home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "after-run-start")]);
     let mut wire = open(&home);
-    let daemon = home
-        .hello_result()
-        .and_then(|hello| hello["pid"].as_i64())
-        .unwrap() as i32;
+    let daemon = home.daemon().unwrap();
     let args = json!({
         "cli": home.shell_cli(),
         "args": ["-c", "echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) > orphan-pid; sleep 60"],
@@ -253,12 +248,12 @@ fn a_start_interrupted_before_its_record_is_undone_and_its_number_never_reused()
     });
     wire.send("call", json!({ "op": "agent.start", "args": args }));
     assert!(
-        wait_until(secs(10), || stopped(daemon)),
+        wait_until(secs(10), || stopped(daemon.pid as i32)),
         "the daemon did not stop after starting the run"
     );
     let orphan = read_pid(&home, "orphan-pid");
     let orphan_process = process_identity(orphan);
-    kill_process(daemon);
+    kill_process(daemon.pid as i32);
     home.wait_for_daemon_after(daemon, secs(30))
         .expect("a replacement daemon");
     assert!(home.agents().is_empty(), "{:?}", home.agents());
@@ -608,8 +603,9 @@ fn a_stop_in_progress_when_the_daemon_dies_still_ends_the_agent_at_its_deadline(
     );
 }
 
-/// An ended CLI may leave another process holding its terminal open. That process must not delay
-/// recovery. Test on Linux; macOS closes that process's terminal when the CLI ends.
+/// An ended CLI may leave another process holding its terminal open: one it gave a process group of
+/// its own, which its end does not kill (LIFE-16). That process must not delay recovery. Test on
+/// Linux; macOS closes that process's terminal when the CLI ends.
 #[test]
 fn an_ended_run_whose_terminal_a_descendant_holds_does_not_hold_up_recovery() {
     let home = TestHome::new("heldterminal");
@@ -618,7 +614,7 @@ fn an_ended_run_whose_terminal_a_descendant_holds_does_not_hold_up_recovery() {
         &mut wire,
         &home,
         "parent",
-        "sh -c 'trap \"\" HUP; exec sleep 60' & echo READY; exit 3",
+        "set -m; sh -c 'trap \"\" HUP; exec sleep 60' & echo READY; exit 3",
     );
     assert!(wait_until(secs(10), || home
         .agent_record(&agent_id)
@@ -663,7 +659,7 @@ fn a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once() 
     assert!(
         wait_until(secs(60), || {
             let hello = home.hello_result();
-            if let Some(hello) = hello.filter(|hello| hello["pid"].as_i64() != Some(old as i64)) {
+            if let Some(hello) = hello.filter(|_| home.daemon().is_some_and(|new| new != old)) {
                 seen = Some(hello["agent_count"].clone());
             }
             seen.is_some()
@@ -695,9 +691,8 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     let keeper = home.keeper_pid().expect("a keeper");
     // The paused keeper starts no daemon while the published generation's log becomes a FIFO.
     pause_process(keeper);
-    let old_process = process_identity(home.lock_record("daemon").unwrap().0);
     let old = home.kill_daemon();
-    assert!(wait_until(secs(5), || !alive(&old_process)));
+    assert!(wait_until(secs(5), || !alive(&old)));
     let screens = home.path.join("framework/screens").join(&agent_id);
     let published = std::fs::read_to_string(screens.join("current")).unwrap();
     let log = screens.join(format!("{}.log", published.trim()));
@@ -706,8 +701,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     std::fs::remove_file(&log).unwrap();
     make_fifo(&log);
     resume_process(keeper);
-    let recovering = next_started_daemon(&home, &[old]);
-    let recovering_process = process_identity(recovering);
+    let recovering = process_identity(next_started_daemon(&home, &[old.pid as i32]));
     // A writer can open the FIFO without waiting only once the recovering daemon opened it to read.
     let mut fifo = None;
     assert!(
@@ -747,7 +741,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         }
         std::thread::sleep(Duration::from_secs(4));
         assert!(
-            alive(&recovering_process),
+            alive(&recovering),
             "step {step}: the slow recovery was killed: {}",
             home.keeper_log()
         );
@@ -1170,27 +1164,28 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
     assert!(wait_for_screen_text(&home, &id, "READY"));
     let log = home.path.join("framework/screens").join(&id).join("2.log");
     make_fifo(&log);
+    // Exactly 4 MiB of output passes through the terminal before the actor blocks opening the log.
+    // The producer can exit with no PTY output pending. An open connection or an unanswered call
+    // would keep the daemon awake, so leave neither behind.
     std::fs::write(home.project.join("go"), "").unwrap();
-    let mut asked = 0;
-    assert!(wait_until(secs(10), || {
-        asked = wire.send(
-            "call",
-            json!({ "op": "agent.screen", "args": { "target": id, "lines": 1 } }),
-        );
-        wire.wait_for_response(asked, Duration::from_millis(500))
-            .is_none()
-    }));
-    assert!(wire.wait_for_response(asked, secs(1)).is_none());
-    // Exactly 4 MiB crossed the terminal before log opening blocks: the producer can exit without
-    // pending PTY bytes.
     drop(wire);
-    // The keeper has reported the exit. While the log open blocks the actor, exit saving waits
-    // for the actor to observe it. Both pending jobs must keep the daemon awake.
-    home.wait_for_gate("exit-drain-and-writer-counted");
-    std::thread::sleep(secs(7));
+    // The keeper reports the exit, but the actor cannot observe it until the log opens. The pending
+    // log write and exit must keep the daemon awake. An idle daemon stops accepting clients after
+    // 30 seconds. Its socket remains until the screens are saved, so check that the daemon answers
+    // a new client.
+    home.wait_for_gate("recorded-run-exit");
+    std::thread::sleep(secs(35));
+    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let saved = || {
+        let exit = "SELECT exit_at FROM agents WHERE agent_id=?1";
+        let at = store.query_row(exit, [&id], |row| row.get::<_, Option<String>>(0));
+        at.unwrap().is_some()
+    };
+    assert!(!saved(), "the log open blocks the actor");
     assert!(
-        socket_exists(&home.daemon_socket()),
-        "the blocked writer and exit drain are still work"
+        home.hello_result().is_some(),
+        "the blocked writer and exit drain are still work: {}",
+        home.daemon_log()
     );
     let mut read = std::fs::OpenOptions::new()
         .read(true)
@@ -1211,15 +1206,7 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
             }
         }
     });
-    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    assert!(wait_until(secs(5), || store
-        .query_row(
-            "SELECT exit_at FROM agents WHERE agent_id=?1",
-            [&id],
-            |row| row.get::<_, Option<String>>(0)
-        )
-        .unwrap()
-        .is_some()));
+    assert!(wait_until(secs(5), saved));
     home.wait_for_idle_exit();
     drain.join().unwrap();
 }

@@ -20,13 +20,15 @@ use facade_base::model::agent::AgentState;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
 #[cfg(test)]
+use facade_base::model::message::HUMAN;
+#[cfg(test)]
 use facade_base::model::terminal::display_name;
 #[cfg(test)]
 use facade_base::process::ProcessState;
 
-use crate::store::NumberTable;
 #[cfg(test)]
-use crate::{HUMAN, agent_number};
+use crate::agent_number;
+use crate::store::NumberTable;
 
 /// The agents a client reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,8 +118,8 @@ impl Records {
         Ok(format!("a{number}"))
     }
 
-    /// Picks and holds a default name. The caller holds the agents lock and passes the names of
-    /// running managed agents and online Guests on this machine.
+    /// Reserves a default name. The caller holds the agents lock and supplies the names of running
+    /// managed agents and online Guests here, plus known running agents on connected machines.
     pub(crate) fn reserve_active_name(&self, taken: &[String], names: Option<&[String]>) -> String {
         let mut reserved = self.reserved.lock().unwrap();
         let name = default_name(
@@ -187,6 +189,8 @@ pub(crate) enum OperationTarget {
 pub(crate) struct LookupCandidate {
     pub(crate) info: wire::AgentInfo,
     pub(crate) has_rule: bool,
+    /// Its CLI starts a new session at a resume where it saved none (LIFE-24).
+    pub(crate) renews: bool,
     pub(crate) stop_pending: bool,
 }
 
@@ -263,7 +267,11 @@ impl OperationTarget {
                 Reason::Unsupported,
                 "is a custom program and cannot be resumed",
             )),
-            Resume if info.process == wire::ProcessState::Ended && info.session.is_none() => {
+            Resume
+                if info.process == wire::ProcessState::Ended
+                    && info.session.is_none()
+                    && !candidate.renews =>
+            {
                 Some((Reason::Unavailable, "has no recorded session to resume"))
             }
             _ => None,

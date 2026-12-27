@@ -215,6 +215,7 @@ For a Guest, YOLO determines reach. Shell and VS Code have full reach for the ac
 | program | An executable file | binary, executable |
 | launcher | One of the two programs in `framework/bin/` that run the current build's: a symbolic link on macOS and Linux, a copy on Windows | shim, wrapper |
 | build | The programs of one build, in `framework/bin/<build>/`, with its ConPTY folder on Windows | — |
+| development build | A build with no source commit time in its ID, such as `0.1.2+framework.dev` from a plain `cargo build`. A release ID always includes that time | dev build, debug build |
 | install | Copy a build's programs, and on Windows its ConPTY folder, into `framework/bin/<build>/` | — |
 | version | A three-part version number | — |
 | API version | The positive integer selected independently by the daemon or keeper for one connection | build version |

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::catalog::{Catalog, Cli, Env, given, is_uuid};
 use crate::config::{encoded_powershell, powershell_word};
 use crate::environment::{EnvironmentRule, Role};
+use crate::rule_text::Wrong;
 use crate::session::canonical_id;
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
@@ -94,27 +95,30 @@ pub struct McpRule {
 }
 
 impl McpRule {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         let from_metadata = matches!(
             self.evidence,
             Evidence::MetadataUuid | Evidence::MetadataSession
         );
         if from_metadata && self.session_meta_key.is_none() {
-            return Err("this value of mcp.evidence requires mcp.session_meta_key".into());
+            return Err(Wrong::value(
+                "mcp.evidence",
+                "this value of mcp.evidence requires mcp.session_meta_key",
+            ));
         }
         Ok(())
     }
 
     /// Checks that `launch.env` assigns the `relay_session` role to a variable when
     /// `mcp.evidence` is `environment_uuid`.
-    pub(crate) fn check_evidence(&self, variables: &EnvironmentRule) -> Result<(), String> {
+    pub(crate) fn check_evidence(&self, variables: &EnvironmentRule) -> Result<(), Wrong> {
         let relay_session = variables.with_role(Role::RelaySession).next();
         if self.evidence == Evidence::EnvironmentUuid && relay_session.is_none() {
-            return Err(
+            return Err(Wrong::value(
+                "mcp.evidence",
                 "mcp.evidence is environment_uuid but no variable in launch.env has the \
-                 relay_session role"
-                    .into(),
-            );
+                 relay_session role",
+            ));
         }
         Ok(())
     }
@@ -195,9 +199,10 @@ impl<'a> Relay<'a> {
         }
     }
 
-    /// The variables a hook of the run's gets with the server.
+    /// The variables a hook of the run's gets with the server, for a CLI that runs hooks without
+    /// its own environment.
     pub fn hook_variables(&self) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
-        [("FACADE_AGENT", self.agent), ("FACADE_HOME", self.home)].into_iter()
+        [("FACADE_AGENT", self.agent)].into_iter()
     }
 }
 

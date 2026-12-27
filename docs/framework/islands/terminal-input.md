@@ -19,10 +19,10 @@ again by its own rows. No rule has to describe a particular input box.
 
 ### Input
 
-The daemon takes one [Frame](../../../framework/crates/kernel/src/reading.rs) of a screen: its physical rows, with empty
-rows preserved, its cells and its cursor. Every observation below is made on that frame, and the screen is read
-again only once it changed. The daemon supplies the frame and tracks writes, deadlines and event order. The kernel reads
-the frame using the CLI's rules and driver.
+The [agent](kernel-agent.md) takes one [Frame](../../../framework/crates/kernel/src/reading.rs) of a screen: its
+physical rows, with empty rows preserved, its cells and its cursor. Every observation below is made on that frame, and
+the screen is read again only once it changed. The agent supplies the frame and tracks writes, deadlines and event
+order. The kernel's readers read the frame using the CLI's rules and driver.
 
 | Question | Entry point | Evidence |
 | --- | --- | --- |
@@ -35,10 +35,10 @@ the frame using the CLI's rules and driver.
 See [dialogs](kernel.md#dialogs) for the search windows and [input_box](kernel.md#input_box) for
 how a box is found and read.
 
-[Reading](../../../framework/crates/daemon/src/agent/reading.rs) gives the input state that agent cards and
+[Reading](../../../framework/crates/kernel/src/runtime/agent/reading.rs) gives the input state that agent cards and
 startup use: an incomplete frame is unknown, and a question takes priority over the keys of a draft.
 Delivery decides by the box alone (MSG-29, MSG-33). The
-[input gate](../../../framework/crates/daemon/src/agent/typist/input_gate.rs) can still
+[input gate](../../../framework/crates/kernel/src/runtime/agent/typist/input_gate.rs) can still
 hold a write during startup or a reported wait.
 
 ### Change guide
@@ -55,8 +55,7 @@ hold a write during startup or a reported wait.
 
 ### Pitfalls
 
-A quoted instruction in the transcript can look like a dialog. A narrow screen can hide
-instructions entirely. Even if the receiver shows a symbol alone between steady rows, it could
-be a search field. An unrecognized dialog can accept more text. A box that reads empty before
-Enter lost the message, and gets no Enter (MSG-36). The daemon never clears an unconfirmed
-paste automatically (MSG-37, MSG-41).
+A quoted instruction in the transcript can look like a dialog. A narrow screen can hide instructions entirely. Even if
+the receiver shows a symbol alone between steady rows, it could be a search field. An unrecognized dialog can accept
+more text. A box that reads empty before Enter lost the message, and gets no Enter (MSG-36). The typist never clears an
+unconfirmed paste automatically (MSG-37, MSG-41).

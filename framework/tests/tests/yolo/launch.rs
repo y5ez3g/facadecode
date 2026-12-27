@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use facade_scenarios::resume::KEEPS_WRITING;
 use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 
@@ -839,7 +840,9 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
 fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
     let home = TestHome::new("launch-resume-agent");
     let capture = Capture::new(&home);
-    set_clis(&home, true, &json!({ "claude": capture.entry() }));
+    let mut claude = capture.entry();
+    claude["env"][KEEPS_WRITING.0] = json!(KEEPS_WRITING.1);
+    set_clis(&home, true, &json!({ "claude": claude }));
     let caller = home.start_fake("caller");
     let mut tools = McpTestClient::open(&home, &caller.id);
     mcp_start(&home, &mut tools, "claude", "worker");

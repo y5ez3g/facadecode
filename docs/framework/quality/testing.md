@@ -26,7 +26,8 @@ Use the first rule that applies. Paths are relative to `framework/`.
    program with access only to the crate's public items.
 3. **Unit tests.** Put other tests in `mod tests` at the end of the source file they cover. They can access private
    items there. If the choice is unclear, ask which file you would change to fix the failure. Do not create a
-   separate file or folder for unit tests.
+   separate file or folder for unit tests unless they cover the agent's actor as a whole. Put those tests in
+   `crates/kernel/src/runtime/agent/actor/tests/`.
 
 Keep a test helper in the file that uses it. When a second file needs it, move it to the shared helpers described
 below.
@@ -40,6 +41,8 @@ below.
 | Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `project`, `reading`, `session` or `typing`) |
 | Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
 | Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/<module>.rs` |
+| The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/tests/` for the behavior under test (`startup.rs`, `typing.rs`, `receipt.rs`, `dialogs.rs`, `drafts.rs`, `escape.rs`, `runs.rs` or `said.rs`) |
+| A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
 | The schema of the rule files | `crates/kernel/src/catalog.rs` |
 | One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
 | One CLI's launch | `crates/drivers/src/<cli>/launch.rs` |
@@ -57,14 +60,13 @@ If a driver uses the kernel's default implementation of a method, test that impl
   drivers in another crate, enable the `test-support` feature on that dependency. The `facade-scenarios` library in
   `tests/src/` provides the shared helpers for scenarios.
 - **Recordings.** `crates/drivers/tests/cases/<cli>/` holds data only. Read it through
-  `facade_drivers::test_support::recorded`, whose documentation describes the fields.
+  `facade_drivers::test_support::recorded`, whose documentation describes the fields. Some actor tests read
+  recordings directly by path from the `agent/`, `dialogs/` and `input/` folders.
 
 The following locations predate these rules. Use the table above for new tests.
 
 | Current location | What it contains | When to move the tests |
 | --- | --- | --- |
-| `crates/daemon/src/agent/tests.rs` and `agent/actor/tests/` | Tests of the agent's actor as a whole. Some read recordings directly by path. | When the actor splits into modules, move each test into the module it covers. |
-| `crates/daemon/src/agent/screen/tests.rs` | Tests of the agent's screen, including checkpoint scheduling, encoding, decoding and recovery | Move these tests when the actor splits into modules. |
 | `tests/tests/yolo/launch.rs` | Launch scenarios that `yolo.rs` includes as a module | Move these tests the next time the `yolo` scenarios are reorganized. |
 
 ### Strategy
@@ -102,7 +104,7 @@ push a hint outside the search window. The set of variants in which the reader m
 also fails the test (MSG-30, MSG-59).
 
 Separate tests in `tests/reading.rs` replay each recording in `dialogs/` from a blank screen and check the expected
-state of each screen in `state/`. The daemon's agent tests replay terminal output from `agent/`.
+state of each screen in `state/`. The kernel's agent tests replay terminal output from `agent/`.
 
 Recorded screens are scrubbed before they enter the
 repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
