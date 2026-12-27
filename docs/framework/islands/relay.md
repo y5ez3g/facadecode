@@ -30,7 +30,8 @@ It keeps nothing on disk.
 
 It never does these:
 
-- Change or make MCP messages. Its hello and its response to `closing` are its only own lines.
+- Modify an MCP message or invent a tool result. The relay generates only its hello, its response to `closing` and
+  an error if a request reuses an ID that is still pending.
 - Depend on a Facade Framework crate. It uses `serde_json`, `sha2`, `nix` on Unix and `windows-sys` on Windows.
 - Read its arguments. They go into the hello and nowhere else.
 - Start any process other than `facade daemon --detach`.

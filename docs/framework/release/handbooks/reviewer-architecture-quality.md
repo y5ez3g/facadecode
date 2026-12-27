@@ -22,8 +22,8 @@ Before starting, read the version file `changes/<version>.md`,
 1. Record the frozen head with `git rev-parse HEAD` at the top of your working file.
 2. Run the [reference checks](../../islands/engineering.md#reference-checks) and check each result against the rules
    between islands.
-3. Run `python3 -B ci/check_docs.py`. For each record, check that its commits cite rule IDs, and that the pages its
-   change affects were updated with it.
+3. Run `python3 -B ci/check_docs.py` and `python3 -B ci/check_islands.py`. For each record, verify that its commits
+   cite the relevant rule IDs and update all affected pages alongside the code.
 4. Read each change for dead code, duplication and mechanisms without evidence.
 5. For each change, find the test that covers it at its entry point. A test that failed during the release must have
    been run again alone before it was called flaky (ENG-22).

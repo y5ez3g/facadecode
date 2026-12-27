@@ -192,6 +192,34 @@ one owner island. See the [storage format and migrations](daemon.md#storage-form
 An island owns its data and offers a few clear interfaces. Each crate is an island. Its modules are child islands,
 down to one file. The code outside an island's children is its layer.
 
+The table below is generated from [`framework/islands.json`](../../../framework/islands.json), which defines the
+islands (ARCH-21). Each crate may depend only on crates at lower levels, except for dependencies used only in tests.
+
+<!-- generated: islands -->
+| Level | Island | Does | Never | Uses |
+| --- | --- | --- | --- | --- |
+| 3 | [facade](facade.md) | Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. | Makes exceptions for individual CLIs or decides which agents a caller may reach. | daemon, drivers, kernel, keeper, screen, base |
+| 2 | [daemon](daemon.md) | Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. | Hard-codes CLI names or manages a CLI's process or terminal directly. | kernel, screen, base; in tests also drivers |
+| 2 | [drivers](drivers.md) | Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. | Starts a process, touches a terminal, opens the store, or uses another CLI's driver. | kernel, screen, base |
+| 1 | [kernel](kernel.md) | Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. | Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. | screen, base; in tests also drivers |
+| 1 | [keeper](keeper.md) | Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. | Interprets CLI behavior, screen contents or messages. | base |
+| 0 | [base](base.md) | Provides shared data types, protocols, settings, paths, text for models and access to operating system services. | Makes policy decisions for other islands. | none |
+| 0 | [screen](screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. | Uses CLI-specific logic or performs I/O itself. | none |
+| 0 | [relay](relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
+<!-- end generated: islands -->
+
+Each entry in an island's `gives` list is a contract. It specifies which islands may use the listed names (`to`),
+what they may use them for (`for`), what the providing island guarantees (`promises`) and what happens if an
+operation fails (`on_error`). Each entry in `names` is a Rust path relative to the crate, such as `catalog::Cli`.
+Listing a module allows access to all its public items.
+
+The `shares` list identifies source files that other crates compile directly. The `words` object pairs key terms
+with their exact [glossary](../glossary.md) definitions. The `rule_sections` list names the eight sections common to
+all CLI rule files.
+
+An island can list child islands under `islands`. Each child has a `does` field and may also have `never`, `uses`,
+`tests_use`, `gives` and `islands` fields. Only a top-level island can declare `shares`.
+
 ```text
 framework
 ├── base       shared conventions: identity, paths, time, log
@@ -352,6 +380,14 @@ The daemon's layer calls its islands in a fixed order so state can be recovered 
 20. **ARCH-20** A terminal outlives either service: the keeper keeps it while the daemon is replaced, and the daemon
     keeps it while the keeper is replaced.
 
+#### The definition of the islands
+
+21. **ARCH-21** `framework/islands.json` is the sole definition of Facade Framework's islands. It defines each
+    island's responsibilities and boundaries, the islands it may use, the names it makes available to each caller
+    and the key terms. To change any of these, update the JSON file first. Include the corresponding code and
+    documentation changes in the same commit. See
+    [what `ci/check_islands.py` checks](../quality/testing.md#scripts).
+
 ### Why it works this way
 
 - **A keeper apart from the daemon.** The keeper is small and rarely changes, so the CLIs and their terminals survive
@@ -398,22 +434,24 @@ The daemon's layer calls its islands in a fixed order so state can be recovered 
 | ARCH-18 | WHEN the daemon starts, THE daemon MUST NOT serve clients before it has recovered every agent it can read. | `framework/crates/daemon/src/recovery.rs` `recover` | `framework/tests/tests/recovery.rs` `a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once` | implemented |
 | ARCH-19 | WHEN a run is prepared, THE daemon MUST give it launcher paths only, never a build's own program. | `framework/crates/base/src/platform/programs.rs` `launcher` | `framework/tests/tests/commands.rs` `facade_runs_from_its_build_s_folder_and_runs_name_the_launchers` | implemented |
 | ARCH-20 | WHEN either service ends, THE other service MUST keep every terminal copy and hand it to the replacement. | `framework/crates/kernel/src/runtime/runs/keeper_link/mod.rs` `KeeperLink::take_back`; `framework/crates/keeper/src/runtime.rs` `admit` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`; `framework/tests/tests/takeover.rs` `arch_20_net_39_term_8_an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once` | implemented |
+| ARCH-21 | `framework/islands.json` MUST be the sole definition of the islands, their responsibilities and boundaries, their permitted dependencies, the names available to each caller and the key terms. WHEN any of these definitions change, THE same commit MUST update the JSON file, the code and the documentation. | `framework/islands.json`; `ci/check_islands.py` `problems` | `ci/test_islands.py` `test_this_repository` | implemented |
 
 ### Crate index
 
-The dependency column lists direct Facade Framework crate dependencies. Run the acceptance selectors from `framework/` with
-`cargo test --locked` in an isolated checkout. See [test isolation](engineering.md#tests).
+The [island table](#islands) lists each crate's responsibilities and dependencies. In an isolated checkout, run
+`cargo test --locked` from `framework/` with the arguments in the last column. See
+[test isolation](engineering.md#tests).
 
-| Island | Owns | Entry interface | Direct dependencies | Existing acceptance selector |
-| --- | --- | --- | --- | --- |
-| [`facade-base`](base.md) | Shared model, API contracts, paths, settings, text assets and native primitives | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | None | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
-| [`facade-screen`](screen.md) | Terminal state, scrollback, terminal replies and redraws | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | None | `-p facade-screen --lib` |
-| [`facade-kernel`](kernel.md) | How every CLI is started, given tools and read: the [driver interface](../../../framework/crates/kernel/src/catalog.rs) that each CLI's driver implements, the catalog of built-in CLIs, the `clis` entries of `facade.json`, launch composition, tools, sessions and hooks, the [Frame](../../../framework/crates/kernel/src/reading.rs) of a screen and its readings, typing, and the running agents: their runs, terminals, screens and states. It knows no CLI by name. | [`Catalog`, `Cli`, `Registration` and `Driver`](../../../framework/crates/kernel/src/catalog.rs); [`Runtime` and `Agent`](../../../framework/crates/kernel/src/runtime/mod.rs) for the running agents | `facade-base`, `facade-screen`; `facade-drivers` only in its tests | `-p facade-kernel`, [`-p facade-kernel --lib the_schema`](../../../framework/crates/kernel/src/catalog.rs), [`-p facade-kernel --test runtime`](../../../framework/crates/kernel/tests/runtime.rs) |
-| [`facade-drivers`](drivers.md) | Each CLI's rule file, [driver](drivers.md#a-clis-driver) and recordings, in `src/<cli>/` and `tests/cases/<cli>/`. A new CLI is a new folder. | [`catalog`](../../../framework/crates/drivers/src/lib.rs), which `facade` installs as the kernel's catalog | `facade-base`, `facade-screen`, `facade-kernel` | [`-p facade-drivers --test reading`](../../../framework/crates/drivers/tests/reading.rs), [`-p facade-drivers --test input_box`](../../../framework/crates/drivers/tests/input_box.rs) |
-| [`facade-keeper`](keeper.md) | CLI processes, native terminal custody and daemon supervision | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | `facade-base` | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
-| [`facade-relay`](relay.md) | MCP stdio transport, reconnect and replay | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | None | [`-p facade-scenarios --test mcp_relay`](../../../framework/tests/tests/mcp_relay.rs) |
-| [`facade-daemon`](daemon.md) | The list of agents, the SQLite store, messages, working locations, guests, peer sessions and MCP tools | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | `facade-base`, `facade-screen`, `facade-kernel`; `facade-drivers` only in its tests | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
-| [`facade`](facade.md) | Public Shell syntax and output, hooks, interactive Attach, installer and machine command entry points | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | `facade-base`, `facade-screen`, `facade-kernel`, `facade-drivers`, `facade-keeper`, `facade-daemon` | [`-p facade-scenarios --test cli --test commands`](../../../framework/tests/tests/cli.rs) |
+| Crate | Public interface | Acceptance test arguments |
+| --- | --- | --- |
+| [`facade-base`](base.md) | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
+| [`facade-screen`](screen.md) | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | `-p facade-screen --lib` |
+| [`facade-kernel`](kernel.md) | [`Catalog`, `Cli`, `Registration` and `Driver`](../../../framework/crates/kernel/src/catalog.rs); [`Runtime` and `Agent`](../../../framework/crates/kernel/src/runtime/mod.rs) for the running agents | `-p facade-kernel`, [`-p facade-kernel --lib the_schema`](../../../framework/crates/kernel/src/catalog.rs), [`-p facade-kernel --test runtime`](../../../framework/crates/kernel/tests/runtime.rs) |
+| [`facade-drivers`](drivers.md) | [`catalog`](../../../framework/crates/drivers/src/lib.rs), which `facade` installs as the kernel's catalog | [`-p facade-drivers --test reading`](../../../framework/crates/drivers/tests/reading.rs), [`-p facade-drivers --test input_box`](../../../framework/crates/drivers/tests/input_box.rs) |
+| [`facade-keeper`](keeper.md) | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
+| [`facade-relay`](relay.md) | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | [`-p facade-scenarios --test mcp_relay`](../../../framework/tests/tests/mcp_relay.rs) |
+| [`facade-daemon`](daemon.md) | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
+| [`facade`](facade.md) | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | [`-p facade-scenarios --test cli --test commands`](../../../framework/tests/tests/cli.rs) |
 
 ### Interfaces inside the crates
 
@@ -489,8 +527,10 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 
 ### Change guide
 
-- **A new cross-island dependency.** Check it against the rules between islands with the reference checks in
-  [engineering](engineering.md#islands); the Architecture and quality Reviewer reviews it.
+- **Adding a dependency or exposing a name to another island.** Update `framework/islands.json` first, then the
+  code. Run `python3 -B ci/check_islands.py`. Add `--write` to regenerate the [island table](#islands) before the
+  check (ARCH-21). Use the [reference checks](engineering.md#reference-checks) to verify that the change follows the
+  rules between islands. The Architecture and quality Reviewer checks the change.
 - **A new process, thread or lock.** Update [Processes](#processes), [The daemon's threads](#the-daemons-threads) and
   the island's page; keep the keeper and relay lock-free (ARCH-5).
 - **A new cross-island operation.** Give it its place in the [operation order](#operations-that-span-islands) and a

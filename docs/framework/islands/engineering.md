@@ -47,7 +47,7 @@ of work into several items, each has its own record and DRI, and the Release Man
    revision, stage the resulting lockfile and amend that commit.
 4. **ENG-4** A commit's title is `<crate or module>: <what it does>`. Its body says what the island owns, how it is
    split, and what behavior changed. Commit messages, code and comments say what the code does: no process words,
-   such as island, freeze, spec or step, and no links to planning files. The one exception is the trailer
+   such as freeze, spec or step, and no links to planning files. The one exception is the trailer
    `Change: FW-<n>`, which names the commit's record in the [change register](../changes/README.md) (REL-13).
 
 #### Islands

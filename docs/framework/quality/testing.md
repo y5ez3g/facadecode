@@ -203,9 +203,22 @@ history, run `python3 -B ci/check_changes.py --base <base> --head <head>`. To al
 for a Ready pull request, pass `--pull-request <event.json>` with its GitHub event instead. See the
 [release process](../release/process.md#checks-to-build) for the checks and their scope.
 
+From the repository root, run `python3 -B ci/check_islands.py` to compare
+[`framework/islands.json`](../../../framework/islands.json) with the code and documentation (ARCH-21). The CI policy
+tests also run this check. Add `--write` to regenerate the island table before running the check.
 
-Run them from `framework/`, the `.ps1` ones from PowerShell on Windows. `check-each-commit.sh` runs on macOS or Linux,
-where every commit must build.
+The script checks crate manifests, paths to items in other crates and files included from outside each crate's
+folder. It skips test-only code when checking source paths. It also checks the island table, the glossary
+definitions and the section names in the CLI rule schema. It reports each problem it finds and exits with status 1
+if it finds any. An allowed path that the script never sees in use produces only a note.
+
+The script does not resolve Rust types or trace re-exports. Reviewers still check new public items in modules
+exposed as a whole, items re-exported from other crates, and methods and fields accessed through values. For islands
+within a crate, the script checks the declarations and module locations. Reviewers check the paths between those
+islands in the code.
+
+Run the scripts in the following table from `framework/`. On Windows, run the `.ps1` scripts in PowerShell. Run
+`check-each-commit.sh` on macOS or Linux, where every commit must build.
 
 | Script | What it does |
 | --- | --- |

@@ -241,9 +241,10 @@ delegates CLI-specific operations to methods on `Driver`.
   an `own` section that is empty, repeats a field or does not match the CLI's `Driver` struct. A CLI's file is read
   when the CLI is first asked for: `Catalog::get` reads only that file. `Catalog::clis` reads all the files and skips
   any CLI whose rule is invalid. Only a faulty build can contain such a rule. Each entry that uses it reports the
-  problem (SET-9). Session hooks consult all the rules because any CLI can identify a background job or a session that
-  belongs to another run. If any rule is invalid, the hooks cannot confirm that a session belongs to the run, so they
-  do not save its ID. The `instructions` and `approve` hooks each read one rule. The `build.rs` script in `drivers` checks that
+  problem (SET-9). A session hook that names a CLI consults only that CLI's rule file. For compatibility with older
+  commands that omit the CLI name, the hook consults all built-in rule files to detect background jobs and sessions
+  that belong to other runs. If any of those rules is invalid, the hook cannot verify ownership and does not save the
+  session ID. The `instructions` and `approve` hooks each read one rule. The `build.rs` script in `drivers` checks that
   `program.name` and `catalog.order` are each unique.
 - `schema.json` and the CLI rule format page match the Rust types: [`-p facade-kernel --lib
   the_schema`](../../../framework/crates/kernel/src/catalog.rs) compares them.
@@ -495,13 +496,13 @@ the native stores with shared helpers from the kernel's `history.rs`.
 - **Interface:**
   - Within the kernel: `SessionRule::check` validates the resume template, and `launch` calls `session::resume_args(profile, session)` to fill in the session ID.
   - `facade hook` (`hooks.rs`):
-    - `session_from_hook(catalog, input) -> Option<Option<Reported>>` reads a `SessionStart` hook's `session_id` and `transcript_path`. `session::title_hook(catalog, input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `Some(None)` or `SessionChange::Clear` means no session is selected, and `None` or `SessionChange::Ignore` means leave the file alone.
+    - `session_from_hook(rules, input) -> Option<Option<Reported>>` reads a `SessionStart` hook's `session_id` and `transcript_path`. `session::title_hook(rules, input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `Some(None)` or `SessionChange::Clear` means no session is selected, and `None` or `SessionChange::Ignore` means leave the file alone.
     - For Qoder runs started by earlier versions, `session_from_prompt(cli, input) -> Option<Reported>` asks the driver to extract the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
     - The reported session is then written with `write_session_file`.
     - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` names the session file in the run folder.
-    - `session::owns_session(catalog, env, session)` checks whether the reported session belongs to the run. The hook records only sessions that belong to the run.
+    - `rules.owns_session(env, session)` checks whether the reported session belongs to the run. The hook records only sessions that belong to the run.
     - `environment::own_session_variable(cli)` returns the name of the variable that holds the CLI's current session ID. `RunStart` passes that ID to the driver.
-    - `environment::background_job_variables(catalog)` returns the names of variables that identify background jobs. Hooks that run in background jobs do not report sessions.
+    - `rules.background_job_variables()` returns the names of variables that identify background jobs. Hooks that run in background jobs do not report sessions.
   - The daemon and `runtime`:
     - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. `WriteFailure::NotWritten` fails the start; `NotDurable` is logged.
     - `runtime` reads the file with `read_session_file(catalog, path) -> SessionFile`. The possible results are `Session(id)`, `NoSession`, `Missing` and `Unreadable(why)`.
