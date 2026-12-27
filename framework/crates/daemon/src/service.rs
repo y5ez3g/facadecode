@@ -54,9 +54,7 @@ use crate::server::{self, CallStatus, Client, WhenFull};
 use crate::startup_slots::{StartupNotice, StartupWait};
 use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, blocking_in_place, effect_time_left};
-use facade_kernel::runtime::{
-    Input, InputWait, MAX_INPUT_BYTES, Typing, TypingAnswer, agent_stopped,
-};
+use facade_kernel::runtime::{InputWait, MAX_INPUT_BYTES, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -1538,27 +1536,29 @@ impl Daemon {
     ) -> Result<(), ErrorBody> {
         crate::gate_for_test("before-type-input");
         effect_time_left(deadline)?;
-        let typing_bytes = input.typing_bytes();
-        let (mut input, typed) = input_of(input, sender)?;
-        if let Input::Typed(typing) = &mut input {
-            typing.start_by(deadline.map(tokio::time::Instant::from_std));
-        }
-        // As the published preflight counts it; the agent counts the bytes its terminal takes.
-        if typing_bytes.unwrap_or_else(|| input.most_bytes(None)) > MAX_INPUT_BYTES {
-            return Err(ErrorBody::new(
-                Reason::CapacityExceeded,
-                "Input is limited to 1 MiB per call",
-            ));
-        }
         let wait = match when_full {
             WhenFull::Refuse => InputWait::Refuse,
-            WhenFull::Wait => InputWait::Until(cancel.into_watch()),
+            WhenFull::Wait => cancel
+                .into_watch()
+                .map_or(InputWait::Wait, InputWait::UntilCancelled),
         };
-        agent.runs()?.input(input, wait).await?;
-        if let Some(typed) = typed {
-            typed.await.map_err(|_| agent_stopped(agent.id()))??;
-        }
-        Ok(())
+        // As the published preflight counts it; the agent counts the bytes its terminal takes.
+        let typing_bytes = input.typing_bytes();
+        let typing = match input {
+            wire::TerminalInput::Raw { raw } => {
+                let keys = facade_base::base64::decode(&raw).map_err(|err| {
+                    ErrorBody::invalid_argument(format!("raw is not base64: {err}"))
+                })?;
+                check_input_bytes(keys.len())?;
+                return agent.runs()?.write_raw(keys, wait).await;
+            }
+            wire::TerminalInput::Text { text, enter } => Typing::text(text, enter, sender),
+            wire::TerminalInput::Keys { keys } => Typing::keys(&keys),
+            wire::TerminalInput::Sequence { steps } => Typing::sequence(steps),
+        }?;
+        typing_bytes.map_or(Ok(()), check_input_bytes)?;
+        let typing = typing.starting_by(deadline.map(tokio::time::Instant::from_std));
+        agent.runs()?.type_in(typing, wait).await
     }
 
     async fn cli_list_request(
@@ -1873,24 +1873,15 @@ pub(crate) fn sender_from(caller: &Caller, from_name: Option<String>) -> Sender 
     }
 }
 
-/// Validates an `agent.type` call and builds one unit of input. Typed calls answer once their
-/// bytes have reached the terminal.
-fn input_of(
-    input: wire::TerminalInput,
-    sender: Sender,
-) -> Result<(Input, Option<TypingAnswer>), ErrorBody> {
-    let typing = match input {
-        wire::TerminalInput::Raw { raw } => {
-            let bytes = facade_base::base64::decode(&raw)
-                .map_err(|err| ErrorBody::invalid_argument(format!("raw is not base64: {err}")))?;
-            return Ok((Input::Raw(bytes), None));
-        }
-        wire::TerminalInput::Text { text, enter } => Typing::text(text, enter, sender),
-        wire::TerminalInput::Keys { keys } => Typing::keys(&keys),
-        wire::TerminalInput::Sequence { steps } => Typing::sequence(steps),
-    };
-    let (typing, typed) = typing.map_err(ErrorBody::invalid_argument)?;
-    Ok((Input::Typed(typing), Some(typed)))
+/// Refuses an `agent.type` call of more `bytes` than one call may take.
+fn check_input_bytes(bytes: usize) -> Result<(), ErrorBody> {
+    if bytes > MAX_INPUT_BYTES {
+        return Err(ErrorBody::new(
+            Reason::CapacityExceeded,
+            "Input is limited to 1 MiB per call",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn check_size(cols: u16, rows: u16) -> Result<(), ErrorBody> {

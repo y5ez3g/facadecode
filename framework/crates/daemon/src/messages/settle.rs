@@ -3,8 +3,8 @@
 use std::sync::atomic::Ordering;
 
 use facade_base::model::message::{
-    Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, PromptOutcome, StartOutcome,
-    TextWritten, start_result_text,
+    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, PromptOutcome,
+    StartOutcome, TextWritten, failure_warning, start_result_text,
 };
 use facade_base::process::ProcessExit;
 use facade_base::{
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::blocking_in_place;
 use crate::store::{Settlement, Store};
-use facade_kernel::runtime::ledger::{self, Outcome, failure_warning};
+use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
     /// Saves an exit with its local notice or the result owed by its failed first prompt.
@@ -44,7 +44,6 @@ impl Messages {
                     reason: DeliveryFailure::Ended,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
-                    seen: None,
                 }
             } else {
                 Outcome::untyped(DeliveryFailure::Ended)
@@ -155,6 +154,58 @@ async fn ended_by(settled: &mut watch::Receiver<Option<Settled>>, until: Instant
     }
 }
 
+/// The delivery that `outcome` records, ending at `at`.
+fn delivery_of(outcome: Outcome, at: &str) -> Delivery {
+    let (reason, text_written, enter_written) = match outcome {
+        Outcome::Typed => {
+            return Delivery {
+                status: DeliveryStatus::Success,
+                reason: None,
+                seen: None,
+                text_written: TextWritten::Full,
+                enter_written: Some(true),
+                deadline: None,
+                delivered_via: Some(DeliveredVia::TypedIntoInput),
+                delivered_at: Some(at.to_string()),
+            };
+        }
+        Outcome::Unissued { reason } => (reason, TextWritten::None, Some(false)),
+        Outcome::Failed {
+            reason,
+            text_written,
+            enter_written,
+        } => (reason, text_written, enter_written),
+    };
+    Delivery {
+        status: DeliveryStatus::Failure,
+        reason: Some(reason),
+        seen: None,
+        text_written,
+        enter_written,
+        deadline: None,
+        delivered_via: None,
+        delivered_at: None,
+    }
+}
+
+/// Whether `outcome` takes a message out of its inbox: it expired before any of it was written.
+/// `pasted` says whether its paste is recorded as begun.
+fn withdraws(outcome: Outcome, pasted: bool) -> bool {
+    match outcome {
+        Outcome::Unissued { .. } => pasted,
+        Outcome::Failed {
+            reason:
+                DeliveryFailure::Timeout
+                | DeliveryFailure::InputDraft
+                | DeliveryFailure::InputInteraction
+                | DeliveryFailure::InputUnknown,
+            text_written: TextWritten::None,
+            ..
+        } => !pasted,
+        _ => false,
+    }
+}
+
 impl Deliveries {
     /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
     pub(super) fn still_to_type(&self, number: u64) -> bool {
@@ -183,8 +234,8 @@ impl Deliveries {
             .iter()
             .filter(|number| open.agents.contains_key(number));
         ledger::Settlement {
-            open: still_open.copied().collect(),
-            recorded: self.settle_open(&mut open.agents, numbers, outcome, warns),
+            open_before: still_open.copied().collect(),
+            retry: !self.settle_open(&mut open.agents, numbers, outcome, warns),
         }
     }
 
@@ -200,7 +251,7 @@ impl Deliveries {
         outcome: Outcome,
         warns: bool,
     ) -> bool {
-        let unissued = matches!(outcome, Outcome::Withdrawn { .. });
+        let unissued = matches!(outcome, Outcome::Unissued { .. });
         let ending: Vec<u64> = numbers
             .iter()
             .copied()
@@ -213,7 +264,7 @@ impl Deliveries {
             return true;
         }
         let at = facade_base::time::iso_now();
-        let delivery = outcome.delivery(&at);
+        let delivery = delivery_of(outcome, &at);
         let writes: Vec<(u64, &Delivery)> =
             ending.iter().map(|number| (*number, &delivery)).collect();
         let mut withdrawals: Vec<u64> = ending
@@ -221,7 +272,7 @@ impl Deliveries {
             .copied()
             .filter(|number| {
                 let delivery = &open[number];
-                delivery.message.from != FACADE && outcome.withdraws(delivery.pasted)
+                delivery.message.from != FACADE && withdraws(outcome, delivery.pasted)
             })
             .collect();
         let due = Due::now();

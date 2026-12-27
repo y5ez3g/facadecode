@@ -207,7 +207,14 @@ impl Harness {
             deliveries: messages.delivery_handle(),
             state,
         };
-        let handle = spawn_with_trust(start, rx, tx, Reporter::new().0, allow_auto_trust).unwrap();
+        let handle = spawn_with_trust(
+            start,
+            rx,
+            tx,
+            Reporter::new(RunId(FIRST_RUN)).0,
+            allow_auto_trust,
+        )
+        .unwrap();
         Harness {
             handle,
             cli,
@@ -263,10 +270,8 @@ impl Harness {
     }
 
     /// Hands the typist a call. Returns its answer once accepted, or the refusal.
-    async fn type_call(
-        &self,
-        (typing, answer): (Typing, TypingAnswer),
-    ) -> Result<TypingAnswer, InputRejection> {
+    async fn type_call(&self, typing: Typing) -> Result<TypingAnswer, InputRejection> {
+        let (typing, answer) = typing.with_answer();
         let (reply, taken) = oneshot::channel();
         let run = self.handle.run();
         self.handle
@@ -969,7 +974,7 @@ impl Harness {
         let (reply, installed) = oneshot::channel();
         self.send(AgentCommand::InstallRun {
             run,
-            events: Reporter::new().0,
+            events: Reporter::new(RunId(run)).0,
             master,
             pid: 4242,
             birth: None,
@@ -1641,7 +1646,7 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         deliveries: messages().0.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, Reporter::new().0).unwrap();
+    let handle = spawn(start, rx, tx, Reporter::new(RunId(FIRST_RUN)).0).unwrap();
     // This runtime runs one task at a time: the actor has not run yet when the server connects.
     let _connection = handle.tools_connected();
     let tools = || handle.status().tools_state;
@@ -1696,7 +1701,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         deliveries: post.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, Reporter::new().0).unwrap();
+    let handle = spawn(start, rx, tx, Reporter::new(RunId(FIRST_RUN)).0).unwrap();
     let (ready, mut settled) = oneshot::channel();
     handle
         .mailbox()
@@ -1874,7 +1879,10 @@ fn recovered_tools_run(
         deliveries: messages.delivery_handle(),
         state,
     };
-    (spawn(start, rx, tx, Reporter::new().0).unwrap(), cli)
+    (
+        spawn(start, rx, tx, Reporter::new(RunId(FIRST_RUN)).0).unwrap(),
+        cli,
+    )
 }
 
 async fn remove_actor(handle: &AgentHandle) {

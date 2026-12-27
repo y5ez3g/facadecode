@@ -528,6 +528,16 @@ pub struct Delivery {
     pub delivered_at: Option<String>,
 }
 
+/// MSG-54: how the daemon's warning for a failed message begins, as
+/// `#a1 m4 to #a2 failed (timeout)`.
+pub fn failure_warning(from: &str, number: u64, to: &str, reason: DeliveryFailure) -> String {
+    let reason = serde_json::to_value(reason)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    format!("#{from} m{number} to #{to} failed ({reason})")
+}
+
 impl Delivery {
     /// Why the message to `to` was not delivered, then what of it was typed, in words: `a draft
     /// blocked #a2's input until the deadline; Facade Framework does not overwrite drafts; no

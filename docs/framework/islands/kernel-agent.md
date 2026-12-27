@@ -133,9 +133,9 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     from its record. An exact final snapshot waits for the existing exit drain and admits no live viewer. A dedicated
     Shell viewer signals the watched run's terminal exit independently of queued screen changes. Inspect includes the
     authenticated client kind and source machine of shell and editor viewers.
-  - The actor reports each change of the status as `Event::Changed`, and the daemon then reads the status and publishes
-    the record. A CLI waiting for the person or reporting an error is reported at once; other changes within 200 ms go
-    out together.
+  - The actor reports each change of the status as `Event::StatusChanged`, and the daemon then reads the status and
+    publishes the record. A CLI waiting for the person or reporting an error is reported at once; other changes within
+    200 ms go out together.
   - The actor puts the state into the status through `UnknownHold` (MSG-48). Startup and the title glyph go by the
     reading itself, and delivery by the input. What decides from the published record, such as notices, viewers and
     session-name following, looks for `Starting`, `Working`, `WaitingForYou`, `Error`, a change from `Working` or a
@@ -167,11 +167,10 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     run's stream and `Option<TerminalColors>`. `None` leaves the screen's colors in use and `Some` replaces all of them,
     before the actor reads the run's terminal.
   - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
-    viewers were told the exit after the run's last output. `show_status()` also notes the state that clients see
+    viewers were told the exit after the run's last output. `mark_status_shown()` also notes the state that clients see
     (MSG-48). `send(AgentCommand)` addresses the actor. `refuse_input(run) -> Option<Refusal>` keeps a run from taking
-    input until the `Refusal` drops (LIFE-10).
-    `hold_tools_connection(run: u64, stage: ToolsStage) -> Option<ToolsConnection>` counts a verified connection for the
-    current installed run until its guard drops.
+    input until the `Refusal` drops (LIFE-10). `hold_tools_connection(run: u64, stage: ToolsStage) ->
+    Option<ToolsConnection>` counts a verified connection for the current installed run until its guard drops.
   - `Status::incident` numbers what a run needs someone for: a wait for the person or an error. The number tells one
     trouble from the next of its kind. The daemon times it for the creator's notice (MSG-24).
   - `AgentCommand` includes `WriteInput` and `ResizeTerminal`, `AttachViewer`, `ResizeViewer` and `RemoveViewer`,
@@ -373,7 +372,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
   - With key-records typing, which a CLI without console typing gets on Windows where its rule asks, the whole paste, its brackets and line breaks too, goes as key-down records; keys, Enter among them, go as before (MSG-33).
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
-- **Interface.** The daemon builds `Typing::text(text, enter, sender)` and `Typing::keys(names)`. `runtime` makes a
+- **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
+  `Typing::sequence(steps)`, and `starting_by(deadline)` says until when the typing may start. `runtime` makes a
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)` of each `Letter`. The actor uses
   `new(cli, console_typing, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`, `fail_all(written, why)`,
   `hold_pastes()`, and
@@ -387,13 +387,13 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   reads `take_submitted()`, `take_entered()`, `held_bytes()`, `typing()`, `busy()`, `pasting()`, `occupies_input()`,
   `paste_hold_until()`, `types_calls()` and `reads_input()`.
 - `runtime/ledger.rs` states what the typist asks and tells the daemon's messages: `Ledger`, which they implement as
-  `DeliveryHandle`. Its calls are `still_to_type(number)`; `begin_paste(number, now, deadline, needs) -> Begin`, which
-  answers until when the delivery may last, that the message is gone, or that it could not be recorded;
-  `give_back(numbers)`, false where that could not be recorded; and `settle(numbers, outcome) -> Settlement`, which
-  names the deliveries that were still open and says whether the `Outcome` was recorded. The typist says how long its
-  text takes to write, and messages set the deadline from it. It calls the ledger in its agent's turn and holds no lock.
-  The actor does not settle a start prompt that it cannot take: `PromptHold::deliver` tells the daemon why, and the
-  daemon settles it.
+  `DeliveryHandle`. Its calls are `still_to_type(number)`; `begin_paste(number, now, deadline, needs) -> PasteDecision`,
+  which answers until when the delivery may last, that the message is gone, or that it could not be recorded;
+  `give_back(number)`, false where that could not be recorded; and `settle(numbers, outcome) -> Settlement`, which names
+  the deliveries that were open before and says whether to settle them again, because the `Outcome` could not be
+  recorded. The typist says how long its text takes to write, and messages set the deadline from it. It calls the ledger
+  in its agent's turn and holds no lock. The actor does not settle a start prompt that it cannot take:
+  `PromptHold::enqueue` tells the daemon why, and the daemon settles it.
 
 #### viewers
 

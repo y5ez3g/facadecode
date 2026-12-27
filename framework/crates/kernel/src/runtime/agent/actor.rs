@@ -2451,17 +2451,18 @@ impl Actor {
         };
         let typist = &mut self.typist;
         let mut press = |press: Press| {
-            let ((mut typing, _answer), deadline) = match press {
+            let (typing, deadline) = match press {
                 Press::ToolCommand { text, deadline } => {
-                    (Typing::text(text, false, Sender::person())?, Some(deadline))
+                    let typing = Typing::text(text, false, Sender::person());
+                    (typing, Some(deadline))
                 }
-                Press::ToolKey { key, deadline } => (Typing::keys(&[key])?, Some(deadline)),
-                Press::Keys(keys) => (Typing::keys(&keys)?, None),
+                Press::ToolKey { key, deadline } => (Typing::keys(&[key]), Some(deadline)),
+                Press::Keys(keys) => (Typing::keys(&keys), None),
             };
+            let mut typing = typing.map_err(|error| error.message)?;
             if let Some(deadline) = deadline {
                 typing.start_tools_by(deadline);
             }
-            typing.answer = None;
             typist.push(typing);
             Ok(())
         };
@@ -3459,7 +3460,7 @@ mod tests {
             exit: watch::channel(None).0,
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
-            events: Reporter::new().0,
+            events: Reporter::new(RunId(FIRST_RUN)).0,
             tools: Arc::new(tools),
             tools_connections,
         };
@@ -3493,7 +3494,7 @@ mod tests {
 
     /// What the actor reports from now on.
     fn reports(actor: &mut Actor) -> Events {
-        let (reporter, events) = Reporter::new();
+        let (reporter, events) = Reporter::new(RunId(actor.run));
         actor.links.events = reporter;
         events
     }
@@ -4410,7 +4411,7 @@ mod tests {
             exit: watch::channel(None).0,
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
-            events: Reporter::new().0,
+            events: Reporter::new(RunId(FIRST_RUN)).0,
             tools: Arc::new(tools),
             tools_connections,
         };
@@ -4492,7 +4493,7 @@ mod tests {
         let (reply, installed) = oneshot::channel();
         let install = AgentCommand::InstallRun {
             run: run + 1,
-            events: Reporter::new().0,
+            events: Reporter::new(RunId(run + 1)).0,
             master,
             pid: 4242,
             birth: None,
@@ -8188,7 +8189,7 @@ mod tests {
             DraftInput::Raw => (Input::Raw(bytes.to_vec()), None),
             DraftInput::Typed => {
                 let names: Vec<_> = names.iter().map(|name| (*name).to_string()).collect();
-                let (typing, answer) = Typing::keys(&names).unwrap();
+                let (typing, answer) = Typing::keys(&names).unwrap().with_answer();
                 (Input::Typed(typing), Some(answer))
             }
         };
@@ -8652,7 +8653,7 @@ mod tests {
 
     /// The keys of a key call for `name`.
     fn key_call(name: &str) -> Input {
-        Input::Typed(Typing::keys(&[name.into()]).unwrap().0)
+        Input::Typed(Typing::keys(&[name.into()]).unwrap())
     }
 
     /// `keys` reach the CLI, which then draws `after`, if anything.

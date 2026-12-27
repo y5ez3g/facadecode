@@ -54,7 +54,7 @@ use crate::{
     Cancel, Daemon, MAX_TERMINAL_SEND, delivery_limit, gate_for_test, log, send_route_cutoff,
 };
 use facade_kernel::runtime::ledger::Outcome;
-use facade_kernel::runtime::{Letter, PromptHold};
+use facade_kernel::runtime::{Letter, PromptHold, Submission};
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
 
@@ -212,19 +212,14 @@ pub(crate) fn settled_answer(
     }
 }
 
-/// `message` for its recipient's typist, typed as `text`. The agent's status says that it was told
-/// the message's own text, by its sender.
-fn letter_of(message: &Message, text: String, due: Instant, first: bool) -> Letter {
-    Letter {
-        number: messages::number(message),
-        text,
-        said: message.text.clone(),
+/// What the recipient's status says it was told by `message`: its own text, by its sender.
+fn submission_of(message: &Message) -> Submission {
+    Submission {
+        text: message.text.clone(),
         sender: Sender {
             from: message.from.clone(),
             from_name: message.from_name.clone(),
         },
-        due,
-        first,
     }
 }
 
@@ -1507,7 +1502,6 @@ impl Daemon {
         self: Arc<Self>,
         agent: AgentHandle,
         prompt: Message,
-        text: String,
         mut settled: watch::Receiver<Option<Settled>>,
         mut place: PromptHold,
     ) {
@@ -1515,7 +1509,7 @@ impl Daemon {
         let started = tokio::select! {
             biased;
             _ = settled.wait_for(Option::is_some) => false,
-            started = place.ready() => started,
+            started = place.wait_ready() => started,
         };
         let already_settled = settled.borrow().is_some();
         if started {
@@ -1526,9 +1520,8 @@ impl Daemon {
                 .begin_prompt(number, &due.at, prompt.from_name);
             let handed = match begun {
                 Some(begun) => {
-                    place
-                        .deliver(letter_of(&begun, text, due.instant, true))
-                        .await
+                    let said = submission_of(&begun);
+                    place.enqueue(number, said, due.instant).await
                 }
                 None => {
                     drop(place);
@@ -1589,9 +1582,15 @@ impl Daemon {
         first: bool,
     ) -> bool {
         facade_base::perf_mark!("c1.daemon.handed", message.message_id);
-        let letter = letter_of(message, self.message_text(message), due, first);
+        let letter = Letter {
+            number: messages::number(message),
+            text: self.message_text(message),
+            said: submission_of(message),
+            due,
+        };
         let handed = match to.runs() {
-            Ok(runs) => runs.deliver(runs.run(), letter).await,
+            Ok(runs) if first => runs.enqueue_start_prompt(letter).await,
+            Ok(runs) => runs.enqueue(letter).await,
             Err(_) => Err(DeliveryFailure::Ended),
         };
         let Err(failure) = handed else {

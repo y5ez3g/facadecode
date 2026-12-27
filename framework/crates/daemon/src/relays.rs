@@ -208,7 +208,7 @@ impl Daemon {
                     .ok()
                     .and_then(|run| run.clone());
                 if let Some((handle, run)) = verified {
-                    handle.run_ended(run).await;
+                    handle.wait_for_exit(run).await;
                 } else {
                     std::future::pending().await
                 }
@@ -332,7 +332,7 @@ impl Daemon {
                         let tools = if deferred_tool_list(&handle) {
                             None
                         } else {
-                            handle.tools_connected(run, ToolsStage::AssumedListed)
+                            handle.hold_tools_connection(run, ToolsStage::AssumedListed)
                         };
                         let Some(tools) = tools else {
                             return calling.await;
@@ -340,7 +340,7 @@ impl Daemon {
                         tokio::pin!(calling);
                         tokio::select! {
                             result = &mut calling => result,
-                            () = handle.run_ended(run) => {
+                            () = handle.wait_for_exit(run) => {
                                 drop(tools);
                                 calling.await
                             }
@@ -509,7 +509,7 @@ impl Daemon {
         if let Some((run, _)) = actor.run {
             tokio::select! {
                 biased;
-                () = handle.run_ended(run) => {
+                () = handle.wait_for_exit(run) => {
                     Err(ErrorBody::new(Reason::Unavailable, "This relay's run has ended"))
                 }
                 result = read => result,
@@ -635,7 +635,7 @@ impl Daemon {
         let (proof, needs_binding) = match credential {
             Some(credential) => (
                 self.runtime
-                    .verify(credential)
+                    .verify_credential(credential)
                     .await?
                     .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
                 false,
@@ -978,7 +978,7 @@ fn deferred_tool_list(agent: &AgentHandle) -> bool {
 fn prepare_tool_presence(agent: AgentHandle, run: RunId, stage: ToolsStage) -> AcquirePresence {
     Box::new(move || {
         agent
-            .tools_connected(run, stage)
+            .hold_tools_connection(run, stage)
             .map(|connection| Box::new(connection) as mcp::PresenceLease)
     })
 }

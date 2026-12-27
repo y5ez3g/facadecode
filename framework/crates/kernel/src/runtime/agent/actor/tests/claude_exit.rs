@@ -107,12 +107,8 @@ async fn person_enters(actor: &mut Actor, cli: &mut TestCli) {
 }
 
 /// Facade types `typing`, as `agent.type` does, and its `bytes` reach the CLI.
-async fn facade_types(
-    actor: &mut Actor,
-    cli: &mut TestCli,
-    (typing, mut answer): (Typing, crate::runtime::agent::typist::TypingAnswer),
-    bytes: &[u8],
-) {
+async fn facade_types(actor: &mut Actor, cli: &mut TestCli, typing: Typing, bytes: &[u8]) {
+    let (typing, mut answer) = typing.with_answer();
     actor.take_input(Input::Typed(typing), actor.run).unwrap();
     let mut written = Vec::new();
     for _ in 0..400 {

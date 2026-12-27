@@ -23,7 +23,7 @@ pub(crate) enum SessionReport {
     /// Another session than the one saved, or none any more: to be saved.
     New(Option<String>),
     /// The saved session, for the first time in this run, as a resume does.
-    Confirmed(Option<String>),
+    Confirmed,
 }
 
 /// Follows one run's session until the run ends.
@@ -186,7 +186,7 @@ async fn track<R, F>(
         }
         if !confirmed && saved.is_some() && reported.as_ref() == Some(&saved) {
             confirmed = true;
-            report(SessionReport::Confirmed(saved.clone())).await;
+            report(SessionReport::Confirmed).await;
         }
         if last {
             return;

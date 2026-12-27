@@ -36,28 +36,32 @@ daemon recovers it.
 
 ### runtime
 
-What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/mod.rs`, `runtime/events.rs` and
-`runtime/ledger.rs`. Its modules `agent` and `runs` are private.
+What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/mod.rs`, `runtime/recovery.rs`,
+`runtime/events.rs` and `runtime/ledger.rs`. Its modules `agent` and `runs` are private.
 
 | Type | What the daemon does with it |
 | --- | --- |
-| `Runtime` | All that runs in one Facade home. Finds the keeper (`connect`), brings agents back (`recover`), follows the keeper (`serve`), readies a launch (`restore_launch_environment`, `creator_environment`, `check_version`), starts a run (`reserve`, `start`), learns whose run a relay's credential is of (`verify`), hands over to a newer build (`hold_pastes`, `quiet`) and ends (`close`) |
-| `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save. `install` then gives the `Agent` and its `Events`. A `Started` that is dropped is undone: the keeper stops the run |
-| `Agent` | One installed agent. Gives its `status()`; resumes, stops and removes it; delivers messages, types and reads its screen; admits viewers and tools connections |
+| `Connected`, `Recovery`, `KeeperReports` | The steps of a daemon's start. Each gives the next, so none can be left out or come too early |
+| `Runtime` | All that runs in one Facade home. Starts runs (`check_version`, `reserve_start`), learns whose run a relay's credential is of (`verify_credential`), hands over to a newer build (`pause_pastes`, `quiesce`) and ends (`busy`, `close`) |
+| `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save, and `install` gives the `Installed`. A `Started` that is dropped is undone: the keeper stops the run |
+| `Installed` | An installed run that nobody can find yet. Gives its `Agent`, holds the place of its start prompt and, once it is listed, gives its `Events` |
+| `Agent` | One installed agent. Gives its `status()`; resumes and stops it; delivers messages, types and reads its screen; admits viewers and tools connections |
+| `DrainedRun` | An agent whose ended run has nothing left. Only this removes an agent |
 | `Status` | A copy of what runs of the agent at one moment: its run, process, exit, size, session, state, title and `Incident` |
 | `Events` | What one run reports, in order |
 | `Ledger` | The account of the messages being delivered. The daemon implements it and the typist calls it ([typist](kernel-agent.md#typist)) |
 | `RunId` | Tells whether two runs of an agent are the same one, and nothing else |
 
-A run reports five events:
+A run reports six events:
 
 | Event | Meaning | Receipt |
 | --- | --- | --- |
-| `Changed` | The status changed: read it again. Changes nobody has read yet come as one | None |
-| `Session { session, saved }` | The CLI reported its session, or that it has none any more | Yes, unless the record holds that session already |
-| `StoppedByCreator(process)` | The agent's creator stopped the run, and an older keeper keeps no receipt of it. Comes before the exit | None |
-| `Exited { end, saved }` | The run ended, and every delivery it was given has settled | Yes |
-| `Drained` | The last output was read, the last session reported and the run let go. Only `Changed` can follow | None |
+| `StatusChanged` | The status changed: read it again. Changes nobody has read yet come as one | None |
+| `SessionChanged { session, receipt }` | The CLI reported another session than the record holds, or that it has none any more | Yes |
+| `SessionConfirmed` | The CLI reported the session that the record holds already, as after a resume | None |
+| `CreatorStopAccepted(process)` | The agent's creator stopped the run, and an older keeper keeps no receipt of it. Comes before the exit | None |
+| `Exited { end, receipt }` | The run ended, and every delivery it was given has settled. `RunEnd` has the exit and its `EndCause`: no stop, a stop and who asked for it, or a stop by the agent's creator | Yes |
+| `Drained` | The last output was read, the last session reported and the run let go. Only `StatusChanged` can follow | None |
 
 - **Keeps:**
   - Everything of a run belongs to the Facade home that `connect` was given, whatever the process's `FACADE_HOME` is:
@@ -70,43 +74,52 @@ A run reports five events:
     or has stopped by itself. The run is let go once that receipt is signed and the last output read, and `Drained`
     follows the last session read. Without the signature the run stays held, and a resume or a removal fails after 30
     seconds.
-  - Whoever starts or resumes a run saves its facts, installs it, lists it and then calls `Agent::listed`. The run's
-    relays wait for that call.
-  - A startup calls `connect`, opens the store, then calls `recover`. It saves, installs and lists each `Recovered`, and
-    then calls `serve`. `serve` first puts back the project files whose runs ended while no daemon ran.
+  - Whoever starts or resumes a run saves its facts, installs it, lists it and then calls `Installed::mark_listed`. The
+    run's relays wait for that call, and only it gives the run's events.
+  - A startup calls `connect`, opens the store, gives the messages' ledger to `Connected::open` and then calls
+    `Recovery::recover`. It saves, installs and lists each `Recovered`, and then calls `KeeperReports::serve`, which
+    first puts back the project files whose runs ended while no daemon ran.
   - A call that names a run takes its `RunId` and changes nothing where that run is over. `refuse_input` keeps one run
     from taking input until its `Refusal` is dropped (LIFE-10).
   - The list of installed agents is a leaf lock. No lock is held while an agent, the keeper or the ledger is called.
 - **Never does:** touch the database; know who may reach an agent, or its name, creator or accepted stops; list agents
   for clients.
 - **Interface:**
-  - `Runtime::connect(home, programs, startup) -> (Runtime, Option<Keeper>)`; `Keeper` has the keeper's build and
-    the agents whose runs it holds. `recover(records, unreadable, ledger, clean, steps) -> Vec<Recovered>` takes a
-    `Recorded` for each agent. It stops a held run without a record, holds one whose record is unreadable as it is, and
-    deletes the screen and run folders of agents without a record.
-  - `reserve() -> StartReservation` counts a start from then on. `start(reservation, Launch) -> Started` waits up to 10
-    seconds for a ready keeper. `Launch` says what the run is to be: the CLI's rule and settings, the folder, the
-    session, YOLO, the instructions, the size and colors, and its `StartSlot`.
-  - `Started::install() -> (Agent, Events, Status)` and `Recovered::install(Saved) -> (Agent, Events)`. `Saved` adds the
-    session, the launch command, the relay credential and the startup slot that the daemon's records hold.
+  - `Runtime::connect(home, programs, startup) -> Connected`. `keeper()` gives the keeper's build and the agents whose
+    runs it holds, and `open(ledger) -> (Runtime, Recovery)`. `Recovery::recover(KnownAgents, Handover, step) ->
+    (Vec<Recovered>, KeeperReports)` takes a `KnownAgent` for each readable record. It stops a held run without a
+    record, holds one whose record is unreadable as it is, and deletes the screen and run folders of agents without a
+    record.
+  - `reserve_start() -> StartReservation` counts a start from then on. `StartReservation::start(id, Launch) -> Started`
+    waits up to 10 seconds for a ready keeper. `Launch` says what the run is to be: the CLI's rule and settings, the
+    folder, the session, YOLO, the instructions, the size and colors, and its `StartSlot`.
+  - `Started::install()` and `Recovered::install(SavedRun)` give an `Installed`. `SavedRun` adds the session, the launch
+    command, the relay credential and the startup slot that the daemon's records hold. `RecoveredFacts` says whether the
+    run is running, still has output to read or ended, and how its session differs from the recorded one.
+  - `Installed::agent()` and `status()` read it. `hold_for_prompt(text) -> PromptHold` keeps the first place for a start
+    prompt: `wait_ready()` waits for the CLI's tools, and `enqueue(number, said, due)` gives the held text to the
+    typist. Dropping the hold gives the place up.
   - `Agent::resume(Launch) -> Started` waits until the ended run is over. The ended screen stays until the new run is
-    installed. `stop(run, by, by_creator) -> Stopped` waits up to 30 seconds for the exit, and `run_ended(run)` for as
-    long as the run takes. `run_over()` waits up to 30 seconds until nothing is left of the ended run. `remove()` then
-    tells the viewers and deletes the screen and run folders.
-  - `Agent::deliver(run, Letter)` returns once the run took the message, or says that it was due or the run ended. The
-    typist settles a message it took. `hold_for_prompt(text) -> PromptHold` keeps the first place for a start prompt:
-    `ready()` waits for the CLI's tools, and `deliver` gives the prompt. Dropping the hold gives the place up.
-  - `Agent::input(Input, InputWait)` returns once the run took the keys. `read_screen(lines)`, `inspect()` and
-    `attach(View) -> Viewer` read the screen. A `Viewer` has a snapshot, the changes and a `Seat`, which resizes and,
-    when dropped, leaves.
-  - `Agent::status()` is a copy. `show_status()` also notes what clients see (MSG-48). `tools_connected(run, stage)`
-    counts a verified relay until its `ToolsConnection` is dropped. `environment()`, `saved_session(..)`,
-    `has_unsaved_session()` and `launch_notes()` read the run's process and files.
+    installed. `stop(run, StopBy) -> Stopped` waits up to 30 seconds for the exit, and `wait_for_exit(run)` for as long
+    as the run takes. `wait_drained() -> DrainedRun` waits up to 30 seconds until nothing is left of the ended run, and
+    `DrainedRun::remove()` then tells the viewers and deletes the screen and run folders.
+  - `Agent::enqueue(Letter)` returns once the current run took the message, or says that it was due or the run ended.
+    The typist settles a message it took. `enqueue_start_prompt(Letter)` does so for the start prompt that a recovered
+    agent is still owed, before every other message.
+  - `Agent::type_in(Typing, InputWait)` returns once the typing reached the terminal, and `write_raw(keys, InputWait)`
+    once the run took the keys. `InputWait` says whether input without room is refused, waits, or waits until it is
+    cancelled. `read_screen(lines)`, `inspect()` and `attach(View) -> Viewer` read the screen. A `Viewer` has a
+    snapshot, the changes and a `Seat`, which resizes and, when dropped, leaves.
+  - `Agent::status()` is a copy. `mark_status_shown()` also notes what clients see (MSG-48). `input_run()` is the run
+    that input goes to. `is_unavailable()` says that the agent's actor stopped by itself.
+    `hold_tools_connection(run, stage)` counts a verified relay until its `ToolsConnection` is dropped.
+  - `Agent::environment()`, `environment_for_child()`, `saved_session(..)`, `has_unsaved_session()` and `launch_notes()`
+    read the run's process and files. `environment_for_child()` gives a launch by the agent its CLI's environment
+    without what the agent's own launch added. `Runtime::restore_environment(env)` takes that out of an environment that
+    comes from a shell inside a run.
   - `Runtime::check_version(entry, program, folder, env, args, budget)` refuses a CLI too old for its rule.
-    `Runtime::creator_environment(read, cli)` and `Runtime::restore_launch_environment(env, source)` give a launch from
-    inside a run the environment without what that run added.
-  - `busy()` says why the daemon may not exit. `close()` waits until no screen is being written and every ended run is
-    let go.
+  - `busy()` says why the daemon may not exit, as a `Busy`. `writing_screens()` says whether a screen is being written.
+    `close()` waits until none is and every ended run is let go.
 
 ### runs
 
@@ -126,8 +139,8 @@ A run reports five events:
     takes its first exit, `RunExit { run, exit, stopped, stopped_by }`; `events` is the run's stream.
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
-  - Before a start: `restore_launch_environment(env, source)`, `creator_environment(read, cli)`, `check_version(..)`.
-  - Start: `reserve_start() -> StartReservation`, `reservation.wait_for_keeper()`, `prepare(&Launch, RunKind)`, then
+  - Before a start: `restore_environment(env)`, `environment_for_child(id, cli)`, `check_version(..)`.
+  - Start: `reserve_start() -> Reservation`, `reservation.wait_for_keeper()`, `prepare(id, &Launch, RunKind)`, then
     `start(reservation, id, number, &mut prepared, cols, rows, RunLinks)`. `StartedRun` returns the process identity,
     the terminal and the optional digest of the relay credential.
   - Resume: `prepare`, `ended_run_released(id, deadline)`, `reserve_start` and `wait_for_keeper`,
@@ -149,7 +162,7 @@ A run reports five events:
 the other. `start` has keeper_link register the run. A recovered Antigravity run that uses a plugin Facade Framework
 0.0.1 placed counts as that plugin's user. `record_exit` records the exit in keeper_link, which hands it to the run's
 `ExitSink`. `runtime` then has the run's `Follower` read its session once more. A run let go of by `release`, `remove`
-or its exit as a cleanup run is let go of as a plugin user too. `Agent::run_over` waits, under one deadline, for the
+or its exit as a cleanup run is let go of as a plugin user too. `Agent::wait_drained` waits, under one deadline, for the
 exit's receipt, the last output, the last session read and keeper_link letting go of the run.
 
 ### keeper_link
@@ -240,8 +253,8 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
-- **Interface** (runs only): `Preparation::new(home, Arc<Held>)`, `restore_launch_environment`, `creator_environment`,
-  `check_version`, `prepare(&Launch, RunKind) -> Result<PreparedRun, ErrorBody>`, `replace_folders`,
+- **Interface** (runs only): `Preparation::new(home, Arc<Held>)`, `restore_environment`, `creator_environment`,
+  `check_version`, `prepare(id, &Launch, RunKind) -> Result<PreparedRun, ErrorBody>`, `replace_folders`,
   `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`, `remove_folders`,
   `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`, `session_report_path`,
   `read_session`, `has_unsaved_session`, `launch_notes`, `captures`; the type `RunFiles`. For `runtime`:
@@ -251,8 +264,8 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 
 ### Change guide
 
-- **Files.** `framework/crates/kernel/src/runtime/`: `mod.rs`, `events.rs` and `ledger.rs` (the interface the daemon
-  uses). `runs/`: `mod.rs` (the interface `runtime` uses), `keeper_link/` and `preparation/`.
+- **Files.** `framework/crates/kernel/src/runtime/`: `mod.rs`, `recovery.rs`, `events.rs` and `ledger.rs` (the
+  interface the daemon uses). `runs/`: `mod.rs` (the interface `runtime` uses), `keeper_link/` and `preparation/`.
 - **Tests.** `cargo test --locked -p facade-kernel --test runtime`, then the scenarios `--test keeper`, `--test
   takeover`, `--test hooks` and `--test configuration` from `framework/`. See [testing](../quality/testing.md).
 - **Docs.** This page; the [Keeper API](../spec/interfaces/keeper-api.md) for wire changes; the

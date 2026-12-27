@@ -24,7 +24,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use facade_base::model::agent::{AgentRef, ManagedAgent, ManagedAgentState, Stopper, ToolsState};
 use facade_base::process::ProcessState;
-use facade_kernel::runtime::{Events, Recorded, Recovered, RunCredential, Saved, StartSlot};
+use facade_kernel::runtime::{
+    Events, Handover, Installed, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredRun,
+    Recovery, RunCredential, SavedRun, SessionUpdate, StartSlot,
+};
 
 use crate::agents::AgentHandle;
 use crate::store::AgentRecord;
@@ -53,6 +56,14 @@ impl RecoveryProgress {
     pub(crate) fn advance(&self) {
         self.steps.fetch_add(1, Ordering::Relaxed);
     }
+
+    /// Counts a step each time it is called, from any thread.
+    fn step(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let steps = self.steps.clone();
+        Arc::new(move || {
+            steps.fetch_add(1, Ordering::Relaxed);
+        })
+    }
 }
 
 /// An agent that is back and listed, and what its run reports from now on.
@@ -66,50 +77,56 @@ pub(crate) struct RecoveredAgent {
 impl Daemon {
     /// Recovers and lists every readable agent at once. Takes every run the keeper holds, those of
     /// unreadable records too, and stops the ones without a record; deletes screen and run folders
-    /// without records. Fails where a terminal cannot be taken back from the keeper.
+    /// without records. What the keeper reports waits until it is served. Fails where a terminal
+    /// cannot be taken back from the keeper.
     pub(crate) async fn recover(
         &self,
+        recovery: Recovery,
         records: Vec<AgentRecord>,
         agent_ids: &HashSet<String>,
         progress: &RecoveryProgress,
-    ) -> anyhow::Result<Vec<RecoveredAgent>> {
-        let unreadable = (agent_ids.iter())
-            .filter(|id| self.records.is_unreadable(id))
-            .cloned()
-            .collect();
-        let recorded = records.iter().map(|record| self.recorded(record)).collect();
+    ) -> anyhow::Result<(Vec<RecoveredAgent>, KeeperReports)> {
+        let known = KnownAgents {
+            readable: records.iter().map(|record| self.known(record)).collect(),
+            unreadable: (agent_ids.iter())
+                .filter(|id| self.records.is_unreadable(id))
+                .cloned()
+                .collect(),
+        };
+        let handover = if crate::lifecycle::handed_over_cleanly() {
+            Handover::Clean
+        } else {
+            Handover::Unclean
+        };
         let mut records: HashMap<String, AgentRecord> = records
             .into_iter()
             .map(|record| (record.agent_id.clone(), record))
             .collect();
-        let back = self
-            .runtime
-            .recover(
-                recorded,
-                &unreadable,
-                Arc::new(self.messages.delivery_handle()),
-                crate::lifecycle::handed_over_cleanly(),
-                &progress.steps,
-            )
-            .await?;
-        let mut recovered = Vec::new();
+        let (back, reports) = recovery.recover(known, handover, progress.step()).await?;
+        let mut installed = Vec::new();
         for agent in back {
             let record = records.remove(agent.id());
             let record = record.expect("only recorded agents come back");
-            recovered.push(self.install_recovered(agent, record)?);
+            installed.push(self.install_recovered(agent, record)?);
         }
         let mut agents = self.agents.lock().unwrap();
-        for back in &recovered {
-            agents.insert(back.agent.id().to_owned(), back.agent.clone());
+        let mut recovered = Vec::new();
+        for (agent, installed, draining) in installed {
+            agents.insert(agent.id().to_owned(), agent.clone());
+            recovered.push(RecoveredAgent {
+                agent,
+                events: installed.mark_listed(),
+                draining,
+            });
         }
         drop(agents);
-        Ok(recovered)
+        Ok((recovered, reports))
     }
 
     /// What the runtime needs to know of a record.
-    fn recorded(&self, record: &AgentRecord) -> Recorded {
+    fn known(&self, record: &AgentRecord) -> KnownAgent {
         let creator_machine = record.creator_machine_id.as_ref();
-        Recorded {
+        KnownAgent {
             id: record.agent_id.clone(),
             rule: record.rule.clone(),
             cwd: record.cwd.clone(),
@@ -129,17 +146,23 @@ impl Daemon {
     }
 
     /// Commits what `recovered` says that its record does not, then installs the agent: a resume
-    /// the daemon before left uncommitted, and the session its CLI reported meanwhile.
+    /// the daemon before left uncommitted, and the session its CLI reported meanwhile. Says as well
+    /// whether its exit is saved, and its last output still to be read.
     fn install_recovered(
         &self,
         recovered: Recovered,
         mut record: AgentRecord,
-    ) -> anyhow::Result<RecoveredAgent> {
+    ) -> anyhow::Result<(AgentHandle, Installed, bool)> {
         let id = record.agent_id.clone();
         let facts = recovered.facts();
-        let mut credential = None;
-        if let Some(process) = &facts.running {
-            if facts.unsaved_resume {
+        let (mut credential, mut slot) = (None, None);
+        if let RecoveredRun::Running {
+            process,
+            unsaved_resume,
+            starting,
+        } = &facts.run
+        {
+            if *unsaved_resume {
                 // The keeper's run is the agent's now, with the last committed YOLO setting.
                 blocking_in_place(|| {
                     self.store
@@ -158,7 +181,7 @@ impl Daemon {
             if kept.as_ref().is_some_and(|kept| kept.process == *process)
                 && record.pid == process.pid
                 && record.run_birth.as_deref() == Some(process.birth.as_str())
-                && !facts.unsaved_resume
+                && !unsaved_resume
             {
                 self.relay_bindings
                     .remember_legacy_run(&id, process, record.rule.as_deref());
@@ -169,21 +192,26 @@ impl Daemon {
                     process: kept.process,
                 })
             });
+            slot = starting.then(|| StartSlot::new(self.startup_slots.restore()));
         }
-        if let Some(session) = &facts.session {
+        let session = match &facts.session {
+            SessionUpdate::Unchanged => record.session.clone(),
+            SessionUpdate::Cleared => None,
+            SessionUpdate::Changed(session) => Some(session.clone()),
+        };
+        if session != record.session {
             match blocking_in_place(|| self.store.record_session(&id, session.as_deref())) {
-                Ok(()) => record.session = session.clone(),
+                Ok(()) => record.session = session,
                 Err(error) => log("warn", &format!("{error:#}; trying again on the next read")),
             }
         }
-        let draining = facts.draining;
-        let saved = Saved {
+        let draining = facts.run == RecoveredRun::Draining;
+        let installed = recovered.install(SavedRun {
             session: record.session,
             launch_command: blocking_in_place(|| self.store.launch_command(&id))?,
             credential,
-            slot: (facts.starting).then(|| Box::new(self.startup_slots.restore()) as StartSlot),
-        };
-        let (runs, events) = recovered.install(saved)?;
+            slot,
+        })?;
         let agent = ManagedAgent {
             address: None,
             label: None,
@@ -216,10 +244,8 @@ impl Daemon {
             tools_state: ToolsState::NotInjected,
             tools_reason: None,
         };
-        Ok(RecoveredAgent {
-            agent: AgentHandle::new(runs, agent, record.rule, record.prompt),
-            events,
-            draining,
-        })
+        let runs = installed.agent().clone();
+        let agent = AgentHandle::new(runs, agent, record.rule, record.prompt);
+        Ok((agent, installed, draining))
     }
 }

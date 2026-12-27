@@ -614,7 +614,7 @@ async fn msg_58_a_key_after_the_enter_ends_the_line() {
         )
         .await;
         if agent {
-            let (typing, _answer) = Typing::keys(&[name.into()]).unwrap();
+            let typing = Typing::keys(&[name.into()]).unwrap();
             actor.take_input(Input::Typed(typing), actor.run).unwrap();
             write_input(&mut actor).await;
             actor.take_terminal(TerminalEvent::Wrote);
@@ -989,7 +989,8 @@ async fn msg_58_text_a_tool_types_starts_no_line() {
             from_name: Some("Other".into()),
         },
     )
-    .unwrap();
+    .unwrap()
+    .with_answer();
     actor.take_input(Input::Typed(typing), actor.run).unwrap();
     actor.type_next();
     write_input(&mut actor).await;

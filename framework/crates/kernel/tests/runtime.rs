@@ -3,8 +3,7 @@
 //!
 //! Only for that, the library makes public what no other crate names: `WIRING_INPUT`,
 //! `entry_changes` and `take_back_entry` of `environment`; `CardRead`, `Content` and `hint_rows` of
-//! `input_box`; `redacted` and `shown_command` of `launch`; `EntryFormat` of `project`; and
-//! `ToolsPanel` of `reading`.
+//! `input_box`; `redacted` and `shown_command` of `launch`; and `ToolsPanel` of `reading`.
 
 // Only the daemon calls some of what these files offer it.
 #![allow(dead_code, unused_imports)]

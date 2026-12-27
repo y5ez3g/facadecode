@@ -21,7 +21,6 @@ use facade_base::{
     model::error::{ErrorBody, Reason},
 };
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_kernel::catalog::Cli;
 use facade_kernel::entries;
 use facade_kernel::history::SavedSession;
 use facade_kernel::launch::LaunchOrigin;
@@ -374,7 +373,7 @@ impl Daemon {
             let launch = projection.take_launch(&info);
             if facade_kernel::session::requires_saved_session(cli)
                 && self
-                    .native_session(&agent, cli, &info, &login, launch.options.as_ref())
+                    .native_session(&agent, &info, &login, launch.options.as_ref())
                     .await
                     .is_none()
             {
@@ -445,9 +444,9 @@ impl Daemon {
         agent: &AgentHandle,
         read: SessionNameRead,
     ) {
-        let Some(cli) = catalog::cli(agent.rule()) else {
+        if catalog::cli(agent.rule()).is_none() {
             return;
-        };
+        }
         let only_missing = !matches!(read, SessionNameRead::Refresh);
         let mut info = agent.info();
         if let SessionNameRead::Captured(session) = read {
@@ -462,13 +461,7 @@ impl Daemon {
             return;
         }
         let Some(saved) = self
-            .native_session(
-                agent,
-                cli,
-                &info,
-                &ResumeLogin::new(),
-                launch.options.as_ref(),
-            )
+            .native_session(agent, &info, &ResumeLogin::new(), launch.options.as_ref())
             .await
         else {
             return;
@@ -499,7 +492,6 @@ impl Daemon {
     async fn native_session(
         &self,
         agent: &AgentHandle,
-        cli: &'static Cli,
         info: &ManagedAgent,
         login: &ResumeLogin,
         launch: Option<&entries::LaunchOptions>,
@@ -530,7 +522,7 @@ impl Daemon {
             }
         };
         let (agent, info) = (agent.clone(), info.clone());
-        tokio::task::spawn_blocking(move || saved_session(&agent, cli, &info, &environment, &args))
+        tokio::task::spawn_blocking(move || saved_session(&agent, &info, &environment, &args))
             .await
             .ok()
             .and_then(Result::ok)
@@ -1223,7 +1215,6 @@ fn unqualified_session_id(input: &str) -> Option<String> {
 /// Reads the exact recorded session of `agent` using the supplied launch choices. Blocking.
 pub(crate) fn saved_session(
     agent: &AgentHandle,
-    cli: &Cli,
     info: &ManagedAgent,
     environment: &BTreeMap<String, String>,
     args: &[String],
@@ -1232,9 +1223,7 @@ pub(crate) fn saved_session(
         return Ok(None);
     };
     let folder = Path::new(&info.cwd);
-    agent
-        .runs()?
-        .saved_session(cli, id, folder, environment, args)
+    agent.runs()?.saved_session(id, folder, environment, args)
 }
 
 /// The unique (rule, session ID) for each literal prefix. `None` records a collision.

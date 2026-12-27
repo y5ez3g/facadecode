@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use super::{Deliveries, warn};
 use crate::{MAX_TERMINAL_SEND, blocking_in_place, delivery_limit, pause_for_test};
-use facade_kernel::runtime::ledger::{Begin, Ledger, Outcome, Settlement};
+use facade_kernel::runtime::ledger::{Ledger, Outcome, PasteDecision, Settlement};
 
 /// What a typist may ask of the messages: whether a message is still to be typed, leave to paste
 /// one, and how their delivery ended.
@@ -74,10 +74,16 @@ impl Ledger for DeliveryHandle {
         self.0.still_to_type(number)
     }
 
-    fn begin_paste(&self, number: u64, now: Instant, deadline: Instant, needs: Duration) -> Begin {
+    fn begin_paste(
+        &self,
+        number: u64,
+        now: Instant,
+        deadline: Instant,
+        needs: Duration,
+    ) -> PasteDecision {
         match self.reserve_paste(&[number]) {
-            None => Begin::NotNow,
-            Some(granted) if granted.is_empty() => Begin::Gone,
+            None => PasteDecision::NotNow,
+            Some(granted) if granted.is_empty() => PasteDecision::Gone,
             Some(_) => {
                 let until = deadline
                     .max(now + needs + delivery_limit())
@@ -85,21 +91,19 @@ impl Ledger for DeliveryHandle {
                 if until != deadline {
                     self.move_deadline(&[number], until);
                 }
-                Begin::Until(until)
+                PasteDecision::Granted { until }
             }
         }
     }
 
-    fn give_back(&self, numbers: &[u64]) -> bool {
+    fn give_back(&self, number: u64) -> bool {
         let mut open = self.0.lock();
-        if let Err(err) = blocking_in_place(|| self.0.table.release_unissued_paste(numbers)) {
+        if let Err(err) = blocking_in_place(|| self.0.table.release_unissued_paste(&[number])) {
             warn(&format!("{err:#}; retaining the paste reservation"));
             return false;
         }
-        for number in numbers {
-            if let Some(delivery) = open.agents.get_mut(number) {
-                delivery.pasted = false;
-            }
+        if let Some(delivery) = open.agents.get_mut(&number) {
+            delivery.pasted = false;
         }
         true
     }

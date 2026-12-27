@@ -126,8 +126,8 @@ neither keeps a copy of the other's part.
   therefore never follows a newer one on the `agents` topic, and a run whose stop was accepted shows as ended until the
   stop settles (DAPI-13, DAPI-19). Nothing is published of an agent after its removal.
 - A Guest has a record and nothing in the kernel. What is asked of its terminal is refused.
-- One task takes the events of each installed run in order. `Changed` publishes the record. A session and an exit are
-  each saved in a task of their own, so that changes go out meanwhile.
+- One task takes the events of each installed run in order. `StatusChanged` publishes the record. A session and an exit
+  are each saved in a task of their own, so that changes go out meanwhile.
 - The daemon signs an event's receipt once the store has committed it. The kernel holds an ended run until its exit is
   signed. If the store refuses the exit, the daemon tries again after 0.5 seconds, doubling up to 30 seconds, and does
   not exit meanwhile (LIFE-14).

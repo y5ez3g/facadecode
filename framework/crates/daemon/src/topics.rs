@@ -29,7 +29,7 @@ use crate::server::{ShellWatch, Watch, WatchChange};
 use crate::service::{check_size, terminal_colors, value_of};
 use crate::store::RemovalCause;
 use crate::{Daemon, blocking_in_place};
-use facade_kernel::runtime::{Seat, View, Viewer, ViewerChange};
+use facade_kernel::runtime::{ResizeError, Seat, View, Viewer, ViewerChange};
 
 const SCREEN_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHANGES_WAITING: usize = 64;
@@ -255,7 +255,11 @@ impl Daemon {
             })?;
         check_size(size.cols, size.rows)?;
         let colors = terminal_colors(caller, colors)?;
-        seat.resize(size, colors).await.ok_or_else(viewer_ended)?
+        let resized = seat.resize(size, colors).await;
+        resized.map_err(|error| match error {
+            ResizeError::Gone => viewer_ended(),
+            ResizeError::Refused(error) => error,
+        })
     }
 
     async fn watch_local_screen(

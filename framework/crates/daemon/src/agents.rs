@@ -17,7 +17,7 @@ use facade_base::model::agent::{
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_kernel::runtime::{
-    self, Agent, Event, Events, Incident, Receipt, Refusal, RunEnd, RunId, Status, ToolsConnection,
+    Agent, Event, Events, Incident, Receipt, Refusal, RunEnd, RunId, Status, ToolsConnection,
     ToolsStage,
 };
 use tokio::sync::{broadcast, watch};
@@ -171,7 +171,7 @@ impl AgentHandle {
         rule: Option<String>,
         start_prompt: Option<u64>,
     ) -> AgentHandle {
-        let start_prompt = start_prompt.map(|number| (runs.run(), number));
+        let start_prompt = start_prompt.map(|number| (runs.input_run(), number));
         Self::of(Some(runs), agent, rule, start_prompt)
     }
 
@@ -222,12 +222,12 @@ impl AgentHandle {
     /// What runs the agent. A guest answers as an agent does whose actor stopped.
     pub(crate) fn runs(&self) -> Result<&Agent, ErrorBody> {
         let runs = self.0.runs.as_ref();
-        runs.ok_or_else(|| runtime::agent_stopped(self.id()))
+        runs.ok_or_else(|| ErrorBody::agent_unavailable(self.id()))
     }
 
     /// Whether nothing answers for the agent: it is a guest, or what runs it stopped by itself.
-    pub(crate) fn is_closed(&self) -> bool {
-        self.0.runs.as_ref().is_none_or(Agent::is_closed)
+    pub(crate) fn is_unavailable(&self) -> bool {
+        self.0.runs.as_ref().is_none_or(Agent::is_unavailable)
     }
 
     /// Reads the record and the status at one moment.
@@ -294,7 +294,7 @@ impl AgentHandle {
 
     /// The run that input sent now is for. A guest has none.
     pub(crate) fn run(&self) -> Option<RunId> {
-        self.0.runs.as_ref().map(Agent::run)
+        self.0.runs.as_ref().map(Agent::input_run)
     }
 
     /// The prompt the installed run could still owe, if it was the original start.
@@ -309,16 +309,21 @@ impl AgentHandle {
     }
 
     /// Waits until run `run` has ended or another takes its place. A guest has no run to wait for.
-    pub(crate) async fn run_ended(&self, run: RunId) {
+    pub(crate) async fn wait_for_exit(&self, run: RunId) {
         if let Some(runs) = &self.0.runs {
-            runs.run_ended(run).await;
+            runs.wait_for_exit(run).await;
         }
     }
 
     /// Counts a verified connection of run `run`'s tools until it is dropped. None where the run is
     /// not running.
-    pub(crate) fn tools_connected(&self, run: RunId, stage: ToolsStage) -> Option<ToolsConnection> {
-        self.0.runs.as_ref()?.tools_connected(run, stage)
+    #[must_use = "the connection counts until this is dropped"]
+    pub(crate) fn hold_tools_connection(
+        &self,
+        run: RunId,
+        stage: ToolsStage,
+    ) -> Option<ToolsConnection> {
+        self.0.runs.as_ref()?.hold_tools_connection(run, stage)
     }
 
     /// Waits for the lock that serializes adoption, stop, removal and resume.
@@ -336,7 +341,7 @@ impl AgentHandle {
         if record.removed {
             return;
         }
-        let status = self.0.runs.as_ref().map(Agent::show_status);
+        let status = self.0.runs.as_ref().map(Agent::mark_status_shown);
         if let Some(status) = &status {
             self.0.incident.send_if_modified(|incident| {
                 std::mem::replace(incident, status.incident) != status.incident
@@ -459,52 +464,49 @@ impl Daemon {
     /// Takes what the run that `agent` has installed now reports, until nothing reports of it any
     /// more. `draining` says that its exit is saved, and its last output is still to be read.
     pub(crate) fn follow_run(self: &Arc<Self>, agent: AgentHandle, events: Events, draining: bool) {
-        let run = agent.run();
         let ending = draining
             .then(|| self.lifecycle.begin(Work::ExitCommit))
             .flatten();
-        tokio::spawn(take_events(
-            Arc::downgrade(self),
-            agent,
-            run,
-            events,
-            ending,
-        ));
+        tokio::spawn(take_events(Arc::downgrade(self), agent, events, ending));
     }
 
-    /// Saves the session that `agent`'s CLI reports, then learns its name. `saved` is None where
-    /// the record holds that session already.
-    async fn take_session(
+    /// Saves the session that the CLI reports in `agent`'s run `run`, then learns its name.
+    async fn save_session(
         self: Arc<Self>,
         agent: AgentHandle,
-        run: Option<RunId>,
+        run: RunId,
         session: Option<String>,
-        saved: Option<Receipt>,
+        receipt: Receipt,
     ) {
-        let name = if let Some(saved) = saved {
-            gate_for_test("before-session-commit");
-            let (store, id, saving) = (self.store.clone(), agent.id().to_owned(), session.clone());
-            if let Err(error) = blocking(move || store.record_session(&id, saving.as_deref())).await
-            {
-                log(
-                    "warn",
-                    &format!(
-                        "could not save the session of {}: {}",
-                        agent.id(),
-                        error.message
-                    ),
-                );
-                return;
-            }
-            saved.sign();
-            session.map(SessionNameRead::Captured)
-        } else {
-            Some(SessionNameRead::Refresh)
-        };
-        if let Some(name) = name
-            && agent.run() == run
-        {
-            self.learn_session_name(&agent, name).await;
+        gate_for_test("before-session-commit");
+        let (store, id, saving) = (self.store.clone(), agent.id().to_owned(), session.clone());
+        if let Err(error) = blocking(move || store.record_session(&id, saving.as_deref())).await {
+            log(
+                "warn",
+                &format!(
+                    "could not save the session of {}: {}",
+                    agent.id(),
+                    error.message
+                ),
+            );
+            return;
+        }
+        receipt.sign();
+        if let Some(session) = session {
+            let read = SessionNameRead::Captured(session);
+            self.learn_name_in_run(agent, run, read).await;
+        }
+    }
+
+    /// Learns the name of the session, unless another run than `run` is installed by now.
+    async fn learn_name_in_run(
+        self: Arc<Self>,
+        agent: AgentHandle,
+        run: RunId,
+        read: SessionNameRead,
+    ) {
+        if agent.run() == Some(run) {
+            self.learn_session_name(&agent, read).await;
         }
     }
 
@@ -575,33 +577,35 @@ impl Daemon {
     }
 }
 
-/// Takes the events of `agent`'s run `run` in order. The daemon stays while `ending`, from the
-/// run's exit until its last output was read.
+/// Takes the events of a run of `agent` in order. The daemon stays while `ending`, from the run's
+/// exit until its last output was read.
 async fn take_events(
     daemon: Weak<Daemon>,
     agent: AgentHandle,
-    run: Option<RunId>,
     mut events: Events,
     mut ending: Option<WorkGuard>,
 ) {
+    let run = events.run();
     let mut ended = false;
-    while let Some(event) = events.next().await {
+    while let Some(event) = events.recv().await {
         let Some(daemon) = daemon.upgrade() else {
             return;
         };
         match event {
-            Event::Changed => agent.publish(&daemon.changes),
-            Event::Session { session, saved } => {
-                tokio::spawn(daemon.take_session(agent.clone(), run, session, saved));
+            Event::StatusChanged => agent.publish(&daemon.changes),
+            Event::SessionChanged { session, receipt } => {
+                tokio::spawn(daemon.save_session(agent.clone(), run, session, receipt));
             }
-            Event::StoppedByCreator(process) => daemon.save_creator_stop(agent.id(), &process),
-            Event::Exited { end, saved } => {
+            Event::SessionConfirmed => {
+                let read = SessionNameRead::Refresh;
+                tokio::spawn(daemon.learn_name_in_run(agent.clone(), run, read));
+            }
+            Event::CreatorStopAccepted(process) => daemon.save_creator_stop(agent.id(), &process),
+            Event::Exited { end, receipt } => {
                 ended = true;
                 ending = daemon.lifecycle.begin(Work::ExitCommit);
-                if let Some(run) = run {
-                    agent.keep_end(run);
-                }
-                tokio::spawn(daemon.save_exit(agent.clone(), end, saved));
+                agent.keep_end(run);
+                tokio::spawn(daemon.save_exit(agent.clone(), end, receipt));
             }
             Event::Drained => {
                 if ended {
@@ -630,7 +634,7 @@ pub(crate) mod tests {
     use facade_base::programs::Held;
     use facade_base::terminal::{TestCli, test_terminal};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::Runtime;
+    use facade_kernel::runtime::{Connected, DrainedRun};
     use tokio::sync::{mpsc, oneshot};
     use tokio::time::{Instant, timeout};
 
@@ -661,19 +665,19 @@ pub(crate) mod tests {
         let held = Arc::new(Held::open(&program, "fixture").unwrap());
         let framework = folder.join("framework");
         std::fs::create_dir_all(&framework).unwrap();
-        let daemon = Arc::new(Daemon::new(
+        let (daemon, recovery) = Daemon::new(
             &framework,
             Store::in_memory(),
             MACHINE.into(),
             Network::new(machine, None, mpsc::unbounded_channel().0),
-            Runtime::unconnected(folder, held),
-        ));
-        let recovered = daemon
-            .recover(Vec::new(), &HashSet::new(), &RecoveryProgress::start())
-            .await
-            .unwrap();
+            Connected::unconnected(folder, held),
+        );
+        let progress = RecoveryProgress::start();
+        let unreadable = HashSet::new();
+        let recovering = daemon.recover(recovery, Vec::new(), &unreadable, &progress);
+        let (recovered, _reports) = recovering.await.unwrap();
         assert!(recovered.is_empty());
-        daemon
+        Arc::new(daemon)
     }
 
     /// Agent #a1 Pixel, a Claude Code at its empty input, saved, listed and followed, with the
@@ -697,13 +701,13 @@ pub(crate) mod tests {
         let input = format!("\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}\r\n{border}\x1b[2;3H");
         cli.write_output(input.as_bytes()).unwrap();
         let started = daemon.runtime.start_on("a1", "claude", tools, master);
-        let (runs, events, _) = started.install().await.unwrap();
+        let installed = started.install().await.unwrap();
         let info = crate::records::tests::agent("a1", "Pixel", creator, "a1", true);
+        let runs = installed.agent().clone();
         let agent = AgentHandle::new(runs, info, Some("claude".into()), None);
         let listed = agent.clone();
         daemon.agents.lock().unwrap().insert("a1".into(), listed);
-        agent.runs().unwrap().listed();
-        daemon.follow_run(agent.clone(), events, false);
+        daemon.follow_run(agent.clone(), installed.mark_listed(), false);
         (agent, cli)
     }
 
@@ -717,11 +721,11 @@ pub(crate) mod tests {
     }
 
     /// Waits until nothing is left of `agent`'s ended run.
-    pub(crate) async fn run_over(agent: &AgentHandle) {
-        timeout(FIVE_SECONDS, agent.runs().unwrap().run_over())
+    pub(crate) async fn run_over(agent: &AgentHandle) -> DrainedRun<'_> {
+        timeout(FIVE_SECONDS, agent.runs().unwrap().wait_drained())
             .await
             .expect("the ended run is let go of")
-            .unwrap();
+            .unwrap()
     }
 
     /// Whether the store holds an exit of `agent`: it takes only the first one.
@@ -763,13 +767,13 @@ pub(crate) mod tests {
         daemon.runtime.report_exit("a1", exit_with(23));
         // Longer than the output drains and than the first wait before another try.
         let refused = EXIT_RETRY * 5 / 2;
-        let over = timeout(refused, agent.runs().unwrap().run_over()).await;
+        let over = timeout(refused, agent.runs().unwrap().wait_drained()).await;
         assert!(over.is_err(), "the run was let go of with its exit unsaved");
         assert_eq!(agent.exit(), Some(exit_with(23)));
         assert!(daemon.messages.inbox("a2").is_empty());
 
         daemon.store.set_read_only(false);
-        run_over(&agent).await;
+        let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
         let notices = daemon.messages.inbox("a2");
         let [notice] = notices.as_slice() else {
@@ -777,7 +781,7 @@ pub(crate) mod tests {
         };
         assert_eq!(notice.from, FACADE);
         assert!(notice.text.contains("with exit code 23"), "{}", notice.text);
-        agent.runs().unwrap().remove().await;
+        drained.remove().await;
     }
 
     /// A message whose paste has begun, and which nothing confirmed, gets its result before the
@@ -825,9 +829,9 @@ pub(crate) mod tests {
             (result.status, result.reason),
             (DeliveryStatus::Failure, Some(DeliveryFailure::Ended))
         );
-        run_over(&agent).await;
+        let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
-        agent.runs().unwrap().remove().await;
+        drained.remove().await;
     }
 
     /// What runs an agent can stop by itself while the CLI runs on. The exit that follows is
@@ -841,9 +845,9 @@ pub(crate) mod tests {
         assert_eq!(agent.info().process, ProcessState::Running);
 
         daemon.runtime.report_exit("a1", exit_with(0));
-        run_over(&agent).await;
+        let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
         assert!(daemon.messages.inbox("a2").is_empty());
-        agent.runs().unwrap().remove().await;
+        drained.remove().await;
     }
 }

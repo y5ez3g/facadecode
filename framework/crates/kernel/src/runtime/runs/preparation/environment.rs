@@ -63,22 +63,19 @@ pub(super) fn restore_launch_environment(
     take_back_entry(env, |name| env_var(own, name).map(str::to_owned));
 }
 
-/// The environment a creator's CLI started with, `read` from its process, less the wiring and
-/// launch settings its rule added and what its entry's `env` set or removed, so one CLI's settings
-/// never reach another's (START-41, START-57). The caller read the running process by its
+/// The environment a creator's CLI started with, `env` as read from its process, less the wiring
+/// and launch settings its rule added and what its entry's `env` set or removed, so one CLI's
+/// settings never reach another's (START-41, START-57). The caller read the running process by its
 /// keeper-verified identity.
 pub(super) fn creator_environment(
-    read: Option<BTreeMap<String, String>>,
+    mut env: BTreeMap<String, String>,
     cli: Option<&Cli>,
     runs: &Path,
     own: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, &'static str> {
-    let Some(mut env) = read else {
-        return Err("its CLI is not running");
-    };
+) -> BTreeMap<String, String> {
     restore_launch_environment(&mut env, cli, runs, own);
     env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
-    Ok(env)
+    env
 }
 
 fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Cli>, runs: &Path) {
@@ -270,7 +267,7 @@ mod tests {
             })
             .to_string(),
         )]);
-        let child = from_creator(Some(env), Some(rule)).unwrap();
+        let child = from_creator(env, Some(rule));
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&child[key]).unwrap(),
             json!({"permission": {"read": "ask"}, "permissions": permissions})
@@ -362,10 +359,7 @@ mod tests {
     }
 
     /// [`creator_environment`] where no run saved its input and the daemon has no variables.
-    fn from_creator(
-        read: Option<BTreeMap<String, String>>,
-        cli: Option<&Cli>,
-    ) -> Result<BTreeMap<String, String>, &'static str> {
+    fn from_creator(read: BTreeMap<String, String>, cli: Option<&Cli>) -> BTreeMap<String, String> {
         creator_environment(read, cli, Path::new("/nowhere"), &BTreeMap::new())
     }
 
@@ -403,14 +397,14 @@ mod tests {
         .into_iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-        let env = from_creator(Some(read.clone()), Some(fake)).unwrap();
+        let env = from_creator(read.clone(), Some(fake));
         assert_eq!(
             env.keys().collect::<Vec<_>>(),
             ["MINE"],
             "the person's own stays and the rule's goes"
         );
         assert_eq!(
-            from_creator(Some(read.clone()), None).unwrap(),
+            from_creator(read.clone(), None),
             read.iter()
                 .filter(|(name, _)| name.as_str() != "FACADE_AGENT")
                 .map(|(key, value)| (key.clone(), value.clone()))
@@ -421,11 +415,7 @@ mod tests {
             .into_iter()
             .filter(|(name, _)| name != "FACADE_AGENT")
             .collect();
-        assert_eq!(from_creator(Some(hidden), Some(fake)).unwrap(), env);
-        assert_eq!(
-            from_creator(None, Some(fake)),
-            Err("its CLI is not running")
-        );
+        assert_eq!(from_creator(hidden, Some(fake)), env);
     }
 
     /// START-57: The source agent ID identifies the private directory Copilot added.
@@ -440,7 +430,7 @@ mod tests {
             ),
         ]);
         let copilot = crate::catalog::cli(Some("copilot")).unwrap();
-        let inherited = from_creator(Some(read.clone()), Some(copilot)).unwrap();
+        let inherited = from_creator(read.clone(), Some(copilot));
         assert_eq!(
             inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
             "/person,/project"

@@ -2,24 +2,30 @@
 
 use std::time::Duration;
 
-use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, TextWritten,
-};
+use facade_base::model::message::{DeliveryFailure, TextWritten};
 use tokio::time::Instant;
 
 /// The account of the messages being delivered, which their keeper holds. A typist calls it in its
 /// agent's turn and holds no lock. A call may write to a store; it waits for no agent and no network.
 pub trait Ledger: Send + Sync {
-    /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
+    /// Whether message `number` is still to be typed: open, its paste not begun, and not read. This
+    /// allows no paste: only [`Ledger::begin_paste`] does.
     fn still_to_type(&self, number: u64) -> bool;
 
     /// Records that the paste of message `number` begins, before any of it is written. Its delivery
     /// ends by `deadline`, or later where writing the text takes `needs` (MSG-55).
-    fn begin_paste(&self, number: u64, now: Instant, deadline: Instant, needs: Duration) -> Begin;
+    fn begin_paste(
+        &self,
+        number: u64,
+        now: Instant,
+        deadline: Instant,
+        needs: Duration,
+    ) -> PasteDecision;
 
-    /// Gives a recorded paste back: nothing of it is in the CLI's input, and its messages are still
-    /// to be typed. Returns false where that could not be recorded.
-    fn give_back(&self, numbers: &[u64]) -> bool;
+    /// Gives the recorded paste of message `number` back: nothing of it is in the CLI's input, and
+    /// the message is still to be typed. Returns false where that could not be recorded: the paste
+    /// stays recorded then.
+    fn give_back(&self, number: u64) -> bool;
 
     /// Ends the deliveries among `numbers` still open, as `outcome` says. The typist notes those
     /// that fail, for its actor to log with what the input showed (MSG-54).
@@ -29,17 +35,18 @@ pub trait Ledger: Send + Sync {
 /// What a settlement found and did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settlement {
-    /// The deliveries that were still open.
-    pub open: Vec<u64>,
-    /// False where they stay open, because the outcome could not be recorded.
-    pub recorded: bool,
+    /// The deliveries that were open before it.
+    pub open_before: Vec<u64>,
+    /// Whether to settle them again: they stay open, because the outcome could not be recorded.
+    /// False says no more than that this is not needed.
+    pub retry: bool,
 }
 
 /// Whether a paste may begin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Begin {
-    /// It may, and its delivery ends by then.
-    Until(Instant),
+pub enum PasteDecision {
+    /// It may, and its delivery ends by `until`.
+    Granted { until: Instant },
     /// The message is not to be typed any more.
     Gone,
     /// Its beginning could not be recorded: nothing may be typed now, or a restart could type it
@@ -52,21 +59,14 @@ pub enum Begin {
 pub enum Outcome {
     /// The CLI took the submitted message out of its input.
     Typed,
-    /// A reserved paste was never issued, so nothing reached the CLI.
-    Withdrawn {
-        reason: DeliveryFailure,
-        text_written: TextWritten,
-        enter_written: Option<bool>,
-        seen: Option<DeliverySeen>,
-    },
+    /// Not delivered: its recorded paste was never issued, so nothing reached the CLI.
+    Unissued { reason: DeliveryFailure },
     /// Not delivered. `text_written` tracks the text that reached the terminal.
     /// `enter_written` tracks the submission key and is None when the write outcome is unknown.
-    /// `seen` is what the input showed, where the reason can say more.
     Failed {
         reason: DeliveryFailure,
         text_written: TextWritten,
         enter_written: Option<bool>,
-        seen: Option<DeliverySeen>,
     },
 }
 
@@ -76,7 +76,6 @@ impl Outcome {
         reason: DeliveryFailure::SubmissionUnconfirmed,
         text_written: TextWritten::Unknown,
         enter_written: None,
-        seen: None,
     };
 
     /// Not delivered, for `reason`, and none of it typed.
@@ -85,76 +84,8 @@ impl Outcome {
             reason,
             text_written: TextWritten::None,
             enter_written: Some(false),
-            seen: None,
         }
     }
-
-    /// Takes a message out of its inbox when it expired before any of it was written.
-    pub fn withdraws(self, pasted: bool) -> bool {
-        match self {
-            Outcome::Withdrawn { .. } => pasted,
-            Outcome::Failed {
-                reason:
-                    DeliveryFailure::Timeout
-                    | DeliveryFailure::InputDraft
-                    | DeliveryFailure::InputInteraction
-                    | DeliveryFailure::InputUnknown,
-                text_written: TextWritten::None,
-                ..
-            } => !pasted,
-            _ => false,
-        }
-    }
-
-    /// The delivery this outcome records, ending at `at`.
-    pub fn delivery(self, at: &str) -> Delivery {
-        let (reason, text_written, enter_written, seen) = match self {
-            Outcome::Typed => {
-                return Delivery {
-                    status: DeliveryStatus::Success,
-                    reason: None,
-                    seen: None,
-                    text_written: TextWritten::Full,
-                    enter_written: Some(true),
-                    deadline: None,
-                    delivered_via: Some(DeliveredVia::TypedIntoInput),
-                    delivered_at: Some(at.to_string()),
-                };
-            }
-            Outcome::Withdrawn {
-                reason,
-                text_written,
-                enter_written,
-                seen,
-            }
-            | Outcome::Failed {
-                reason,
-                text_written,
-                enter_written,
-                seen,
-            } => (reason, text_written, enter_written, seen),
-        };
-        Delivery {
-            status: DeliveryStatus::Failure,
-            reason: Some(reason),
-            seen,
-            text_written,
-            enter_written,
-            deadline: None,
-            delivered_via: None,
-            delivered_at: None,
-        }
-    }
-}
-
-/// MSG-54: how the daemon's warning for a failed message begins, as
-/// `#a1 m4 to #a2 failed (timeout)`.
-pub fn failure_warning(from: &str, number: u64, to: &str, reason: DeliveryFailure) -> String {
-    let reason = serde_json::to_value(reason)
-        .ok()
-        .and_then(|word| word.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    format!("#{from} m{number} to #{to} failed ({reason})")
 }
 
 #[cfg(test)]
@@ -165,7 +96,7 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use facade_base::model::message::{FACADE, Message};
+    use facade_base::model::message::{DeliveredVia, Delivery, DeliveryStatus, FACADE, Message};
     use tokio::sync::watch;
 
     use super::*;
@@ -236,48 +167,45 @@ pub(crate) mod tests {
             now: Instant,
             deadline: Instant,
             needs: Duration,
-        ) -> Begin {
+        ) -> PasteDecision {
             let mut open = self.open.lock().unwrap();
             let mut kept = self.store.kept.lock().unwrap();
             let Some(delivery) = open.get_mut(&number) else {
-                return Begin::Gone;
+                return PasteDecision::Gone;
             };
             let message = kept.get_mut(&number).expect("an open message is kept");
             if message.paste.is_some() {
-                return Begin::Gone;
+                return PasteDecision::Gone;
             }
             if !self.store.writable() {
-                return Begin::NotNow;
+                return PasteDecision::NotNow;
             }
             message.paste = Some(number);
             let until = deadline
                 .max(now + needs + DELIVERY_LIMIT)
                 .min(now + LONGEST_DELIVERY);
             delivery.moved_deadline = Some(until);
-            Begin::Until(until)
+            PasteDecision::Granted { until }
         }
 
-        fn give_back(&self, numbers: &[u64]) -> bool {
+        fn give_back(&self, number: u64) -> bool {
             if !self.store.writable() {
                 return false;
             }
-            let mut kept = self.store.kept.lock().unwrap();
-            for number in numbers {
-                if let Some(message) = kept.get_mut(number) {
-                    message.paste = None;
-                }
+            if let Some(message) = self.store.kept.lock().unwrap().get_mut(&number) {
+                message.paste = None;
             }
             true
         }
 
         fn settle(&self, numbers: &[u64], outcome: Outcome) -> Settlement {
-            let unissued = matches!(outcome, Outcome::Withdrawn { .. });
+            let unissued = matches!(outcome, Outcome::Unissued { .. });
             let mut open = self.open.lock().unwrap();
             let mut kept = self.store.kept.lock().unwrap();
             let still_open = numbers.iter().filter(|number| open.contains_key(number));
             let mut settlement = Settlement {
-                open: still_open.copied().collect(),
-                recorded: true,
+                open_before: still_open.copied().collect(),
+                retry: false,
             };
             for number in numbers {
                 let Some(message) = open.get(number).and_then(|_| kept.get_mut(number)) else {
@@ -289,14 +217,14 @@ pub(crate) mod tests {
                 }
                 let writable = self.store.writable();
                 if unissued && !writable {
-                    settlement.recorded = false;
+                    settlement.retry = true;
                     return settlement;
                 }
                 let ended = Message {
-                    delivery: outcome.delivery(&facade_base::time::iso_now()),
+                    delivery: delivery_of(outcome),
                     ..message.message.clone()
                 };
-                let withdrawn = writable && ended.from != FACADE && outcome.withdraws(pasted);
+                let withdrawn = writable && ended.from != FACADE && withdraws(outcome, pasted);
                 if withdrawn {
                     kept.remove(number);
                 } else if writable {
@@ -311,6 +239,56 @@ pub(crate) mod tests {
                 delivery.settled.send_replace(Some(settled));
             }
             settlement
+        }
+    }
+
+    /// The delivery a daemon keeps for `outcome`.
+    fn delivery_of(outcome: Outcome) -> Delivery {
+        let (reason, text_written, enter_written) = match outcome {
+            Outcome::Typed => (None, TextWritten::Full, Some(true)),
+            Outcome::Unissued { reason } => (Some(reason), TextWritten::None, Some(false)),
+            Outcome::Failed {
+                reason,
+                text_written,
+                enter_written,
+            } => (Some(reason), text_written, enter_written),
+        };
+        let typed = reason.is_none();
+        Delivery {
+            status: if typed {
+                DeliveryStatus::Success
+            } else {
+                DeliveryStatus::Failure
+            },
+            reason,
+            seen: None,
+            text_written,
+            enter_written,
+            deadline: None,
+            delivered_via: typed.then_some(DeliveredVia::TypedIntoInput),
+            delivered_at: typed.then(facade_base::time::iso_now),
+        }
+    }
+
+    /// Whether a daemon takes a message out of its inbox for `outcome`.
+    fn withdraws(outcome: Outcome, pasted: bool) -> bool {
+        match outcome {
+            Outcome::Typed => false,
+            Outcome::Unissued { .. } => pasted,
+            Outcome::Failed {
+                reason,
+                text_written,
+                ..
+            } => {
+                let expired = matches!(
+                    reason,
+                    DeliveryFailure::Timeout
+                        | DeliveryFailure::InputDraft
+                        | DeliveryFailure::InputInteraction
+                        | DeliveryFailure::InputUnknown
+                );
+                expired && text_written == TextWritten::None && !pasted
+            }
         }
     }
 

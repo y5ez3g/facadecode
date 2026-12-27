@@ -9,8 +9,7 @@ use std::time::Instant;
 use facade_base::api_v1::{self, daemon as wire, daemon::Caller};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentRef, ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
-
-use facade_kernel::runtime::agent_stopped;
+use facade_kernel::runtime::StopBy;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
@@ -91,8 +90,8 @@ impl Daemon {
                 "The stop was cancelled before execution",
             ));
         }
-        if agent.is_closed() {
-            return Err(agent_stopped(agent.id()));
+        if agent.is_unavailable() {
+            return Err(ErrorBody::agent_unavailable(agent.id()));
         }
         let work = self.lifecycle.begin(Work::Stop).ok_or_else(|| {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
@@ -154,13 +153,18 @@ impl Daemon {
             return Ok(ended);
         }
         if job.agent.run() != Some(job.ticket.run) {
-            return Err(agent_stopped(job.agent.id()));
+            return Err(ErrorBody::agent_unavailable(job.agent.id()));
         }
-        let stopper = job.ticket.stopper.clone();
-        let by_creator = (job.agent.info().creator_ref())
-            .is_some_and(|creator| stopper.as_ref().and_then(Stopper::agent_ref) == Some(creator));
+        let creator = job.agent.info().creator_ref();
+        let by = match job.ticket.stopper.clone() {
+            Some(stopper) if creator.is_some() && stopper.agent_ref() == creator => {
+                StopBy::Creator(stopper)
+            }
+            Some(stopper) => StopBy::Other(stopper),
+            None => StopBy::Unknown,
+        };
         let stopped = (job.agent.runs()?)
-            .stop(job.ticket.run, stopper, by_creator)
+            .stop(job.ticket.run, by)
             .await
             .map_err(|error| self.with_agent_error(&job.agent, error))?;
         if !stopped.already_ended
@@ -681,7 +685,7 @@ mod tests {
         let daemon = daemon(&folder).await;
         let (agent, _cli) = pixel(&daemon, None, true).await;
         let runs = agent.runs().unwrap();
-        let mut relay = runs.tools_connected(runs.run(), ToolsStage::Listed);
+        let mut relay = runs.hold_tools_connection(runs.input_run(), ToolsStage::Listed);
         assert!(relay.is_some());
         reads_tools(&agent, ToolsState::Available).await;
 
@@ -775,7 +779,8 @@ mod tests {
             assert!(runs.holds_tools_to_the_end());
             assert_eq!(agent.info().tools_state, ToolsState::Available);
         }
-        runs.remove().await;
+        daemon.runtime.report_exit("a1", exit_with(0));
+        run_over(&agent).await.remove().await;
     }
 
     /// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
@@ -811,13 +816,13 @@ mod tests {
         agent.rename("Renamed before exit".into(), &daemon.changes);
         let exit = exit_with(23);
         daemon.runtime.report_exit("a1", exit.clone());
-        run_over(&agent).await;
+        let _drained = run_over(&agent).await;
         let runs = agent.runs().unwrap();
         let (master, _next_cli) = test_terminal(80, 24).unwrap();
         let resumed = runs.resume_on(false, master).await.unwrap();
-        let (_, events, _) = resumed.install().await.unwrap();
+        let events = resumed.install().await.unwrap().mark_listed();
         daemon.follow_run(agent.clone(), events, false);
-        let next_run = runs.run();
+        let next_run = runs.input_run();
         assert_ne!(next_run, ticket.run);
         agent.rename("Replacement run".into(), &daemon.changes);
 
@@ -837,6 +842,7 @@ mod tests {
         assert_eq!(run, Some(next_run));
         assert_eq!(record.name, "Replacement run");
         assert_eq!(record.process, ProcessState::Running);
-        runs.remove().await;
+        daemon.runtime.report_exit("a1", exit_with(0));
+        run_over(&agent).await.remove().await;
     }
 }

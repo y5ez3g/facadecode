@@ -2,7 +2,7 @@
 use facade_base::api_v1::daemon::InputStep;
 
 use super::*;
-use crate::runtime::agent::TypingAnswer;
+use crate::runtime::agent::typist::TypingAnswer;
 
 /// MSG-30. A question after the paste holds Enter until it ends, and Enter waits for the box's
 /// rows to be still for 200 ms (MSG-34).
@@ -323,7 +323,7 @@ async fn msg_30_an_answer_can_pass_a_draft_waiting_for_a_question() {
         draw_input(&mut actor, "a message");
         advance_delivery(&mut actor, 150).await;
         read_output(&mut actor, &mut cli, wait).await;
-        let (answer, mut result) = Typing::keys(&["Enter".into()]).unwrap();
+        let (answer, mut result) = Typing::keys(&["Enter".into()]).unwrap().with_answer();
         actor.take_input(Input::Typed(answer), actor.run).unwrap();
         assert_eq!(actor.terminal.queued(), 1);
         write_input(&mut actor).await;
@@ -362,7 +362,7 @@ async fn answer_on_its_way(
     draw_input(&mut actor, "a message");
     advance_delivery(&mut actor, 150).await;
     read_output(&mut actor, &mut cli, PERMISSION).await;
-    let (answer, result) = Typing::keys(&["Enter".into()]).unwrap();
+    let (answer, result) = Typing::keys(&["Enter".into()]).unwrap().with_answer();
     actor.take_input(Input::Typed(answer), actor.run).unwrap();
     assert_eq!(actor.terminal.queued(), 1);
     (actor, cli, settled, result)
@@ -458,7 +458,7 @@ async fn msg_30_enter_follows_a_pasted_answer_without_more_output() {
     draw_input(&mut actor, "a message");
     advance_delivery(&mut actor, 150).await;
     read_output(&mut actor, &mut cli, PERMISSION).await;
-    let (answer, _) = Typing::text("1".into(), false, Sender::person()).unwrap();
+    let answer = Typing::text("1".into(), false, Sender::person()).unwrap();
     let answer = (Input::Typed(answer), &b"\x1b[200~1\x1b[201~"[..]);
     press(&mut actor, &mut cli, answer, Some(IDLE)).await;
     draw_input(&mut actor, "a message");
@@ -1288,7 +1288,7 @@ async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it(
         let around = size(Paste("x")) - letter;
         let letters = (MAX_INPUT_BYTES - left / 2 - around) / letter;
         let text = "x".repeat(letters);
-        let (call, _answer) = Typing::sequence(vec![InputStep::Text { text }]).unwrap();
+        let call = Typing::sequence(vec![InputStep::Text { text }]).unwrap();
         let refused = actor.take_input(Input::Typed(call), actor.run);
         assert!(matches!(refused, Err(InputRejection::Backpressured(_))));
 

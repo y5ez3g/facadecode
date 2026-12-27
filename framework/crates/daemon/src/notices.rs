@@ -10,7 +10,7 @@ use facade_base::address::selector as addresses;
 use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{
-    ANSWER_WAIT, AgentRef, ManagedAgent, Stopper, WaitKind, error_words, exit_words,
+    ANSWER_WAIT, AgentRef, ManagedAgent, WaitKind, error_words, exit_words,
 };
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineIdentity;
@@ -35,7 +35,7 @@ use crate::messages::{
 };
 use crate::result_waits::start_key;
 use crate::{Daemon, gate_for_test, log};
-use facade_kernel::runtime::{Incident, RunEnd, Trouble};
+use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
 const WAIT_REPORT_DELAY: Duration = Duration::from_secs(30);
@@ -137,8 +137,12 @@ impl Daemon {
     ) -> Option<(AgentRef, wire::Notice)> {
         let info = handle.info();
         let creator = info.creator_ref()?;
-        let stopper = end.stopped_by.as_ref().and_then(Stopper::agent_ref);
-        if end.creator_receipt || (end.stopped && stopper.as_ref() == Some(&creator)) {
+        let stopped_by_creator = match &end.cause {
+            EndCause::StoppedByCreator => true,
+            EndCause::Stopped(Some(stopper)) => stopper.agent_ref().as_ref() == Some(&creator),
+            EndCause::Stopped(None) | EndCause::Exited => false,
+        };
+        if stopped_by_creator {
             return None;
         }
         let agent = api::wire_ref(&info.reference());

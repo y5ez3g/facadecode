@@ -5,12 +5,25 @@
 //! `runs` prepares a run, has the keeper start it and holds it until it is let go. `agent` holds a
 //! running CLI's terminal and screen, types into it and reads its state. This file joins them, and
 //! follows each installed run to its end: it reports the exit once, and lets go of the run once
-//! that exit is saved and the last output read.
+//! that exit is saved and the last output read. `recovery` brings back the agents of the daemon
+//! before.
+//!
+//! A daemon starts by [`Runtime::connect`], [`Connected::open`], [`Recovery::recover`] and
+//! [`KeeperReports::serve`]. Each step gives what the next one takes, and can be taken once. An
+//! agent can start as soon as there is a [`Runtime`]: that no client asks for one before the
+//! recovery is over is the daemon's part (ARCH-18).
 //!
 //! Nothing here writes a store. What has to be saved comes as an event with a [`Receipt`], or as
 //! the facts of a run that is not installed yet: [`Started`] and [`Recovered`] are saved first, then
-//! installed, then listed ([`Agent::listed`]). A [`RunId`] tells one run of an agent from the
-//! next, and a call for a run that is over changes nothing.
+//! installed, then listed ([`Installed::mark_listed`]). A [`RunId`] tells one run of an agent from
+//! the next, and a call for a run that is over changes nothing.
+//!
+//! An error while a daemon starts ends the daemon, and is an [`anyhow::Error`]. A call fails with
+//! the [`ErrorBody`] its client gets, a message that is not taken with the [`DeliveryFailure`] its
+//! sender learns, and an environment that cannot be given with an [`EnvironmentError`].
+//!
+//! [`Started`], [`PromptHold`] and [`Seat`] ask something of the keeper or of the agent as they are
+//! dropped: that happens within the daemon's tokio runtime.
 //!
 //! The list of installed agents is a leaf lock. No lock is held while an agent, the keeper or the
 //! ledger is called.
@@ -18,12 +31,14 @@
 mod agent;
 mod events;
 pub mod ledger;
+mod recovery;
 mod runs;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use facade_base::api_v1::daemon::{AttachmentInfo, KeeperInfo};
@@ -31,8 +46,8 @@ use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::api_v1::{ApiVersion, Size};
 use facade_base::model::agent::{ManagedAgentState, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::message::{DeliveryFailure, Sender};
-use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
+use facade_base::model::message::DeliveryFailure;
+use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::programs::Held;
 use facade_base::service::{blocking_in_place, gate_for_test, mark_for_test};
 use facade_base::startup::DaemonProgress;
@@ -43,32 +58,32 @@ use facade_kernel::history::SavedSession;
 use facade_kernel::launch::LaunchOrigin;
 use facade_kernel::session;
 use facade_screen::{Reading, TerminalColors};
-use tokio::sync::{Semaphore, mpsc, oneshot, watch};
-use tokio::task::JoinSet;
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::catalog;
 use agent::{
-    ActorStart, AgentCommand, AgentHandle, FIRST_RUN, InputRejection, Kept, MessageTyping,
-    ScreenStart, Screens, StateStart, Submission, viewer_channel, viewer_channel_with_exit,
+    ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MessageTyping,
+    ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,
 };
 use events::Reporter;
 use ledger::Ledger;
 use runs::{
-    ExitSink, FirstRead, Follower, FoundKeeper, KeeperOnly, PreparedRun, RunEvent, RunExit,
+    ExitSink, FirstRead, Follower, FoundKeeper, PreparedRun, Reservation, RunEvent, RunExit,
     RunKind, RunLinks, Runs, SessionReport,
 };
 
 pub use agent::{
-    Incident, Input, Inspection, MAX_INPUT_BYTES, MAX_START_TIME, Refusal, StartSlot, Status,
-    ToolsConnection, ToolsStage, Trouble, Typing, TypingAnswer, ViewerChange, ViewerReceiver,
-    ViewerSnapshot,
+    Incident, Inspection, MAX_INPUT_BYTES, MAX_START_TIME, Refusal, StartSlot, Status, Submission,
+    ToolsConnection, ToolsStage, Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
 };
-pub use events::{Event, Events, Receipt, RunEnd};
-pub use runs::{RunCredential, RunIdentity, StartReservation};
+pub use events::{EndCause, Event, Events, Receipt, RunEnd};
+pub use recovery::{
+    Handover, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredFacts, RecoveredRun,
+    Recovery, SavedRun, SessionUpdate,
+};
+pub use runs::{Busy, EnvironmentError, RunCredential, RunIdentity};
 
-/// How many agents come back at once: bounds the keeper's requests and the memory that replaying
-/// their screens takes.
-const MAX_RECOVERIES_IN_FLIGHT: usize = 16;
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a resume or a removal waits until the ended run is over.
@@ -78,14 +93,6 @@ const CLOSE_RECHECK: Duration = Duration::from_millis(20);
 
 fn log(level: &str, message: &str) {
     facade_base::log::write("daemon", level, message);
-}
-
-/// The error of an agent whose actor stopped.
-pub fn agent_stopped(id: &str) -> ErrorBody {
-    ErrorBody::new(
-        Reason::Unavailable,
-        format!("Agent {id} is unavailable: its internal actor stopped"),
-    )
 }
 
 /// One run of an agent, while one daemon runs. It tells only whether two are the same.
@@ -99,26 +106,74 @@ pub struct Runtime(Arc<Home>);
 struct Home {
     runs: Runs,
     screens: Screens,
-    /// The account of the messages being delivered, from the recovery on.
-    ledger: OnceLock<Arc<dyn Ledger>>,
-    /// The runs the keeper held as it was found, until the recovery takes them back.
-    held: Mutex<Vec<HeldAgent>>,
-    /// What the keeper reports, until [`Runtime::serve`] follows it.
-    reports: Mutex<Option<mpsc::UnboundedReceiver<RunEvent>>>,
+    /// The account of the messages being delivered.
+    ledger: Arc<dyn Ledger>,
     /// The installed agents, for a takeover.
     agents: Mutex<BTreeMap<String, AgentHandle>>,
 }
 
+impl fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Runtime")
+    }
+}
+
 /// The keeper found as a daemon starts.
+#[derive(Clone, Debug)]
 pub struct Keeper {
     pub build: String,
     /// The agents whose runs it holds.
     pub agents: Vec<String>,
 }
 
+/// A Facade home whose keeper was looked for, before anything is taken back or started in it.
+#[must_use]
+pub struct Connected {
+    runs: Runs,
+    screens: Screens,
+    keeper: Option<Keeper>,
+    /// The runs the keeper holds.
+    held: Vec<HeldAgent>,
+    reports: mpsc::UnboundedReceiver<RunEvent>,
+}
+
+impl Connected {
+    /// The Facade home `home`, with no keeper yet.
+    fn new(home: &Path, programs: Arc<Held>) -> Connected {
+        let (runs, reports) = Runs::new(home, programs);
+        Connected {
+            runs,
+            screens: Screens::new(home.join("framework").join("screens")),
+            keeper: None,
+            held: Vec::new(),
+            reports,
+        }
+    }
+
+    pub fn keeper(&self) -> Option<&Keeper> {
+        self.keeper.as_ref()
+    }
+
+    /// The runtime, and what brings back the agents of the daemon before. `ledger` is the account
+    /// of the messages for as long as this daemon runs.
+    pub fn open(self, ledger: Arc<dyn Ledger>) -> (Runtime, Recovery) {
+        let runtime = Runtime(Arc::new(Home {
+            runs: self.runs,
+            screens: self.screens,
+            ledger,
+            agents: Mutex::default(),
+        }));
+        let recovery = Recovery {
+            runtime: runtime.clone(),
+            held: self.held,
+            reports: self.reports,
+        };
+        (runtime, recovery)
+    }
+}
+
 /// What a run is to be: the CLI's rule and settings, where it starts, and who starts it.
 pub struct Launch<'a> {
-    pub id: &'a str,
     /// The built-in CLI; without one the command runs as it is.
     pub built_in: Option<&'static Cli>,
     /// The entry's words after the program.
@@ -154,39 +209,8 @@ pub struct Launch<'a> {
     pub slot: StartSlot,
 }
 
-/// An agent as the daemon's records know it, for [`Runtime::recover`].
-pub struct Recorded {
-    pub id: String,
-    /// The name of the CLI rule it was started by.
-    pub rule: Option<String>,
-    pub cwd: String,
-    pub pid: u32,
-    /// When that process started, where the record has it.
-    pub birth: Option<String>,
-    pub exit: Option<ProcessExit>,
-    pub session: Option<String>,
-    pub created_at: String,
-    pub creator: Option<Stopper>,
-    /// Whether the record says that its creator stopped the run.
-    pub creator_stopped: bool,
-}
-
 impl Runtime {
-    /// The runtime of the Facade home `home`, with no keeper yet.
-    fn new(home: &Path, programs: Arc<Held>) -> Runtime {
-        let (runs, reports) = Runs::new(home, programs);
-        Runtime(Arc::new(Home {
-            runs,
-            screens: Screens::new(home.join("framework").join("screens")),
-            ledger: OnceLock::new(),
-            held: Mutex::default(),
-            reports: Mutex::new(Some(reports)),
-            agents: Mutex::default(),
-        }))
-    }
-
-    /// Finds the keeper of the Facade home `home`, within `startup`'s time. The runs it holds wait
-    /// for [`Runtime::recover`].
+    /// Finds the keeper of the Facade home `home`, within `startup`'s time.
     ///
     /// All that the runtime starts from then on belongs to `home`, whatever this process's
     /// `FACADE_HOME` is, and a copy of this process's environment as it is now stands for the
@@ -195,117 +219,24 @@ impl Runtime {
         home: &Path,
         programs: Arc<Held>,
         startup: &DaemonProgress,
-    ) -> anyhow::Result<(Runtime, Option<Keeper>)> {
-        let runtime = Self::new(home, programs);
-        let keeper = match runtime.0.runs.find_keeper_at_startup(startup).await? {
-            FoundKeeper::Absent => None,
+    ) -> anyhow::Result<Connected> {
+        let mut connected = Connected::new(home, programs);
+        match connected.runs.find_keeper_at_startup(startup).await? {
+            FoundKeeper::Absent => {}
             FoundKeeper::Connected { build, held } => {
                 let agents = held.iter().map(|run| run.agent_id.clone()).collect();
-                *runtime.0.held.lock().unwrap() = held;
-                Some(Keeper { build, agents })
+                connected.keeper = Some(Keeper { build, agents });
+                connected.held = held;
             }
-        };
-        Ok((runtime, keeper))
-    }
-
-    /// Brings back the agents in `records` and takes every run the keeper holds: one whose record
-    /// is `unreadable` is held as it is, one without a record is stopped. Deletes the screen and
-    /// run folders of agents that have no record. `clean` says that the daemon before handed over
-    /// in full, `ledger` is the account of the messages for as long as this daemon runs, and
-    /// `steps` counts how far the recovery has come. Fails where a terminal cannot be taken back.
-    pub async fn recover(
-        &self,
-        records: Vec<Recorded>,
-        unreadable: &HashSet<String>,
-        ledger: Arc<dyn Ledger>,
-        clean: bool,
-        steps: &Arc<AtomicU64>,
-    ) -> anyhow::Result<Vec<Recovered>> {
-        let _ = self.0.ledger.set(ledger);
-        let mut held: HashMap<String, HeldAgent> =
-            std::mem::take(&mut *self.0.held.lock().unwrap())
-                .into_iter()
-                .map(|run| (run.agent_id.clone(), run))
-                .collect();
-        let mut recorded = unreadable.clone();
-        recorded.extend(records.iter().map(|record| record.id.clone()));
-        let slots = Arc::new(Semaphore::new(MAX_RECOVERIES_IN_FLIGHT));
-        let mut recoveries = JoinSet::new();
-        for record in records {
-            let run = held.remove(&record.id);
-            let (runtime, slots, steps) = (self.clone(), slots.clone(), steps.clone());
-            recoveries.spawn(async move {
-                let _slot = slots.acquire_owned().await?;
-                let recovered = runtime.recover_agent(record, run, clean, &steps).await;
-                steps.fetch_add(1, Ordering::Relaxed);
-                recovered
-            });
         }
-        for (id, run) in held {
-            let record = if unreadable.contains(&id) {
-                KeeperOnly::Unreadable
-            } else {
-                KeeperOnly::NoRecord
-            };
-            self.0
-                .runs
-                .take_keeper_only(run, record)
-                .await
-                .map_err(|error| {
-                    anyhow::anyhow!("could not take back a run from the keeper: {error}")
-                })?;
-            steps.fetch_add(1, Ordering::Relaxed);
-        }
-        blocking_in_place(|| {
-            self.0.screens.delete_without_records(&recorded);
-            self.0.runs.delete_folders_without_records(&recorded);
-        });
-        let mut recovered = Vec::new();
-        while let Some(agent) = recoveries.join_next().await {
-            recovered.push(agent??);
-        }
-        Ok(recovered)
+        Ok(connected)
     }
 
-    /// Every recovered agent is saved and installed. Puts back the project files whose runs ended
-    /// while no daemon ran, then follows the keeper for as long as this daemon runs.
-    pub fn serve(&self) {
-        self.0.runs.release_unused_project_files();
-        self.0.runs.serve_keeper();
-        let reports = self.0.reports.lock().unwrap().take();
-        let mut reports = reports.expect("the keeper is followed once");
-        let runtime = self.clone();
-        tokio::spawn(async move {
-            while let Some(report) = reports.recv().await {
-                match report {
-                    RunEvent::StopAccepted(stop) => runtime.0.runs.confirm_stop(stop),
-                    RunEvent::Exited { id, exit } => runtime.0.runs.record_exit(&id, exit),
-                }
-            }
-        });
-    }
-
-    /// Takes out of `env` what a run of the CLI `source`, or of any CLI, added for itself, before a
-    /// launch uses it. What that run's CLI entry set or removed gets the daemon's own value
-    /// (START-57). A later change from the invoking shell, including unsetting a variable, stays.
-    /// Blocking.
-    pub fn restore_launch_environment(
-        &self,
-        env: &mut BTreeMap<String, String>,
-        source: Option<&Cli>,
-    ) {
-        self.0.runs.restore_launch_environment(env, source);
-    }
-
-    /// The environment that a launch by an agent starts with: the one `read` from the process of
-    /// its `cli`, without what its own launch added (START-41, START-57), or why there is none.
-    /// Blocking.
-    pub fn creator_environment(
-        &self,
-        read: Option<BTreeMap<String, String>>,
-        cli: Option<&Cli>,
-    ) -> Result<BTreeMap<String, String>, &'static str> {
-        self.0.runs.creator_environment(read, cli)
+    /// Takes out of `env` what a run of any CLI added for itself, before a launch uses it. What
+    /// that run's CLI entry set or removed gets the daemon's own value (START-57). A later change
+    /// from the invoking shell, including unsetting a variable, stays. Blocking.
+    pub fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
+        self.0.runs.restore_environment(env);
     }
 
     /// Checks that `program`, which `entry` starts in `folder` with `env` and `args`, is a version
@@ -326,39 +257,23 @@ impl Runtime {
     }
 
     /// Counts a start from now until its run is started or it fails: the runtime is busy meanwhile.
-    pub fn reserve(&self) -> StartReservation {
-        self.0.runs.reserve_start()
-    }
-
-    /// Has the keeper start an agent's first run, waiting up to 10 seconds for a ready keeper.
-    pub async fn start(
-        &self,
-        reservation: StartReservation,
-        launch: Launch<'_>,
-    ) -> Result<Started, ErrorBody> {
-        reservation.wait_for_keeper().await?;
-        let prepared = self.0.runs.prepare(&launch, RunKind::Start).await?;
-        let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
-        self.launch(
-            reservation,
-            FIRST_RUN,
-            prepared,
-            launch,
-            RunOf::New { commands, mailbox },
-        )
-        .await
+    pub fn reserve_start(&self) -> StartReservation {
+        StartReservation {
+            runtime: self.clone(),
+            reserved: self.0.runs.reserve_start(),
+        }
     }
 
     async fn launch(
         &self,
-        reservation: StartReservation,
+        reserved: Reservation,
+        id: &str,
         number: u64,
         mut prepared: PreparedRun,
         launch: Launch<'_>,
         of: RunOf,
     ) -> Result<Started, ErrorBody> {
-        let id = launch.id.to_owned();
-        let (reporter, events) = Reporter::new();
+        let (reporter, events) = Reporter::new(RunId(number));
         let commands = match &of {
             RunOf::New { commands, .. } => commands.clone(),
             RunOf::Resumed(agent) => agent.handle.mailbox(),
@@ -368,8 +283,8 @@ impl Runtime {
             .0
             .runs
             .start(
-                reservation,
-                &id,
+                reserved,
+                id,
                 number,
                 &mut prepared,
                 launch.cols,
@@ -381,7 +296,7 @@ impl Runtime {
             runtime: self.clone(),
             facts: StartedFacts {
                 process: started.process,
-                credential: started.credential_digest,
+                credential_digest: started.credential_digest,
                 launch_command: prepared.launch_command.clone(),
             },
             run: Some(NewRun {
@@ -402,32 +317,35 @@ impl Runtime {
                 events,
                 exit,
             }),
-            id,
+            id: id.to_owned(),
         })
     }
 
     /// Whose run a relay's `credential` is of, waiting for the run to be listed if it is starting.
     /// None where nothing knows the credential.
-    pub async fn verify(&self, credential: &str) -> Result<Option<RunIdentity>, ErrorBody> {
+    pub async fn verify_credential(
+        &self,
+        credential: &str,
+    ) -> Result<Option<RunIdentity>, ErrorBody> {
         self.0.runs.verify_credential(credential).await
     }
 
     /// Why what runs keeps the daemon from exiting, if it does.
-    pub fn busy(&self) -> Option<String> {
+    pub fn busy(&self) -> Option<Busy> {
         self.0.runs.busy()
     }
 
-    /// How many screens are being written to their files.
-    pub fn screen_writes(&self) -> usize {
-        agent::screen_writes()
+    /// Whether a screen is being written to its files.
+    pub fn writing_screens(&self) -> bool {
+        agent::screen_writes() > 0
     }
 
-    /// The keeper's process ID and build.
+    /// The process ID and build of the keeper connected last, also while it is away.
     pub fn keeper(&self) -> Option<KeeperInfo> {
         self.0.runs.keeper_info()
     }
 
-    /// The selected API version of the last keeper to reconcile with this daemon.
+    /// The API version selected with the last keeper that told this daemon which runs it holds.
     pub fn keeper_api_version(&self) -> Option<ApiVersion> {
         self.0.runs.keeper_api_version()
     }
@@ -441,9 +359,9 @@ impl Runtime {
         self.0.agents.lock().unwrap().values().cloned().collect()
     }
 
-    /// A newer Facade Framework takes over: no agent begins another paste from now on. Each
-    /// receiver resolves once the paste its agent had begun is settled.
-    pub async fn hold_pastes(&self) -> Vec<oneshot::Receiver<()>> {
+    /// A newer Facade Framework takes over: no agent begins another paste from now on. Gives the
+    /// pastes that had begun.
+    pub async fn pause_pastes(&self) -> BegunPastes {
         let mut begun = Vec::new();
         for agent in self.installed() {
             let (reply, settled) = oneshot::channel();
@@ -451,12 +369,12 @@ impl Runtime {
                 begun.push(settled);
             }
         }
-        begun
+        BegunPastes(begun)
     }
 
     /// A newer Facade Framework takes over: every agent stops reading its terminal, so that the
     /// next daemon reads on. Returns whether each did by `deadline`, or had ended.
-    pub async fn quiet(&self, deadline: Instant) -> bool {
+    pub async fn quiesce(&self, deadline: Instant) -> bool {
         let mut all_quiet = true;
         for agent in self.installed() {
             let (reply, quiet) = oneshot::channel();
@@ -468,28 +386,63 @@ impl Runtime {
     }
 
     /// Before the daemon ends: waits until no screen is being written and every run the keeper
-    /// reported as ended is let go. No screen is written from then on that could be left out.
+    /// reported as ended is let go. From then on no agent of this process writes its screen where
+    /// that could be left out, whichever runtime the agent belongs to.
     pub async fn close(&self) {
         agent::stop_optional_checkpoints();
-        while self.screen_writes() > 0 || self.0.runs.holds_ended() {
+        while self.writing_screens() || self.0.runs.holds_ended() {
             tokio::time::sleep(CLOSE_RECHECK).await;
         }
     }
+}
 
-    fn ledger(&self) -> Arc<dyn Ledger> {
-        let ledger = self.0.ledger.get();
-        ledger.expect("agents recover before any starts").clone()
+/// The pastes that had begun as [`Runtime::pause_pastes`] was called.
+#[must_use = "how a begun paste ended is known only once it has settled"]
+pub struct BegunPastes(Vec<oneshot::Receiver<()>>);
+
+impl BegunPastes {
+    /// Waits until each of them is settled, or until `deadline`.
+    pub async fn wait_settled(self, deadline: Instant) {
+        for settled in self.0 {
+            let _ = tokio::time::timeout_at(deadline, settled).await;
+        }
+    }
+}
+
+/// A place among the starts the runtime counts. Dropping it gives the place up.
+#[must_use = "the runtime is busy until this starts a run or is dropped"]
+pub struct StartReservation {
+    runtime: Runtime,
+    reserved: Reservation,
+}
+
+impl StartReservation {
+    /// Has the keeper start the first run of agent `id`, waiting up to 10 seconds for a ready
+    /// keeper.
+    pub async fn start(self, id: &str, launch: Launch<'_>) -> Result<Started, ErrorBody> {
+        let StartReservation { runtime, reserved } = self;
+        reserved.wait_for_keeper().await?;
+        let runs = &runtime.0.runs;
+        let prepared = runs.prepare(id, &launch, RunKind::Start).await?;
+        let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
+        let of = RunOf::New { commands, mailbox };
+        runtime
+            .launch(reserved, id, FIRST_RUN, prepared, launch, of)
+            .await
     }
 }
 
 /// For tests without a keeper: runs on terminals of the test's own, and what the keeper would say.
 #[cfg(any(test, feature = "test-support"))]
-impl Runtime {
-    /// A runtime of the Facade home `home` that is connected to no keeper.
-    pub fn unconnected(home: &Path, programs: Arc<Held>) -> Runtime {
+impl Connected {
+    /// The Facade home `home`, whose keeper was not looked for.
+    pub fn unconnected(home: &Path, programs: Arc<Held>) -> Connected {
         Self::new(home, programs)
     }
+}
 
+#[cfg(any(test, feature = "test-support"))]
+impl Runtime {
     /// Connects a keeper whose end the test holds.
     pub async fn connect_test_keeper(
         &self,
@@ -514,7 +467,7 @@ impl Runtime {
         master: PtyMaster,
         of: RunOf,
     ) -> Started {
-        let (reporter, events) = Reporter::new();
+        let (reporter, events) = Reporter::new(RunId(number));
         let (kind, commands) = match &of {
             RunOf::New { commands, .. } => (RunKind::Start, commands.clone()),
             RunOf::Resumed(agent) => (RunKind::Resume, agent.handle.mailbox()),
@@ -531,7 +484,7 @@ impl Runtime {
             id: id.to_owned(),
             facts: StartedFacts {
                 process: started.process,
-                credential: None,
+                credential_digest: None,
                 launch_command: None,
             },
             run: Some(NewRun {
@@ -541,7 +494,7 @@ impl Runtime {
                 session: None,
                 size: Size { cols: 80, rows: 24 },
                 colors: None,
-                slot: Box::new(()),
+                slot: StartSlot::new(()),
                 allow_auto_trust: false,
                 master: started.master,
                 prepared: PreparedRun::of_test(kind, tools),
@@ -562,7 +515,7 @@ impl Runtime {
 impl Agent {
     /// The run that resumes the agent, once the ended one is over, on terminal `master`.
     pub async fn resume_on(&self, tools: bool, master: PtyMaster) -> Result<Started, ErrorBody> {
-        self.run_over().await?;
+        let _drained = self.wait_drained().await?;
         let number = self.next_run(80, 24).await?;
         let of = RunOf::Resumed(self.clone());
         Ok((self.runtime).started_on(self.id(), number, None, tools, master, of))
@@ -621,6 +574,7 @@ fn started_at(process: &ProcessIdentity) -> Instant {
 
 /// A run that the keeper started and nobody can find yet. It is saved, then installed. Dropping it
 /// undoes it: the keeper stops the run, and an agent's first run takes its folders with it.
+#[must_use = "dropping it stops the run"]
 pub struct Started {
     runtime: Runtime,
     id: String,
@@ -633,7 +587,7 @@ pub struct Started {
 pub struct StartedFacts {
     pub process: ProcessIdentity,
     /// The digest of the credential its relays give, where they give one.
-    pub credential: Option<[u8; 32]>,
+    pub credential_digest: Option<[u8; 32]>,
     /// The command as people see it.
     pub launch_command: Option<String>,
 }
@@ -669,9 +623,9 @@ impl Started {
         &self.facts
     }
 
-    /// Installs the run, which is saved now. Its relays wait until [`Agent::listed`]. Returns the
-    /// agent, what the run reports, and the status it begins with.
-    pub async fn install(mut self) -> Result<(Agent, Events, Status), ErrorBody> {
+    /// Installs the run, which is saved now. Where it cannot, the run is undone. Not to be given up
+    /// midway: a resumed run would then stay with the keeper, neither installed nor undone.
+    pub async fn install(mut self) -> Result<Installed, ErrorBody> {
         let run = self.run.take().expect("a run is installed once");
         let first = matches!(run.of, RunOf::New { .. });
         let installed = self.install_run(run).await;
@@ -681,7 +635,7 @@ impl Started {
         installed
     }
 
-    async fn install_run(&self, mut run: NewRun) -> Result<(Agent, Events, Status), ErrorBody> {
+    async fn install_run(&self, mut run: NewRun) -> Result<Installed, ErrorBody> {
         let (runtime, id) = (&self.runtime, &self.id);
         let process = self.facts.process.clone();
         let started = started_at(&process);
@@ -698,6 +652,7 @@ impl Started {
                     session: run.session.clone(),
                     ..Status::new(ManagedAgentState::Starting)
                 };
+                let cli = catalog::cli(run.rule.as_deref());
                 let start = ActorStart {
                     id: id.clone(),
                     status: status.clone(),
@@ -708,7 +663,7 @@ impl Started {
                     rule: run.rule,
                     captures: run.prepared.captures,
                     launch_command,
-                    deliveries: runtime.ledger(),
+                    deliveries: runtime.0.ledger.clone(),
                     state: StateStart {
                         trust_note,
                         tools_config,
@@ -730,7 +685,8 @@ impl Started {
                 .map_err(|err| {
                     ErrorBody::internal(format!("Could not read agent {id}'s terminal: {err}"))
                 })?;
-                (runtime.agent(handle), runtime.0.runs.captures(id), status)
+                let agent = runtime.agent(handle, cli);
+                (agent, runtime.0.runs.captures(id), status)
             }
             RunOf::Resumed(agent) => {
                 let (reply, installed) = oneshot::channel();
@@ -752,13 +708,19 @@ impl Started {
                     reply,
                 };
                 agent.handle.send(install).await;
-                let status = installed.await.map_err(|_| agent_stopped(id))?;
+                let status = installed
+                    .await
+                    .map_err(|_| ErrorBody::agent_unavailable(id))?;
                 (agent, run.prepared.captures, status)
             }
         };
         let session = follows.then_some((run.session, FirstRead::Now));
         agent.follow(run.number, Left::Run(run.exit), run.reporter, session);
-        Ok((agent, run.events, status))
+        Ok(Installed {
+            agent,
+            status,
+            events: run.events,
+        })
     }
 
     fn undo(&self, first: bool) {
@@ -777,314 +739,64 @@ impl Drop for Started {
     }
 }
 
-/// An agent back from the daemon before, which nobody can find yet. It is saved, then installed.
-pub struct Recovered {
-    runtime: Runtime,
-    facts: RecoveredFacts,
-    captures: bool,
-    /// The run, where the keeper holds it.
-    held: Option<HeldAgent>,
-    left: Option<Left>,
-    start: ActorStart,
-    commands: mpsc::Sender<AgentCommand>,
-    mailbox: mpsc::Receiver<AgentCommand>,
-    reporter: Reporter,
+/// An installed run that nobody can find yet: its relays wait, and nobody takes what it reports,
+/// until [`Installed::mark_listed`].
+#[derive(Debug)]
+#[must_use = "its relays wait, and its exit is not saved, until it is marked as listed"]
+pub struct Installed {
+    agent: Agent,
+    status: Status,
     events: Events,
 }
 
-/// What a daemon learns of an agent it recovers.
-pub struct RecoveredFacts {
-    /// The process of its run, or None where it ended.
-    pub running: Option<ProcessIdentity>,
-    /// The daemon before started this run as a resume and ended before it saved it.
-    pub unsaved_resume: bool,
-    /// The session its CLI reports, where that is not the recorded one any more.
-    pub session: Option<Option<String>>,
-    /// Whether the run is still starting, which takes a [`StartSlot`].
-    pub starting: bool,
-    /// Its exit was saved before, and its last output is still to be read: [`Event::Drained`]
-    /// follows.
-    pub draining: bool,
-}
+impl Installed {
+    pub fn agent(&self) -> &Agent {
+        &self.agent
+    }
 
-/// What the daemon's records add to an agent as it is installed again.
-#[derive(Default)]
-pub struct Saved {
-    /// The session they hold now.
-    pub session: Option<String>,
-    /// The command of its run as people see it.
-    pub launch_command: Option<String>,
-    /// What its relays are known by.
-    pub credential: Option<RunCredential>,
-    pub slot: Option<StartSlot>,
+    /// The status as the run was installed.
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    /// Holds the first place for the agent's start prompt, with room for `text` as it is typed:
+    /// messages that come meanwhile wait behind it.
+    pub async fn hold_for_prompt(&self, text: String) -> PromptHold {
+        let handle = &self.agent.handle;
+        let (ready, started) = oneshot::channel();
+        let hold = AgentCommand::AwaitPrompt {
+            text: text.clone(),
+            ready,
+        };
+        handle.send(hold).await;
+        PromptHold {
+            handle: handle.clone(),
+            run: handle.run(),
+            ready: started,
+            text: Some(text),
+        }
+    }
+
+    /// Everyone can find the agent now: the run's relays are let in. Gives what the run reports,
+    /// from its start on.
+    pub fn mark_listed(self) -> Events {
+        let (runs, RunId(run)) = (&self.agent.runtime.0.runs, self.events.run());
+        runs.installed(self.agent.id(), run);
+        self.events
+    }
 }
 
 impl Runtime {
-    /// Takes an agent back as its record and the keeper have it: its terminal, screen and state,
-    /// and the session its CLI reported while no daemon ran. A saved exit wins over a held run,
-    /// even one the keeper reports running, unless that run is another process.
-    async fn recover_agent(
-        &self,
-        record: Recorded,
-        held: Option<HeldAgent>,
-        clean: bool,
-        steps: &Arc<AtomicU64>,
-    ) -> anyhow::Result<Recovered> {
-        let (id, runs) = (record.id, &self.0.runs);
-        let process = held.as_ref().map(|run| ProcessIdentity {
-            pid: run.pid,
-            birth: run.birth.clone(),
-        });
-        let unsaved_resume = record.exit.is_some()
-            && process
-                .as_ref()
-                .is_some_and(|process| process.pid != record.pid);
-        let saved_exit = record.exit.filter(|_| !unsaved_resume);
-        // LIFE-15: where the creator stopped the run, that is known.
-        let recorded_process = if unsaved_resume {
-            process.clone()
-        } else {
-            record.birth.map(|birth| ProcessIdentity {
-                pid: record.pid,
-                birth,
-            })
-        };
-        let stopped_by = record.creator.filter(|_| {
-            saved_exit.is_none()
-                && ((record.creator_stopped && !unsaved_resume)
-                    || recorded_process
-                        .as_ref()
-                        .is_some_and(|process| runs.creator_stopped(&id, Some(process))))
-        });
-        let master = match &held {
-            Some(run) => Some(runs.take_back(run).await.map_err(|error| {
-                anyhow::anyhow!("could not take back the terminal of {id} from the keeper: {error}")
-            })?),
-            None => None,
-        };
-        let terminal = master.as_ref().and_then(PtyMaster::size);
-        let folder = self.0.screens.folder(&id);
-        let narrow = agent::narrows_selector(record.rule.as_deref());
-        let (screen, size) = if held.is_some() {
-            replay_screen(
-                &id,
-                folder.clone(),
-                terminal,
-                unsaved_resume,
-                clean,
-                narrow,
-                steps,
-            )
-            .await?
-        } else {
-            // It stays in its files until something reads, shows or resumes it.
-            let folder = folder.clone();
-            let size = tokio::task::spawn_blocking(move || agent::saved_size(&folder)).await?;
-            (ScreenStart::Released, size)
-        };
-        let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
-        let (reporter, events) = Reporter::new();
-        let (links, reported) = run_links(&reporter, commands.clone());
-        if let (Some(run), Some(master)) = (&held, &master) {
-            runs.register_recovered(
-                run,
-                master,
-                saved_exit.clone(),
-                FIRST_RUN,
-                record.rule.as_deref(),
-                Path::new(&record.cwd),
-                links,
-                stopped_by.clone(),
-            )?;
-        }
-        let (exit, left) = match (saved_exit, held.is_some()) {
-            (Some(exit), true) => (Some(exit), Some(Left::Output)),
-            (Some(exit), false) => (Some(exit), None),
-            (None, true) => (None, Some(Left::Run(reported))),
-            (None, false) => {
-                log(
-                    "warn",
-                    &format!(
-                        "no keeper or daemon held {id}'s terminal, so it closed; listing it as \
-                         ended"
-                    ),
-                );
-                let exit = ProcessExit {
-                    code: None,
-                    signal: None,
-                    reason: Some(EndReason::TerminalClosed),
-                    at: facade_base::time::iso_now(),
-                };
-                let end = RunEnd {
-                    exit: exit.clone(),
-                    stopped: stopped_by.is_some(),
-                    stopped_by: stopped_by.clone(),
-                    creator_receipt: false,
-                };
-                (Some(exit), Some(Left::Exit(end)))
-            }
-        };
-        let running = exit.is_none();
-        let captures = running && runs.captures(&id);
-        let session = if captures {
-            let reported = runs.read_session(&id).await;
-            reported.filter(|session| *session != record.session)
-        } else {
-            None
-        };
-        let file = agent::state_file(&folder);
-        let mut kept = tokio::task::spawn_blocking({
-            let file = file.clone();
-            move || agent::read_kept(&file)
-        })
-        .await?;
-        // A run with a stop pending ends by that stop; who asked for it is known only for its
-        // creator (LIFE-15).
-        let keeper_stopping = held.as_ref().is_some_and(|run| run.stopping);
-        kept.stopped |= keeper_stopping;
-        if stopped_by.is_some() {
-            (kept.stopped, kept.stopped_by) = (true, stopped_by);
-        }
-        let started = process
-            .as_ref()
-            .and_then(|process| {
-                facade_base::unix_process::started_at(process)
-                    .ok()
-                    .flatten()
-                    .or_else(|| facade_base::time::parse_iso_time(&record.created_at))
-            })
-            .map_or_else(Instant::now, agent::instant_of);
-        let facts = RecoveredFacts {
-            running: process.clone().filter(|_| running),
-            unsaved_resume,
-            session,
-            starting: running
-                && kept.awaiting_startup()
-                && started.elapsed() < agent::MAX_START_TIME,
-            draining: matches!(left, Some(Left::Output)),
-        };
-        Ok(Recovered {
-            runtime: self.clone(),
-            facts,
-            captures,
-            left,
-            start: ActorStart {
-                status: Status {
-                    pid: Some(process.as_ref().map_or(record.pid, |process| process.pid)),
-                    process: if running {
-                        ProcessState::Running
-                    } else {
-                        ProcessState::Ended
-                    },
-                    exit,
-                    cols: Some(size.0),
-                    rows: Some(size.1),
-                    session: record.session,
-                    // The actor reads the state from the facts kept beside the screen, and the
-                    // screen.
-                    ..Status::new(ManagedAgentState::Unknown)
-                },
-                id,
-                master,
-                screen,
-                untouched_input: false,
-                colors: TerminalColors::default(),
-                rule: record.rule,
-                captures,
-                launch_command: None,
-                deliveries: self.ledger(),
-                state: StateStart {
-                    trust_note: None,
-                    tools_config: None,
-                    file,
-                    kept,
-                    keeper_stopping,
-                    started,
-                    process,
-                    start_slot: None,
-                },
-            },
-            held,
-            commands,
-            mailbox,
-            reporter,
-            events,
-        })
-    }
-
-    /// Keeps `handle` among the installed agents.
-    fn agent(&self, handle: AgentHandle) -> Agent {
+    /// Keeps `handle`, of an agent whose CLI is `cli`, among the installed agents.
+    fn agent(&self, handle: AgentHandle, cli: Option<&'static Cli>) -> Agent {
         let mut agents = self.0.agents.lock().unwrap();
         agents.insert(handle.id().to_owned(), handle.clone());
         Agent {
             runtime: self.clone(),
             handle,
+            cli,
             over: Arc::new(Mutex::new(watch::channel(true).1)),
         }
-    }
-}
-
-/// Replays the screen of held run `id` from its log. That of a resume nobody saved also has the
-/// size to take once the screen of the run before is cleared.
-async fn replay_screen(
-    id: &str,
-    folder: PathBuf,
-    terminal: Option<(u16, u16)>,
-    unsaved_resume: bool,
-    clean: bool,
-    narrow: bool,
-    steps: &Arc<AtomicU64>,
-) -> anyhow::Result<(ScreenStart, (u16, u16))> {
-    let (name, steps) = (id.to_owned(), steps.clone());
-    let recovered = tokio::task::spawn_blocking(move || {
-        let step = || {
-            steps.fetch_add(1, Ordering::Relaxed);
-        };
-        // After a clean handover the log is whole, and output goes on in it.
-        if clean {
-            agent::recover_after_clean_end(&folder, &name, terminal, &step, narrow)
-        } else {
-            agent::recover(&folder, &name, terminal, &step, narrow)
-        }
-    })
-    .await?;
-    mark_for_test(&format!("screen-replayed-{id}"));
-    let replayed = (recovered.screen.cols(), recovered.screen.rows());
-    let restart_size = unsaved_resume.then_some(terminal.unwrap_or(replayed));
-    let screen = ScreenStart::Recovered {
-        screen: Box::new(recovered.screen),
-        log: recovered.log,
-        restart_size,
-    };
-    Ok((screen, restart_size.unwrap_or(replayed)))
-}
-
-impl Recovered {
-    pub fn id(&self) -> &str {
-        &self.start.id
-    }
-
-    pub fn facts(&self) -> &RecoveredFacts {
-        &self.facts
-    }
-
-    /// Installs the agent, with what the daemon's records add now that they are up to date.
-    pub fn install(self, saved: Saved) -> anyhow::Result<(Agent, Events)> {
-        let mut start = self.start;
-        if let (Some(held), Some(credential)) = (&self.held, saved.credential) {
-            (self.runtime.0.runs).restore_credential(held, FIRST_RUN, credential);
-        }
-        start.status.session = saved.session.clone();
-        start.launch_command = saved.launch_command;
-        start.state.start_slot = saved.slot;
-        let handle = agent::spawn(start, self.mailbox, self.commands, self.reporter.clone())?;
-        let agent = self.runtime.agent(handle);
-        if let Some(left) = self.left {
-            // Its session file was read just now: the next read follows output.
-            let session = (self.captures).then_some((saved.session, FirstRead::AfterOutput));
-            agent.follow(FIRST_RUN, left, self.reporter, session);
-        }
-        Ok((agent, self.events))
     }
 }
 
@@ -1103,48 +815,53 @@ enum Left {
 pub struct Agent {
     runtime: Runtime,
     handle: AgentHandle,
+    /// The CLI whose rule it was started by.
+    cli: Option<&'static Cli>,
     /// Turns true once nothing is left of the installed run.
     over: Arc<Mutex<watch::Receiver<bool>>>,
 }
 
+impl fmt::Debug for Agent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Agent").field(&self.id()).finish()
+    }
+}
+
 /// How input waits where the terminal has no room for it now, or a resize waits to take effect.
+#[derive(Debug)]
 pub enum InputWait {
     /// It does not: it is refused.
     Refuse,
-    /// It waits until the run ends, or until this turns true, where there is one.
-    Until(Option<watch::Receiver<bool>>),
+    /// It waits until the run ends.
+    Wait,
+    /// It waits until the run ends, or until this turns true.
+    UntilCancelled(watch::Receiver<bool>),
 }
 
 /// A message to type into a CLI.
+#[derive(Clone, Debug)]
 pub struct Letter {
     /// The ledger's number of it.
     pub number: u64,
     /// The text as it is typed.
     pub text: String,
     /// What the agent's status says it was told, and by whom.
-    pub said: String,
-    pub sender: Sender,
+    pub said: Submission,
     /// When its delivery fails, unless its paste has begun by then.
     pub due: Instant,
-    /// Whether it is the agent's start prompt, which goes before every other.
-    pub first: bool,
 }
 
-impl Letter {
-    fn typing(self) -> MessageTyping {
-        let submission = Submission {
-            text: self.said,
-            sender: self.sender,
-        };
-        if self.first {
-            MessageTyping::start_prompt(self.text, self.number, self.due, submission)
-        } else {
-            MessageTyping::new(self.text, self.number, self.due, submission)
-        }
-    }
+/// Who asked for a stop, for the run's state and the keeper's receipt (LIFE-15).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopBy {
+    /// The agent's creator. The keeper notes this, so that a later daemon knows it too.
+    Creator(Stopper),
+    Other(Stopper),
+    Unknown,
 }
 
 /// How a stop found its run ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stopped {
     pub exit: ProcessExit,
     /// The run had ended before the keeper was asked.
@@ -1152,6 +869,7 @@ pub struct Stopped {
 }
 
 /// What a viewer wants to see.
+#[derive(Clone, Debug)]
 pub struct View {
     /// The daemon's number for this viewer.
     pub viewer: u64,
@@ -1180,20 +898,28 @@ pub struct Viewer {
 }
 
 /// A viewer's place before the screen. Dropping it leaves.
+#[must_use = "the viewer leaves as this is dropped"]
 pub struct Seat {
     handle: AgentHandle,
     viewer: u64,
     left: AtomicBool,
 }
 
+/// Why a viewer's size was not taken.
+#[derive(Debug)]
+pub enum ResizeError {
+    /// Nobody shows the screen any more.
+    Gone,
+    Refused(ErrorBody),
+}
+
 impl Seat {
-    /// Takes the size of the viewer's terminal, and its colors where it may set them. None where
-    /// nobody shows the screen any more.
+    /// Takes the size of the viewer's terminal, and its colors where it may set them.
     pub async fn resize(
         &self,
         size: Size,
         colors: Option<TerminalColors>,
-    ) -> Option<Result<(), ErrorBody>> {
+    ) -> Result<(), ResizeError> {
         let (reply, resized) = oneshot::channel();
         let resize = AgentCommand::ResizeViewer {
             viewer: self.viewer,
@@ -1202,7 +928,8 @@ impl Seat {
             reply,
         };
         self.handle.send(resize).await;
-        resized.await.ok()
+        let answer = resized.await.map_err(|_| ResizeError::Gone)?;
+        answer.map_err(ResizeError::Refused)
     }
 
     /// Leaves, before anything that is asked of the agent after this.
@@ -1227,17 +954,19 @@ impl Drop for Seat {
 
 /// The first place among what an agent is told, held for its start prompt. Dropping it gives the
 /// place up.
+#[must_use = "the prompt's place is given up as this is dropped"]
 pub struct PromptHold {
     handle: AgentHandle,
     run: u64,
     ready: oneshot::Receiver<()>,
-    held: bool,
+    /// The prompt as it is typed. None once it is with the typist.
+    text: Option<String>,
 }
 
 impl PromptHold {
     /// Waits until the CLI's tools are connected or will not be. Returns false where the run ends
     /// first.
-    pub async fn ready(&mut self) -> bool {
+    pub async fn wait_ready(&mut self) -> bool {
         let mut exit = self.handle.exit();
         tokio::select! {
             biased;
@@ -1246,14 +975,20 @@ impl PromptHold {
         }
     }
 
-    /// Gives the prompt to the typist, which settles it. Says why it was not taken.
-    pub async fn deliver(mut self, prompt: Letter) -> Result<(), DeliveryFailure> {
-        self.held = false;
-        let due = prompt.due;
+    /// Gives the prompt, `number` in the ledger, to the typist, which settles it there. `said` is
+    /// what the agent's status says it was told, and `due` is when the delivery fails, unless the
+    /// paste has begun by then. Says why the prompt was not taken.
+    pub async fn enqueue(
+        mut self,
+        number: u64,
+        said: Submission,
+        due: Instant,
+    ) -> Result<(), DeliveryFailure> {
+        let text = self.text.take().expect("a held prompt has its text");
         let (reply, taken) = oneshot::channel();
         let command = AgentCommand::StartPrompt {
             run: self.run,
-            prompt: Some(prompt.typing()),
+            prompt: Some(MessageTyping::start_prompt(text, number, due, said)),
             reply,
         };
         self.handle.send(command).await;
@@ -1267,7 +1002,7 @@ impl PromptHold {
 
 impl Drop for PromptHold {
     fn drop(&mut self) {
-        if self.held {
+        if self.text.is_some() {
             let (handle, run) = (self.handle.clone(), self.run);
             let command = AgentCommand::StartPrompt {
                 run,
@@ -1286,26 +1021,23 @@ impl Agent {
 
     /// The run that input goes to now. A resume takes input for its run before the status shows
     /// that run.
-    pub fn run(&self) -> RunId {
+    pub fn input_run(&self) -> RunId {
         RunId(self.handle.run())
-    }
-
-    /// Everyone can find the agent now: the installed run's relays are let in.
-    pub fn listed(&self) {
-        self.runtime.0.runs.installed(self.id(), self.handle.run());
     }
 
     pub fn status(&self) -> Status {
         self.handle.status()
     }
 
-    /// The status, to be shown to people now (MSG-48).
-    pub fn show_status(&self) -> Status {
-        self.handle.show_status()
+    /// The status, noted as shown to people now: what they saw last decides how long a state is
+    /// held (MSG-48).
+    pub fn mark_status_shown(&self) -> Status {
+        self.handle.mark_status_shown()
     }
 
-    /// Whether what runs the agent stopped by itself.
-    pub fn is_closed(&self) -> bool {
+    /// Whether what runs the agent stopped by itself, while its CLI may run on. What is asked of
+    /// the agent then fails with [`ErrorBody::agent_unavailable`].
+    pub fn is_unavailable(&self) -> bool {
         self.handle.is_closed()
     }
 
@@ -1313,21 +1045,16 @@ impl Agent {
     /// screen stays until the new run is installed.
     pub async fn resume(&self, launch: Launch<'_>) -> Result<Started, ErrorBody> {
         let (id, runs) = (self.id(), &self.runtime.0.runs);
-        let prepared = runs.prepare(&launch, RunKind::Resume).await?;
-        self.run_over().await?;
-        let reservation = runs.reserve_start();
-        reservation.wait_for_keeper().await?;
+        let prepared = runs.prepare(id, &launch, RunKind::Resume).await?;
+        let _drained = self.wait_drained().await?;
+        let reserved = runs.reserve_start();
+        reserved.wait_for_keeper().await?;
         // Hooks and servers of earlier runs must not reach the new run's files.
         blocking_in_place(|| runs.replace_folders(id, &prepared))?;
         let number = self.next_run(launch.cols, launch.rows).await?;
+        let of = RunOf::Resumed(self.clone());
         self.runtime
-            .launch(
-                reservation,
-                number,
-                prepared,
-                launch,
-                RunOf::Resumed(self.clone()),
-            )
+            .launch(reserved, id, number, prepared, launch, of)
             .await
     }
 
@@ -1343,20 +1070,14 @@ impl Agent {
             reply,
         };
         if !self.handle.send(restart).await || ready.await.is_err() {
-            return Err(agent_stopped(self.id()));
+            return Err(ErrorBody::agent_unavailable(self.id()));
         }
         Ok(run)
     }
 
     /// Stops run `run`: only the keeper signals a CLI. Waits up to 30 seconds for its exit. A run
-    /// that ended before is left as it was. `by` asked for it (LIFE-15), and `by_creator` says that
-    /// this is the agent's creator, for the keeper's receipt.
-    pub async fn stop(
-        &self,
-        run: RunId,
-        by: Option<Stopper>,
-        by_creator: bool,
-    ) -> Result<Stopped, ErrorBody> {
+    /// that ended before is left as it was.
+    pub async fn stop(&self, run: RunId, by: StopBy) -> Result<Stopped, ErrorBody> {
         let (id, RunId(run)) = (self.id(), run);
         let runs = &self.runtime.0.runs;
         let mut exit = self.handle.exit();
@@ -1376,8 +1097,13 @@ impl Agent {
         let (reply, let_go) = oneshot::channel();
         let release = AgentCommand::LetGoBeforeStop { reply };
         if !self.handle.send(release).await || let_go.await.is_err() {
-            return Err(agent_stopped(id));
+            return Err(ErrorBody::agent_unavailable(id));
         }
+        let (by, by_creator) = match by {
+            StopBy::Creator(stopper) => (Some(stopper), true),
+            StopBy::Other(stopper) => (Some(stopper), false),
+            StopBy::Unknown => (None, false),
+        };
         let deadline = Instant::now() + STOP_TIMEOUT;
         let running = match runs.stop(id, run, by, by_creator).await {
             Ok(running) => running,
@@ -1393,7 +1119,7 @@ impl Agent {
                 exit: exit.clone().expect("a recorded exit"),
                 already_ended: !running,
             }),
-            Ok(Err(_)) => Err(agent_stopped(id)),
+            Ok(Err(_)) => Err(ErrorBody::agent_unavailable(id)),
             Err(_) => Err(ErrorBody::new(
                 Reason::Unavailable,
                 format!(
@@ -1406,22 +1132,23 @@ impl Agent {
 
     /// LIFE-10: from now on run `run` takes no input, also from senders that wait for room, until
     /// this is dropped. None where it is not the installed run or has ended.
+    #[must_use = "the run takes input again once this is dropped"]
     pub fn refuse_input(&self, run: RunId) -> Option<Refusal> {
         self.handle.refuse_input(run.0)
     }
 
     /// Waits until run `run` has ended or another takes its place, or what runs the agent stopped by
     /// itself.
-    pub async fn run_ended(&self, run: RunId) {
+    pub async fn wait_for_exit(&self, run: RunId) {
         let mut exit = self.handle.exit();
         let _ = exit
-            .wait_for(|exit| exit.is_some() || self.run() != run)
+            .wait_for(|exit| exit.is_some() || self.input_run() != run)
             .await;
     }
 
     /// Waits up to 30 seconds until nothing is left of the ended run: its exit is saved, its
     /// session read a last time and its last output read.
-    pub async fn run_over(&self) -> Result<(), ErrorBody> {
+    pub async fn wait_drained(&self) -> Result<DrainedRun<'_>, ErrorBody> {
         let deadline = Instant::now() + RUN_OVER_TIMEOUT;
         let mut over = self.over.lock().unwrap().clone();
         if !*over.borrow() {
@@ -1432,7 +1159,7 @@ impl Agent {
             .is_ok();
         let runs = &self.runtime.0.runs;
         if followed && runs.ended_run_released(self.id(), deadline).await {
-            return Ok(());
+            return Ok(DrainedRun { agent: self });
         }
         Err(ErrorBody::new(
             Reason::Unavailable,
@@ -1443,49 +1170,40 @@ impl Agent {
         ))
     }
 
-    /// Removes what is left of the agent once its run is over: its viewers are told, and its screen
-    /// and run folders go.
-    pub async fn remove(&self) {
-        let (id, home) = (self.id(), &self.runtime.0);
-        home.agents.lock().unwrap().remove(id);
-        let (reply, removed) = oneshot::channel();
-        if self.handle.send(AgentCommand::Remove { reply }).await {
-            let _ = removed.await;
-        }
-        home.runs.remove(id);
-        if let Err(err) = blocking_in_place(|| home.screens.remove(id)) {
-            log(
-                "warn",
-                &format!("could not delete the screen folder of removed agent {id}: {err}"),
-            );
-        }
-        home.runs.remove_folders(id);
+    /// Gives a message to the typist of the agent's current run, which settles it in the ledger,
+    /// waiting for room until the message is due. Says why it was not taken: the run ended, or it
+    /// was due.
+    pub async fn enqueue(&self, letter: Letter) -> Result<(), DeliveryFailure> {
+        let Letter {
+            number,
+            text,
+            said,
+            due,
+        } = letter;
+        let message = MessageTyping::new(text, number, due, said);
+        self.give_message(message, due).await
     }
 
-    /// Holds the first place for the agent's start prompt, with room for `text` as it is typed:
-    /// messages that come meanwhile wait behind it.
-    pub async fn hold_for_prompt(&self, text: String) -> PromptHold {
-        let (ready, started) = oneshot::channel();
-        self.handle
-            .send(AgentCommand::AwaitPrompt { text, ready })
-            .await;
-        PromptHold {
-            handle: self.handle.clone(),
-            run: self.handle.run(),
-            ready: started,
-            held: true,
-        }
+    /// As [`Agent::enqueue`], for the start prompt that a recovered agent is still owed: it is typed
+    /// before every message that waits. A new agent's goes through [`Installed::hold_for_prompt`].
+    pub async fn enqueue_start_prompt(&self, letter: Letter) -> Result<(), DeliveryFailure> {
+        let Letter {
+            number,
+            text,
+            said,
+            due,
+        } = letter;
+        let prompt = MessageTyping::start_prompt(text, number, due, said);
+        self.give_message(prompt, due).await
     }
 
-    /// Gives a message to the typist of run `run`, which settles it in the ledger, waiting for room
-    /// until the message is due. Says why it was not taken: the run ended, or it was due.
-    pub async fn deliver(&self, run: RunId, letter: Letter) -> Result<(), DeliveryFailure> {
-        let due = letter.due;
-        let given = self.give(
-            run.0,
-            Input::Message(letter.typing()),
-            InputWait::Until(None),
-        );
+    async fn give_message(
+        &self,
+        message: MessageTyping,
+        due: Instant,
+    ) -> Result<(), DeliveryFailure> {
+        let run = self.handle.run();
+        let given = self.give(run, Input::Message(message), InputWait::Wait);
         match tokio::time::timeout_at(due, given).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_ended)) => Err(DeliveryFailure::Ended),
@@ -1493,12 +1211,25 @@ impl Agent {
         }
     }
 
-    /// Gives input to the agent's current run and returns once the run took it. Input that waits
-    /// for a run that ended never reaches the next one.
-    pub async fn input(&self, input: Input, wait: InputWait) -> Result<(), ErrorBody> {
-        self.give(self.handle.run(), input, wait).await
+    /// Types `typing` into the agent's current run and returns once all of it reached the terminal.
+    /// Fails where the run does not take it, and where typing stopped, with how far it had come.
+    /// Input that waits for a run that ended never reaches the next one.
+    pub async fn type_in(&self, typing: Typing, wait: InputWait) -> Result<(), ErrorBody> {
+        let (typing, typed) = typing.with_answer();
+        self.give(self.handle.run(), Input::Typed(typing), wait)
+            .await?;
+        typed
+            .await
+            .map_err(|_| ErrorBody::agent_unavailable(self.id()))?
     }
 
+    /// Writes the keys of an attached terminal to the agent's current run as they are, and returns
+    /// once the run took them, before they reach the terminal.
+    pub async fn write_raw(&self, keys: Vec<u8>, wait: InputWait) -> Result<(), ErrorBody> {
+        self.give(self.handle.run(), Input::Raw(keys), wait).await
+    }
+
+    /// Gives `input` to run `run` and returns once the run took it.
     async fn give(&self, run: u64, mut input: Input, mut wait: InputWait) -> Result<(), ErrorBody> {
         let id = self.id();
         let room_changed = self.handle.input_room_changed();
@@ -1510,9 +1241,10 @@ impl Agent {
             let (reply, taken) = oneshot::channel();
             let write = AgentCommand::WriteInput { input, run, reply };
             if !self.handle.send(write).await {
-                return Err(agent_stopped(id));
+                return Err(ErrorBody::agent_unavailable(id));
             }
-            match taken.await.map_err(|_| agent_stopped(id))? {
+            let taken = taken.await;
+            match taken.map_err(|_| ErrorBody::agent_unavailable(id))? {
                 Ok(()) => return Ok(()),
                 Err(InputRejection::AgentExited) => {
                     return Err(ErrorBody::new(Reason::Ended, format!("{id} ended")));
@@ -1539,8 +1271,8 @@ impl Agent {
                         ),
                     ));
                 }
-                InputWait::Until(None) => room.await,
-                InputWait::Until(Some(cancelled)) => {
+                InputWait::Wait => room.await,
+                InputWait::UntilCancelled(cancelled) => {
                     tokio::select! {
                         () = room => {}
                         () = turns_true(cancelled) => {
@@ -1559,14 +1291,17 @@ impl Agent {
         self.handle
             .send(AgentCommand::ReadScreen { lines, reply })
             .await;
-        read.await.map_err(|_| agent_stopped(self.id()))
+        read.await
+            .map_err(|_| ErrorBody::agent_unavailable(self.id()))
     }
 
     /// The status and what the terminal shows of the agent's input, taken at one moment.
     pub async fn inspect(&self) -> Result<Inspection, ErrorBody> {
         let (reply, inspected) = oneshot::channel();
         self.handle.send(AgentCommand::Inspect { reply }).await;
-        inspected.await.map_err(|_| agent_stopped(self.id()))
+        inspected
+            .await
+            .map_err(|_| ErrorBody::agent_unavailable(self.id()))
     }
 
     /// Shows the screen to a viewer, which leaves again where this is given up.
@@ -1597,7 +1332,9 @@ impl Agent {
             reply,
         };
         self.handle.send(attach).await;
-        let snapshot = drawn.await.map_err(|_| agent_stopped(self.id()))?;
+        let snapshot = drawn
+            .await
+            .map_err(|_| ErrorBody::agent_unavailable(self.id()))?;
         Ok(Viewer {
             snapshot,
             changes,
@@ -1613,25 +1350,36 @@ impl Agent {
 
     /// Counts a verified connection of run `run`'s tools until it is dropped. None where the run is
     /// not running.
-    pub fn tools_connected(&self, run: RunId, stage: ToolsStage) -> Option<ToolsConnection> {
+    #[must_use = "the connection counts until this is dropped"]
+    pub fn hold_tools_connection(&self, run: RunId, stage: ToolsStage) -> Option<ToolsConnection> {
         self.handle.hold_tools_connection(run.0, stage)
     }
 
-    /// The environment the running CLI started with. None where it is not running; an error where
-    /// the system will not say. Blocking.
+    /// The environment the running CLI started with, as it is: what its own launch added is still in
+    /// it. None where it is not running; an error where the system will not say. Blocking.
     pub fn environment(&self) -> std::io::Result<Option<BTreeMap<String, String>>> {
         self.runtime.0.runs.environment_of(self.id())
     }
 
-    /// Finds the CLI's saved `session` as a run in `folder` with these `arguments` would. Blocking.
+    /// The environment that a launch by the agent starts with: the one its running CLI started with,
+    /// without what its own launch added (START-41, START-57). Blocking.
+    pub fn environment_for_child(&self) -> Result<BTreeMap<String, String>, EnvironmentError> {
+        let runs = &self.runtime.0.runs;
+        runs.environment_for_child(self.id(), self.cli)
+    }
+
+    /// Finds the CLI's saved `session` as a run in `folder` with these `arguments` would. None also
+    /// where the agent's CLI has no rule. Blocking.
     pub fn saved_session(
         &self,
-        cli: &Cli,
         session: &str,
         folder: &Path,
         environment: &BTreeMap<String, String>,
         arguments: &[String],
     ) -> Result<Option<SavedSession>, ErrorBody> {
+        let Some(cli) = self.cli else {
+            return Ok(None);
+        };
         let report = self.runtime.0.runs.session_report_path(self.id());
         session::find(
             cli,
@@ -1686,6 +1434,33 @@ impl Agent {
     }
 }
 
+/// An agent whose last run is over, with nothing of the run left.
+#[must_use]
+pub struct DrainedRun<'a> {
+    agent: &'a Agent,
+}
+
+impl DrainedRun<'_> {
+    /// Removes the agent: its viewers are told, and its screen and run folders go.
+    pub async fn remove(self) {
+        let agent = self.agent;
+        let (id, home) = (agent.id(), &agent.runtime.0);
+        home.agents.lock().unwrap().remove(id);
+        let (reply, removed) = oneshot::channel();
+        if agent.handle.send(AgentCommand::Remove { reply }).await {
+            let _ = removed.await;
+        }
+        home.runs.remove(id);
+        if let Err(err) = blocking_in_place(|| home.screens.remove(id)) {
+            log(
+                "warn",
+                &format!("could not delete the screen folder of removed agent {id}: {err}"),
+            );
+        }
+        home.runs.remove_folders(id);
+    }
+}
+
 /// Waits until `cancelled` turns true: for ever where nobody turns it.
 async fn turns_true(cancelled: &mut watch::Receiver<bool>) {
     if cancelled.wait_for(|cancelled| *cancelled).await.is_err() {
@@ -1717,19 +1492,24 @@ async fn follow_run(
             // The actor settles what it was typing and shows the end first. One that stopped by
             // itself does not, and the exit counts all the same.
             let _ = handle.exit().wait_for(Option::is_some).await;
+            let cause = if runs.creator_stopped(id, None) {
+                EndCause::StoppedByCreator
+            } else if ended.stopped {
+                EndCause::Stopped(ended.stopped_by)
+            } else {
+                EndCause::Exited
+            };
             Some(RunEnd {
                 exit: ended.exit,
-                stopped: ended.stopped,
-                stopped_by: ended.stopped_by,
-                creator_receipt: runs.creator_stopped(id, None),
+                cause,
             })
         }
         Left::Exit(end) => Some(end),
         Left::Output => None,
     };
     if let Some(end) = end {
-        let (saved, signed) = Receipt::new();
-        events.send(Event::Exited { end, saved });
+        let (receipt, signed) = Receipt::new();
+        events.send(Event::Exited { end, receipt });
         if signed.await.is_err() {
             return false;
         }
@@ -1758,16 +1538,15 @@ fn follow_session(
         async move {
             let session = match report {
                 SessionReport::New(session) => session,
-                SessionReport::Confirmed(session) => {
-                    let saved = None;
-                    events.send(Event::Session { session, saved });
+                SessionReport::Confirmed => {
+                    events.send(Event::SessionConfirmed);
                     return true;
                 }
             };
-            let (saved, signed) = Receipt::new();
-            events.send(Event::Session {
+            let (receipt, signed) = Receipt::new();
+            events.send(Event::SessionChanged {
                 session: session.clone(),
-                saved: Some(saved),
+                receipt,
             });
             if signed.await.is_err() {
                 return false;

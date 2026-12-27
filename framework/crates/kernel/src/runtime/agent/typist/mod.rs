@@ -22,7 +22,7 @@ use facade_base::service::gate_for_test;
 use facade_base::system::{SYSTEM, System};
 use facade_base::{
     model::agent::WaitKind,
-    model::message::{DeliveryFailure, Sender, TextWritten},
+    model::message::{DeliveryFailure, Sender, TextWritten, failure_warning},
     model::terminal::first_control,
 };
 use facade_kernel::catalog::Cli;
@@ -34,7 +34,7 @@ use tokio::time::Instant;
 
 use super::person::{ComposerKey, PersonKeys};
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
-use crate::runtime::ledger::{Begin, Ledger, Outcome, failure_warning};
+use crate::runtime::ledger::{Ledger, Outcome, PasteDecision};
 
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
@@ -101,13 +101,14 @@ impl Step {
 }
 
 /// Resolves after terminal writes complete, or describes the input that stopped.
-pub type TypingAnswer = oneshot::Receiver<Result<(), ErrorBody>>;
+pub(crate) type TypingAnswer = oneshot::Receiver<Result<(), ErrorBody>>;
 
 /// One indivisible program call; constructed without I/O or locks.
 #[derive(Debug)]
 pub struct Typing {
     strokes: VecDeque<Stroke>,
-    pub(super) answer: Option<oneshot::Sender<Result<(), ErrorBody>>>,
+    /// Who waits to learn how it went, where anyone does.
+    answer: Option<oneshot::Sender<Result<(), ErrorBody>>>,
     submission: Option<Box<Submission>>,
     kind: CallKind,
     completed: usize,
@@ -124,16 +125,12 @@ enum CallKind {
 
 impl Typing {
     /// Validates text and optionally appends Enter; does not wait or take locks.
-    pub fn text(
-        text: String,
-        enter: bool,
-        sender: Sender,
-    ) -> Result<(Typing, TypingAnswer), String> {
-        Self::validate_text(&text)?;
+    pub fn text(text: String, enter: bool, sender: Sender) -> Result<Typing, ErrorBody> {
+        Self::validate_text(&text).map_err(ErrorBody::invalid_argument)?;
         if text.is_empty() && !enter {
-            return Err(
-                "text is empty and enter is false; provide text or set enter to true".into(),
-            );
+            return Err(ErrorBody::invalid_argument(
+                "text is empty and enter is false; provide text or set enter to true",
+            ));
         }
         let submission = if enter && !text.is_empty() {
             Some(Box::new(Submission {
@@ -150,15 +147,17 @@ impl Typing {
         if enter {
             strokes.push_back(Stroke::Key(Key::Enter));
         }
-        let (mut call, reply) = Self::new(strokes, CallKind::Text);
+        let mut call = Self::new(strokes, CallKind::Text);
         call.submission = submission;
-        Ok((call, reply))
+        Ok(call)
     }
 
     /// Resolves names into ordered keys synchronously, without locks.
-    pub fn keys(names: &[String]) -> Result<(Typing, TypingAnswer), String> {
+    pub fn keys(names: &[String]) -> Result<Typing, ErrorBody> {
         if names.is_empty() {
-            return Err("keys is empty; provide at least one key".into());
+            return Err(ErrorBody::invalid_argument(
+                "keys is empty; provide at least one key",
+            ));
         }
         let mut strokes = VecDeque::new();
         let mut unknown = Vec::new();
@@ -171,38 +170,42 @@ impl Typing {
         if unknown.is_empty() {
             Ok(Self::new(strokes, CallKind::Keys(names.len())))
         } else {
-            Err(format!(
+            Err(ErrorBody::invalid_argument(format!(
                 "Unknown keys: {}; {KNOWN_KEYS}",
                 unknown.join(", ")
-            ))
+            )))
         }
     }
 
     /// Validates the complete ordered batch before it can be queued.
-    pub fn sequence(steps: Vec<InputStep>) -> Result<(Typing, TypingAnswer), String> {
+    pub fn sequence(steps: Vec<InputStep>) -> Result<Typing, ErrorBody> {
         if steps.is_empty() {
-            return Err("sequence is empty; provide at least one step".into());
+            return Err(ErrorBody::invalid_argument(
+                "sequence is empty; provide at least one step",
+            ));
         }
         let total = steps.len();
         let mut strokes = VecDeque::new();
         let mut keys = 0;
         for (index, step) in steps.into_iter().enumerate() {
+            let number = index + 1;
             let stroke = match step {
                 InputStep::Text { text } => {
-                    let number = index + 1;
                     if text.is_empty() {
-                        return Err(format!("sequence step {number} has empty text"));
+                        return Err(ErrorBody::invalid_argument(format!(
+                            "sequence step {number} has empty text"
+                        )));
                     }
-                    Self::validate_text(&text)
-                        .map_err(|problem| format!("sequence step {number}: {problem}"))?;
+                    Self::validate_text(&text).map_err(|problem| {
+                        ErrorBody::invalid_argument(format!("sequence step {number}: {problem}"))
+                    })?;
                     Stroke::Paste(text)
                 }
                 InputStep::Key { key } => {
                     let key = Key::named(&key).ok_or_else(|| {
-                        format!(
-                            "sequence step {}: unknown key {key:?}; {KNOWN_KEYS}",
-                            index + 1
-                        )
+                        ErrorBody::invalid_argument(format!(
+                            "sequence step {number}: unknown key {key:?}; {KNOWN_KEYS}"
+                        ))
                     })?;
                     keys += 1;
                     Stroke::Key(key)
@@ -211,20 +214,33 @@ impl Typing {
             strokes.push_back(stroke);
         }
         if keys > MAX_KEYS {
-            return Err(format!(
+            return Err(ErrorBody::invalid_argument(format!(
                 "sequence accepts at most {MAX_KEYS} keys; received {keys}"
-            ));
+            )));
         }
-        let (call, reply) = Self::new(strokes, CallKind::Sequence(total));
+        let call = Self::new(strokes, CallKind::Sequence(total));
         // As the published preflight counts it, whatever the agent's terminal: the actor counts the
         // bytes its terminal takes against the room there is.
         let bytes = call.most_bytes(None);
         if bytes > MAX_INPUT_BYTES {
-            return Err(format!(
+            return Err(ErrorBody::invalid_argument(format!(
                 "sequence uses {bytes} input bytes; maximum: {MAX_INPUT_BYTES}"
-            ));
+            )));
         }
-        Ok((call, reply))
+        Ok(call)
+    }
+
+    /// The call, which fails with nothing typed unless it starts by `deadline`, where there is one.
+    pub fn starting_by(mut self, deadline: Option<Instant>) -> Typing {
+        self.start_by = deadline;
+        self
+    }
+
+    /// The call, with what learns how it went.
+    pub(crate) fn with_answer(mut self) -> (Typing, TypingAnswer) {
+        let (answer, answered) = oneshot::channel();
+        self.answer = Some(answer);
+        (self, answered)
     }
 
     pub(crate) fn is_sequence(&self) -> bool {
@@ -254,24 +270,16 @@ impl Typing {
         }
     }
 
-    fn new(strokes: VecDeque<Stroke>, kind: CallKind) -> (Self, TypingAnswer) {
-        let (answer, receiver) = oneshot::channel();
-        (
-            Self {
-                strokes,
-                answer: Some(answer),
-                submission: None,
-                kind,
-                completed: 0,
-                start_by: None,
-                tool_start_deadline: None,
-            },
-            receiver,
-        )
-    }
-
-    pub fn start_by(&mut self, deadline: Option<Instant>) {
-        self.start_by = deadline;
+    fn new(strokes: VecDeque<Stroke>, kind: CallKind) -> Typing {
+        Typing {
+            strokes,
+            answer: None,
+            submission: None,
+            kind,
+            completed: 0,
+            start_by: None,
+            tool_start_deadline: None,
+        }
     }
 
     /// Sets the deadline on a single startup stroke through its handoff to the system.
@@ -550,11 +558,7 @@ impl Batch {
         }
         let (text_written, enter_written) = match outcome {
             Outcome::Typed => (TextWritten::Full, Some(self.enter_written)),
-            Outcome::Withdrawn {
-                text_written,
-                enter_written,
-                ..
-            } => (text_written, enter_written),
+            Outcome::Unissued { .. } => (TextWritten::None, Some(false)),
             Outcome::Failed {
                 text_written,
                 enter_written,
@@ -565,7 +569,6 @@ impl Batch {
             reason: DeliveryFailure::InteractionAfterWrite,
             text_written,
             enter_written,
-            seen: None,
         }
     }
 
@@ -647,7 +650,7 @@ impl FailureNote {
         screen: Option<(u64, u64)>,
     ) -> String {
         let reason = match self.outcome {
-            Outcome::Withdrawn { reason, .. } | Outcome::Failed { reason, .. } => reason,
+            Outcome::Unissued { reason } | Outcome::Failed { reason, .. } => reason,
             Outcome::Typed => DeliveryFailure::Unknown,
         };
         let mut line = format!(
@@ -663,7 +666,7 @@ impl FailureNote {
 }
 
 /// Settles `messages` as `outcome` says, and notes each of them still open that fails. Returns
-/// false where they stay open, because the outcome could not be recorded.
+/// whether to settle them again, as the outcome could not be recorded.
 fn settle_noting(
     deliveries: &dyn Ledger,
     failed: &mut Vec<FailureNote>,
@@ -671,20 +674,20 @@ fn settle_noting(
     outcome: Outcome,
 ) -> bool {
     if messages.is_empty() {
-        return true;
+        return false;
     }
     let settlement = deliveries.settle(&numbers(messages), outcome);
     if outcome != Outcome::Typed {
         let open = messages
             .iter()
-            .filter(|message| settlement.open.contains(&message.number));
+            .filter(|message| settlement.open_before.contains(&message.number));
         failed.extend(open.map(|message| FailureNote {
             from: message.submission.sender.from.clone(),
             number: message.number,
             outcome,
         }));
     }
-    settlement.recorded
+    settlement.retry
 }
 
 impl Typist {
@@ -885,7 +888,6 @@ impl Typist {
                 reason: DeliveryFailure::Ended,
                 text_written,
                 enter_written,
-                seen: None,
             };
             self.settle_delivery(&batch.messages, batch.outcome(outcome));
         }
@@ -934,7 +936,8 @@ impl Typist {
     /// deadline. The attempt does not count as a probe (MSG-33). If the release fails, the typist
     /// keeps the batch and its reservation for another attempt.
     fn give_back(&mut self, batch: Batch) -> bool {
-        let released = self.deliveries.give_back(&numbers(&batch.messages));
+        let number = batch.messages.first().expect("a reserved message").number;
+        let released = self.deliveries.give_back(number);
         if released {
             self.inbox.extend(batch.messages);
         } else {
@@ -1204,7 +1207,6 @@ impl Typist {
             reason: DeliveryFailure::SubmissionUnconfirmed,
             text_written,
             enter_written,
-            seen: None,
         });
         let batch = self.batch.as_mut().expect("stalled delivery");
         // The sender does not wait for the writes still without a receipt.
@@ -1326,12 +1328,12 @@ impl Typist {
                     let text = self.pasted_text(&self.inbox[index]);
                     let needs = console_time(self.console, &text);
                     match self.deliveries.begin_paste(number, now, due, needs) {
-                        Begin::NotNow => {}
-                        Begin::Gone => {
+                        PasteDecision::NotNow => {}
+                        PasteDecision::Gone => {
                             self.inbox.remove(index);
                             return Step::wait((!self.inbox.is_empty()).then_some(now));
                         }
-                        Begin::Until(until) => {
+                        PasteDecision::Granted { until } => {
                             let next = self.inbox.remove(index).expect("admitted message");
                             let batch = Batch::new(next, text, now, until, needs);
                             return self.post(batch, now, modes, may_write, &seen);
@@ -1383,22 +1385,17 @@ impl Typist {
         reason: DeliveryFailure,
     ) -> Step {
         // The paste reservation is durable, and AwaitingPaste proves zero bytes went out.
-        let outcome = Outcome::Withdrawn {
-            reason,
-            text_written: TextWritten::None,
-            enter_written: Some(false),
-            seen: None,
-        };
-        if settle_noting(
+        let retry = settle_noting(
             self.deliveries.as_ref(),
             &mut self.failed,
             &batch.messages,
-            outcome,
-        ) {
-            self.after_batch()
-        } else {
+            Outcome::Unissued { reason },
+        );
+        if retry {
             self.batch = Some(batch);
             Step::wait(Some(now + READ_INTERVAL))
+        } else {
+            self.after_batch()
         }
     }
 
@@ -1697,7 +1694,7 @@ mod tests {
             reading: input(InputState::Usable),
             ..Terminal::default()
         };
-        let (typing, mut reply) = Typing::keys(&["🙂".into()]).unwrap();
+        let (typing, mut reply) = Typing::keys(&["🙂".into()]).unwrap().with_answer();
         typist.push(typing);
         let step = terminal.offer_step(&mut typist, now, ANY, BoxWrites::ObserveOnly);
         let bytes = key_down_records("🙂");
@@ -1737,7 +1734,7 @@ mod tests {
     #[test]
     fn a_call_a_sequence_and_a_message_are_counted_as_the_console_takes_them() {
         let text = "a\n".repeat(30_000);
-        let (typing, _) = Typing::text(text.clone(), false, Sender::person()).unwrap();
+        let typing = Typing::text(text.clone(), false, Sender::person()).unwrap();
         assert_eq!(
             typing.most_bytes(None),
             60_012,
@@ -1760,7 +1757,7 @@ mod tests {
                 key: "Enter".into(),
             },
         ];
-        let (sequence, _) = Typing::sequence(steps).unwrap();
+        let sequence = Typing::sequence(steps).unwrap();
         let mut out = Vec::new();
         for stroke in &sequence.strokes {
             stroke.write(ANY, Some(CONSOLE), &mut out);
@@ -1783,32 +1780,31 @@ mod tests {
     #[test]
     fn text_takes_printable_characters_tabs_and_line_breaks_only() {
         assert!(Typing::text("a\tb\nc\r\nd 界".into(), false, Sender::person()).is_ok());
-        let escape = Typing::text("ab\u{1b}[A".into(), false, Sender::person()).unwrap_err();
+        let refused = |typing: Result<Typing, ErrorBody>| typing.unwrap_err().message;
+        let escape = refused(Typing::text("ab\u{1b}[A".into(), false, Sender::person()));
         assert!(
             escape.starts_with("text contains the control character U+001B at character 3;")
                 && escape.ends_with("as keys, not text"),
             "{escape}"
         );
         assert!(
-            Typing::text("x\u{9b}".into(), false, Sender::person())
-                .unwrap_err()
-                .contains("U+009B"),
+            refused(Typing::text("x\u{9b}".into(), false, Sender::person())).contains("U+009B"),
             "C1 controls are refused too"
         );
         assert_eq!(
-            Typing::text(String::new(), false, Sender::person()).unwrap_err(),
+            refused(Typing::text(String::new(), false, Sender::person())),
             "text is empty and enter is false; provide text or set enter to true"
         );
-        let (enter_alone, _) = Typing::text(String::new(), true, Sender::person()).unwrap();
+        let enter_alone = Typing::text(String::new(), true, Sender::person()).unwrap();
         assert!(
             matches!(enter_alone.strokes.as_slices().0, [Stroke::Key(Key::Enter)]),
             "{enter_alone:?}"
         );
         assert_eq!(
-            Typing::keys(&[]).unwrap_err(),
+            refused(Typing::keys(&[])),
             "keys is empty; provide at least one key"
         );
-        let unknown = Typing::keys(&names(&["Esc", "F13", "yes"])).unwrap_err();
+        let unknown = refused(Typing::keys(&names(&["Esc", "F13", "yes"])));
         assert!(
             unknown.starts_with("Unknown keys: \"F13\", \"yes\"; Supported keys: Enter (Return)"),
             "{unknown}"
@@ -1822,8 +1818,9 @@ mod tests {
     fn enter_goes_in_a_write_of_its_own_after_the_text_reached_the_terminal() {
         let mut typist = Typist::new(None, None, test_messages().delivery_handle());
         let mut terminal = Terminal::default();
-        let (typing, mut answer) =
-            Typing::text("hello\nworld".into(), true, Sender::person()).unwrap();
+        let (typing, mut answer) = Typing::text("hello\nworld".into(), true, Sender::person())
+            .unwrap()
+            .with_answer();
         typist.push(typing);
         let start = Instant::now();
         assert_eq!(
@@ -1884,7 +1881,7 @@ mod tests {
             Typing::keys(&names(&["Enter"])),
             Typing::text(String::new(), true, Sender::person()),
         ] {
-            typist.push(typing.unwrap().0);
+            typist.push(typing.unwrap());
         }
         let mut now = Instant::now();
         for _ in 0..12 {
@@ -1901,11 +1898,7 @@ mod tests {
             Some("sent")
         );
         assert_eq!(typist.take_submitted(), None, "taken once");
-        typist.push(
-            Typing::text("cut".into(), true, Sender::person())
-                .unwrap()
-                .0,
-        );
+        typist.push(Typing::text("cut".into(), true, Sender::person()).unwrap());
         terminal.step(&mut typist, now, ANY);
         terminal.write_all();
         typist.fail_all(terminal.written as u64, "the agent ended");
@@ -1925,7 +1918,8 @@ mod tests {
         let (typing, mut answer) = Typing::keys(&names(&[
             "Down", "Down", "Escape", "x", "Esc", "Esc", "Enter",
         ]))
-        .unwrap();
+        .unwrap()
+        .with_answer();
         typist.push(typing);
         let start = Instant::now();
         terminal.step(&mut typist, start, ANY);
@@ -1972,7 +1966,7 @@ mod tests {
         ] {
             let mut typist = Typist::new(None, None, test_messages().delivery_handle());
             let mut terminal = Terminal::default();
-            let (first, mut answered) = first;
+            let (first, mut answered) = first.with_answer();
             typist.push(first);
             terminal.step(&mut typist, start, ANY);
             terminal.write_all();
@@ -1986,7 +1980,7 @@ mod tests {
                 Ok(Ok(())),
                 "it is answered once it reached the terminal"
             );
-            let (enter, mut entered) = Typing::keys(&names(&["Enter"])).unwrap();
+            let (enter, mut entered) = Typing::keys(&names(&["Enter"])).unwrap().with_answer();
             typist.push(enter);
             let later = start + pause / 2;
             assert_eq!(terminal.step(&mut typist, later, ANY), Some(start + pause));
@@ -2003,9 +1997,10 @@ mod tests {
     fn calls_are_typed_whole_in_the_order_they_came() {
         let mut typist = Typist::new(None, None, test_messages().delivery_handle());
         let mut terminal = Terminal::default();
-        let (first, mut first_answer) =
-            Typing::text("first".into(), true, Sender::person()).unwrap();
-        let (second, mut second_answer) = Typing::keys(&names(&["a", "b"])).unwrap();
+        let (first, mut first_answer) = Typing::text("first".into(), true, Sender::person())
+            .unwrap()
+            .with_answer();
+        let (second, mut second_answer) = Typing::keys(&names(&["a", "b"])).unwrap().with_answer();
         typist.push(first);
         typist.push(second);
         let start = Instant::now();
@@ -2036,8 +2031,8 @@ mod tests {
     #[test]
     fn the_bytes_of_waiting_calls_count_until_they_are_written() {
         let mut typist = Typist::new(None, None, test_messages().delivery_handle());
-        let (text, _) = Typing::text("12345".into(), true, Sender::person()).unwrap();
-        let (keys, _) = Typing::keys(&names(&["Up", "Delete", "界"])).unwrap();
+        let text = Typing::text("12345".into(), true, Sender::person()).unwrap();
+        let keys = Typing::keys(&names(&["Up", "Delete", "界"])).unwrap();
         typist.push(text);
         typist.push(keys);
         assert_eq!(typist.held_bytes(), (6 + 5 + 6 + 1) + (3 + 4 + 3));
@@ -2057,34 +2052,34 @@ mod tests {
     fn a_call_that_stops_says_what_of_it_was_typed() {
         // Types a call, letting each write reach the terminal and each of its first `pauses` pauses
         // pass, then stops typing with the last `short` bytes queued still short of the terminal.
-        let stopped =
-            |(typing, mut answer): (Typing, TypingAnswer), pauses: usize, short: usize| {
-                let mut typist = Typist::new(None, None, test_messages().delivery_handle());
-                let (waiting, mut waiting_answer) = Typing::keys(&names(&["z"])).unwrap();
-                typist.push(typing);
-                typist.push(waiting);
-                let mut terminal = Terminal::default();
-                let mut now = Instant::now();
+        let stopped = |typing: Typing, pauses: usize, short: usize| {
+            let (typing, mut answer) = typing.with_answer();
+            let mut typist = Typist::new(None, None, test_messages().delivery_handle());
+            let (waiting, mut waiting_answer) = Typing::keys(&names(&["z"])).unwrap().with_answer();
+            typist.push(typing);
+            typist.push(waiting);
+            let mut terminal = Terminal::default();
+            let mut now = Instant::now();
+            terminal.step(&mut typist, now, ANY);
+            for _ in 0..pauses {
+                terminal.write_all();
+                now = terminal.step(&mut typist, now, ANY).expect("a pause");
                 terminal.step(&mut typist, now, ANY);
-                for _ in 0..pauses {
-                    terminal.write_all();
-                    now = terminal.step(&mut typist, now, ANY).expect("a pause");
-                    terminal.step(&mut typist, now, ANY);
-                }
-                typist.fail_all((terminal.queued.len() - short) as u64, "#a3 ended");
-                assert_eq!(
-                    facts(waiting_answer.try_recv().unwrap()),
-                    Err((
-                        Reason::Ended,
-                        "#a3 ended; nothing was typed".into(),
-                        None,
-                        None,
-                        None
-                    ))
-                );
-                assert!(!typist.busy() && typist.held_bytes() == 0);
-                facts(answer.try_recv().unwrap())
-            };
+            }
+            typist.fail_all((terminal.queued.len() - short) as u64, "#a3 ended");
+            assert_eq!(
+                facts(waiting_answer.try_recv().unwrap()),
+                Err((
+                    Reason::Ended,
+                    "#a3 ended; nothing was typed".into(),
+                    None,
+                    None,
+                    None
+                ))
+            );
+            assert!(!typist.busy() && typist.held_bytes() == 0);
+            facts(answer.try_recv().unwrap())
+        };
         let failed = |typed: &str, text_written: TextWritten| {
             let message = format!("#a3 ended; {typed}");
             Err(match text_written {
@@ -2448,7 +2443,7 @@ mod tests {
         ] {
             let mut typist = typist_for(cli, &post);
             let mut terminal = Terminal::default();
-            let (typing, _) = Typing::new(
+            let typing = Typing::new(
                 VecDeque::from([Stroke::Paste(text.into()), Stroke::Key(Key::Enter)]),
                 CallKind::Text,
             );
@@ -3647,7 +3642,7 @@ mod tests {
             assert!(s.offered(10).is_empty(), "{reason:?}");
             assert!(!s.typist.pasting(), "{reason:?}: the message waits again");
             assert!(s.typist.paste_hold_until().is_none(), "{reason:?}");
-            let (up, _answer) = Typing::keys(&names(&["Up"])).unwrap();
+            let up = Typing::keys(&names(&["Up"])).unwrap();
             s.typist.push(up);
             assert_eq!(s.at(20), b"\x1b[A", "{reason:?}: a tool's key goes on");
             assert!(s.at(29_999).is_empty(), "{reason:?}");
@@ -3665,7 +3660,7 @@ mod tests {
         s.typist.stored = Some(stored_box());
         assert_eq!(s.offered(0), SYMBOL);
         s.term.reading = input(InputState::Interaction);
-        let (enter, _answer) = Typing::keys(&names(&["Enter"])).unwrap();
+        let enter = Typing::keys(&names(&["Enter"])).unwrap();
         s.typist.push(enter);
         assert_eq!(s.offered(10), b"\r");
         assert!(s.offered(29_999).is_empty());
@@ -3973,14 +3968,18 @@ mod tests {
         let mut s = Send::new("fake", None, LETTER);
         s.term.reading = input(InputState::Interaction);
         assert!(s.at(0).is_empty());
-        let (keys, mut pressed) = Typing::keys(&names(&["Down", "Enter"])).unwrap();
+        let (keys, mut pressed) = Typing::keys(&names(&["Down", "Enter"]))
+            .unwrap()
+            .with_answer();
         s.typist.push(keys);
         assert_eq!(s.at(1), b"\x1b[B\r");
         assert!(s.at(2).is_empty());
         assert_eq!(pressed.try_recv(), Ok(Ok(())));
         s.term.reading = input(InputState::Usable);
         assert_eq!(s.at(1000), SYMBOL);
-        let (text, mut typed) = Typing::text("later".into(), false, Sender::person()).unwrap();
+        let (text, mut typed) = Typing::text("later".into(), false, Sender::person())
+            .unwrap()
+            .with_answer();
         s.typist.push(text);
         assert!(s.at(1001).is_empty());
         s.see(1010, "📨");
@@ -4066,7 +4065,7 @@ mod tests {
         let (typing, number) = message(&post, "hello", deadline);
         typist.deliver(typing);
         terminal.step(&mut typist, start, ANY);
-        let (call, _) = Typing::new(
+        let call = Typing::new(
             VecDeque::from([Stroke::Paste("never read".into())]),
             CallKind::Text,
         );

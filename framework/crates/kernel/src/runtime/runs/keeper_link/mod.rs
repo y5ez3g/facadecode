@@ -21,8 +21,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use super::{
-    FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, RunKind, RunLinks, StartedRun,
-    StopAccepted,
+    Busy, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, RunKind, RunLinks,
+    StartedRun, StopAccepted,
 };
 use client::{ConnectError, KeeperClient};
 use registry::{Run, RunRegistry, RunRole, StopState};
@@ -83,13 +83,14 @@ pub(crate) struct KeeperLink {
 }
 
 /// Counts a start until registration or failure, including time spent preparing it.
-pub struct StartReservation {
+#[must_use = "the start is counted until this is dropped"]
+pub(crate) struct Reservation {
     link: Arc<KeeperLink>,
     keeper: Mutex<Option<Arc<KeeperClient>>>,
     sent: bool,
 }
 
-impl StartReservation {
+impl Reservation {
     /// Waits for readiness, asking the link to start a keeper if absent. Holds no lock while waiting.
     pub async fn wait_for_keeper(&self) -> Result<(), ErrorBody> {
         let keeper = self.link.wait_ready(true).await.ok_or_else(|| {
@@ -103,7 +104,7 @@ impl StartReservation {
     }
 }
 
-impl Drop for StartReservation {
+impl Drop for Reservation {
     fn drop(&mut self) {
         {
             let mut state = self.link.connection.lock().unwrap();
@@ -144,9 +145,9 @@ impl KeeperLink {
     }
 
     /// Reserves a start synchronously under the connection lock.
-    pub(crate) fn reserve_start(self: &Arc<Self>) -> StartReservation {
+    pub(crate) fn reserve_start(self: &Arc<Self>) -> Reservation {
         self.connection.lock().unwrap().reservations += 1;
-        StartReservation {
+        Reservation {
             link: Arc::clone(self),
             keeper: Mutex::new(None),
             sent: false,
@@ -157,7 +158,7 @@ impl KeeperLink {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn send_start(
         &self,
-        mut reservation: StartReservation,
+        mut reservation: Reservation,
         id: &str,
         number: u64,
         args: StartArgs,
@@ -494,16 +495,16 @@ impl KeeperLink {
     }
 
     /// Returns lifecycle's first reason to stay, reading each lock separately.
-    pub(crate) fn busy(&self) -> Option<String> {
+    pub(crate) fn busy(&self) -> Option<Busy> {
         if self.connection.lock().unwrap().handing_over {
-            return Some("runs are being handed to the keeper".into());
+            return Some(Busy::HandingOver);
         }
         if let Some(reason) = self.runs.busy() {
             return Some(reason);
         }
         let state = self.connection.lock().unwrap();
         if state.reservations > 0 || state.requested || matches!(state.phase, Phase::Connecting) {
-            Some("the keeper is being started or a start is waiting".into())
+            Some(Busy::Starting)
         } else {
             None
         }

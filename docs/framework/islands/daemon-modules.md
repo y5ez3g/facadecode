@@ -274,9 +274,9 @@ lines to the person's clients. Base owns the shared `framework/clean-end` note.
   quiet, records the clean end through Base's `programs::mark_clean_takeover` when all actors
   quiesce, and sends `closing` to ordinary API clients. The keeper holds the terminals throughout.
 - The parent implements `LifecycleActivity` to report activity, screen writes and keeper details. Through it the
-  lifecycle also settles pastes, quiets the agents and closes the runs, with the kernel's `Runtime::hold_pastes`,
-  `quiet` and `close`. The new daemon consumes the clean-end note through Base's `programs::take_clean_end` after taking
-  `daemon.lock` and before connecting to the keeper. The result selects how it recovers screens.
+  lifecycle also settles pastes, quiets the agents and closes the runs, with the kernel's `Runtime::pause_pastes`,
+  `quiesce` and `close`. The new daemon consumes the clean-end note through Base's `programs::take_clean_end` after
+  taking `daemon.lock` and before connecting to the keeper. The result selects how it recovers screens.
 - The Windows MSVC executable requests the segment heap in its embedded manifest so the heap can
   return idle pages after message bursts and groups of terminal exits.
 

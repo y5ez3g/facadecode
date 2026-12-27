@@ -72,8 +72,8 @@ use facade_base::service::{
     self as base_service, Locked, StartupChannel, blocking_in_place, gate_for_test, pause_for_test,
 };
 use facade_base::startup::DaemonProgress;
-use facade_kernel::runtime::Runtime;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use facade_kernel::runtime::{BegunPastes, Busy, Connected, Recovery, Runtime};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use agents::AgentHandle;
 use guests::Guests;
@@ -310,7 +310,7 @@ impl LifecycleActivity for Daemon {
             .any(|agent| agent.is_guest() || agent.exit().is_none())
     }
 
-    fn runs_busy(&self) -> Option<String> {
+    fn runs_busy(&self) -> Option<Busy> {
         self.runtime.busy()
     }
 
@@ -318,8 +318,8 @@ impl LifecycleActivity for Daemon {
         self.guests.any_guest()
     }
 
-    fn screen_writes(&self) -> usize {
-        self.runtime.screen_writes()
+    fn writing_screens(&self) -> bool {
+        self.runtime.writing_screens()
     }
 
     async fn close_runs(&self) {
@@ -367,12 +367,12 @@ impl LifecycleActivity for Daemon {
         self.runtime.keeper().map(|keeper| keeper.build)
     }
 
-    async fn settle_pastes(&self) -> Vec<oneshot::Receiver<()>> {
-        self.runtime.hold_pastes().await
+    async fn pause_pastes(&self) -> BegunPastes {
+        self.runtime.pause_pastes().await
     }
 
-    async fn quiet_agents(&self, deadline: tokio::time::Instant) -> bool {
-        self.runtime.quiet(deadline).await
+    async fn quiesce_agents(&self, deadline: tokio::time::Instant) -> bool {
+        self.runtime.quiesce(deadline).await
     }
 }
 
@@ -560,9 +560,10 @@ async fn start_and_serve(
     startup.advance("connecting to the keeper")?;
     // As written: the keeper's socket is named after the home's spelling.
     let home = facade_base::paths::facade_home()?;
-    let (runtime, keeper) = Runtime::connect(&home, held, startup).await?;
-    let (keeper_build, held_runs) = keeper
-        .map(|keeper| (vec![keeper.build], keeper.agents))
+    let connected = Runtime::connect(&home, held, startup).await?;
+    let (keeper_build, held_runs) = connected
+        .keeper()
+        .map(|keeper| (vec![keeper.build.clone()], keeper.agents.clone()))
         .unwrap_or_default();
     // The launchers every run names point at this build once the keeper is found; the folder of the
     // build it runs from stays.
@@ -596,13 +597,8 @@ async fn start_and_serve(
         Some(home),
         network_events,
     );
-    let daemon = Arc::new(Daemon::new(
-        &framework,
-        store,
-        opened.machine_id,
-        network,
-        runtime,
-    ));
+    let (daemon, recovery) = Daemon::new(&framework, store, opened.machine_id, network, connected);
+    let daemon = Arc::new(daemon);
     let _ = daemon.other_machine.set(other_machine);
     if daemon.outside_desktop == Some(wire::OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
@@ -625,8 +621,8 @@ async fn start_and_serve(
         .iter()
         .filter_map(|record| record.prompt)
         .collect::<HashSet<_>>();
-    let recovered = {
-        let recovering = daemon.recover(opened.records, &opened.agent_ids, &progress);
+    let (recovered, reports) = {
+        let recovering = daemon.recover(recovery, opened.records, &opened.agent_ids, &progress);
         tokio::pin!(recovering);
         let mut count = progress.count();
         let mut updates = tokio::time::interval(Duration::from_millis(250));
@@ -651,7 +647,7 @@ async fn start_and_serve(
         daemon.follow_run(back.agent, back.events, back.draining);
     }
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
-    daemon.runtime.serve();
+    reports.serve();
     if let Some(results) = daemon.messages.take_results() {
         tokio::spawn(notices::deliver_results(daemon.clone(), results));
     }
@@ -766,14 +762,17 @@ async fn follow_session_names(daemon: Arc<Daemon>, mut changes: broadcast::Recei
 }
 
 impl Daemon {
+    /// The daemon, and what brings back the agents of the one before.
     fn new(
         framework: &Path,
         store: Arc<Store>,
         machine_id: String,
         network: Network,
-        runtime: Runtime,
-    ) -> Self {
-        Self {
+        connected: Connected,
+    ) -> (Self, Recovery) {
+        let messages = Arc::new(Messages::new(store.message_table(), machine_id.clone()));
+        let (runtime, recovery) = connected.open(Arc::new(messages.delivery_handle()));
+        let daemon = Self {
             agents: Mutex::default(),
             changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
             lifecycle: Lifecycle::new(),
@@ -790,7 +789,7 @@ impl Daemon {
             watch_ends: Mutex::default(),
             outside_desktop: facade_base::programs::outside_desktop(framework),
             other_machine: std::sync::OnceLock::new(),
-            messages: Arc::new(Messages::new(store.message_table(), machine_id.clone())),
+            messages,
             send_store: tokio::sync::Mutex::default(),
             command_replies: command_replies::CommandReplies::default(),
             result_waits: result_waits::ResultWaits::default(),
@@ -803,7 +802,8 @@ impl Daemon {
             remote_agents: Mutex::default(),
             remote_changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
             store,
-        }
+        };
+        (daemon, recovery)
     }
 
     /// The hourly cleanup, in this order: guests not heard from for as long as messages are

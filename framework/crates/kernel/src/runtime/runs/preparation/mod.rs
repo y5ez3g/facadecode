@@ -63,21 +63,17 @@ impl Preparation {
 
     /// The environment that a launch from inside a run, or from a shell there, starts with (START-57).
     /// Blocking.
-    pub(crate) fn restore_launch_environment(
-        &self,
-        env: &mut BTreeMap<String, String>,
-        source: Option<&Cli>,
-    ) {
-        environment::restore_launch_environment(env, source, &self.folders, &self.own);
+    pub(crate) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
+        environment::restore_launch_environment(env, None, &self.folders, &self.own);
     }
 
     /// The environment that a launch by an agent starts with, `read` from the process of its `cli`
     /// (START-41, START-57). Blocking.
     pub(crate) fn creator_environment(
         &self,
-        read: Option<BTreeMap<String, String>>,
+        read: BTreeMap<String, String>,
         cli: Option<&Cli>,
-    ) -> Result<BTreeMap<String, String>, &'static str> {
+    ) -> BTreeMap<String, String> {
         environment::creator_environment(read, cli, &self.folders, &self.own)
     }
 
@@ -97,30 +93,31 @@ impl Preparation {
         check_version(entry, program, folder, &env, args, budget).await
     }
 
-    /// Composes tools, command line and environment and writes a start's private files. Failure
-    /// removes a start's folders.
+    /// Composes the tools, command line and environment of a run of agent `id`, and writes a
+    /// start's private files. Failure removes a start's folders.
     pub(crate) async fn prepare(
         &self,
+        id: &str,
         request: &Launch<'_>,
         kind: RunKind,
     ) -> Result<PreparedRun, ErrorBody> {
-        let prepared = self.compose(request, kind, new_credential).await;
+        let prepared = self.compose(id, request, kind, new_credential).await;
         if kind == RunKind::Start && prepared.is_err() {
-            self.remove_folders(request.id);
+            self.remove_folders(id);
         }
         prepared
     }
 
     async fn compose(
         &self,
+        id: &str,
         request: &Launch<'_>,
         kind: RunKind,
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = &self.home;
         let inherited = request.inherited.clone();
-        let (mut env, built) =
-            environment::build(inherited, request.cwd, home, request.id, &self.own);
+        let (mut env, built) = environment::build(inherited, request.cwd, home, id, &self.own);
         let mut notes = request.notes.clone();
         notes.extend(built);
         notes.extend(facade_kernel::environment::entry_changes(
@@ -150,7 +147,7 @@ impl Preparation {
                 credential_digest: None,
             });
         };
-        let mut files = RunFiles::new(&self.folders, request.id);
+        let mut files = RunFiles::new(&self.folders, id);
         let facade = self.held.facade_launcher();
         let session_file = folder::session_file(files.path());
         let captures = request.session.is_some() || cli_session::captures_on_start(cli);
@@ -172,7 +169,7 @@ impl Preparation {
             relay: Some(Relay {
                 program: &mcp.to_string_lossy(),
                 credential: &credential,
-                agent: request.id,
+                agent: id,
                 home: &home.to_string_lossy(),
                 instructions: &request.instructions,
             }),
@@ -219,7 +216,7 @@ impl Preparation {
         }
         let launch_command = shown_command(&launch, &env, Some(&credential));
         for note in &composed.warnings {
-            facade_base::log::write("daemon", "warn", &format!("#{}: {note}", request.id));
+            facade_base::log::write("daemon", "warn", &format!("#{id}: {note}"));
         }
         let mut tools_config = None;
         let tools = match composed.tools {
@@ -233,8 +230,7 @@ impl Preparation {
                     "daemon",
                     "warn",
                     &format!(
-                        "#{}'s CLI was not given Facade's tools: {}",
-                        request.id,
+                        "#{id}'s CLI was not given Facade's tools: {}",
                         redacted(&why, &credential)
                     ),
                 );
@@ -538,6 +534,7 @@ async fn check_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::StartSlot;
 
     /// The entries that the runs of `cli` in one project share.
     fn entries(cli: &str) -> ProjectEntries {
@@ -582,7 +579,6 @@ mod tests {
         let named = home.to_str().unwrap();
         let opencode = known("opencode");
         let request = Launch {
-            id: "a1",
             built_in: Some(opencode),
             words: &[],
             program: None,
@@ -601,16 +597,17 @@ mod tests {
             cols: 80,
             rows: 24,
             colors: None,
-            slot: Box::new(()),
+            slot: StartSlot::new(()),
         };
-        let run = preparation.prepare(&request, RunKind::Start).await.unwrap();
+        let run = preparation
+            .prepare("a1", &request, RunKind::Start)
+            .await
+            .unwrap();
         assert_eq!(run.env["FACADE_HOME"], named);
         let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
         let tools = &config["mcp"]["facade"]["environment"];
         assert_eq!(tools["FACADE_HOME"], named);
-        let child = preparation
-            .creator_environment(Some(run.env), Some(opencode))
-            .unwrap();
+        let child = preparation.creator_environment(run.env, Some(opencode));
         assert_eq!(child[key], theirs);
         assert_eq!(child["QA_PROFILE"], "the daemon's");
 
@@ -621,7 +618,10 @@ mod tests {
             entry_variables: Vec::new(),
             ..request
         };
-        let run = preparation.prepare(&request, RunKind::Start).await.unwrap();
+        let run = preparation
+            .prepare("a1", &request, RunKind::Start)
+            .await
+            .unwrap();
         let args = run.launch.args.iter();
         let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
         let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
@@ -861,7 +861,6 @@ mod tests {
         let cwd = project.to_str().unwrap();
         let muse = catalog::cli(Some("muse")).unwrap();
         let request = Launch {
-            id: "a1",
             built_in: Some(muse),
             words: &[],
             program: Some(wrapper.to_str().unwrap()),
@@ -878,10 +877,10 @@ mod tests {
             cols: 80,
             rows: 24,
             colors: None,
-            slot: Box::new(()),
+            slot: StartSlot::new(()),
         };
         let Err(error) = preparation
-            .compose(&request, RunKind::Start, || CREDENTIAL.into())
+            .compose("a1", &request, RunKind::Start, || CREDENTIAL.into())
             .await
         else {
             panic!("the daemon prepared a start for the batch wrapper");

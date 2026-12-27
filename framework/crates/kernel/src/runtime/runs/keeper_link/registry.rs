@@ -16,7 +16,7 @@ use crate::runtime::RunId;
 use crate::runtime::events::Event;
 use crate::runtime::runs::credential_digest;
 
-use super::{RecordedExit, RunCredential, RunExit, RunIdentity, RunLinks, StopAccepted};
+use super::{Busy, RecordedExit, RunCredential, RunExit, RunIdentity, RunLinks, StopAccepted};
 
 #[derive(PartialEq, Eq)]
 pub(super) enum RunRole {
@@ -285,7 +285,7 @@ impl RunRegistry {
             && run.exit.is_none()
         {
             if let (Some(process), Some(links)) = (stop.save_creator_stop, &run.links) {
-                links.events.send(Event::StoppedByCreator(process));
+                links.events.send(Event::CreatorStopAccepted(process));
             }
             if !matches!(run.stop, StopState::Confirmed(_)) {
                 run.stop = StopState::Confirmed(stop.caller);
@@ -421,22 +421,19 @@ impl RunRegistry {
             .any(|run| run.exit.is_none())
     }
 
-    pub fn busy(&self) -> Option<String> {
+    pub fn busy(&self) -> Option<Busy> {
         let runs = self.runs.lock().unwrap();
         if let Some((id, _)) = runs
             .iter()
             .find(|(_, run)| run.role == RunRole::Unreadable && run.exit.is_some())
         {
-            return Some(format!(
-                "this build cannot read the record of {id}, so its exit cannot be saved; its \
-                 run is kept"
-            ));
+            return Some(Busy::UnreadableRecord(id.clone()));
         }
         if runs.values().any(|run| run.exit.is_none()) {
-            return Some("an agent is running".into());
+            return Some(Busy::Running);
         }
         if runs.values().any(|run| run.exit.is_some()) {
-            return Some("an exit is being saved or its terminal output is draining".into());
+            return Some(Busy::Ending);
         }
         None
     }

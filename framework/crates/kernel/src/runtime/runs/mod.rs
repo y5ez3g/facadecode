@@ -18,6 +18,7 @@ mod keeper_link;
 mod preparation;
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,8 +47,7 @@ use crate::runtime::{Launch, RunId};
 use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
-pub(crate) use keeper_link::KeeperOnly;
-pub use keeper_link::StartReservation;
+pub(crate) use keeper_link::{KeeperOnly, Reservation};
 pub(crate) use preparation::{FirstRead, Follower, RunFiles, SessionReport, note_automatic_trust};
 
 /// Where a run's exit goes, and where the run reports, both made before it starts.
@@ -164,13 +164,74 @@ pub(crate) struct StartedRun {
 }
 
 /// The verifier saved with a run, tied to the process it was saved for.
+#[derive(Clone, PartialEq, Eq)]
 pub struct RunCredential {
     pub digest: [u8; 32],
     pub process: ProcessIdentity,
 }
 
+impl fmt::Debug for RunCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunCredential")
+            .field("process", &self.process)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why what runs keeps the daemon from exiting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Busy {
+    /// Runs are being handed to a keeper that was started for them.
+    HandingOver,
+    /// The run of this agent ended, and this build cannot read the agent's record.
+    UnreadableRecord(String),
+    /// A CLI is running.
+    Running,
+    /// A run ended, and its exit is being saved or its last output read.
+    Ending,
+    /// The keeper is being started, or a start is under way.
+    Starting,
+}
+
+impl fmt::Display for Busy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Busy::HandingOver => f.write_str("runs are being handed to the keeper"),
+            Busy::UnreadableRecord(id) => write!(
+                f,
+                "this build cannot read the record of {id}, so its exit cannot be saved; its run \
+                 is kept"
+            ),
+            Busy::Running => f.write_str("an agent is running"),
+            Busy::Ending => {
+                f.write_str("an exit is being saved or its terminal output is draining")
+            }
+            Busy::Starting => f.write_str("the keeper is being started or a start is waiting"),
+        }
+    }
+}
+
+/// Why the environment of an agent's CLI cannot be given to another agent.
+#[derive(Debug)]
+pub enum EnvironmentError {
+    NotRunning,
+    /// The system will not say what the CLI started with.
+    Unreadable(std::io::Error),
+}
+
+impl fmt::Display for EnvironmentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EnvironmentError::NotRunning => f.write_str("its CLI is not running"),
+            EnvironmentError::Unreadable(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for EnvironmentError {}
+
 /// The installed run identified by a relay.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunIdentity {
     pub agent_id: String,
     pub process: ProcessIdentity,
@@ -240,27 +301,26 @@ impl Runs {
 
     /// Counts a start from now until its run is registered or it fails; the keeper link counts as
     /// busy meanwhile.
-    pub fn reserve_start(&self) -> StartReservation {
+    pub fn reserve_start(&self) -> Reservation {
         self.link.reserve_start()
     }
 
-    /// Takes out of `env` what a run of `source`, or of any CLI, added for itself (START-57).
-    /// Blocking.
-    pub fn restore_launch_environment(
-        &self,
-        env: &mut BTreeMap<String, String>,
-        source: Option<&Cli>,
-    ) {
-        self.preparation.restore_launch_environment(env, source);
+    /// Takes out of `env` what a run of any CLI added for itself (START-57). Blocking.
+    pub fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
+        self.preparation.restore_environment(env);
     }
 
-    /// The environment that a launch by an agent starts with (START-41, START-57). Blocking.
-    pub fn creator_environment(
+    /// The environment that a launch by agent `id`, whose CLI is `cli`, starts with (START-41,
+    /// START-57). Blocking.
+    pub fn environment_for_child(
         &self,
-        read: Option<BTreeMap<String, String>>,
+        id: &str,
         cli: Option<&Cli>,
-    ) -> Result<BTreeMap<String, String>, &'static str> {
-        self.preparation.creator_environment(read, cli)
+    ) -> Result<BTreeMap<String, String>, EnvironmentError> {
+        let read = self.environment_of(id);
+        let read = read.map_err(EnvironmentError::Unreadable)?;
+        let read = read.ok_or(EnvironmentError::NotRunning)?;
+        Ok(self.preparation.creator_environment(read, cli))
     }
 
     /// Checks that `program`, which `entry` starts, is a version its rule supports.
@@ -279,13 +339,14 @@ impl Runs {
             .await
     }
 
-    /// Composes a run's command line and environment, with its private relay.
+    /// Composes the command line and environment of a run of agent `id`, with its private relay.
     pub(crate) async fn prepare(
         &self,
+        id: &str,
         launch: &Launch<'_>,
         kind: RunKind,
     ) -> Result<PreparedRun, ErrorBody> {
-        self.preparation.prepare(launch, kind).await
+        self.preparation.prepare(id, launch, kind).await
     }
 
     /// For a resume: removes the agent's earlier run folders, then creates this run's. Blocking.
@@ -298,7 +359,7 @@ impl Runs {
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         &self,
-        reservation: StartReservation,
+        reservation: Reservation,
         id: &str,
         number: u64,
         prepared: &mut PreparedRun,
@@ -498,7 +559,7 @@ impl Runs {
     }
 
     /// Why the runs keep the daemon from exiting, if they do.
-    pub fn busy(&self) -> Option<String> {
+    pub fn busy(&self) -> Option<Busy> {
         self.link.busy()
     }
 
@@ -585,15 +646,26 @@ fn credential_digest(credential: &str) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn verifying_a_relay_credential_uses_the_daemon_runtime() {
-        let home = facade_base::test_support::TestFolder::new("runs-verify-credential");
+    /// The runs of the Facade home `home`, with no keeper.
+    fn runs(home: &Path) -> Runs {
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();
         let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-        let (runs, _reports) = Runs::new(&home, held);
-        let result = runs
+        Runs::new(home, held).0
+    }
+
+    #[test]
+    fn a_cli_that_does_not_run_gives_no_environment() {
+        let home = facade_base::test_support::TestFolder::new("runs-environment");
+        let why = runs(&home).environment_for_child("a1", None).unwrap_err();
+        assert_eq!(why.to_string(), "its CLI is not running");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn verifying_a_relay_credential_uses_the_daemon_runtime() {
+        let home = facade_base::test_support::TestFolder::new("runs-verify-credential");
+        let result = runs(&home)
             .verify_credential("unknown-test-credential")
             .await
             .unwrap();

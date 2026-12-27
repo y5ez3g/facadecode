@@ -316,9 +316,7 @@ impl Daemon {
                 .login_inventory
                 .context(async move {
                     let (mut environment, home) = read_login_environment().await?;
-                    blocking_in_place(|| {
-                        runtime.restore_launch_environment(&mut environment, None);
-                    });
+                    blocking_in_place(|| runtime.restore_environment(&mut environment));
                     Ok(login_inventory::LoginContext { environment, home })
                 })
                 .await?;
@@ -347,10 +345,7 @@ impl Daemon {
                 (environment, folder.unwrap_or(home))
             }
         };
-        blocking_in_place(|| {
-            self.runtime
-                .restore_launch_environment(&mut environment, None)
-        });
+        blocking_in_place(|| self.runtime.restore_environment(&mut environment));
         Ok((environment, folder))
     }
 

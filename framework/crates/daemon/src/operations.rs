@@ -17,7 +17,7 @@ use facade_base::{
     model::message::{Message, Sender},
 };
 use facade_kernel::launch::LaunchOrigin;
-use facade_kernel::runtime::{self, Launch};
+use facade_kernel::runtime::{Launch, StartSlot};
 use std::path::Path;
 use tokio::sync::watch;
 
@@ -470,7 +470,7 @@ impl Daemon {
             .into_iter()
             .collect();
         let built_in = configured.built_in;
-        let reservation = self.runtime.reserve();
+        let reservation = self.runtime.reserve_start();
         let id = self.records.next_id().await?;
         let _session = built_in
             .zip(session.as_deref())
@@ -522,7 +522,6 @@ impl Daemon {
         let started = match instructions {
             Ok(instructions) => {
                 let launch = Launch {
-                    id: &id,
                     built_in,
                     words: &configured.options.args,
                     program: configured.program.as_deref(),
@@ -539,9 +538,9 @@ impl Daemon {
                     cols: args.cols,
                     rows: args.rows,
                     colors: Some(args.colors),
-                    slot: Box::new(slot),
+                    slot: StartSlot::new(slot),
                 };
-                self.runtime.start(reservation, launch).await
+                reservation.start(&id, launch).await
             }
             Err(error) => Err(error),
         };
@@ -619,7 +618,7 @@ impl Daemon {
         let relay = RelayRunRecord {
             process: run.process.clone(),
             version: 3,
-            digest: run.credential,
+            digest: run.credential_digest,
         };
         let kept = match args.prompt.clone() {
             None => {
@@ -682,8 +681,8 @@ impl Daemon {
             }
         };
         gate_for_test("after-start-record");
-        let (runs, events) = match started.install().await {
-            Ok((runs, events, _)) => (runs, events),
+        let installed = match started.install().await {
+            Ok(installed) => installed,
             Err(error) => {
                 release_name();
                 let (store, removed) = (self.store.clone(), id.clone());
@@ -692,7 +691,7 @@ impl Daemon {
             }
         };
         let handle = AgentHandle::new(
-            runs.clone(),
+            installed.agent().clone(),
             info.clone(),
             built_in.map(|cli| cli.name().to_owned()),
             kept.as_ref().map(|(prompt, _)| messages::number(prompt)),
@@ -715,25 +714,24 @@ impl Daemon {
                     prompt.from_name = self.get_agent(&prompt.from).map(|agent| agent.info().name);
                 }
                 // The text the actor charges is the text it will paste once the start settles.
-                let text = self.message_text(&prompt);
-                let place = runs.hold_for_prompt(text.clone()).await;
-                Some((prompt, owed, settled, place, text))
+                let place = installed.hold_for_prompt(self.message_text(&prompt)).await;
+                Some((prompt, owed, settled, place))
             }
             None => None,
         };
-        {
+        let events = {
             let mut agents = self.agents.lock().unwrap();
             agents.insert(id.clone(), handle.clone());
             release_name();
             handle.publish(&self.changes);
-            runs.listed();
-        }
+            installed.mark_listed()
+        };
         self.watch_creator(&handle, watch_prompt);
         self.follow_run(handle.clone(), events, false);
         let (prompt, result) = match prompt {
-            Some((prompt, owed, settled, place, text)) => {
+            Some((prompt, owed, settled, place)) => {
                 let (daemon, sent) = (self.clone(), prompt.clone());
-                tokio::spawn(daemon.send_start_prompt(handle, sent, text, settled, place));
+                tokio::spawn(daemon.send_start_prompt(handle, sent, settled, place));
                 (Some(prompt), owed)
             }
             None => (None, None),
@@ -793,12 +791,9 @@ impl Daemon {
         if agent.exit().is_some() {
             return Err(unreadable("its CLI is not running".into()));
         }
-        let cli = crate::catalog::cli(agent.rule());
         crate::blocking_in_place(|| {
-            let read = agent.runs()?.environment();
-            let read = read.map_err(|err| unreadable(err.to_string()))?;
-            let environment = self.runtime.creator_environment(read, cli);
-            environment.map_err(|why| unreadable(why.into()))
+            let environment = agent.runs()?.environment_for_child();
+            environment.map_err(|why| unreadable(why.to_string()))
         })
     }
 
@@ -824,7 +819,7 @@ impl Daemon {
         stop.wait().await?;
         let _changing = agent.lock_run_change().await;
         if agent.run() != Some(stop.run) {
-            return Err(runtime::agent_stopped(agent.id()));
+            return Err(ErrorBody::agent_unavailable(agent.id()));
         }
         self.remove_stopped(agent, RemovalCause::Removed).await
     }
@@ -854,15 +849,14 @@ impl Daemon {
         cause: RemovalCause,
     ) -> Result<(), ErrorBody> {
         let id = agent.id().to_string();
-        let runs = agent.runs()?;
-        runs.run_over().await?;
+        let drained = agent.runs()?.wait_drained().await?;
         let (store, deleted) = (self.store.clone(), id.clone());
         blocking(move || store.delete_listed(&deleted, cause, an_hour_ago)).await?;
         pause_for_test("after-record-delete");
         if self.agents.lock().unwrap().remove(&id).is_some() {
             agent.removed(&self.changes);
         }
-        runs.remove().await;
+        drained.remove().await;
         // The transaction deleted the inbox already: nothing to tell watchers.
         self.messages.drop_inbox(&id, Vec::new());
         Ok(())
@@ -1023,7 +1017,7 @@ impl Daemon {
         )?;
         let find = || {
             crate::blocking_in_place(|| {
-                crate::resume::saved_session(agent, cli, &info, &resumed.env, &resumed.words)
+                crate::resume::saved_session(agent, &info, &resumed.env, &resumed.words)
             })
         };
         if !unsaved && facade_kernel::session::requires_saved_session(cli) {
@@ -1060,7 +1054,6 @@ impl Daemon {
         )?;
         let started = runs
             .resume(Launch {
-                id: &id,
                 built_in: Some(cli),
                 words: &resumed.words,
                 program: resumed.program.as_deref(),
@@ -1077,14 +1070,14 @@ impl Daemon {
                 cols: args.cols,
                 rows: args.rows,
                 colors: args.colors,
-                slot: Box::new(slot),
+                slot: StartSlot::new(slot),
             })
             .await?;
         gate_for_test("before-restart-commit");
         let (store, committed) = (self.store.clone(), id.clone());
         let started_at = facade_base::time::iso_now();
         let run = started.facts();
-        let (process, digest) = (run.process.clone(), run.credential);
+        let (process, digest) = (run.process.clone(), run.credential_digest);
         let launch_command = run.launch_command.clone();
         blocking(move || {
             store.record_restart(
@@ -1098,11 +1091,12 @@ impl Daemon {
         })
         .await?;
         agent.set_yolo(yolo);
-        let (_, events, status) = started.install().await?;
-        {
+        let installed = started.install().await?;
+        let status = installed.status().clone();
+        let events = {
             let _agents = self.agents.lock().unwrap();
-            runs.listed();
-        }
+            installed.mark_listed()
+        };
         self.follow_run(agent.clone(), events, false);
         Ok(agent.info_at(&status))
     }
@@ -1244,7 +1238,7 @@ mod tests {
         let (agent, _cli) = pixel(&daemon, None, false).await;
         let screen = folder.join("framework").join("screens").join("a1");
         daemon.runtime.report_exit("a1", exit_with(0));
-        run_over(&agent).await;
+        let _drained = run_over(&agent).await;
         assert!(screen.is_dir());
 
         let caller = Caller::Terminal {

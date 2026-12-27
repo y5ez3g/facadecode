@@ -7,44 +7,59 @@ use facade_base::model::agent::Stopper;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use tokio::sync::{mpsc, oneshot};
 
+use super::RunId;
+
 /// One report of a run.
 #[derive(Debug)]
 pub enum Event {
     /// The agent's [`Status`](super::Status) changed: read it again. Changes nobody read yet come
     /// as one.
-    Changed,
-    /// The CLI reported its session, or that it has none any more. `saved` is None where the
-    /// record holds that session already, as after a resume. A session that is not saved comes
-    /// again with the next read.
-    Session {
+    StatusChanged,
+    /// The CLI reported another session than its record holds, or that it has none any more. Where
+    /// the receipt is dropped, the session comes again only as the CLI's report is next read, which
+    /// follows its output.
+    SessionChanged {
         session: Option<String>,
-        saved: Option<Receipt>,
+        receipt: Receipt,
     },
-    /// The agent's creator stopped `process`, and the keeper, an older one, keeps no receipt of
-    /// it. This comes before the run's exit.
-    StoppedByCreator(ProcessIdentity),
-    /// The run ended. Every delivery it was given has settled. The run is held until its exit is
-    /// saved.
-    Exited { end: RunEnd, saved: Receipt },
-    /// The ended run's last output was read, its last session was reported, and the run is let
-    /// go. Only the status can change after this.
+    /// The CLI reported the session that its record holds already, as after a resume.
+    SessionConfirmed,
+    /// The agent's creator stopped this process, and the keeper, an older one, keeps no receipt of
+    /// it: save that. This comes before the run's exit, and nothing waits until it is saved. Where
+    /// it is not, a later daemon can no longer tell who stopped the run.
+    CreatorStopAccepted(ProcessIdentity),
+    /// The run ended. Every message it was given has settled, unless what runs the agent had
+    /// stopped by itself: what is still open then is settled as this exit is saved. The run is held
+    /// until its receipt is signed. Where that is dropped, the run is held for as long as this
+    /// daemon runs, and its exit is not reported again.
+    Exited { end: RunEnd, receipt: Receipt },
+    /// The ended run's last output was read, its last session was reported, and the run is let go.
+    /// This does not say that the last session was saved. Only the status can change after it.
     Drained,
 }
 
 /// How a run ended.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunEnd {
     pub exit: ProcessExit,
-    /// Whether a stop ended it, and who asked for that stop, where known (LIFE-15).
-    pub stopped: bool,
-    pub stopped_by: Option<Stopper>,
-    /// The keeper's receipt says that the agent's creator stopped it.
-    pub creator_receipt: bool,
+    pub cause: EndCause,
+}
+
+/// What ended a run (LIFE-15).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EndCause {
+    /// No stop did.
+    Exited,
+    /// A stop, and who asked for it, where known.
+    Stopped(Option<Stopper>),
+    /// The agent's creator stopped it, as the keeper's receipt or the agent's record says.
+    StoppedByCreator,
 }
 
 /// Asks for what an event says to be saved. It counts as saved once this is signed, and as not
 /// saved where this is dropped.
 #[derive(Debug)]
+#[must_use = "what the event says counts as not saved until this is signed"]
 pub struct Receipt(oneshot::Sender<()>);
 
 impl Receipt {
@@ -54,20 +69,29 @@ impl Receipt {
         (Receipt(sign), signed)
     }
 
+    /// What the event says is saved now.
     pub fn sign(self) {
         let _ = self.0.send(());
     }
 }
 
 /// The reports of one run, as they come.
+#[derive(Debug)]
+#[must_use = "a run whose reports nobody takes is never let go of"]
 pub struct Events {
+    run: RunId,
     queue: mpsc::UnboundedReceiver<Event>,
     changed: Arc<AtomicBool>,
 }
 
 impl Events {
+    /// The run that reports.
+    pub fn run(&self) -> RunId {
+        self.run
+    }
+
     /// The next report, or None once nothing of the run can report any more.
-    pub async fn next(&mut self) -> Option<Event> {
+    pub async fn recv(&mut self) -> Option<Event> {
         let event = self.queue.recv().await?;
         self.read(&event);
         Some(event)
@@ -82,7 +106,7 @@ impl Events {
     }
 
     fn read(&self, event: &Event) {
-        if matches!(event, Event::Changed) {
+        if matches!(event, Event::StatusChanged) {
             // A change from here on is reported again: the reader may have read the status before.
             self.changed.store(false, Ordering::SeqCst);
         }
@@ -98,21 +122,26 @@ pub(super) struct Reporter {
 }
 
 impl Reporter {
-    /// The stream of a new run.
-    pub(super) fn new() -> (Reporter, Events) {
+    /// The stream of the new run `run`.
+    pub(super) fn new(run: RunId) -> (Reporter, Events) {
         let (sender, queue) = mpsc::unbounded_channel();
         let changed = Arc::<AtomicBool>::default();
         let reporter = Reporter {
             queue: sender,
             changed: changed.clone(),
         };
-        (reporter, Events { queue, changed })
+        let events = Events {
+            run,
+            queue,
+            changed,
+        };
+        (reporter, events)
     }
 
     /// Reports that the status changed. Called after the change.
     pub(super) fn changed(&self) {
         if !self.changed.swap(true, Ordering::SeqCst) {
-            self.send(Event::Changed);
+            self.send(Event::StatusChanged);
         }
     }
 
@@ -130,17 +159,17 @@ mod tests {
     /// the one before comes again.
     #[tokio::test]
     async fn changes_nobody_read_come_as_one_and_nothing_else_is_lost() {
-        let (reporter, mut events) = Reporter::new();
+        let (reporter, mut events) = Reporter::new(RunId(1));
         reporter.changed();
         reporter.changed();
         reporter.send(Event::Drained);
         reporter.changed();
-        assert!(matches!(events.next().await, Some(Event::Changed)));
+        assert!(matches!(events.recv().await, Some(Event::StatusChanged)));
         reporter.changed();
-        assert!(matches!(events.next().await, Some(Event::Drained)));
-        assert!(matches!(events.next().await, Some(Event::Changed)));
+        assert!(matches!(events.recv().await, Some(Event::Drained)));
+        assert!(matches!(events.recv().await, Some(Event::StatusChanged)));
         drop(reporter);
-        assert!(events.next().await.is_none(), "nothing reports any more");
+        assert!(events.recv().await.is_none(), "nothing reports any more");
     }
 
     /// A receipt counts as signed only where it was signed.

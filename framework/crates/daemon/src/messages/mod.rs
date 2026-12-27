@@ -824,8 +824,9 @@ pub(crate) mod tests {
         assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
     }
 
-    /// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, with
-    /// what Facade Framework saw of the input, also from a daemon that opens the store again.
+    /// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, also
+    /// from a daemon that opens the store again, with what an earlier Facade Framework, which kept
+    /// that, saw of the input.
     #[test]
     fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
         let folder = TestFolder::new("messages-request-seen");
@@ -842,22 +843,27 @@ pub(crate) mod tests {
         else {
             panic!("a new message")
         };
-        post.settle(
-            &[1],
-            Outcome::Failed {
-                reason: DeliveryFailure::SubmissionUnconfirmed,
-                text_written: TextWritten::Full,
-                enter_written: Some(true),
-                seen: Some(DeliverySeen::LineBreak),
-            },
-        );
+        let delivery = Delivery {
+            status: DeliveryStatus::Failure,
+            reason: Some(DeliveryFailure::SubmissionUnconfirmed),
+            seen: Some(DeliverySeen::LineBreak),
+            text_written: TextWritten::Full,
+            enter_written: Some(true),
+            deadline: None,
+            delivered_via: None,
+            delivered_at: None,
+        };
+        let table = &post.deliveries.table;
+        table.settle_messages(&[(1, &delivery)], &[]).unwrap();
+        drop((post, store));
+        let (post, store) = messages_on_disk(&folder);
         let Some(Earlier::Settled(first)) = post
             .find_request(&machine_id, HUMAN, "a2", "r1", None)
             .unwrap()
         else {
             panic!("settled")
         };
-        assert_eq!(first.delivery.seen, Some(DeliverySeen::LineBreak));
+        assert_eq!(first.delivery, delivery);
         let again = |post: &Messages| match post
             .post(fresh(), Some("r1"), Some("win-1"), false)
             .unwrap()
@@ -926,11 +932,8 @@ pub(crate) mod tests {
 
         typist.settle(
             &[2],
-            Outcome::Withdrawn {
+            Outcome::Unissued {
                 reason: DeliveryFailure::Timeout,
-                text_written: TextWritten::None,
-                enter_written: Some(false),
-                seen: None,
             },
         );
         let receipt = withdrawn(&pasting).delivery;
@@ -1103,7 +1106,6 @@ pub(crate) mod tests {
                 reason: DeliveryFailure::SubmissionUnconfirmed,
                 text_written: TextWritten::Full,
                 enter_written: Some(true),
-                seen: None,
             },
         );
         let read = post.read("a2", &MessagesWatchArgs::default()).unwrap();
@@ -1741,7 +1743,6 @@ pub(crate) mod tests {
             reason: DeliveryFailure::Ended,
             text_written: TextWritten::Unknown,
             enter_written: None,
-            seen: None,
         };
         assert_eq!(
             decide(&soon, Some(4), Recipient::Ended, now),

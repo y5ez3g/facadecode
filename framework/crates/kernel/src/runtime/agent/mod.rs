@@ -59,7 +59,7 @@ pub use screen::{
     stop_optional_checkpoints,
 };
 pub use state::{Kept, instant_of, read_kept, state_file};
-pub use typist::{MessageTyping, Typing, TypingAnswer};
+pub use typist::{MessageTyping, Typing};
 pub use viewers::{
     ViewerChange, ViewerReceiver, ViewerSender, ViewerSnapshot, viewer_channel,
     viewer_channel_with_exit,
@@ -72,9 +72,20 @@ pub const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
 pub const FIRST_RUN: u64 = 1;
 
-/// The place a launch holds among those its machine starts at once, given back when it is dropped:
-/// the actor drops it once the CLI's startup settles (START-63).
-pub type StartSlot = Box<dyn Send + Sync>;
+/// A launch's place among those its machine starts at once (START-63). Dropping it gives the place
+/// back, which the actor does once the CLI's startup settles.
+pub struct StartSlot {
+    _place: Box<dyn Send + Sync>,
+}
+
+impl StartSlot {
+    /// The place that `guard` holds until it is dropped.
+    pub fn new(guard: impl Send + Sync + 'static) -> StartSlot {
+        StartSlot {
+            _place: Box::new(guard),
+        }
+    }
+}
 
 /// The pause after an Escape, so that the CLI does not read it with the next key as Alt.
 const ESCAPE_DELAY: Duration = Duration::from_millis(50);
@@ -128,6 +139,7 @@ impl Input {
 }
 
 /// The status and the current terminal facts, taken at one moment.
+#[derive(Clone, Debug)]
 pub struct Inspection {
     pub status: Status,
     pub input: InputInfo,
@@ -523,6 +535,7 @@ impl Shared {
 }
 
 /// Keeps a run from taking input. Dropping it lets the run take input again.
+#[must_use = "the run takes input again once this is dropped"]
 pub struct Refusal {
     shared: Arc<Shared>,
     run: u64,
@@ -560,8 +573,8 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().status.clone()
     }
 
-    /// The status, to be shown to clients now (MSG-48).
-    pub fn show_status(&self) -> Status {
+    /// The status, noted as shown to clients now (MSG-48).
+    pub fn mark_status_shown(&self) -> Status {
         self.shared.show()
     }
 
@@ -686,7 +699,7 @@ impl AgentHandle {
 }
 
 /// What the agent's CLI has completed with the Facade Framework server.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolsStage {
     Initialized,
     Listed,
@@ -788,6 +801,7 @@ impl ToolsConnections {
 }
 
 /// One open connection at a verified stage of an agent's run.
+#[must_use = "the connection counts until this is dropped"]
 pub struct ToolsConnection {
     tools: Arc<watch::Sender<ToolsConnections>>,
     run: u64,
