@@ -1627,9 +1627,9 @@ fn start(home: &TestHome, name: &str, env: &[(&str, &str)], shown: &str) -> Stri
     id
 }
 
-/// Reports `SESSION` as the session of the run of agent `agent`, named `name`, as Muse's
-/// session-start hook does.
-fn report_session(home: &TestHome, agent: &str, name: &str) {
+/// Reports `SESSION` for the current run of `agent`, just as Muse Code's `session-start` hook does.
+/// Further CLI output prompts the daemon to check the session file again.
+fn report_session(home: &TestHome, agent: &str) {
     let runs: Vec<_> = std::fs::read_dir(home.path.join("framework/runs").join(agent))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -1646,12 +1646,6 @@ fn report_session(home: &TestHome, agent: &str, name: &str) {
     let input = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{SESSION}"}}"#);
     let _ = hook.stdin.take().unwrap().write_all(input.as_bytes());
     assert!(hook.wait().unwrap().success());
-    assert!(
-        wait_until(secs(10), || home
-            .agent_from_watch(name)
-            .is_some_and(|listed| listed["session"] == SESSION)),
-        "the run's session is recorded"
-    );
 }
 
 /// `facade send <name> <text> -w`: whether it was delivered, and what it said.
@@ -1674,7 +1668,7 @@ fn msg_33_only_enter_follows_the_paste_even_after_resume() {
         &[("FAKECLI_HINT", "review my changes")],
         "review my changes",
     );
-    report_session(&home, &id, "muse");
+    report_session(&home, &id);
     // A delivery receipt can precede the fake CLI's read and submission log.
     let wait_for_submissions = |count| {
         assert!(
@@ -1701,6 +1695,12 @@ fn msg_33_only_enter_follows_the_paste_even_after_resume() {
             .iter()
             .all(|message| !message.starts_with(' ') && message.contains(" message")),
         "no space of the probe's went in: {messages:?}"
+    );
+    assert!(
+        wait_until(secs(10), || home
+            .agent_from_watch("muse")
+            .is_some_and(|listed| listed["session"] == SESSION)),
+        "the run's session is recorded"
     );
     // A resume is a new launch, with the environment of the command that resumes it.
     home.run_facade_ok(&["stop", "muse"]);

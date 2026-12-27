@@ -167,7 +167,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/own_session.rs:379",
+        "framework/tests/tests/own_session.rs:381",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -530,7 +530,7 @@
       "assertion": "Send over the relay, cancel the request after its inbox receipt, and verify the recipient can read the accepted message once without typing over its draft. Confirm one later terminal submission. Framework MCP tests still cover cancellation before admission.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:592",
+        "framework/tests/tests/mcp_relay.rs:593",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ],
       "test": {
@@ -2336,8 +2336,8 @@
       "assertion": "Complete a compatible takeover while retaining the same Keeper and CLI; verify disjoint Daemon or Keeper offers are refused without replacing the installed build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:851",
-        "framework/tests/tests/takeover.rs:961"
+        "framework/tests/tests/takeover.rs:852",
+        "framework/tests/tests/takeover.rs:962"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2743,7 +2743,7 @@
       "assertion": "Cancel a pending send over the relay using its requestId; verify the cancelled response and confirm nothing was typed or retained for later delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:592",
+        "framework/tests/tests/mcp_relay.rs:593",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -2999,7 +2999,7 @@
       "assertion": "An authenticated agent start confirms a recognized Claude trust choice once when the target home enables YOLO. YOLO off and an unrecognized choice do not confirm trust.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:1004"
+        "framework/tests/tests/yolo.rs:1007"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3039,7 +3039,7 @@
       "assertion": "A Claude start by a person in Shell or VS Code leaves its folder trust prompt pending with YOLO enabled. Only the person's explicit Down and Enter reach the fake CLI.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:861"
+        "framework/tests/tests/yolo.rs:864"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3945,7 +3945,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
-        "framework/tests/tests/hooks.rs:549",
+        "framework/tests/tests/hooks.rs:562",
         "framework/crates/drivers/tests/launch.rs:102"
       ],
       "test": {
@@ -3959,7 +3959,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:756"
+        "framework/tests/tests/hooks.rs:761"
       ],
       "test": {
         "runner": "framework-scenario",

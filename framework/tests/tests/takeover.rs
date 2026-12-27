@@ -174,13 +174,14 @@ fn an_editor_refinds_its_running_agent_after_v1_takeover() {
         before["address"].as_str().unwrap(),
         "BEFORE-UPGRADE",
     ]);
+    // The terminal can echo the text before the CLI reads it. Only the CLI draws the prompt.
     let mut screen = Value::Null;
     assert!(
         wait_until(secs(10), || {
             screen = editor.call_ok("agent.screen", json!({ "target": reference }))["text"].clone();
             screen
                 .as_str()
-                .is_some_and(|text| text.contains("BEFORE-UPGRADE"))
+                .is_some_and(|text| text.contains("❯ BEFORE-UPGRADE"))
         }),
         "{screen}"
     );

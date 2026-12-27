@@ -1171,27 +1171,28 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
     assert!(wait_for_screen_text(&home, &id, "READY"));
     let log = home.path.join("framework/screens").join(&id).join("2.log");
     make_fifo(&log);
+    // Exactly 4 MiB of output passes through the terminal before the actor blocks opening the log.
+    // The producer can exit with no PTY output pending. An open connection or an unanswered call
+    // would keep the daemon awake, so leave neither behind.
     std::fs::write(home.project.join("go"), "").unwrap();
-    let mut asked = 0;
-    assert!(wait_until(secs(10), || {
-        asked = wire.send(
-            "call",
-            json!({ "op": "agent.screen", "args": { "target": id, "lines": 1 } }),
-        );
-        wire.wait_for_response(asked, Duration::from_millis(500))
-            .is_none()
-    }));
-    assert!(wire.wait_for_response(asked, secs(1)).is_none());
-    // Exactly 4 MiB crossed the terminal before log opening blocks: the producer can exit without
-    // pending PTY bytes.
     drop(wire);
-    // The keeper has reported the exit. While the log open blocks the actor, exit saving waits
-    // for the actor to observe it. Both pending jobs must keep the daemon awake.
+    // The keeper reports the exit, but the actor cannot observe it until the log opens. The pending
+    // log write and exit must keep the daemon awake. An idle daemon stops accepting clients after
+    // 30 seconds. Its socket remains until the screens are saved, so check that the daemon answers
+    // a new client.
     home.wait_for_gate("recorded-run-exit");
-    std::thread::sleep(secs(7));
+    std::thread::sleep(secs(35));
+    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let saved = || {
+        let exit = "SELECT exit_at FROM agents WHERE agent_id=?1";
+        let at = store.query_row(exit, [&id], |row| row.get::<_, Option<String>>(0));
+        at.unwrap().is_some()
+    };
+    assert!(!saved(), "the log open blocks the actor");
     assert!(
-        socket_exists(&home.daemon_socket()),
-        "the blocked writer and exit drain are still work"
+        home.hello_result().is_some(),
+        "the blocked writer and exit drain are still work: {}",
+        home.daemon_log()
     );
     let mut read = std::fs::OpenOptions::new()
         .read(true)
@@ -1212,15 +1213,7 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
             }
         }
     });
-    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    assert!(wait_until(secs(5), || store
-        .query_row(
-            "SELECT exit_at FROM agents WHERE agent_id=?1",
-            [&id],
-            |row| row.get::<_, Option<String>>(0)
-        )
-        .unwrap()
-        .is_some()));
+    assert!(wait_until(secs(5), saved));
     home.wait_for_idle_exit();
     drain.join().unwrap();
 }

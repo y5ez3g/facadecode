@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
+use facade_scenarios::resume::KEEPS_WRITING;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -69,6 +70,7 @@ impl Run {
         self.home
             .command(&test_binaries().facade)
             .env("FAKECLI_ARGS", &self.args)
+            .envs([KEEPS_WRITING])
             .args(args)
             .stdin(Stdio::null())
             .output()

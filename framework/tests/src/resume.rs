@@ -44,6 +44,10 @@ pub fn session_file(home: &TestHome, agent: &str) -> std::path::PathBuf {
     runs[0].join("session")
 }
 
+/// Makes the test CLI write a line every half second. If the test runs a hook that writes late, the
+/// extra output prompts the daemon to check the session file again.
+pub const KEEPS_WRITING: (&str, &str) = ("FAKECLI_PRINT_MS", "500");
+
 /// Runs `facade hook session-start` as a CLI's hook would, with `input` on standard input.
 pub fn run_hook(
     home: &TestHome,

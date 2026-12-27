@@ -994,12 +994,13 @@ impl TestHome {
     }
 }
 
-/// A stand-in for `cli` in `bin` that writes the arguments it was given to the file `argv`, one a
-/// line, and waits. It moves the file into place once whole, so a test never reads part of it.
+/// Installs a stand-in for `cli` in `bin`. It writes one argument per line and moves the completed
+/// file to `argv` so a test never reads a partial list. It then writes a blank line every half
+/// second to prompt the daemon to check the session file.
 pub fn stand_in(bin: &Path, cli: &str, argv: &Path) {
     let script = format!(
         "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > '{0}.part'\nmv \
-         '{0}.part' '{0}'\nexec sleep 600\n",
+         '{0}.part' '{0}'\nwhile echo; do sleep 0.5; done\n",
         argv.display()
     );
     install_script(bin, cli, &script);

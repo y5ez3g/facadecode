@@ -7,7 +7,7 @@
 //! status 0 even on error so the CLI can continue.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use facade_kernel::environment;
@@ -257,7 +257,7 @@ fn start_16_a_session_counts_once_its_cli_saved_it() {
 #[test]
 fn the_session_hook_accepts_the_old_skill_flag_and_records_the_session() {
     let home = TestHome::new("hookskill");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
+    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST), KEEPS_WRITING]);
     assert!(records_session(&home, "worker", Some(FIRST)));
     let file = session_file(&home, "a1");
     // An earlier run left its skill beside the session file.
@@ -543,12 +543,25 @@ fn inspected_session(home: &TestHome, name: &str) -> Value {
     home.inspect_agent(name)["agent"]["session"].clone()
 }
 
+/// Waits for the daemon to record [`SESSION`] for this agent. On timeout, the session file and
+/// daemon log help distinguish a failed hook write from a missed read.
+#[track_caller]
+fn expect_session(home: &TestHome, name: &str, file: impl AsRef<Path>) {
+    assert!(
+        wait_until(secs(10), || inspected_session(home, name) == SESSION),
+        "the run's session: {}, its file: {:?}\n{}",
+        inspected_session(home, name),
+        std::fs::read_to_string(file),
+        home.daemon_log()
+    );
+}
+
 /// In a run Facade Framework started, the run's hooks record its own session and do nothing else: they join
 /// no guest and take nothing, and its typist delivers its messages.
 #[test]
 fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
     let home = TestHome::new("ownrun");
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let file = file.to_str().unwrap();
     let own = [("FACADE_AGENT", ada.id.as_str())];
@@ -562,11 +575,7 @@ fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
         started.status.success() && started.stdout.is_empty(),
         "{started:?}"
     );
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "ada") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "ada")
-    );
+    expect_session(&home, "ada", file);
     for (args, input) in [
         (&["title", file][..], "{}".to_string()),
         (
@@ -606,7 +615,7 @@ fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
 fn start_67_a_hook_works_only_in_the_home_its_command_names() {
     let home = TestHome::new("hookhome");
     let other = TestHome::new("hookotherhome");
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let file = file.to_str().unwrap();
     let start = input("SessionStart", SESSION, json!({}));
@@ -657,11 +666,7 @@ fn start_67_a_hook_works_only_in_the_home_its_command_names() {
     ];
     let recorded = hook(&other, &line, &own, &start);
     assert!(recorded.status.success(), "{recorded:?}");
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "ada") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "ada")
-    );
+    expect_session(&home, "ada", file);
     // A run that is gone is no other home's.
     let gone = home.path.join("framework/runs/a9/gone/session");
     let line = [
@@ -755,7 +760,7 @@ fn start_27_antigravity_s_instructions_come_only_from_its_own_run() {
 #[test]
 fn the_prompt_hook_records_the_session_a_prompt_names() {
     let home = TestHome::new("prompthook");
-    let bea = home.start_fake("bea");
+    let bea = home.start_fake_with("bea", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &bea.id);
     let file = file.to_str().unwrap();
     let own = [("FACADE_AGENT", bea.id.as_str())];
@@ -776,11 +781,7 @@ fn the_prompt_hook_records_the_session_a_prompt_names() {
         prompted.status.success() && prompted.stdout.is_empty(),
         "{prompted:?}"
     );
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "bea") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "bea")
-    );
+    expect_session(&home, "bea", file);
 }
 
 /// A hook exits 0 whatever its variables and words: one with a variable that is not UTF-8 records
@@ -790,7 +791,7 @@ fn the_prompt_hook_records_the_session_a_prompt_names() {
 fn a_hook_with_a_variable_or_a_word_that_is_not_utf8_exits_0() {
     use std::os::unix::ffi::OsStrExt;
     let home = TestHome::new("notutf8hook");
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let not_utf8 = std::ffi::OsStr::from_bytes(b"caf\xe9");
     let run = |words: &[&std::ffi::OsStr], input: &str| {
@@ -812,11 +813,7 @@ fn a_hook_with_a_variable_or_a_word_that_is_not_utf8_exits_0() {
     let start = [std::ffi::OsStr::new("session-start"), file.as_os_str()];
     let recorded = run(&start, &input("SessionStart", SESSION, json!({})));
     assert!(recorded.status.success(), "{recorded:?}");
-    assert!(
-        wait_until(secs(10), || inspected_session(&home, "ada") == SESSION),
-        "the run's session: {}",
-        inspected_session(&home, "ada")
-    );
+    expect_session(&home, "ada", &file);
     let other = "0c5d1f6e-8a51-4f8e-9a3b-6f0e2d7c4b19";
     let unknown = run(
         &[start[0], start[1], not_utf8],
@@ -860,7 +857,7 @@ fn shell_22_hooks_never_start_facade_and_always_exit_0() {
         !socket_exists(&home.daemon_socket()),
         "a hook started Facade Framework"
     );
-    let ada = home.start_fake("ada");
+    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);
     let job = hook(
         &home,
