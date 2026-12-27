@@ -23,12 +23,10 @@ use facade_kernel::launch::LaunchOrigin;
 use std::path::Path;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::agent::{self, ActorStart, AgentCommand, AgentHandle, Kept, ScreenStart, StateStart};
 use crate::command_line::{self, Configured};
 use crate::lifecycle::Work;
 use crate::messages::{self, Due, OwedResult, PromptWatch};
 use crate::resume::SessionNameRead;
-use crate::runs::{ExitSink, FirstRead, RunExit, RunKind, RunRequest};
 use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
 use crate::windows::Destination;
@@ -36,6 +34,10 @@ use crate::{
     Cancel, Daemon, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, gate_for_test,
     log, pause_for_test,
 };
+use facade_kernel::runtime::agent::{
+    self, ActorStart, AgentCommand, AgentHandle, Kept, ScreenStart, StateStart,
+};
+use facade_kernel::runtime::runs::{ExitSink, FirstRead, RunExit, RunKind, RunRequest};
 
 /// The stop worker's wait for exit, including the keeper request and its hang-up grace.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -971,7 +973,8 @@ impl Daemon {
                 .runs
                 .environment_of(id)
                 .map_err(|err| unreadable(err.to_string()))?;
-            crate::runs::creator_environment(read, cli).map_err(|why| unreadable(why.into()))
+            facade_kernel::runtime::runs::creator_environment(read, cli)
+                .map_err(|why| unreadable(why.into()))
         })
     }
 
@@ -1534,7 +1537,7 @@ impl Daemon {
         source: Option<CreationSource>,
         creator: Option<&AgentRef>,
         creator_name: Option<&str>,
-    ) -> Result<crate::runs::PreparedRun, ErrorBody> {
+    ) -> Result<facade_kernel::runtime::runs::PreparedRun, ErrorBody> {
         let projection = self.run_instructions(
             request.id,
             request.cwd,

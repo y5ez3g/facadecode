@@ -22,7 +22,6 @@ use facade_kernel::session;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::agent::{AgentHandle, ToolsStage};
 use crate::catalog::{self, catalog};
 use crate::delivery::missing_reply_inbox;
 use crate::guests::{GuestJoin, RelayProcess};
@@ -33,9 +32,10 @@ use crate::mcp::{
     InboxOutput, Initialization, Relay, RelayHelloParams,
 };
 use crate::messages::{InboxRead, InboxSelection};
-use crate::runs::RunIdentity;
 use crate::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::{Cancel, Daemon, api, blocking_in_place, log};
+use facade_kernel::runtime::agent::{AgentHandle, ToolsStage};
+use facade_kernel::runtime::runs::RunIdentity;
 
 struct RelayEvidence {
     process: RelayProcess,

@@ -18,9 +18,9 @@ use super::{
     Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
     RESPONSE_GRACE, Settled, warn,
 };
-use crate::agent::ledger::{Outcome, failure_warning};
 use crate::blocking_in_place;
 use crate::store::{Settlement, Store};
+use facade_kernel::runtime::agent::ledger::{Outcome, failure_warning};
 
 impl Messages {
     /// Saves an exit with its local notice or the result owed by its failed first prompt.

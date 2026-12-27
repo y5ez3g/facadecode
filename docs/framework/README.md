@@ -51,11 +51,11 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | [Engineering](islands/engineering.md) | Engineering and compatibility rules, large changes across islands |
 | [base](islands/base.md) | Shared protocols, platform code, settings and the texts a model reads |
 | [screen](islands/screen.md) | The headless terminal behind every agent |
-| [kernel](islands/kernel.md) | What every CLI shares: how it is started, given tools and read |
+| [kernel](islands/kernel.md), [kernel: agent](islands/kernel-agent.md), [kernel: runs](islands/kernel-runs.md) | What every CLI shares: how it is started, given tools and read; and the running agents |
 | [drivers](islands/drivers.md), [terminal input](islands/terminal-input.md) | What Facade Framework knows of each CLI |
 | [keeper](islands/keeper.md) | The parent of every CLI, holding its terminal |
 | [relay](islands/relay.md) | `facade-mcp`, between a CLI's MCP client and the daemon |
-| [daemon](islands/daemon.md), [daemon: agent](islands/daemon-agent.md), [daemon: modules](islands/daemon-modules.md) | The agents, the store, messages, machines and the protocol server |
+| [daemon](islands/daemon.md), [daemon: modules](islands/daemon-modules.md) | The list of agents, the store, messages, machines and the protocol server |
 | [facade](islands/facade.md) | The `facade` program: Shell commands, Attach, hooks and machine commands |
 
 ### Quality: how it is proven

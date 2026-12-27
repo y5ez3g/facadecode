@@ -2,19 +2,19 @@
 
 ## Guide
 
-The headless terminal behind every agent: it takes a CLI's output and keeps the cells, scrollback
-and modes a real terminal would. Crate `facade-screen`, folder `framework/crates/screen`. It is an
-island of its own because it is pure computation that several islands share: the daemon runs one
-per agent, the kernel reads its views, and the scenario tests use it as a viewer's terminal.
+The headless terminal behind every agent: it takes a CLI's output and keeps the cells, scrollback and modes a real
+terminal would. Crate `facade-screen`, folder `framework/crates/screen`. It is an island of its own because it is pure
+computation that several islands share: the kernel runs one per agent and reads its views, Shell Attach draws with one,
+and the scenario tests use it as a viewer's terminal.
 
 ```mermaid
 flowchart LR
     O["CLI output"] --> S["Screen<br/>facade-screen"]
     S -->|query replies| T["the run's terminal"]
     S -->|viewer output, redraws| V["viewers: Shell Attach, VS Code"]
-    S -->|status events, views| D["daemon: state, readiness, typist"]
+    S -->|status events, views| A["kernel runtime: state, readiness, typist"]
     S -->|ScreenView| K["kernel: Frame, input and state readers"]
-    K --> D
+    K --> A
 ```
 
 ### What it owns
@@ -48,8 +48,7 @@ It owns no files, processes, sockets, threads or locks shared with anyone.
 
 It never does these:
 
-- Depend on another Facade Framework crate, or know about agents, CLIs, runs, the screen log or the daemon's
-  states.
+- Depend on another Facade Framework crate, or know about agents, their states, CLIs, runs or the screen log.
 - Touch the disk, start processes or threads, or read the clock. The only time it handles is the
   deadline alacritty puts on a synchronized update.
 - Reply with a color it was not given, or reply to an OSC 4 query above index 15, any other color
@@ -60,12 +59,13 @@ It never does these:
 
 | Who | What it uses | Where |
 | --- | --- | --- |
-| Daemon, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `daemon/src/agent/screen/` |
-| Daemon, the agent actor | `feed_observing`, `ParsedOutput`, paint tracking, status glyph, `read`, restart output | `daemon/src/agent/actor.rs` |
-| Daemon, viewers | `redraw` | `daemon/src/agent/viewers.rs` |
-| Daemon, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `daemon/src/agent/state.rs`, `readiness.rs` |
-| Daemon, the frame its readers share | `revision` | `daemon/src/agent/frames.rs` |
+| Kernel, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `kernel/src/runtime/agent/screen/` |
+| Kernel, the agent actor | `feed_observing`, `ParsedOutput`, paint tracking, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor.rs` |
+| Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
+| Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
+| Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
 | Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/reading.rs` |
+| Daemon | `TerminalColors`, for the colors a launch brings | `daemon/src/presence.rs` |
 | Shell Attach | Viewport redraws, scrollback and selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
 | Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/input_box.rs`, `kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
@@ -210,9 +210,9 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 
 `Screen` is the whole surface; the other public types supply its colors or hold its methods' results.
 
-**Daemon, agent's screen** (`daemon/src/agent/screen/`, the screen and its screen log):
+**Kernel, agent's screen** (`kernel/src/runtime/agent/screen/`, the screen and its screen log):
 
-- `Screen::new(cols, rows, scrollback) -> Screen`; the daemon uses 10,000 rows.
+- `Screen::new(cols, rows, scrollback) -> Screen`; an agent's screen has 10,000 rows.
 - `feed(&mut self, &[u8]) -> ParsedOutput`, `resize(&mut self, cols, rows)`.
 - `feed_observing` lets its reader inspect complete frames in order, including each applied
   synchronized update when several finish in one read. `CursorRowWrites` indicates whether the frame
@@ -247,7 +247,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   receives output. The parsed start and end of each update have the same effect across reads.
   An update reopened after a tab-stop change still holds back the rest of its frame.
 
-**Daemon, agent actor** (`daemon/src/agent/actor.rs`):
+**Kernel, agent actor** (`kernel/src/runtime/agent/actor.rs`):
 
 - `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
   output order, including synchronized frames within one read. For each frame, the observer receives
@@ -278,10 +278,9 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   During an open synchronized update, later title sequences use the new glyph immediately and
   the setter returns empty bytes. When `feed` or `end_synchronized_update` closes the update,
   its `viewer_output` ends with the eligible title and the current glyph, if set.
-- A timer on `synchronized_update_deadline()` releases buffered output for display.
-  `awaiting_sync_end()` stays true after that timeout until the CLI explicitly closes the
-  synchronized update, the daemon closes it on recovery (MSG-43) or a new run starts. A display
-  timeout cannot confirm delivery (MSG-35).
+- A timer on `synchronized_update_deadline()` releases buffered output for display. `awaiting_sync_end()` stays true
+  after that timeout until the CLI explicitly closes the synchronized update, the agent's actor closes it on recovery
+  (MSG-43) or a new run starts. A display timeout cannot confirm delivery (MSG-35).
 - `end_synchronized_update_retaining_input()` makes the timed-out update visible. Writes from that
   update do not count toward a new frame. The observer can receive frames again when the CLI closes
   the update or starts another one. An input boundary, screen switch, reset or resize can also end
@@ -298,9 +297,9 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   `OSC 7501 ; facade-title-reset ST` clears title negotiation and preserves the native title.
   Screen consumes the marker without a status event, query reply or viewer output.
 
-**Daemon, viewers** (`daemon/src/agent/viewers.rs`): `redraw(keep_scrollback, include_scrollback)`,
-which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw waits while
-`synchronized_update_deadline()` is set.
+**Kernel, viewers** (`kernel/src/runtime/agent/viewers.rs`): `redraw(keep_scrollback, include_scrollback)`, which
+replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw waits while `synchronized_update_deadline()`
+is set.
 
 **Shell, Attach** (`facade/src/attach.rs`):
 
@@ -336,11 +335,11 @@ which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw
   units per tick, positive for up, and Shift, Alt and Ctrl bits 4, 8 and 16. It returns `None`
   without tracking or when the input cannot produce a report.
 
-**Daemon, state and readiness** (`daemon/src/agent/state.rs`, `readiness.rs`):
+**Kernel, state and readiness** (`kernel/src/runtime/agent/state.rs`, `readiness.rs`):
 
 - `StatusEvent { Asked, Report(StatusReport), Reset, ShellPrompt }`,
-  `StatusReport { state: Option<ReportedState>, kind: Option<BlockKind>, text: Option<String> }`.
-  `BlockKind` keeps the word OSC 7501 uses; the daemon turns it into its own `WaitKind`.
+  `StatusReport { state: Option<ReportedState>, kind: Option<BlockKind>, text: Option<String> }`. `BlockKind` keeps the
+  word OSC 7501 uses; the kernel's agent state turns it into a `WaitKind`.
 - `view() -> ScreenView`, and `revision()`, which changes whenever what a view shows can have changed.
 
 **Kernel and Drivers** (`kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols, continues,

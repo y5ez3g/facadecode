@@ -275,7 +275,7 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 - A command that cannot reach the daemon and finds no daemon or keeper running
   uses `facade_base::programs::start_keeper()` (`crates/facade/src/daemon_client.rs`).
 - The daemon uses `facade_base::service::launch` with the published `facade` launcher when it
-  replaces an ended keeper (`crates/daemon/src/runs/keeper_link`).
+  replaces an ended keeper (`crates/kernel/src/runtime/runs/keeper_link`).
 - Both read the startup report on `FACADE_STARTUP_CHANNEL`: `started`, `contention` or
   `failed <reason>`.
 

@@ -954,12 +954,12 @@ mod tests {
     use facade_base::programs::Held;
     use serde_json::json;
 
-    use crate::agent::AgentHandle;
     use crate::network::Network;
     use crate::resume::ResumeFilter;
-    use crate::runs::Runs;
     use crate::store::Store;
     use facade_base::test_support::TestFolder;
+    use facade_kernel::runtime::agent::AgentHandle;
+    use facade_kernel::runtime::runs::Runs;
 
     const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 

@@ -31,10 +31,6 @@ use facade_base::{
 use tokio::sync::{OwnedRwLockReadGuard, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::agent::ledger::Outcome;
-use crate::agent::{
-    self, AgentCommand, AgentHandle, Input, InputRejection, MessageTyping, Submission,
-};
 use crate::api;
 use crate::command_replies::{Answer, CommandWait};
 use crate::lifecycle::{RelayLink, Work};
@@ -47,6 +43,10 @@ use crate::service::{Forwarded, sender_from};
 use crate::store::{SendRoute, SendRouteBinding};
 use crate::{
     Cancel, Daemon, MAX_TERMINAL_SEND, delivery_limit, gate_for_test, log, send_route_cutoff,
+};
+use facade_kernel::runtime::agent::ledger::Outcome;
+use facade_kernel::runtime::agent::{
+    self, AgentCommand, AgentHandle, Input, InputRejection, MessageTyping, Submission,
 };
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};

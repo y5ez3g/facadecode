@@ -191,7 +191,15 @@ impl Configured {
             return Ok(());
         };
         let args = &self.options.args;
-        crate::runs::check_version(&self.entry, program, folder, &self.env, args, budget).await
+        facade_kernel::runtime::runs::check_version(
+            &self.entry,
+            program,
+            folder,
+            &self.env,
+            args,
+            budget,
+        )
+        .await
     }
 }
 
@@ -312,7 +320,10 @@ impl Daemon {
                 .context(async {
                     let (mut environment, home) = read_login_environment().await?;
                     blocking_in_place(|| {
-                        crate::runs::restore_launch_environment(&mut environment, None);
+                        facade_kernel::runtime::runs::restore_launch_environment(
+                            &mut environment,
+                            None,
+                        );
                     });
                     Ok(login_inventory::LoginContext { environment, home })
                 })
@@ -342,7 +353,9 @@ impl Daemon {
                 (environment, folder.unwrap_or(home))
             }
         };
-        blocking_in_place(|| crate::runs::restore_launch_environment(&mut environment, None));
+        blocking_in_place(|| {
+            facade_kernel::runtime::runs::restore_launch_environment(&mut environment, None)
+        });
         Ok((environment, folder))
     }
 

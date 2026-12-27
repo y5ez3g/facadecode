@@ -2,11 +2,13 @@
 
 ## Guide
 
-How Facade Framework runs a coding CLI. The kernel holds the driver interface that each CLI's driver implements and the
-algorithms every CLI shares: finding the program, composing its command and environment, wiring its tools, reading its
-sessions, encoding typed input and reading its screen. It knows no CLI by name; the [drivers](drivers.md) crate supplies
-the drivers, and `facade` installs their catalog when it starts. Crate `facade-kernel`, folder
-`framework/crates/kernel/`. It is a library; it starts no program.
+How Facade Framework runs a coding CLI. The kernel holds the driver interface that each CLI's driver implements, the
+algorithms every CLI shares and the running agents. The shared algorithms find the program, compose its command and
+environment, wire its tools, read its sessions, encode typed input and read its screen. The running agents are its
+module `runtime`, which has two parts and a page each: [runs](kernel-runs.md) starts and stops a CLI through the keeper,
+and [agent](kernel-agent.md) holds its terminal and screen, types into it and says what it is doing. The kernel knows no
+CLI by name; the [drivers](drivers.md) crate supplies the drivers, and `facade` installs their catalog when it starts.
+Crate `facade-kernel`, folder `framework/crates/kernel/`. It is a library that the daemon and `facade` use.
 
 ```mermaid
 flowchart LR
@@ -14,9 +16,11 @@ flowchart LR
     I["facade: installs the catalog"] --> CAT
     CAT --> L["entries, launch, arguments, project, mcp, session, history, environment, config"]
     CAT --> RD["reading, input_box, typing"]
-    L --> D["daemon: start, resume, runs, saved sessions"]
+    L --> D["daemon: start, resume, saved sessions"]
     L --> H["facade hook"]
-    RD --> A["daemon: agent, typist, state"]
+    L --> RU["runs: keeper_link, preparation"]
+    RD --> A["agent: screen, state, typist"]
+    D --> RU & A
 ```
 
 ### What it owns
@@ -33,6 +37,8 @@ flowchart LR
 - The [child modules](#children) handle the `clis` table in `facade.json`, program discovery, launches, shared project
   entries, MCP connections, sessions and hooks, screen frames and their interpretation, and typing.
 - The format of a run's session file ([sessions](#sessions)).
+- The running agents: the keeper connection and each run's files ([runs](kernel-runs.md)), and each agent's terminal,
+  screen and state ([agent](kernel-agent.md)).
 
 The daemon and `facade` ask the kernel's functions about a CLI and never read its JSON themselves (ARCH-6).
 
@@ -41,17 +47,20 @@ The daemon and `facade` ask the kernel's functions about a CLI and never read it
 It never does these:
 
 - Names a CLI, or holds an option that a CLI's file holds (ARCH-6, ENG-5).
-- Starts a program, connects to the daemon or holds runtime state.
-- Reads a screen itself: it is given a [Frame](../../../framework/crates/kernel/src/reading.rs), and every reader of
-  that frame is given the same one.
-- Writes a file other than a run's session file. It builds configuration in memory, and the daemon writes it.
+- Touches the daemon's database, or decides who may reach an agent, what a message says or whom a notice goes to.
+- Outside `runtime`: starts a program, holds runtime state, or writes a file other than a run's session file.
+  The other modules build configuration in memory, and `runs` writes it.
+- Outside `runtime::agent`, reads a screen itself: `agent` takes a
+  [Frame](../../../framework/crates/kernel/src/reading.rs) of it, and every reader of that frame is given the same one.
 
 ### Who it talks to
 
 | Who | What it asks the kernel | Where |
 | --- | --- | --- |
 | `facade` | Installs the drivers crate's catalog when it starts; `facade hook` reads and answers a CLI's hooks | [sessions](#sessions), [wiring](#wiring) |
-| The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries, project entries, saved sessions, the wait, state and message box a frame shows, and the bytes to type | [Interface](#interface) |
+| The daemon | To start, stop and watch agents, type into them and deliver messages | [runs](kernel-runs.md), [agent](kernel-agent.md) |
+| The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries and saved sessions | [Interface](#interface) |
+| The keeper | To start, stop and hand over CLIs, over Keeper API v1 | [runs](kernel-runs.md#keeper_link) |
 | The drivers crate | Each CLI's driver implements the kernel's parts, and a `Registration` names the CLI, its file and its driver | [drivers](drivers.md#a-clis-driver) |
 | Scenario tests | The shared names and tools, such as `session::run_folder`, `session::SESSION_FILE` and `reading::read_wait` | [sessions](#sessions) |
 
@@ -61,11 +70,13 @@ It never does these:
   model's errors, `key_input` and `terminal` for typing, `start` for a launch's context, and `base64` for encoded
   PowerShell hooks.
 - `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/reading.rs) is taken from.
-- memchr, regex, rusqlite, schemars, serde, serde_json, sha2, toml, toml_edit and unicode-width.
+- anyhow, memchr, regex, rusqlite, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
+- The [drivers](drivers.md) crate, only in its tests of running agents (`tests/runtime.rs`).
 
 ### Children
 
-Each child module has its own file at `framework/crates/kernel/src/<child>.rs`. Other crates access its public items
+Each child module has its own file at `framework/crates/kernel/src/<child>.rs`, or a folder of that name for the two
+parts of the running agents. Other crates access its public items
 through `facade_kernel::<child>::<name>`. A module in a numbered layer may depend on `catalog` and on modules in
 lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct dependencies in production code,
 excluding `catalog`.
@@ -85,6 +96,8 @@ excluding `catalog`.
 | 5 | `entries` | Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch | `arguments`, `session` | [command_line](#command_line) |
 | 5 | `project` | Defines how to add, recognize and remove shared project entries, including entries from earlier versions | `config`, `environment`, `mcp` | [wiring](#wiring) |
 | 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
+| 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
+| 8 | `runtime::agent` | Holds a running agent's terminal, screen and state, and types into it | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
 
 Each `Cli` pairs a validated `Profile` with a driver. Two rules govern how the modules share these definitions.
 
@@ -289,7 +302,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `launch_version_probe(program, folder, env, launch_args)` and `check_launch_version(output)`.
 
     For a custom program, the `type` field has the value `"custom"`, defined by `catalog::PROGRAM_TYPE`.
-  - To daemon (`agent/readiness.rs`): the kernel's `TrustQuestion`, through `reading::startup`. It is the
+  - To `agent/readiness.rs`: the `TrustQuestion`, through `reading::startup`. It is the
     screen question that a CLI with no other way to trust the folder shows, and Facade Framework answers it.
 
 ### dialogs
@@ -723,6 +736,8 @@ session-start hook. Each driver handles its CLI's settings, plugins, server conf
   gets a method with a default.
 - **Tests.** `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel` from `framework/`, then the drivers
   crate's tests, as [drivers](drivers.md#change-guide) says, which run the kernel with every CLI's file and recordings.
+  The tests of `runtime` need the real drivers, which build on this crate, so they build as a target of their
+  own: `-p facade-kernel --test runtime`.
 
 Read the code in this order:
 

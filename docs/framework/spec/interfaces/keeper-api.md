@@ -145,7 +145,7 @@ sequenceDiagram
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | KAPI-1 | WHEN the daemon sends `hello`, THE keeper MUST select the highest common version and list its held agents, or answer `invalid_argument` for a malformed offer and `protocol_incompatible` with its supported versions for a disjoint one. | `framework/crates/keeper/src/runtime.rs` `admit`; `framework/crates/keeper/src/link.rs` `set_api_version` | `framework/tests/tests/keeper.rs` `keeper_v1_handshake_and_native_terminal_ownership`; `framework/tests/tests/protocol.rs` `a_prerelease_range_offer_is_refused_and_the_keeper_keeps_the_live_process` | implemented |
-| KAPI-2 | IF a connecting process is not the daemon recorded in `framework/daemon.lock` (user, PID and birth), THEN THE keeper MUST refuse it; THE daemon MUST authenticate the keeper against `framework/keeper.lock`. | `framework/crates/keeper/src/link.rs` `prove`; `framework/crates/daemon/src/runs/keeper_link/client.rs` | `framework/tests/tests/keeper.rs` `the_keeper_refuses_every_process_but_its_own_daemon_at_hello` | implemented |
+| KAPI-2 | IF a connecting process is not the daemon recorded in `framework/daemon.lock` (user, PID and birth), THEN THE keeper MUST refuse it; THE daemon MUST authenticate the keeper against `framework/keeper.lock`. | `framework/crates/keeper/src/link.rs` `prove`; `framework/crates/kernel/src/runtime/runs/keeper_link/client.rs` | `framework/tests/tests/keeper.rs` `the_keeper_refuses_every_process_but_its_own_daemon_at_hello` | implemented |
 | KAPI-3 | IF a call precedes a successful `hello`, or names an unknown operation or field, THEN THE keeper MUST answer `invalid_argument`. | `framework/crates/base/src/protocol/api_v1/keeper.rs` `decode_call`; `framework/crates/keeper/src/runtime.rs` `unexpected_terminal` | `framework/crates/base/tests/guide_examples.rs` `keeper_examples_match_the_published_schema` | implemented |
 | KAPI-4 | WHEN `agent.start` arrives, THE keeper MUST start the CLI as its child in a new terminal (Unix: a PTY in its own session and process group; Windows: a pseudo console in its own job), keep one terminal copy and answer with the PID, birth and a terminal copy. | `framework/crates/keeper/src/cli.rs` `spawn`; `framework/crates/keeper/src/terminal.rs` `open` | `framework/tests/tests/keeper.rs` `keeper_v1_handshake_and_native_terminal_ownership`, `agents_do_not_inherit_other_ptys_or_launcher_fds` | implemented |
 | KAPI-5 | WHEN a sync gives or takes a terminal, THE keeper MUST match the PID and birth, and answer `invalid_argument` when both sides hold the CLI with different identities. | `framework/crates/keeper/src/cli.rs` `adopt`, `share_master` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal` | implemented |
@@ -291,7 +291,7 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
   regions of this file.
 - The `jsonl` examples here (lanes `keeper` and `keeper-windows`) are checked by
   `cargo test -p facade-base --test guide_examples`.
-- Behavior: `framework/crates/keeper/` and `framework/crates/daemon/src/runs/keeper_link/`; run
+- Behavior: `framework/crates/keeper/` and `framework/crates/kernel/src/runtime/runs/keeper_link/`; run
   `cargo test -p facade-scenarios --test keeper --test lifecycle --test notices`.
 - Version changes follow DAPI-41 in the [daemon API](daemon-api.md): the keeper's versions are its own.
 

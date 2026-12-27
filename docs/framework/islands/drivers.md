@@ -10,7 +10,7 @@ way. The daemon asks the kernel, not Drivers. Crate `facade-drivers`, folder `fr
 rule file and driver are in `src/<cli>/`. Its recordings are in `tests/cases/<cli>/`. It is a library; it starts no
 program.
 
-See [terminal input](terminal-input.md) for how the daemon uses dialog and input box readings.
+See [terminal input](terminal-input.md) for how the kernel uses dialog and input box readings.
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,8 @@ flowchart LR
     CAT --> I["facade: installs the catalog"]
     I --> K["kernel: Catalog, Cli"]
     K --> M
-    K --> D["daemon: launch, resume, readings, sessions"]
+    K --> D["daemon: command line, resume, saved sessions"]
+    K --> RT["kernel runtime: launch, readings, session reports"]
     K --> HK["facade hook"]
 ```
 

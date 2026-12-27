@@ -31,7 +31,6 @@ use crate::catalog::{self, catalog};
 use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 
-use crate::agent::AgentHandle;
 use crate::api;
 use crate::network_operations::{LIST_DEADLINE, Query, machine_query_result, require_person};
 use crate::operations::{RestartRequest, StartOrigin, StartRequest};
@@ -40,6 +39,7 @@ use crate::service::{
     check_size, launch_environment, sender_from, shell_launch_colors, shell_unattended, value_of,
 };
 use crate::{Daemon, blocking_in_place, command_line};
+use facade_kernel::runtime::agent::AgentHandle;
 
 #[derive(Default)]
 pub(crate) struct ResumeFilter {

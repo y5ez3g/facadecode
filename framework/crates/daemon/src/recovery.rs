@@ -40,13 +40,15 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::agent::ledger::Outcome;
-use crate::agent::{self, ActorStart, AgentHandle, MessageTyping, ScreenStart, StateStart};
 use crate::lifecycle::Work;
 use crate::messages::{self, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
 use crate::store::{AgentRecord, KeptMessage};
 use crate::{Daemon, blocking_in_place};
+use facade_kernel::runtime::agent::ledger::Outcome;
+use facade_kernel::runtime::agent::{
+    self, ActorStart, AgentHandle, MessageTyping, ScreenStart, StateStart,
+};
 
 /// How many agents recover at once: bounds the keeper's requests and the memory screen replays
 /// take.
@@ -131,9 +133,9 @@ impl Daemon {
                 .take_keeper_only(
                     run,
                     if unreadable {
-                        crate::runs::KeeperOnly::Unreadable
+                        facade_kernel::runtime::runs::KeeperOnly::Unreadable
                     } else {
-                        crate::runs::KeeperOnly::NoRecord
+                        facade_kernel::runtime::runs::KeeperOnly::NoRecord
                     },
                 )
                 .await
@@ -181,7 +183,7 @@ impl Daemon {
                     agent::FIRST_RUN,
                     committed,
                     handle.output_seen(),
-                    crate::runs::FirstRead::AfterOutput,
+                    facade_kernel::runtime::runs::FirstRead::AfterOutput,
                 );
             }
             match then {
@@ -294,7 +296,7 @@ impl Daemon {
                     self.runs.restore_credential(
                         run,
                         agent::FIRST_RUN,
-                        crate::runs::RunCredentialRecord {
+                        facade_kernel::runtime::runs::RunCredentialRecord {
                             digest,
                             process: kept.process,
                         },

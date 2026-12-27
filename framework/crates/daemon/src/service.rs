@@ -40,7 +40,6 @@ use serde_json::Value;
 use tokio::io::BufReader;
 use tokio::sync::{oneshot, watch};
 
-use crate::agent::{AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, TypingAnswer};
 use crate::api;
 use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
@@ -54,6 +53,9 @@ use crate::server::{self, CallStatus, Client, WhenFull};
 use crate::startup_slots::{StartupNotice, StartupWait};
 use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, blocking_in_place, effect_time_left};
+use facade_kernel::runtime::agent::{
+    AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, TypingAnswer,
+};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 

@@ -10,12 +10,12 @@ use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::{ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 
-use crate::agent::{AgentHandle, StopAnswer, StopTicket, StoppedRun};
 use crate::lifecycle::{Work, WorkGuard};
 use crate::operations::agent_stopped;
 use crate::service::agent_label_of;
 use crate::startup_slots::StartupSlots;
 use crate::{Cancel, Daemon, effect_time_left, log};
+use facade_kernel::runtime::agent::{AgentHandle, StopAnswer, StopTicket, StoppedRun};
 
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
@@ -202,18 +202,20 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::agent::{
+    use crate::network::Network;
+    use crate::store::Store;
+    use facade_kernel::runtime::agent::{
         self, ActorStart, AgentCommand, Kept, MAX_QUEUED_COMMANDS, ScreenStart, StateStart,
     };
-    use crate::network::Network;
-    use crate::runs::{Runs, ToolsGiven};
-    use crate::store::Store;
+    use facade_kernel::runtime::runs::{Runs, ToolsGiven};
 
     const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
     const FIVE_SECONDS: Duration = Duration::from_secs(5);
 
     /// A daemon over an empty store, with no process and no background task started.
     fn daemon(folder: &Path) -> Arc<Daemon> {
+        // The kernel finds an agent's CLI among those a test installs here.
+        crate::catalog::catalog();
         let machine = ConnectedMachine {
             machine_id: MACHINE.into(),
             boot_id: facade_base::model::machine::new_boot_id(),

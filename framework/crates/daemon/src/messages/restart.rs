@@ -6,9 +6,9 @@ use facade_base::model::message::{DeliveryFailure, HUMAN, Message, TextWritten};
 use tokio::sync::watch;
 
 use super::{Deliveries, Messages, OwedResult, Settled};
-use crate::agent::ledger::Outcome;
 use crate::store::KeptMessage;
 use crate::{blocking_in_place, delivery_ceiling, delivery_limit};
+use facade_kernel::runtime::agent::ledger::Outcome;
 
 impl Messages {
     /// The agent messages the daemon before this one left pending, oldest first, each with the

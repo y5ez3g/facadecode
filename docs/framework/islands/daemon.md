@@ -6,9 +6,10 @@ The daemon manages one Facade home's agents. It serves the shell, the editor, MC
 machines. The crate is `facade-daemon` in `framework/crates/daemon/`. The command `facade daemon` runs its
 public `run()` entry point.
 
-The daemon is the largest island, so its documentation has three pages: this one for the layer, its store and its
-interfaces; [daemon: agent](daemon-agent.md) for the agent actor and its seven children; and
-[daemon: modules](daemon-modules.md) for messages, runs, records, locations, network, guests, lifecycle, server and MCP.
+Its documentation has two pages: this one for the layer, its store and its interfaces, and
+[daemon: modules](daemon-modules.md) for messages, records, locations, network, guests, lifecycle, server and MCP. The
+[kernel](kernel.md) runs the agents: the daemon decides which start, stop and resume and who may reach them, and calls
+the kernel's [agent](kernel-agent.md) and [runs](kernel-runs.md) for the rest.
 
 ```mermaid
 flowchart LR
@@ -19,8 +20,8 @@ flowchart LR
     SV --> L["daemon layer: Daemon, operations, delivery"]
     NW --> L
     L --> ST["store: framework/facade.db"]
-    L --> AG["agent actors"]
-    L --> RU["runs"]
+    L --> AG["kernel: agent actors"]
+    L --> RU["kernel: runs"]
     RU <-->|Keeper API v1| K["keeper"]
     L --> MS["messages"]
     L --> MC["mcp"]
@@ -60,7 +61,7 @@ flowchart LR
 | Shell, VS Code and other API clients | Daemon API v1 on the daemon socket | [Daemon API](../spec/interfaces/daemon-api.md), [server](daemon-modules.md#server) |
 | MCP relays | The `relay:1` hello, then MCP lines | [mcp](daemon-modules.md#mcp), [relay](relay.md) |
 | Peer daemons | Machine sessions over SSH, forwarding along routes | [network](daemon-modules.md#network) |
-| The keeper | Keeper API v1 on the keeper socket, with terminal copies | [runs](daemon-modules.md#runs), [Keeper API](../spec/interfaces/keeper-api.md) |
+| The keeper | Keeper API v1 on the keeper socket, with terminal copies | [kernel: runs](kernel-runs.md), [Keeper API](../spec/interfaces/keeper-api.md) |
 | The `facade` program | `run()`, `offline_machine_name()` and `unsearched_machines()` | [Interface](#interface) |
 
 #### Depends on
@@ -68,19 +69,17 @@ flowchart LR
 - [Base](base.md) for protocol types and framing, addresses, paths, settings, process identity,
   file permissions, service locks, the login shell and the files it reads, and the instructions
   given to models.
-- [Screen](screen.md) for the terminal grid, and the kernel (`framework/crates/kernel/`) for launches,
-  input, state, private tool configuration and the CLI's saved sessions. The `facade` program installs the
-  catalog of [Drivers](drivers.md), and the daemon reaches it through the kernel. Only the daemon's tests depend
-  directly on the drivers crate.
+- The [kernel](kernel.md) for the running agents and their runs, launches and the CLI's saved sessions, and
+  [Screen](screen.md) for the terminal's colors and text. The `facade` program installs the catalog of
+  [Drivers](drivers.md), and the daemon reaches it through the kernel. Only the daemon's tests depend directly on the
+  drivers crate.
 
 ### Children
 
 | Child | Owns | Page |
 | --- | --- | --- |
-| `agent` | One actor per agent: terminal, screen, state, glyph, typist, viewers, readiness | [daemon: agent](daemon-agent.md) |
 | `messages` | Message numbers, delivery state, inbox reads and settlement | [daemon: modules](daemon-modules.md#messages) |
 | `store` | SQLite schema, migrations, table handles and transactions | [Storage format and migrations](#storage-format-and-migrations) |
-| `runs` | The keeper link, the run registry, run folders, plugins and session following | [daemon: modules](daemon-modules.md#runs) |
 | `records` | Agent numbers, default names and target lookup | [daemon: modules](daemon-modules.md#records) |
 | `windows` | Working locations, start preflight and worktree creation | [daemon: modules](daemon-modules.md#windows-and-locations) |
 | `network` | Machine handshakes, routes, forwarded calls and saved SSH transport | [daemon: modules](daemon-modules.md#network) |
@@ -286,12 +285,12 @@ migration, including fresh initialization, and has no production reader for it.
 [Legacy machine snapshot](../../../framework/crates/daemon/src/store/machines.rs) (`add_tables`) ·
 [Integration file SQL](../../../framework/crates/daemon/src/store/integrations.rs) (`add_table`)
 
-The [agent screen](daemon-agent.md#screen) and [state](daemon-agent.md#state) own their durable files. The
-[screen log reader](../../../framework/crates/daemon/src/agent/screen/codec.rs) (`LogReader`) accepts the plain
-header and the header requiring the same generation's checkpoint. Recovery can
-[fall back to the preceding generation](../../../framework/crates/daemon/src/agent/screen/tests.rs) (`a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing`).
-The [Keeper](../spec/interfaces/keeper-api.md) and daemon hold live native
-resources during execution and recovery. They exchange native copies on authenticated links.
+The [agent screen](kernel-agent.md#screen) and [state](kernel-agent.md#state) own their durable files. The [screen log
+reader](../../../framework/crates/kernel/src/runtime/agent/screen/codec.rs) (`LogReader`) accepts the plain header and
+the header requiring the same generation's checkpoint. Recovery can [fall back to the preceding
+generation](../../../framework/crates/kernel/src/runtime/agent/screen/tests.rs)
+(`a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing`). The [Keeper](../spec/interfaces/keeper-api.md) and
+daemon hold live native resources during execution and recovery. They exchange native copies on authenticated links.
 
 An Agent takes its number before launch. Its record and initial prompt commit before publication.
 An ordinary message takes its number in its insert transaction. A cross-machine start can reserve
@@ -374,8 +373,8 @@ Changes to the stored contract follow the [compatibility review](engineering.md#
 - **Tests.** `cargo test --locked -p facade-daemon` and the scenarios in `framework/tests/tests/` (for example
   `--test protocol`, `--test reliability`, `--test 'machines_*'`, `--test 'takeover*'`) from `framework/`, through
   `scripts/test-all.sh`. See [testing](../quality/testing.md).
-- **Docs.** This page and the two child pages; the behavior specs under [spec](../spec/overview.md) when behavior a
-  person or model sees changes.
+- **Docs.** This page and [daemon: modules](daemon-modules.md); the behavior specs under [spec](../spec/overview.md)
+  when behavior a person or model sees changes.
 
 Read the code in this order:
 

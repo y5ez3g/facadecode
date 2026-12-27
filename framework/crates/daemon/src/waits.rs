@@ -19,12 +19,12 @@ use serde_json::Value;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::agent::{AgentHandle, Incident, Trouble};
 use crate::api;
 use crate::delivery::pending_message;
 use crate::lifecycle::Work;
 use crate::messages::{self, Due, Posted, PromptNotice, PromptWatch, Settled};
 use crate::{Daemon, log};
+use facade_kernel::runtime::agent::{AgentHandle, Incident, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
 const WAIT_REPORT_DELAY: Duration = Duration::from_secs(30);

@@ -6,8 +6,8 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::{Deliveries, warn};
-use crate::agent::ledger::{Begin, Ledger, Outcome};
 use crate::{MAX_TERMINAL_SEND, blocking_in_place, delivery_limit, pause_for_test};
+use facade_kernel::runtime::agent::ledger::{Begin, Ledger, Outcome};
 
 /// What a typist may ask of the messages: whether a message is still to be typed, leave to paste
 /// one, and how their delivery ended.

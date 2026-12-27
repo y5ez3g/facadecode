@@ -20,9 +20,6 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::agent::{
-    AgentCommand, AgentHandle, ViewerChange, viewer_channel, viewer_channel_with_exit,
-};
 use crate::api;
 use crate::machine_service::AgentAddresses;
 use crate::network::WatchRoute;
@@ -31,6 +28,9 @@ use crate::server::{ShellWatch, Watch, WatchChange};
 use crate::service::{actor_stopped, check_size, terminal_colors, value_of};
 use crate::store::RemovalCause;
 use crate::{Daemon, blocking_in_place};
+use facade_kernel::runtime::agent::{
+    AgentCommand, AgentHandle, ViewerChange, viewer_channel, viewer_channel_with_exit,
+};
 
 const SCREEN_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHANGES_WAITING: usize = 64;

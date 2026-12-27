@@ -6,15 +6,17 @@
 //!
 //! Its parts each own their data and are joined here, never to each other:
 //!
-//! - `agent`: each agent's actor, terminal, screen, state, typist, viewers and readiness;
 //! - `messages`: messages being delivered, and their numbers;
-//! - `runs`: the keeper link, the runs it holds, and how a run is prepared;
 //! - `records`: agent numbers, names and reach;
 //! - `windows`: working locations;
 //! - `guests`: sessions people start that join, MCP members, and integrations;
 //! - `lifecycle`: work under way, idle exit, takeover and the daemon log;
 //! - `network`: SSH sessions, machine routes and forwarding;
 //! - `server`: client connections; `mcp`: Facade Framework's MCP tools behind each relay.
+//!
+//! The kernel's `runtime` runs the CLIs: its `agent` holds each agent's actor, terminal, screen,
+//! state, typist, viewers and readiness, and its `runs` the keeper link, the runs it holds, and
+//! how a run is prepared.
 //!
 //! This level keeps the list of agents, the store and every write across its tables, and the
 //! order in which the parts are called (`operations.rs`, `delivery.rs`, `presence.rs`,
@@ -25,14 +27,12 @@
     reason = "The API v1 boundaries use the shared structured wire error by value."
 )]
 
-mod agent;
 mod guests;
 mod lifecycle;
 mod mcp;
 mod messages;
 mod network;
 mod records;
-mod runs;
 mod server;
 mod windows;
 
@@ -72,9 +72,10 @@ use facade_base::service::{
     self as base_service, Locked, StartupChannel, blocking_in_place, gate_for_test, pause_for_test,
 };
 use facade_base::startup::DaemonProgress;
+use facade_kernel::runtime::agent::{self, AgentCommand, AgentHandle, Screens};
+use facade_kernel::runtime::runs::{FoundKeeper, RunEvent, Runs};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use agent::{AgentCommand, AgentHandle, Screens};
 use guests::Guests;
 use lifecycle::{Lifecycle, LifecycleActivity, Work};
 use messages::Messages;
@@ -82,7 +83,6 @@ use network::Network;
 use operations::{SessionKey, StartAnswer};
 use records::Records;
 use resume::SessionNameRead;
-use runs::{FoundKeeper, RunEvent, Runs};
 use store::Store;
 use windows::Windows;
 
@@ -876,9 +876,7 @@ impl Daemon {
             );
             return false;
         }
-        agent
-            .send(agent::AgentCommand::RecordSession(session))
-            .await;
+        agent.send(AgentCommand::RecordSession(session)).await;
         true
     }
 

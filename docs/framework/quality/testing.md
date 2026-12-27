@@ -40,6 +40,7 @@ below.
 | Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `project`, `reading`, `session` or `typing`) |
 | Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
 | Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/<module>.rs` |
+| A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
 | The schema of the rule files | `crates/kernel/src/catalog.rs` |
 | One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
 | One CLI's launch | `crates/drivers/src/<cli>/launch.rs` |
@@ -63,8 +64,8 @@ The following locations predate these rules. Use the table above for new tests.
 
 | Current location | What it contains | When to move the tests |
 | --- | --- | --- |
-| `crates/daemon/src/agent/tests.rs` and `agent/actor/tests/` | Tests of the agent's actor as a whole. Some read recordings directly by path. | When the actor splits into modules, move each test into the module it covers. |
-| `crates/daemon/src/agent/screen/tests.rs` | Tests of the agent's screen, including checkpoint scheduling, encoding, decoding and recovery | Move these tests when the actor splits into modules. |
+| `crates/kernel/src/runtime/agent/tests.rs` and `agent/actor/tests/` | Tests of the agent's actor as a whole. Some read recordings directly by path. | When the actor splits into modules, move each test into the module it covers. |
+| `crates/kernel/src/runtime/agent/screen/tests.rs` | Tests of the agent's screen, including checkpoint scheduling, encoding, decoding and recovery | Move these tests when the actor splits into modules. |
 | `tests/tests/yolo/launch.rs` | Launch scenarios that `yolo.rs` includes as a module | Move these tests the next time the `yolo` scenarios are reorganized. |
 
 ### Strategy
@@ -102,7 +103,7 @@ push a hint outside the search window. The set of variants in which the reader m
 also fails the test (MSG-30, MSG-59).
 
 Separate tests in `tests/reading.rs` replay each recording in `dialogs/` from a blank screen and check the expected
-state of each screen in `state/`. The daemon's agent tests replay terminal output from `agent/`.
+state of each screen in `state/`. The kernel's agent tests replay terminal output from `agent/`.
 
 Recorded screens are scrubbed before they enter the
 repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same

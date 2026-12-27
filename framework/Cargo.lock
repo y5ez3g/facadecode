@@ -432,7 +432,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
 ]
 
@@ -472,7 +471,9 @@ dependencies = [
 name = "facade-kernel"
 version = "0.1.2"
 dependencies = [
+ "anyhow",
  "facade-base",
+ "facade-drivers",
  "facade-screen",
  "memchr",
  "regex",
@@ -481,6 +482,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "toml",
  "toml_edit",
  "unicode-width",
