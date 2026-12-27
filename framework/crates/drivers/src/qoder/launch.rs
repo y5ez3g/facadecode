@@ -153,7 +153,7 @@ fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value)
         "hooks": [{
             "type": "command",
             "command": run.facade,
-            "args": ["hook", "session-start", file, "--cli", profile.catalog.cli],
+            "args": ["hook", "session-start", file, "--cli", profile.catalog.cli, "--home", run.home],
             "timeout": 10
         }]
     }));
@@ -164,7 +164,7 @@ fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value)
             "hooks": [{
                 "type": "command",
                 "command": run.facade,
-                "args": ["hook", "session-prompt", file, profile.catalog.cli],
+                "args": ["hook", "session-prompt", file, profile.catalog.cli, "--home", run.home],
                 "timeout": 10
             }]
         }));
@@ -217,7 +217,16 @@ mod tests {
             given_file(launch, "--settings", "settings.json").is_some_and(|text| {
                 let hook = &json_of(text)["hooks"]["SessionStart"][0]["hooks"][0];
                 hook["command"] == "/opt/facade"
-                    && hook["args"] == json!(["hook", "session-start", SESSION, "--cli", "qoder"])
+                    && hook["args"]
+                        == json!([
+                            "hook",
+                            "session-start",
+                            SESSION,
+                            "--cli",
+                            "qoder",
+                            "--home",
+                            "/home/.facade"
+                        ])
             })
         });
     }
@@ -277,7 +286,15 @@ mod tests {
             assert_eq!(start["command"], run.facade);
             assert_eq!(
                 start["args"],
-                json!(["hook", "session-start", file, "--cli", "qoder"])
+                json!([
+                    "hook",
+                    "session-start",
+                    file,
+                    "--cli",
+                    "qoder",
+                    "--home",
+                    "/home/.facade"
+                ])
             );
             let submit = &hooks["UserPromptSubmit"];
             assert_eq!(submit[0]["hooks"][0]["command"], "mine");
@@ -285,7 +302,14 @@ mod tests {
             assert_eq!(capture["command"], run.facade);
             assert_eq!(
                 capture["args"],
-                json!(["hook", "session-prompt", file, "qoder"])
+                json!([
+                    "hook",
+                    "session-prompt",
+                    file,
+                    "qoder",
+                    "--home",
+                    "/home/.facade"
+                ])
             );
         }
     }

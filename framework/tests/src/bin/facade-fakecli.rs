@@ -60,6 +60,8 @@
 //! `agy.exe` runs the title command of its `--settings` with the conversation, as Antigravity's
 //! status line does; both run each command as Muse Code 1.4.14 and Antigravity 1.5.10 do, as one
 //! argument of `cmd.exe /C` quoted the standard way (`stand_in_shell`).
+//! On every system, it refuses a server entry in `-c mcpServers.<name>=...` as Muse Code does
+//! (`refused_by_muse`).
 //!
 //! Status: by default it reports idle once over OSC 7501, with its first frame, as a CLI that
 //! reports its state does once it is ready. `FAKECLI_STATUS=0` keeps it silent, as a CLI that
@@ -2046,7 +2048,37 @@ fn main() -> anyhow::Result<()> {
         }
         unreachable!("SYS_exit does not return");
     }
+    if let Some(why) = refused_by_muse(std::env::args_os().skip(1)) {
+        eprintln!("{why}");
+        std::process::exit(2);
+    }
     run()
+}
+
+/// Why Muse Code does not start with `arguments`, in its words: it takes an environment value of a
+/// server in `-c mcpServers.<name>=<JSON>` only where the whole value is one reference, such as
+/// `${FACADE_HOME}`, to a variable that it has.
+fn refused_by_muse(arguments: impl Iterator<Item = std::ffi::OsString>) -> Option<String> {
+    let refers = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .and_then(|value| value.strip_prefix("${")?.strip_suffix('}'))
+            .is_some_and(|variable| std::env::var_os(variable).is_some())
+    };
+    arguments
+        .filter_map(|word| word.into_string().ok())
+        .find_map(|word| {
+            let (key, entry) = word.split_once('=')?;
+            key.strip_prefix("mcpServers.")?;
+            let entry: serde_json::Value = serde_json::from_str(entry).ok()?;
+            let env = entry["env"].as_object()?;
+            (!env.values().all(refers)).then(|| {
+                format!(
+                    "invalid TUI options: -c {key}: refusing run: secret leaves need exactly one \
+                     whole-value `${{VAR}}` naming a set variable"
+                )
+            })
+        })
 }
 
 fn attach_exit() -> anyhow::Result<i32> {

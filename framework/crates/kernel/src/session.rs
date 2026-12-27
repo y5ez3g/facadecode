@@ -658,12 +658,21 @@ pub enum HookArg<'a> {
     Literal(&'a str),
 }
 
-/// Writes `<program> hook <event> <args>` with `variables` set, in the form the CLI passes intact
+/// The `facade` program that hooks run, and the Facade home that their commands name.
+#[derive(Clone, Copy, Debug)]
+pub struct HookHost<'a> {
+    pub facade: &'a str,
+    /// START-67: the home of the run. None writes the command as versions before 0.1.2 did, to
+    /// recognize what they left in a project.
+    pub home: Option<&'a str>,
+}
+
+/// Writes `<program> hook <event> <args> --home <home>` with `variables` set, in the form the CLI passes intact
 /// to its shell. Unix takes POSIX words, and Windows the form in which the CLI runs that event's
 /// command (`session.windows`).
 pub fn hook_command<'a>(
     profile: &Profile,
-    facade: &str,
+    host: HookHost<'_>,
     event: &str,
     args: &[HookArg<'_>],
     variables: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -690,10 +699,12 @@ pub fn hook_command<'a>(
         HookShell::Verbatim => command.push('@'),
         HookShell::Shell => {}
     }
-    command.push_str(&literal(facade));
+    command.push_str(&literal(host.facade));
+    let home = (host.home).map(|home| [HookArg::Word("--home"), HookArg::Literal(home)]);
     for arg in [HookArg::Word("hook"), HookArg::Word(event)]
         .iter()
         .chain(args)
+        .chain(home.iter().flatten())
     {
         command.push(' ');
         match arg {

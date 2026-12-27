@@ -19,7 +19,7 @@ use facade_kernel::mcp::{Relay, session_evidence};
 use facade_kernel::reading::{
     Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
 };
-use facade_kernel::session::{HookArg, canonical_id, hook_command, resume_args};
+use facade_kernel::session::{HookArg, HookHost, canonical_id, hook_command, resume_args};
 use facade_kernel::typing::{self, LineBreakKey};
 use facade_screen::Screen;
 use serde_json::{Value, json};
@@ -86,6 +86,12 @@ pub const YOLO_FOLDER: &str = "/work/app.worktrees/it's \"quoted\"";
 
 pub const RUN_TOKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
+/// What the hooks in these tests run, and the home they name.
+pub const HOST: HookHost<'static> = HookHost {
+    facade: "/opt/facade",
+    home: Some("/home/.facade"),
+};
+
 /// What a session-start hook in these tests runs, up to the name of its CLI.
 const HOOK: &str =
     "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session' --cli ";
@@ -94,10 +100,10 @@ const HOOK: &str =
 pub fn hook(cli: &str) -> String {
     if SYSTEM == System::Windows && cli != "claude" {
         facade_kernel::config::encoded_powershell(&format!(
-            "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}'; exit $LASTEXITCODE"
+            "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
         ))
     } else {
-        format!("{HOOK}{cli}")
+        format!("{HOOK}{cli} --home '/home/.facade'")
     }
 }
 
@@ -407,6 +413,7 @@ impl Asked<'_> {
             folder: folder.unwrap_or(Path::new("/nowhere/run")),
             env: self.env,
             facade: facade.unwrap_or("/opt/facade"),
+            home: server.map_or("/home/.facade", |server| server.home),
             session_file: session.map(|session| session.file),
             relay: server.map(|server| Relay {
                 program: server.program,
@@ -487,13 +494,7 @@ pub fn reporting(name: &str, event: &str, args: &[&str], variables: &[(&str, &st
         args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
     }
     let variables = variables.iter().copied();
-    hook_command(
-        built_in(name).profile(),
-        "/opt/facade",
-        event,
-        &args,
-        variables,
-    )
+    hook_command(built_in(name).profile(), HOST, event, &args, variables)
 }
 
 /// Whether a `SessionStart` hook among `hooks` reports the session of a run of `cli`.
@@ -656,6 +657,7 @@ pub fn given_tools(cli: &str) -> GivenTools {
         folder: &folder,
         env: &env,
         facade: "/opt/facade",
+        home: "/home/.facade",
         session_file: Some(&folder.join("session")),
         relay: Some(Relay {
             program: "/opt/facade-mcp",
@@ -1070,6 +1072,7 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
         folder: &run,
         env: &Default::default(),
         facade: "/opt/facade",
+        home: "/home/.facade",
         session_file: Some(&run.join("session")),
         relay: Some(Relay {
             program: "/opt/facade-mcp",

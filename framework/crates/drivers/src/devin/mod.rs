@@ -13,6 +13,7 @@ use facade_kernel::catalog::{Env, Profile, Program, Registration};
 use facade_kernel::config::config_home;
 use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
 use facade_kernel::reading::Reading;
+use facade_kernel::session::HookHost;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -31,10 +32,16 @@ impl Program for Driver {}
 impl Reading for Driver {}
 
 impl Project for Driver {
-    fn recover(&self, _: &Profile, _: Option<&Path>, program: &str, _: &str) -> RecoveredProject {
+    fn recover(
+        &self,
+        _: &Profile,
+        _: Option<&Path>,
+        program: &str,
+        host: HookHost<'_>,
+    ) -> RecoveredProject {
         RecoveredProject {
             entries: ProjectEntries {
-                tools: Some(project_entry(program)),
+                tools: host.home.map(|home| project_entry(program, home)),
                 session: None,
             },
             uses_legacy_project: false,
@@ -67,10 +74,10 @@ impl Driver {
 /// The project's personal MCP file, which holds the server a folder's runs share.
 const PROJECT_ENTRY_FILE: &str = ".devin/mcp_config.local.json";
 
-/// The entry the Devin runs of `program` in a folder share. Devin passes its environment, with
+/// The entry the Devin runs of `program` and `home` in a folder share. Devin passes its environment, with
 /// the run's credential, to the servers it starts in-process.
-fn project_entry(program: &str) -> ProjectEntry {
-    shared(program, |server| {
+fn project_entry(program: &str, home: &str) -> ProjectEntry {
+    shared(program, home, |server, _| {
         ProjectEntry::json(PROJECT_ENTRY_FILE, server)
     })
 }

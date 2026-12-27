@@ -599,6 +599,81 @@ fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
     );
 }
 
+/// START-67: a hook works in the home its command names, whatever `FACADE_HOME` holds. Given a run
+/// of another home, by its file or by the run's environment, it records nothing in either home and
+/// says so in the log of its own.
+#[test]
+fn start_67_a_hook_works_only_in_the_home_its_command_names() {
+    let home = TestHome::new("hookhome");
+    let other = TestHome::new("hookotherhome");
+    let ada = home.start_fake("ada");
+    let file = hook_session_file(&home, &ada.id);
+    let file = file.to_str().unwrap();
+    let start = input("SessionStart", SESSION, json!({}));
+    let named = |home: &TestHome| home.path.to_str().unwrap().to_string();
+    let log = other.path.join("framework/logs/hook.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+
+    // The run's file, handed to a hook of the other home.
+    let line = [
+        "session-start",
+        file,
+        "--cli",
+        "fake",
+        "--home",
+        &named(&other),
+    ];
+    let own = [("FACADE_AGENT", ada.id.as_str())];
+    // The run's environment, inherited by a shared hook of the other home.
+    let environment = [
+        ("FACADE_AGENT", ada.id.as_str()),
+        ("FACADE_HOME", &named(&home)),
+    ];
+    let shared = ["session-start", "--home", &named(&other)];
+    let before = std::fs::read(file).unwrap();
+    for (args, env, received) in [
+        (&line[..], &own[..], file.to_string()),
+        (&shared[..], &environment[..], named(&home)),
+    ] {
+        let output = hook(&other, args, env, &start);
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        let text = std::fs::read_to_string(&log).unwrap();
+        let why = format!("ignored hook for a run in another Facade home (received {received})");
+        assert!(text.trim_end().ends_with(&why), "{text}");
+    }
+    assert_eq!(std::fs::read(file).unwrap(), before, "the run's report");
+
+    // A run of the home itself is recorded, though the environment names the other home.
+    let line = [
+        "session-start",
+        file,
+        "--cli",
+        "fake",
+        "--home",
+        &named(&home),
+    ];
+    let recorded = hook(&other, &line, &own, &start);
+    assert!(recorded.status.success(), "{recorded:?}");
+    assert!(
+        wait_until(secs(10), || inspected_session(&home, "ada") == SESSION),
+        "the run's session: {}",
+        inspected_session(&home, "ada")
+    );
+    // A run that is gone is no other home's.
+    let gone = home.path.join("framework/runs/a9/gone/session");
+    let line = [
+        "session-start",
+        gone.to_str().unwrap(),
+        "--home",
+        &named(&home),
+    ];
+    assert!(hook(&home, &line, &[], &start).status.success());
+    assert!(!home.path.join("framework/logs/hook.log").exists());
+}
+
 /// Qoder's prompt hook records the run's own session from a prompt's input, which names the
 /// session and its transcript.
 #[test]

@@ -775,11 +775,9 @@ mod tests {
     /// A Muse Code hook for this run, including the variables Muse Code omits.
     pub(super) fn muse_hook(unix_args: &str, windows_args: &str) -> String {
         by_system(
-            &format!(
-                "FACADE_AGENT='a3' FACADE_HOME='/home/.facade' '/opt/facade' hook {unix_args}"
-            ),
+            &format!("FACADE_AGENT='a3' '/opt/facade' hook {unix_args} --home '/home/.facade'"),
             &encoded_powershell(&format!(
-                "$env:FACADE_AGENT='a3'; $env:FACADE_HOME='/home/.facade'; & '/opt/facade' 'hook' {windows_args}; exit $LASTEXITCODE"
+                "$env:FACADE_AGENT='a3'; & '/opt/facade' 'hook' {windows_args} '--home' '/home/.facade'; exit $LASTEXITCODE"
             )),
         )
     }

@@ -18,7 +18,7 @@ use facade_kernel::history::{Folder, directory_entries, read_metadata};
 use facade_kernel::mcp::SERVER;
 use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
 use facade_kernel::reading::Reading;
-use facade_kernel::session::{SessionRule, hook_command};
+use facade_kernel::session::{HookHost, SessionRule, hook_command};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,14 +39,16 @@ impl Project for Driver {
         profile: &Profile,
         run: Option<&Path>,
         program: &str,
-        facade: &str,
+        host: HookHost<'_>,
     ) -> RecoveredProject {
         if run.is_some_and(holds_note) {
             return RecoveredProject::default();
         }
         RecoveredProject {
             entries: ProjectEntries {
-                tools: Some(project_entry(profile, program, facade)),
+                tools: host
+                    .home
+                    .map(|home| project_entry(profile, program, host.facade, home)),
                 session: None,
             },
             uses_legacy_project: false,
@@ -77,9 +79,9 @@ fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
 
 /// SEC-42, SEC-43: the project agent is the same for every run in this folder. The launcher
 /// reads the run's credential from its environment. Kiro gives the model the relay's instructions.
-fn project_entry(cli: &Profile, program: &str, facade: &str) -> ProjectEntry {
-    let hook = hook_command(cli, facade, "session-start", &[], []);
-    shared(program, |server| {
+fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> ProjectEntry {
+    shared(program, home, |server, home| {
+        let hook = hook_command(cli, HookHost { facade, home }, "session-start", &[], []);
         whole(
             PROJECT_ENTRY_FILE,
             json!({
@@ -340,7 +342,11 @@ mod tests {
         let run = TestFolder::new("kiro-recover");
         let cli = crate::catalog().get("kiro-cli").unwrap().unwrap();
         let recover = |run: Option<&Path>| {
-            Driver {}.recover(cli.profile(), run, "/opt/facade-mcp", "/opt/facade")
+            let host = HookHost {
+                facade: "/opt/facade",
+                home: Some("/home/.facade"),
+            };
+            Driver {}.recover(cli.profile(), run, "/opt/facade-mcp", host)
         };
         let shared = recover(None);
         assert!(shared.entries.tools.is_some());

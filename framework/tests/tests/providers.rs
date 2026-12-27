@@ -581,13 +581,12 @@ impl Stand {
                 provider.cli
             );
         }
-        if matches!(provider.native, Native::Devin | Native::Kiro) {
-            // The entry the runs in the project share holds no run's identity: Devin's
-            // and Kiro's environment carries the run's home and credential to its launcher.
-            assert!(server.get("env").is_none(), "{server}");
-        } else {
-            assert!(server["env"]["FACADE_HOME"].is_string());
-        }
+        // START-67: every entry names the run's home, a shared one too.
+        assert_eq!(
+            server["env"]["FACADE_HOME"],
+            json!(self.home.path),
+            "{server}"
+        );
         let inspection = self.home.inspect_agent(name);
         let notes = inspection["launch_notes"].as_array().unwrap();
         let describes = |fragment: &str| {

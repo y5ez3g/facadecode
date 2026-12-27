@@ -30,7 +30,7 @@ impl Launch for Driver {
                 run.resume,
                 &saved,
             )?;
-            let entry = project_entry(run.profile(), relay.program, run.facade);
+            let entry = project_entry(run.profile(), relay.program, run.facade, run.home);
             Ok((relay, checked_in(entry, run.cwd)?))
         });
         if let Some((relay, entry)) = tools {
@@ -148,7 +148,7 @@ mod tests {
     fn runs_share_an_agent_file_without_run_identity() {
         let project = TestFolder::new("rules-kiro-entry");
         let cli = crate::catalog().get("kiro-cli").unwrap().unwrap();
-        let facade = "/opt/facade/bin/facade";
+        let (facade, home) = ("/opt/facade/bin/facade", "/home/.facade");
         let prepared = |agent, folder, credential| {
             let run = Run {
                 cli,
@@ -161,12 +161,13 @@ mod tests {
                 folder: Path::new(folder),
                 env: &BTreeMap::new(),
                 facade,
+                home,
                 session_file: None,
                 relay: Some(Relay {
                     program: "/opt/facade/bin/facade-mcp",
                     credential,
                     agent,
-                    home: "/home/.facade",
+                    home,
                     instructions: "private relay instructions",
                 }),
             };
@@ -208,7 +209,10 @@ mod tests {
         } else {
             facade_kernel::session::shell_words(hook)
         };
-        assert_eq!(words.unwrap(), [facade, "hook", "session-start"]);
+        assert_eq!(
+            words.unwrap(),
+            [facade, "hook", "session-start", "--home", home]
+        );
     }
 
     /// START-60: a resume reads the saved profile only where the person chose none.

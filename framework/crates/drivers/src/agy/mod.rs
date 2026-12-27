@@ -15,6 +15,7 @@ use facade_base::files::real_path;
 use facade_kernel::catalog::{Profile, Program, Registration};
 use facade_kernel::project::{Project, RecoveredProject};
 use facade_kernel::reading::Reading;
+use facade_kernel::session::HookHost;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -29,7 +30,13 @@ impl Program for Driver {}
 
 impl Project for Driver {
     /// A run without a private plugin reads the project's.
-    fn recover(&self, _: &Profile, run: Option<&Path>, _: &str, _: &str) -> RecoveredProject {
+    fn recover(
+        &self,
+        _: &Profile,
+        run: Option<&Path>,
+        _: &str,
+        _: HookHost<'_>,
+    ) -> RecoveredProject {
         RecoveredProject {
             uses_legacy_project: !run.is_some_and(|run| run.join(PLUGIN_ROOT).is_dir()),
             ..RecoveredProject::default()
@@ -349,7 +356,8 @@ mod tests {
         let run = TestFolder::new("agy-placed-run");
         let cli = crate::catalog().get("agy").unwrap().unwrap();
         let uses = |run| {
-            let recovered = Driver {}.recover(cli.profile(), run, "facade-mcp", "facade");
+            let recovered =
+                Driver {}.recover(cli.profile(), run, "facade-mcp", crate::test_support::HOST);
             recovered.uses_legacy_project
         };
         assert!(uses(None) && uses(Some(&run)));
@@ -367,9 +375,9 @@ mod tests {
     pub(super) fn title_hook_before(theirs: &str) -> String {
         const FILE: &str = "'/home/.facade/framework/runs/a3/1f/session'";
         by_system(
-            &format!("'/opt/facade' hook title {FILE}{theirs} --cli agy"),
+            &format!("'/opt/facade' hook title {FILE}{theirs} --cli agy --home '/home/.facade'"),
             &encoded_powershell(&format!(
-                "& '/opt/facade' 'hook' 'title' {FILE}{theirs} '--cli' 'agy'; exit $LASTEXITCODE"
+                "& '/opt/facade' 'hook' 'title' {FILE}{theirs} '--cli' 'agy' '--home' '/home/.facade'; exit $LASTEXITCODE"
             )),
         )
     }

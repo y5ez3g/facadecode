@@ -10,12 +10,31 @@ const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// `message`. The keeper points standard error at a log file. A line that cannot be written, as on
 /// a full disk or a closed pipe, is dropped; the program goes on.
 pub fn write(program: &str, level: &str, message: &str) {
-    let line = format!(
+    let line = line(program, level, message);
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}
+
+/// Appends one log line to the file `path`, for a program whose standard error is not Facade
+/// Framework's. Several programs can write to it. A file over 64 KiB starts again. A line that cannot be
+/// written, as where the file's folder is not there, is dropped.
+pub fn append(path: &Path, program: &str, level: &str, message: &str) {
+    const MOST: u64 = 64 * 1024;
+    let full = std::fs::metadata(path).is_ok_and(|file| file.len() > MOST);
+    if full {
+        let _ = std::fs::remove_file(path);
+    }
+    let file = (crate::files::private_options().append(true).create(true)).open(path);
+    if let Ok(mut file) = file {
+        let _ = file.write_all(line(program, level, message).as_bytes());
+    }
+}
+
+fn line(program: &str, level: &str, message: &str) -> String {
+    format!(
         "{} {program}[{}] {level}: {message}\n",
         crate::time::iso_now(),
         std::process::id()
-    );
-    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    )
 }
 
 /// Keep the last 30 days of a service log. The calling process must be its only writer and have
@@ -72,6 +91,25 @@ fn time_of(line: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    /// LIFE-45: a shared log starts again once it is over 64 KiB, and no folder is made for it.
+    #[test]
+    fn life_45_a_shared_log_grows_to_its_limit_and_starts_again() {
+        let folder = crate::test_support::TestFolder::new("shared-log");
+        let path = folder.join("hook.log");
+        super::append(&path, "hook", "warn", "one");
+        super::append(&path, "hook", "warn", "two");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.ends_with(" warn: two\n") && text.lines().count() == 2,
+            "{text}"
+        );
+        std::fs::write(&path, vec![b'x'; 64 * 1024 + 1]).unwrap();
+        super::append(&path, "hook", "warn", "three");
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        super::append(&folder.join("none/hook.log"), "hook", "warn", "four");
+        assert!(!folder.join("none").exists());
+    }
+
     #[test]
     fn old_lines_go_with_the_lines_that_follow_them() {
         let text = "2026-10-01T00:00:00.000Z daemon[1] info: old\nno time, old\n\

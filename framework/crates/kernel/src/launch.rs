@@ -24,7 +24,7 @@ use crate::config::{merge_settings, toml_string};
 use crate::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::mcp::{Relay, SERVER};
 use crate::project::ProjectEntries;
-use crate::session::{self, Capture, HookArg, hook_command};
+use crate::session::{self, Capture, HookArg, HookHost, hook_command};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
@@ -343,6 +343,8 @@ pub struct Run<'a> {
     pub env: &'a Env,
     /// The `facade` program, which the CLI's hooks run.
     pub facade: &'a str,
+    /// The Facade home of the run, which its hooks and tool entries name (START-67).
+    pub home: &'a str,
     /// The run's session file, to which the CLI reports the session it selects: `facade` writes it
     /// for the CLI's hooks, and a plugin or extension of the run's writes it itself. None for a run
     /// that reports none.
@@ -380,6 +382,14 @@ impl<'a> Run<'a> {
         settings
     }
 
+    /// What the run's hooks run and the home they name.
+    pub fn hook_host(&self) -> HookHost<'a> {
+        HookHost {
+            facade: self.facade,
+            home: Some(self.home),
+        }
+    }
+
     /// The command of the CLI's session-start hook, with `variables` set. None for a run that
     /// reports no session.
     pub fn session_hook<'v>(
@@ -395,7 +405,7 @@ impl<'a> Run<'a> {
         ];
         Some(hook_command(
             profile,
-            self.facade,
+            self.hook_host(),
             "session-start",
             &args,
             variables,
@@ -1203,6 +1213,7 @@ mod tests {
             folder: Path::new("/nowhere/run"),
             env: &NO_VARIABLES,
             facade: "facade",
+            home: "/home/.facade",
             session_file: None,
             relay: None,
         }

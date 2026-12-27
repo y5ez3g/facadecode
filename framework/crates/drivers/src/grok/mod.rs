@@ -4,8 +4,8 @@
 //! `[mcp_servers.facade]` in the project's `.grok/config.toml`, and the hook that reports their
 //! sessions. Grok Build has no option that gives one run a server, and a private `GROK_HOME` would
 //! move its sign-in, sessions, trust and memory with it. The server's entry holds no run's identity:
-//! its `env` passes the run's credential and Facade home through from Grok Build's environment,
-//! which gives a server none of its variables otherwise, and its launcher starts no relay without a
+//! its `env` names the Facade home and passes the run's credential through from Grok Build's
+//! environment, which gives a server none of its variables otherwise, and its launcher starts no relay without a
 //! run's credential. Grok Build gives a variable that is not set as the literal `${…}` text, which
 //! the launcher takes as none.
 //!
@@ -20,9 +20,9 @@ use facade_kernel::catalog::{Profile, Program, Registration};
 use facade_kernel::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
 use facade_kernel::reading::Reading;
-use facade_kernel::session::{HookArg, hook_command};
+use facade_kernel::session::{HookArg, HookHost, hook_command};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,12 +41,12 @@ impl Project for Driver {
         profile: &Profile,
         _: Option<&Path>,
         program: &str,
-        facade: &str,
+        host: HookHost<'_>,
     ) -> RecoveredProject {
         RecoveredProject {
             entries: ProjectEntries {
-                tools: Some(project_entry(program)),
-                session: Some(session_entry(profile, facade)),
+                tools: host.home.map(|home| project_entry(program, home)),
+                session: Some(session_entry(profile, host)),
             },
             uses_legacy_project: false,
         }
@@ -60,35 +60,33 @@ const PROJECT_ENTRY_FILE: &str = ".grok/config.toml";
 const TABLE: &[&str] = &["mcp_servers", SERVER];
 
 /// The `[mcp_servers.facade]` table the runs of `program` in a folder share. Grok Build gives a
-/// project server only the variables its table lists, so the table passes the run's credential
-/// and Facade home as references to Grok Build's own, `${NAME}`.
-fn project_entry(program: &str) -> ProjectEntry {
-    shared(program, |mut server| {
-        server["env"] = [RUN_TOKEN, "FACADE_HOME"]
-            .into_iter()
-            .map(|name| (name.to_owned(), Value::String(format!("${{{name}}}"))))
-            .collect::<Map<_, _>>()
-            .into();
+/// project server only the variables its table lists, so the table passes the run's credential as a
+/// reference to Grok Build's own, `${NAME}`, beside the Facade home. Earlier versions passed the
+/// home as a reference too.
+fn project_entry(program: &str, home: &str) -> ProjectEntry {
+    shared(program, home, |mut server, home| {
+        server["env"] = json!({
+            RUN_TOKEN: format!("${{{RUN_TOKEN}}}"),
+            "FACADE_HOME": home.unwrap_or("${FACADE_HOME}"),
+        });
         ProjectEntry::toml(PROJECT_ENTRY_FILE, TABLE, server)
     })
 }
 
 /// LIFE-48: one native hook shared by the runs in the project. Its command holds no run identity;
 /// the hook verifies the closest CLI process before resolving the current run's session file.
-fn session_entry(profile: &Profile, facade: &str) -> ProjectEntry {
-    let command = hook_command(
-        profile,
-        facade,
-        "session-start",
-        &[HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)],
-        [],
-    );
-    ProjectEntry::session_hook(
-        ".grok/hooks/facade.json",
-        json!({ "hooks": { "SessionStart": [{ "hooks": [{
-            "type": "command", "command": command,
-        }] }] } }),
-    )
+fn session_entry(profile: &Profile, host: HookHost<'_>) -> ProjectEntry {
+    let entry = |host| {
+        let args = [HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)];
+        let command = hook_command(profile, host, "session-start", &args, []);
+        ProjectEntry::session_hook(
+            ".grok/hooks/facade.json",
+            json!({ "hooks": { "SessionStart": [{ "hooks": [{
+                "type": "command", "command": command,
+            }] }] } }),
+        )
+    };
+    entry(host).or_earlier([entry(HookHost { home: None, ..host })])
 }
 
 #[cfg(test)]
@@ -106,13 +104,14 @@ mod tests {
         breaks_lines_with, built_in, expected, labeled, read_state, runs_its_name_on_path, written,
     };
 
-    /// SEC-42: the table is written as earlier versions wrote it, so a table they left in a
-    /// project is this home's and comes out byte for byte.
+    /// SEC-42, START-67: the table names the home. A table that an earlier version left in a
+    /// project, with a reference to the variable, is this home's too and comes out byte for byte.
     #[test]
-    fn the_project_table_is_written_as_earlier_versions_wrote_it() {
-        let entry = project_entry("/opt/facade/bin/facade-mcp");
+    fn start_67_the_project_table_names_the_home_and_knows_what_earlier_versions_wrote() {
+        let entry = project_entry("/opt/facade/bin/facade-mcp", "/home/.facade");
         let file = Path::new(PROJECT_ENTRY_FILE);
-        for entry in std::iter::once(entry.clone()).chain(entry.earlier()) {
+        let written = std::iter::once((entry.clone(), "/home/.facade"));
+        for (entry, home) in written.chain(entry.earlier().map(|one| (one, "${FACADE_HOME}"))) {
             let value = entry.value();
             let args: Vec<String> = value["args"]
                 .as_array()
@@ -122,7 +121,7 @@ mod tests {
                 .collect();
             let before = format!(
                 "[mcp_servers.facade]\ncommand = {}\nargs = [{}]\nenv = {{ FACADE_RUN_TOKEN = \
-                 \"${{FACADE_RUN_TOKEN}}\", FACADE_HOME = \"${{FACADE_HOME}}\" }}\n",
+                 \"${{FACADE_RUN_TOKEN}}\", FACADE_HOME = \"{home}\" }}\n",
                 toml_string(value["command"].as_str().unwrap()),
                 args.join(", "),
             );

@@ -172,7 +172,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        ID, PERSON, SessionReport, built_in as rule, replays, report, resume, start, words,
+        HOST, ID, PERSON, SessionReport, built_in as rule, replays, report, resume, start, words,
     };
 
     const UNIFIED: &str = "d800a3ad-be2d-444d-aa27-ab4a86429fdc";
@@ -353,7 +353,7 @@ mod tests {
         assert!(first.captures);
         assert_eq!(
             first.entries.session,
-            facade_kernel::project::recover(rule("grok"), None, "facade-mcp", report.facade)
+            facade_kernel::project::recover(rule("grok"), None, "facade-mcp", HOST)
                 .entries
                 .session
         );

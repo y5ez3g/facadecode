@@ -195,9 +195,10 @@ impl<'a> Relay<'a> {
         }
     }
 
-    /// The variables a hook of the run's gets with the server.
+    /// The variables a hook of the run's gets with the server, for a CLI that runs hooks without
+    /// its own environment.
     pub fn hook_variables(&self) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
-        [("FACADE_AGENT", self.agent), ("FACADE_HOME", self.home)].into_iter()
+        [("FACADE_AGENT", self.agent)].into_iter()
     }
 }
 

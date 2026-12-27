@@ -372,8 +372,8 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
     #[cfg(windows)]
     let command = powershell_script(command).unwrap_or_default();
     assert!(
-        command.ends_with("hook instructions muse")
-            || command.ends_with("'hook' 'instructions' 'muse'; exit $LASTEXITCODE"),
+        command.contains(" hook instructions muse --home ")
+            || command.contains("'hook' 'instructions' 'muse' '--home' "),
         "{hook}"
     );
     assert_eq!(
@@ -532,12 +532,14 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         .as_str()
         .unwrap_or_default();
     // Quoted for sh on Unix ('…'), and for cmd.exe on Windows (@"…").
-    let program = hook.strip_suffix(" hook instructions agy").map(|program| {
-        program
-            .trim_start_matches('@')
-            .trim_matches('"')
-            .trim_matches('\'')
-    });
+    let program = hook
+        .split_once(" hook instructions agy ")
+        .map(|(program, _)| {
+            program
+                .trim_start_matches('@')
+                .trim_matches('"')
+                .trim_matches('\'')
+        });
     assert_eq!(
         program,
         Some(

@@ -16,7 +16,7 @@ flowchart TD
   F --> DB["facade.db: SQLite, WAL, user_version 10"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
-  F --> LO["logs/daemon.log, logs/keeper.log"]
+  F --> LO["logs/daemon.log, logs/keeper.log, logs/hook.log"]
   F --> LK["daemon.lock, keeper.lock, startup/, clean-end"]
   F --> BI["bin/: installed builds and launchers"]
 ```
@@ -53,7 +53,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 10. **STORE-10** A run's private folder is `framework/runs/<agent>/<random>/`: the session file and the run's own
     settings and tool files. An agent has at most one; a resume removes the earlier one first, and a folder
     name is never reused.
-11. **STORE-11** The logs are `framework/logs/daemon.log` and `framework/logs/keeper.log`. Lines older than 30 days
+11. **STORE-11** The service logs are `framework/logs/daemon.log` and `framework/logs/keeper.log`. Lines older than 30 days
     are pruned; the daemon's clients can read its last 200 lines.
 12. **STORE-12** Messages are kept 30 days from when they were sent. Ended agents are removed with their screens
     and inboxes 30 days after they ended. A Guest not heard from for 30 days ends with its inbox. A request ID's
@@ -83,7 +83,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
 | `framework/project-entries/` | Daemon runs | Records of Facade's writes to project entry files ([project entry records](#project-entry-records)) |
 | `framework/results/` | Daemon MCP | Result files from older builds, deleted when unused |
-| `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log` |
+| `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log`, `hook.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
 | `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
 | `framework/bin/` | Installer | Installed builds, the `facade` and `facade-mcp` launchers and, on macOS, `.keeper/facade`, which every keeper starts from (START-66) |

@@ -17,6 +17,10 @@
 //! - `approve <cli>` prints an approval for a call of one of Facade Framework's own tools, and decides
 //!   nothing about any other tool.
 //!
+//! START-67: `--home <home>` names the Facade home of the run, whatever `FACADE_HOME` holds. A hook
+//! given a run of another home leaves it alone and writes a line to `framework/logs/hook.log` in its
+//! own. Hooks of runs that earlier versions started name no home.
+//!
 //! A hook that finds no run does nothing more. One that finds a run reads only the rule of the CLI
 //! it names. Hooks of runs that earlier versions started name none and go by every CLI's rule. The
 //! session hooks skip background jobs of their session.
@@ -29,7 +33,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use facade_base::process::ProcessIdentity;
-use facade_base::{paths, unix_process};
+use facade_base::{log, paths, programs, unix_process};
 use facade_kernel::catalog::{Catalog, Cli};
 use facade_kernel::environment;
 use facade_kernel::launch::INSTRUCTIONS_FILE;
@@ -90,9 +94,59 @@ pub(crate) enum HookEvent {
     },
 }
 
+/// START-67: the Facade home that a hook's command names, which `FACADE_HOME` holds by now.
+pub(crate) struct NamedHome {
+    pub(crate) home: PathBuf,
+    /// Another home that `FACADE_HOME` held, whose agent `FACADE_AGENT` then names.
+    pub(crate) foreign: Option<PathBuf>,
+}
+
+impl NamedHome {
+    fn framework(&self) -> PathBuf {
+        self.home.join("framework")
+    }
+
+    /// Whether `file`, a run's session file or another in its folder, lies where this home keeps
+    /// its runs. The run itself can be gone.
+    fn holds(&self, file: &Path) -> bool {
+        (file.ancestors().nth(3))
+            .is_some_and(|runs| programs::same_path(runs, &self.framework().join("runs")))
+    }
+
+    /// Notes that the hook was given `received`, a run's file or the home of a run's environment,
+    /// which is another home's.
+    fn note_mismatch(&self, received: &Path) {
+        log::append(
+            &self.framework().join("logs/hook.log"),
+            "hook",
+            "warn",
+            &format!(
+                "ignored hook for a run in another Facade home (received {})",
+                received.display()
+            ),
+        );
+    }
+}
+
 /// Runs a hook: reads its input and prints its output in the CLI's format, never failing. `agent`
-/// is the run's `FACADE_AGENT`, whose folder holds the run's instructions.
-pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
+/// is the run's `FACADE_AGENT`, whose folder holds the run's instructions. `named` is the home that
+/// the hook's command names.
+pub(crate) fn run(event: HookEvent, agent: Option<&str>, named: Option<&NamedHome>) {
+    let file = match &event {
+        HookEvent::SessionStart { file, .. } => file.as_deref(),
+        HookEvent::SessionPrompt { file, .. } | HookEvent::Title { file, .. } => Some(&**file),
+        HookEvent::Instructions { .. } | HookEvent::Approve { .. } => None,
+    };
+    // A file says which run it is, so only a hook without one goes by the run's environment.
+    let foreign = named.and_then(|named| match file {
+        Some(file) => (!named.holds(file)).then_some(file),
+        None if matches!(event, HookEvent::Approve { .. }) => None,
+        None => agent.and(named.foreign.as_deref()),
+    });
+    if let (Some(named), Some(foreign)) = (named, foreign) {
+        named.note_mismatch(foreign);
+    }
+    let agent = agent.filter(|_| file.is_some() || foreign.is_none());
     match event {
         HookEvent::SessionStart { file, cli, .. } => {
             report_run_session(file.as_deref(), agent, cli.as_deref(), |rules, input| {

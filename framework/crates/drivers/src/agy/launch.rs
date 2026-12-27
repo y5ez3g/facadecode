@@ -19,7 +19,7 @@ use facade_kernel::catalog::Profile;
 use facade_kernel::config::{home, merge_settings, parse_jsonc};
 use facade_kernel::launch::{FilePart, INSTRUCTIONS_FILE, Launch, LaunchPlan, NoteAt, Run};
 use facade_kernel::mcp::{RUN_TOKEN, SERVER, ServerEntry, command_entry, launcher};
-use facade_kernel::session::{HookArg, hook_command};
+use facade_kernel::session::{HookArg, HookHost, hook_command};
 use serde_json::{Map, Value, json};
 
 use super::{Driver, PLUGIN_FOLDER, PLUGIN_ROOT};
@@ -51,7 +51,7 @@ impl Launch for Driver {
         }
         if let Some(relay) = tools {
             let naming = naming(run.cwd);
-            let files = plugin_files(run.profile(), naming.name, relay.program, run.facade);
+            let files = plugin_files(run.profile(), naming.name, relay.program, run.hook_host());
             place_plugin(plan, &naming, files, run.folder);
         }
         Ok(())
@@ -84,23 +84,27 @@ fn plugin_description(version: &str) -> String {
 
 /// The files of Antigravity's plugin called `name`, each its name in the plugin's folder and its text: its
 /// manifest, which names this version; the MCP configuration of Facade Framework's server, `program`; a
-/// `PreInvocation` hook that has `facade`, this program, give the model the instructions. The server
-/// finds the daemon's socket from its Facade home. The launcher takes the current run's relay
+/// `PreInvocation` hook of `host` that gives the model the instructions. The server and the hook
+/// name its Facade home (START-67). The launcher takes the current run's relay
 /// credential from the CLI's environment, so the files hold no run's identity.
 fn plugin_files(
     profile: &Profile,
     name: &str,
     program: &str,
-    facade: &str,
+    host: HookHost<'_>,
 ) -> Vec<(String, String)> {
     let (launcher, args) = launcher(program, false);
     let entry = ServerEntry {
         program: &launcher,
         args,
-        env: Vec::new(),
+        env: host
+            .home
+            .map(|home| ("FACADE_HOME", home))
+            .into_iter()
+            .collect(),
     };
     let cli = [HookArg::Word(&profile.catalog.cli)];
-    let instructions = hook_command(profile, facade, "instructions", &cli, []);
+    let instructions = hook_command(profile, host, "instructions", &cli, []);
     let manifest =
         json!({ "name": name, "description": plugin_description(&facade_base::version()) });
     let servers = json!({ "mcpServers": { SERVER: command_entry(&entry) } });
@@ -322,7 +326,7 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
         let mut args = vec![HookArg::Literal(&session_file)];
         args.extend(theirs.map(HookArg::Literal));
         args.extend([HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)]);
-        let command = hook_command(profile, run.facade, "title", &args, []);
+        let command = hook_command(profile, run.hook_host(), "title", &args, []);
         title.insert("type".into(), json!("command"));
         title.insert("enabled".into(), json!(true));
         title.insert("command".into(), json!(command));
@@ -355,7 +359,7 @@ mod tests {
     use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
-        LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
+        HOST, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
         a_child_has_no_run_token, adds_to_environment, after, built_in, by_system, choice_args,
         chosen, describes, entry, entry_problems, facade_server, given_file, given_tools,
         home_environment, hooks_name_the_registered_cli, in_run, json_of, launch, launch_in,
@@ -386,7 +390,7 @@ mod tests {
     #[test]
     fn the_plugin_s_manifest_names_facade_framework_and_its_version() {
         let cli = crate::catalog().get("agy").unwrap().unwrap();
-        let files = plugin_files(cli.profile(), SERVER, "/opt/facade-mcp", "/opt/facade");
+        let files = plugin_files(cli.profile(), SERVER, "/opt/facade-mcp", HOST);
         let manifest: Value = serde_json::from_str(&files[0].1).unwrap();
         let description = manifest["description"].as_str().unwrap();
         assert!(
@@ -431,6 +435,7 @@ mod tests {
                 folder: run,
                 env: &Default::default(),
                 facade: "my/bin/facade",
+                home: "/home/.facade",
                 session_file: None,
                 relay: Some(Relay {
                     program: "my/bin/facade-mcp",
@@ -460,7 +465,15 @@ mod tests {
                 std::fs::write(project_plugin.join("plugin.json"), r#"{"name":"facade"}"#).unwrap();
             }
             let launch = compose();
-            let plugin = plugin_files(cli.profile(), name, "my/bin/facade-mcp", "my/bin/facade");
+            let plugin = plugin_files(
+                cli.profile(),
+                name,
+                "my/bin/facade-mcp",
+                HookHost {
+                    facade: "my/bin/facade",
+                    ..HOST
+                },
+            );
             let names: Vec<_> = plugin.iter().map(|(name, _)| name.as_str()).collect();
             assert_eq!(names, ["plugin.json", "mcp_config.json", "hooks.json"]);
             assert!(launch.command.ends_with(&[
@@ -656,14 +669,14 @@ mod tests {
             .collect();
         let relay = &plugin["mcp_config.json"]["mcpServers"]["facade"];
         assert_eq!(relay["command"], by_system("/bin/sh", "powershell.exe"));
-        assert_eq!(relay["env"], json!({}));
+        assert_eq!(relay["env"], json!({ "FACADE_HOME": "/home/.facade" }));
         assert!(
             files.iter().all(|(_, text)| !text.contains(RUN_TOKEN)),
             "the plugin contains no run credential"
         );
         let command = by_system(
-            "'/opt/facade' hook instructions agy",
-            r#"@"/opt/facade" hook instructions agy"#,
+            "'/opt/facade' hook instructions agy --home '/home/.facade'",
+            r#"@"/opt/facade" hook instructions agy --home "/home/.facade""#,
         );
         let hook = json!({ "type": "command", "command": command });
         assert_eq!(

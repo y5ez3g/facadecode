@@ -588,7 +588,7 @@ mod tests {
             hooks["SessionStart"][0]["hooks"][0]["command"].as_str(),
             Some(
                 format!(
-                    "{} hook session-start '/s' --cli codex",
+                    "{} hook session-start '/s' --cli codex --home '/home/.facade'",
                     shell_word(report.facade)
                 )
                 .as_str()
@@ -665,6 +665,8 @@ mod tests {
             "/home/.facade/framework/runs/a3/1f/session",
             "--cli",
             "codex",
+            "--home",
+            "/home/.facade",
         ]);
         assert_eq!(hooks(&codex), session_start);
         assert_eq!(hooks(&without_tools), session_start);

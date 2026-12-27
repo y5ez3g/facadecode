@@ -113,15 +113,17 @@ fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
     let file = file.to_string_lossy();
     let cli = &run.profile().catalog.cli;
     let bash = format!(
-        "exec {} hook session-start {} --cli {cli}",
+        "exec {} hook session-start {} --cli {cli} --home {}",
         shell_word(run.facade),
         shell_word(&file),
+        shell_word(run.home),
     );
     let powershell = format!(
-        "& {} 'hook' 'session-start' {} '--cli' {}; exit $LASTEXITCODE",
+        "& {} 'hook' 'session-start' {} '--cli' {} '--home' {}; exit $LASTEXITCODE",
         powershell_word(run.facade),
         powershell_word(&file),
         powershell_word(cli),
+        powershell_word(run.home),
     );
     let hooks = json!({
         "version": 1,

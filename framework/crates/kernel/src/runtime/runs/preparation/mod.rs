@@ -22,7 +22,7 @@ use facade_kernel::entries::Entry;
 use facade_kernel::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::mcp::Relay;
 use facade_kernel::project::{self, ProjectEntries, ProjectEntry, Withdrawal};
-use facade_kernel::session as cli_session;
+use facade_kernel::session::{self as cli_session, HookHost};
 
 use super::{PreparedRun, RunKind, ToolsGiven, credential_digest};
 use crate::catalog;
@@ -123,6 +123,7 @@ impl Preparation {
             folder: files.path(),
             env: &env,
             facade: &facade.to_string_lossy(),
+            home: &home.to_string_lossy(),
             session_file: captures.then_some(&*session_file),
             relay: Some(Relay {
                 program: &mcp.to_string_lossy(),
@@ -238,12 +239,18 @@ impl Preparation {
         let run = folder::find(&self.folders, id);
         let program = self.held.facade_mcp();
         let facade = self.held.facade_launcher();
-        let recovered = project::recover(
-            cli,
-            run.as_deref(),
-            &program.to_string_lossy(),
-            &facade.to_string_lossy(),
-        );
+        let home = match facade_base::paths::facade_home() {
+            Ok(home) => home,
+            Err(error) => {
+                facade_base::log::write("daemon", "warn", &format!("#{id}: {error:#}"));
+                return;
+            }
+        };
+        let host = HookHost {
+            facade: &facade.to_string_lossy(),
+            home: Some(&home.to_string_lossy()),
+        };
+        let recovered = project::recover(cli, run.as_deref(), &program.to_string_lossy(), host);
         if recovered.uses_legacy_project {
             self.placed.used(id, cli, cwd);
         }
@@ -483,7 +490,11 @@ mod tests {
 
     /// The entries that the runs of `cli` in one project share.
     fn entries(cli: &str) -> ProjectEntries {
-        project::recover(known(cli), None, "facade-mcp", "facade").entries
+        let host = HookHost {
+            facade: "facade",
+            home: Some("/home/.facade"),
+        };
+        project::recover(known(cli), None, "facade-mcp", host).entries
     }
 
     fn known(cli: &str) -> &'static Cli {

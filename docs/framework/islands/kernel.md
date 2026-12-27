@@ -608,8 +608,9 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - Each hook command is written in a form its CLI hands intact to the program that runs it
     (the kernel's `session::hook_command`). The supported forms include encoded PowerShell for Codex and
     Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
+  - Each hook command ends with `--home` and the run's Facade home (`Run::hook_host`, START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
-    `FACADE_AGENT` and `FACADE_HOME` in its `instructions`, `session-start` and `approve` hooks.
+    `FACADE_AGENT` in its `instructions`, `session-start` and `approve` hooks.
   - On Windows, the person's own Antigravity title command, when enabled, goes into Facade Framework's
     encoded title command as one literal argument. A command with a double quote, CR or LF
     stays as it is. As with settings Facade Framework cannot read, Facade Framework adds nothing to the run's settings
@@ -617,13 +618,14 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     Antigravity's title input through `/bin/sh -c` on Unix and `cmd.exe /d /s /c` on Windows.
   - On Windows Claude Code keys a project in `.claude.json` by its folder with forward slashes,
     and conflicts use the same spelling.
-  - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok`.
-    The whole JSON entry contains no run ID, session path or credential. `FACADE_AGENT` selects a
+  - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
+    The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT` selects a
     candidate; the hook verifies the nearest Grok process against the active run's PID and birth
     before updating the existing session file (LIFE-48). The MCP and hook entries are held separately,
     so a conflict in one does not overwrite the other or the person's content.
-  - No entry names the daemon's socket. The server finds it from its Facade home; `FACADE_HOME` is written where the
-    home is not the default.
+  - No entry names the daemon's socket. The server finds it from its Facade home, which every entry
+    names in `FACADE_HOME` (START-67). Muse Code resolves `${FACADE_HOME}` in the server entry using the value that
+    Facade Framework sets in Muse Code's environment at launch.
 - Drivers builds configuration in memory and locates the files it reads from the environment and
   folders the caller supplies.
 - **Interface:**
@@ -721,8 +723,8 @@ chosen by the person keeps its own configuration and tools.
 The kernel's `mcp.rs` supplies the common server entries. A server entry with no run identity gets its
 credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` builds the shell launcher for
 Antigravity's private plugin and for Unix shared entries. `shared` in `project.rs` points Windows
-shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes their
-0.0.3 PowerShell form from this Facade home.
+shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes the
+forms that earlier versions wrote for this Facade home: without the home, and in 0.0.3 on Windows through PowerShell.
 `facade_kernel::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
 `project.rs` also holds the project's file check as a launch is composed (`checked_in`). A session-hook entry
 has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.

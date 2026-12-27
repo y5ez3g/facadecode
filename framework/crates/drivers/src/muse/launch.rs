@@ -27,9 +27,9 @@ use facade_kernel::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
     RunServer,
 };
-use facade_kernel::mcp::{MCP_FILE, Relay, SERVER, ServerEntry, is_server_program};
+use facade_kernel::mcp::{MCP_FILE, Relay, SERVER, ServerEntry, command_entry, is_server_program};
 use facade_kernel::session::{HookArg, encoded_powershell_words, hook_command, shell_words};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{Driver, MANAGED_ALIAS, settings_file};
 
@@ -126,13 +126,15 @@ fn tools(run: &Run, relay: &Relay) -> Result<Tools, String> {
     }
 }
 
+/// START-67: Muse Code refuses to start on a value in a server's `env` that is not one whole
+/// `${NAME}` of a variable set in its own environment, which holds the run's home (START-1).
 fn entry(entry: &ServerEntry) -> Value {
-    let env = entry
-        .env
-        .iter()
-        .map(|(name, _)| (name.to_string(), json!(format!("${{{name}}}"))))
-        .collect::<Map<_, _>>();
-    json!({ "command": entry.program, "args": entry.args, "env": env, "mode": "optional" })
+    let mut server = command_entry(entry);
+    for (name, _) in &entry.env {
+        server["env"][*name] = json!(format!("${{{name}}}"));
+    }
+    server["mode"] = json!("optional");
+    server
 }
 
 /// The tools of a server named `name`: `added`, the relay's entry, where the run registers its own.
@@ -152,7 +154,7 @@ fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> 
     let hook = |event| {
         hook_command(
             profile,
-            run.facade,
+            run.hook_host(),
             event,
             &[HookArg::Word(&profile.catalog.cli)],
             relay.hook_variables().chain(named),
@@ -699,7 +701,7 @@ mod tests {
     #[test]
     fn start_16_a_start_reports_its_session() {
         reports_its_session("muse", |launch| {
-            let run = [("FACADE_AGENT", "a3"), ("FACADE_HOME", "/home/.facade")];
+            let run = [("FACADE_AGENT", "a3")];
             let hooks = hooks_word(launch).and_then(|word| word.strip_prefix("hooks="));
             hooks.is_some_and(|hooks| starts_with_report(&json_of(hooks), "muse", &run))
         });
@@ -753,16 +755,21 @@ mod tests {
     fn muse_code_gets_an_optional_server_for_the_run_and_hooks_with_its_environment() {
         let muse = launch("muse", &["--model", "m"], &[("HOME", "/nowhere/home")]);
         assert_eq!(muse.tools, facade_server());
-        let references = json!({ "FACADE_HOME": "${FACADE_HOME}" });
         let entry = json!({
             "command": "/opt/facade-mcp", "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
-            "env": references, "mode": "optional",
+            "env": { "FACADE_HOME": "${FACADE_HOME}" }, "mode": "optional",
         });
         assert_eq!(
             config(&muse, "mcpServers.facade"),
             entry,
-            "the run's variables reach it from the CLI's environment"
+            "START-67: Muse Code takes only a whole reference to its own variable"
         );
+        for (name, value) in config(&muse, "mcpServers.facade")["env"]
+            .as_object()
+            .unwrap()
+        {
+            assert_eq!(value, &json!(format!("${{{name}}}")), "{name}");
+        }
         let hook = |command: &str| {
             json!({
                 "hooks": [{ "type": "command", "command": command, "timeout": 5 }],

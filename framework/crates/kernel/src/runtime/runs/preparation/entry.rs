@@ -527,6 +527,7 @@ mod tests {
     use super::*;
     use facade_base::test_support::TestFolder;
     use facade_kernel::project::{EntryFormat, recover};
+    use facade_kernel::session::HookHost;
     use serde_json::json;
 
     /// Where Grok Build's project file holds the shared server.
@@ -538,7 +539,11 @@ mod tests {
 
     /// The entry that gives the runs of `cli` in one project the tools.
     fn shared_entry(cli: &str) -> ProjectEntry {
-        let recovered = recover(known(cli), None, "facade-mcp", "facade");
+        let host = HookHost {
+            facade: "facade",
+            home: Some("/home/.facade"),
+        };
+        let recovered = recover(known(cli), None, "facade-mcp", host);
         recovered.entries.tools.unwrap()
     }
 
