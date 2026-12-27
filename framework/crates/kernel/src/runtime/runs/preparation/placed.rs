@@ -151,6 +151,7 @@ mod tests {
             let registration = |(order, name): (u32, &'static str)| {
                 fs::write(records.join(name), project.to_str().unwrap()).unwrap();
                 let json = json!({
+                    "format": 1,
                     "catalog": { "cli": name, "display_name": name, "order": order },
                     "program": { "name": name },
                     "launch": { "arguments": { "reserved": [] } },

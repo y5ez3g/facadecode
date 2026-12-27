@@ -94,7 +94,8 @@ operations with the launch or history data it owns. Drivers use the common argum
 - `lib.rs`: `catalog`, the kernel's `Catalog` of the registered CLIs, the only thing the crate makes public.
   The kernel parses a rule file as a `CliFile` and checks its eight shared sections as a `Profile`, and builds the
   driver from the optional `own` section, whose fields the driver defines. The error is the first problem and names
-  the file.
+  the file, line, column and full path to the key, or to the containing object if the JSON reader can identify only
+  that object (SET-9).
 - The kernel's `catalog::direct_command` delegates wrapper detection to the CLI's driver. Pi's `pi.cmd`, whole as Pi's
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
   on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
@@ -144,14 +145,15 @@ operations with the launch or history data it owns. Drivers use the common argum
 **Rule files.** `framework/crates/drivers/src/<cli>/<cli>.json`, one per CLI. Unknown fields are refused. Patterns are
 Rust regular expressions.
 
-Every CLI file starts with the same eight required sections in the order shown in the [CLI rule
-format](../spec/interfaces/cli-rule-format.md). Write an empty section as `{}`. If the driver needs additional data,
-put it in a ninth section, `own`. The `Driver` struct in the CLI's `mod.rs` defines its fields. The driver rejects
-unknown fields and reports missing required fields. Keep keys in the order shown below, omit values that match their
-defaults and never use `null`.
+Each CLI rule file starts with `format`, the format version (SET-19). The eight required sections follow in
+the order shown in the [CLI rule format](../spec/interfaces/cli-rule-format.md). Write an empty section as
+`{}`. If the driver needs additional data, add `own` as the ninth and final section. The `Driver` struct in
+the CLI's `mod.rs` defines the fields in `own`. The driver rejects unknown fields and reports missing required
+fields. Keep the keys in the order shown below, omit values that match their defaults and never use `null`.
 
 | Section | Key | Says |
 |---|---|---|
+| | `format` | the format version, currently `1` |
 | `catalog` | `cli`, `display_name` | the name (same as the folder and the file) and the name people know |
 | | `order` | a unique non-negative integer giving the CLI's position in lists, lowest first |
 | | `test_only` | include the rule only in debug and measurement builds, after the shipping rules |

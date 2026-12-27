@@ -29,6 +29,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_width::UnicodeWidthStr;
 
 use crate::catalog::{Cli, Profile, given};
+use crate::rule_text::Wrong;
 
 /// Number of rows to search, counting up from the last row with text. For the row below a stored
 /// input box, count all rows (MSG-33). For key hints in dialogs and hints about searching or
@@ -72,15 +73,15 @@ pub struct ReadingRule {
 }
 
 impl ReadingRule {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         if let Some(glyph) = &self.glyph {
             let empty = glyph.working.is_empty() || glyph.working.iter().any(String::is_empty);
             if empty || glyph.resting.is_empty() || glyph.frame_ms == 0 {
-                return Err(
+                return Err(Wrong::value(
+                    "reading.glyph",
                     "reading.glyph requires at least one working glyph, a resting glyph and a \
-                     positive frame_ms. Each glyph must be nonempty"
-                        .into(),
-                );
+                     positive frame_ms. Each glyph must be nonempty",
+                ));
             }
         }
         let (trust, tools) = (&self.startup.trust, &self.startup.tools);
@@ -89,7 +90,10 @@ impl ReadingRule {
         }) || (tools.as_ref())
             .is_some_and(|tools| tools.text.is_empty() || tools.close.is_empty());
         if empty {
-            return Err("reading.startup contains an empty key or empty text".into());
+            return Err(Wrong::value(
+                "reading.startup",
+                "reading.startup contains an empty key or empty text",
+            ));
         }
         Ok(())
     }

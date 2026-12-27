@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::{Catalog, Cli, Env, given};
+use crate::rule_text::Wrong;
 
 /// Travels with a run's environment so a Shell command inside the run can restore its inputs.
 pub const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
@@ -102,11 +103,17 @@ impl EnvironmentRule {
         Some(&variable.name)
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         let mut names = HashSet::new();
-        for variable in &self.variables {
+        for (index, variable) in self.variables.iter().enumerate() {
             let name = &variable.name;
-            let problem = |what: &str| Err(format!("launch.env.variables: {name:?} {what}"));
+            let problem = |what: &str| {
+                let key = format!("launch.env.variables[{index}]");
+                Err(Wrong::value(
+                    key,
+                    format!("launch.env.variables: {name:?} {what}"),
+                ))
+            };
             if name.is_empty() || name.contains(['=', '\0']) {
                 return problem("is not a valid variable name");
             }
@@ -127,9 +134,10 @@ impl EnvironmentRule {
             }
         }
         if self.with_role(Role::RelaySession).count() > 1 {
-            return Err(
-                "only one variable in launch.env.variables can have the relay_session role".into(),
-            );
+            return Err(Wrong::value(
+                "launch.env.variables",
+                "only one variable in launch.env.variables can have the relay_session role",
+            ));
         }
         Ok(())
     }

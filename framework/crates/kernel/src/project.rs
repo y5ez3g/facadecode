@@ -19,6 +19,7 @@ use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::config::toml_string;
 use crate::environment::{RUN_FOLDER, own_session_variable};
 use crate::mcp::{RUN_TOKEN, SERVER, launcher};
+use crate::rule_text::Wrong;
 use crate::session::HookHost;
 
 /// What the runs in one project share.
@@ -43,9 +44,13 @@ pub struct ProjectRule {
 }
 
 impl ProjectRule {
-    pub(crate) fn check(&self) -> Result<(), String> {
-        if (self.entry_args.iter()).any(|arg| arg.is_empty() || !is_literal(arg)) {
-            return Err("each entry in project.entry_args must be nonempty literal text".into());
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
+        let wrong = |arg: &String| arg.is_empty() || !is_literal(arg);
+        if let Some(index) = self.entry_args.iter().position(wrong) {
+            return Err(Wrong::value(
+                format!("project.entry_args[{index}]"),
+                "each entry in project.entry_args must be nonempty literal text",
+            ));
         }
         Ok(())
     }

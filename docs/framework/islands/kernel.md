@@ -34,6 +34,12 @@ flowchart LR
   `launch`, `project`, `mcp`, `session`, `typing` and `reading`). The optional ninth section, `own`, holds data
   specific to the driver. The schema test generates `crates/kernel/schema.json` from `CliFile` and the [CLI rule
   format](../spec/interfaces/cli-rule-format.md) from that schema.
+- The rule file format version (`FORMAT` in `catalog.rs`). Increment `FORMAT` and update `format` in every
+  rule file whenever a change would cause an earlier build to reject or misinterpret a file. This includes
+  adding, removing or redefining a key (SET-19).
+- The private `rule_text` module, which locates keys in a rule file. The kernel uses it to report the file
+  name, line, column and full path to the key. If the JSON reader identifies only the containing object, the
+  error gives the path to that object (SET-9).
 - The catalog: `Catalog`, which reads and checks every registered CLI once, when it is first needed, and `Cli`, which
   answers for one CLI.
 - The [child modules](#children) handle the `clis` table in `facade.json`, program discovery, launches, shared project

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Cli, Profile, given, is_literal};
 use crate::config::toml_string;
+use crate::rule_text::Wrong;
 use crate::session::{Prompt, PromptWords};
 
 /// Where a choice goes: `${value}` as given, `${value_toml}` and `${value_json}` quoted.
@@ -818,7 +819,7 @@ impl Choices {
             .any(|known| known.name == choice && known.args.is_some())
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         let keyed = self.spelling.config.is_some();
         for (name, args, options) in [
             ("model", &self.model, &self.spelling.model),
@@ -827,25 +828,26 @@ impl Choices {
             let Some(args) = args else {
                 continue;
             };
+            let at = |problem: String| Wrong::value(format!("launch.choices.{name}"), problem);
             if args.iter().any(|arg| arg.contains('\0')) {
-                return Err(format!(
+                return Err(at(format!(
                     "launch.choices.{name} contains a NUL character. Remove all NUL characters"
-                ));
+                )));
             }
             let named: usize = args.iter().map(|arg| VALUE.find_iter(arg).count()).sum();
             let literal = args
                 .iter()
                 .all(|arg| is_literal(&VALUE.replace_all(arg, "")));
             if named != 1 || !literal {
-                return Err(format!(
+                return Err(at(format!(
                     "launch.choices.{name} must contain exactly one placeholder. Use \
                      ${{value}}, ${{value_toml}} or ${{value_json}}"
-                ));
+                )));
             }
             if options.is_empty() && !keyed {
-                return Err(format!(
-                    "launch.choices.spelling must specify how the CLI selects the {name}"
-                ));
+                let problem =
+                    format!("launch.choices.spelling must specify how the CLI selects the {name}");
+                return Err(Wrong::value("launch.choices.spelling", problem));
             }
         }
         Ok(())

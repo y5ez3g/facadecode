@@ -2,6 +2,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "format": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "The format version, currently `1`. This build rejects any other version. Increment the\nversion whenever a change would cause an earlier build to reject or misinterpret a rule\nfile."
+    },
     "catalog": {
       "$ref": "#/$defs/CatalogRule",
       "description": "Which CLI this is."
@@ -42,6 +48,7 @@
     }
   },
   "required": [
+    "format",
     "catalog",
     "program",
     "launch",

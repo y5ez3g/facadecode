@@ -1,4 +1,5 @@
 {
+	"format": 1,
 	"catalog": {
 		"cli": "pi",
 		"display_name": "Pi",

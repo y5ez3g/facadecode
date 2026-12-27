@@ -71,11 +71,12 @@ A CLI and the dialogs it shows are added together, in one folder, `framework/cra
 finds the folder and registers the CLI, and the tests find its recordings, so the kernel, the daemon and the
 `facade` program need no change.
 
-1. Add `<cli>.json`. The [CLI rule format](docs/framework/spec/interfaces/cli-rule-format.md) describes the eight
-   required sections. List `catalog`, `program`, `launch`, `project`, `mcp`, `session`, `typing` and `reading` in that
-   order. Use the file stem for `catalog.cli`. Choose unique values for `catalog.order` and `program.name` and, if
-   present, `launch.env.session_order`. Use `"capture": "none"` when the CLI supplies no session. Values that only the
-   CLI's driver reads go in a last section, `own`, whose fields are those of `Driver`, as
+1. Add `<cli>.json`. The [CLI rule format](docs/framework/spec/interfaces/cli-rule-format.md) describes the
+   file. Start it with `"format": 1`, then list the eight required sections: `catalog`, `program`, `launch`,
+   `project`, `mcp`, `session`, `typing` and `reading`, in that order. Use the file stem for `catalog.cli`.
+   Choose unique values for `catalog.order` and `program.name` and, if present, `launch.env.session_order`.
+   Use `"capture": "none"` when the CLI supplies no session. Put values that only the CLI's driver reads in
+   the optional final section, `own`. Its fields are defined in `Driver`, as
    [Codex's](framework/crates/drivers/src/codex/mod.rs) are. Leave it out when there are none.
 2. Add the driver beside `<cli>.json`. Use the test CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
    [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates.

@@ -20,6 +20,7 @@ pub mod launch;
 pub mod mcp;
 pub mod project;
 pub mod reading;
+mod rule_text;
 #[cfg(not(test))]
 pub mod runtime;
 pub mod session;

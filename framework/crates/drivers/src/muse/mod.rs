@@ -807,9 +807,12 @@ mod tests {
     fn an_own_section_that_cannot_be_used_is_refused() {
         for path in ["/own/working", "/own/idle_marks", "/own/sign_in"] {
             let refused = edited("muse", path, Some(json!([]))).unwrap_err();
-            let problem =
-                "own: working, idle_marks and sign_in must each contain at least one item";
-            assert!(refused.starts_with(problem), "{path}: {refused}");
+            let key = path[1..].replace('/', ".");
+            let problem = "working, idle_marks and sign_in must each contain at least one item";
+            assert!(
+                refused.contains(&format!(": {key}: {problem}")),
+                "{path}: {refused}"
+            );
         }
     }
 }

@@ -24,6 +24,7 @@ use crate::config::{merge_settings, toml_string};
 use crate::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::mcp::{Relay, SERVER};
 use crate::project::ProjectEntries;
+use crate::rule_text::Wrong;
 use crate::session::{self, Capture, HookArg, HookHost, hook_command};
 
 /// Where a hook reads the instructions for its run.
@@ -211,17 +212,19 @@ pub enum Permission {
 }
 
 impl LaunchRule {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         for (field, args) in [
             ("args", &self.args),
             ("unattended_args", &self.unattended_args),
             ("yolo.off_args", &self.yolo.off_args),
         ] {
-            if let Some(arg) = args.iter().find(|arg| !is_literal(arg)) {
-                return Err(format!(
-                    "launch.{field} contains {arg:?}. Use literal text without NUL characters \
-                     or placeholders"
-                ));
+            if let Some(index) = args.iter().position(|arg| !is_literal(arg)) {
+                let problem = format!(
+                    "launch.{field} contains {:?}. Use literal text without NUL characters or \
+                     placeholders",
+                    args[index]
+                );
+                return Err(Wrong::value(format!("launch.{field}[{index}]"), problem));
             }
         }
         self.choices.check()?;
@@ -256,12 +259,16 @@ impl RunOptions {
         Some(settings)
     }
 
-    fn check(&self, section: &str) -> Result<(), String> {
-        let open = |arg: &&String| !is_literal(&FOLDER.replace_all(arg, ""));
-        match self.args.iter().find(open) {
-            Some(arg) => Err(format!(
-                "launch.yolo.{section}.args contains {arg:?}. Remove any NUL characters and \
-                 use only ${{folder}} or ${{folder_toml}} as placeholders"
+    fn check(&self, section: &str) -> Result<(), Wrong> {
+        let open = |arg: &String| !is_literal(&FOLDER.replace_all(arg, ""));
+        match self.args.iter().position(open) {
+            Some(index) => Err(Wrong::value(
+                format!("launch.yolo.{section}.args[{index}]"),
+                format!(
+                    "launch.yolo.{section}.args contains {:?}. Remove any NUL characters and use \
+                     only ${{folder}} or ${{folder_toml}} as placeholders",
+                    self.args[index]
+                ),
             )),
             None => Ok(()),
         }

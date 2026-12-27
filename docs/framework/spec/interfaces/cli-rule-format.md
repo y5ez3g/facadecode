@@ -2,7 +2,11 @@
 
 # CLI rule format
 
-Each built-in CLI has one JSON file, `framework/crates/drivers/src/<cli>/<cli>.json`. Every file has the first eight of these sections, in this order, and an empty one is `{}`. The last, `own`, is there only where the CLI's driver reads data of its own. A field that has its default is left out. An unknown field and `null` are errors. The JSON Schema is `framework/crates/kernel/schema.json`.
+Each built-in CLI has one JSON rule file, `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the eight required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
+
+## `format`
+
+The format version, currently `1`. This build rejects any other version. Increment the version whenever a change would cause an earlier build to reject or misinterpret a rule file.
 
 ## `catalog`
 

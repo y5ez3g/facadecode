@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Cli, given};
+use crate::rule_text::Wrong;
 
 /// [`PASTE_START`] as text.
 const OPENER: &str = "\x1b[200~";
@@ -30,14 +31,17 @@ pub struct Typing {
 }
 
 impl Typing {
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         let windows = &self.windows;
         let console_only = windows.per_char_ms != 0
             || windows.records_above_bmp
             || windows.line_break.is_some()
             || windows.after_paste.is_some();
         if console_only && windows.mode != WindowsMode::Console {
-            return Err("typing.windows includes settings that require console mode".into());
+            return Err(Wrong::value(
+                "typing.windows",
+                "typing.windows includes settings that require console mode",
+            ));
         }
         Ok(())
     }

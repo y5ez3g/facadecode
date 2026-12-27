@@ -28,6 +28,7 @@ use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal, is_uuid};
 use crate::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
 use crate::environment::background_job_variables;
 use crate::history::{Folder, History, SavedSession, uuid};
+use crate::rule_text::Wrong;
 
 /// What the session file is called inside a run's folder.
 pub const SESSION_FILE: &str = "session";
@@ -110,42 +111,44 @@ impl SessionRule {
         self.id.iter().find_map(|form| form.canonical(text))
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), Wrong> {
         let prefixes = self.id.iter().filter_map(|form| match form {
             IdForm::PrefixedUuid(prefix) | IdForm::PrefixedWord(prefix) => Some(prefix),
             IdForm::Uuid | IdForm::WordPair => None,
         });
         if self.id.is_empty() || prefixes.into_iter().any(String::is_empty) {
-            return Err(
+            return Err(Wrong::value(
+                "session.id",
                 "session.id must contain at least one ID format. For prefixed_uuid and \
-                 prefixed_word, use a nonempty prefix"
-                    .into(),
-            );
+                 prefixed_word, use a nonempty prefix",
+            ));
         }
         if self.new.is_some() && !self.id.contains(&IdForm::Uuid) {
-            return Err(
-                "session.new needs uuid in session.id, as the ID Facade Framework picks is a UUID"
-                    .into(),
-            );
+            return Err(Wrong::value(
+                "session.id",
+                "session.new needs uuid in session.id, as the ID Facade Framework picks is a UUID",
+            ));
         }
-        if let Some(option) = self
-            .prompt
-            .options
-            .iter()
-            .find(|option| !option.starts_with('-'))
-        {
-            return Err(format!(
-                "session.prompt.options contains {option:?}. Include the leading dash or dashes"
+        let options = &self.prompt.options;
+        if let Some(index) = options.iter().position(|option| !option.starts_with('-')) {
+            let problem = format!(
+                "session.prompt.options contains {:?}. Include the leading dash or dashes",
+                options[index]
+            );
+            return Err(Wrong::value(
+                format!("session.prompt.options[{index}]"),
+                problem,
             ));
         }
         for (field, words) in [("resume", &self.resume), ("new", &self.new)] {
             let Some(words) = words else {
                 continue;
             };
+            let at = |problem: String| Wrong::value(format!("session.{field}"), problem);
             if words.iter().any(|word| word.contains('\0')) {
-                return Err(format!(
+                return Err(at(format!(
                     "session.{field} contains a NUL character. Remove all NUL characters"
-                ));
+                )));
             }
             let named: usize = words
                 .iter()
@@ -155,20 +158,28 @@ impl SessionRule {
                 .iter()
                 .all(|word| is_literal(&word.replace(SESSION_ID, "")));
             if named != 1 || !literal {
-                return Err(format!(
+                return Err(at(format!(
                     "session.{field} must contain exactly one placeholder. Use {SESSION_ID}"
-                ));
+                )));
             }
         }
         match (self.capture, &self.resume, &self.new) {
-            (Capture::None, Some(_), _) => Err("session.resume needs a captured session".into()),
-            (Capture::None, _, Some(_)) => Err("session.new needs a captured session".into()),
-            (Capture::Launch, _, None) => {
-                Err("a CLI whose session is captured at launch needs session.new".into())
-            }
-            (Capture::Launch | Capture::SessionStart, None, _) => {
-                Err("a CLI whose session is captured needs session.resume".into())
-            }
+            (Capture::None, Some(_), _) => Err(Wrong::value(
+                "session.resume",
+                "session.resume needs a captured session",
+            )),
+            (Capture::None, _, Some(_)) => Err(Wrong::value(
+                "session.new",
+                "session.new needs a captured session",
+            )),
+            (Capture::Launch, _, None) => Err(Wrong::value(
+                "session.capture",
+                "a CLI whose session is captured at launch needs session.new",
+            )),
+            (Capture::Launch | Capture::SessionStart, None, _) => Err(Wrong::value(
+                "session.capture",
+                "a CLI whose session is captured needs session.resume",
+            )),
             _ => Ok(()),
         }
     }
@@ -1143,12 +1154,14 @@ mod tests {
     }
 
     const PLAIN: &str = r#"{
+        "format": 1,
         "catalog": { "cli": "plain", "display_name": "Plain", "order": 1 },
         "program": { "name": "plain" }, "launch": { "arguments": { "reserved": [] } },
         "project": {}, "mcp": {}, "session": { "capture": "none" }, "typing": {}, "reading": {}
     }"#;
 
     const TITLED: &str = r#"{
+        "format": 1,
         "catalog": { "cli": "titled", "display_name": "Titled", "order": 2 },
         "program": { "name": "titled" }, "launch": { "arguments": { "reserved": [] } },
         "project": {}, "mcp": {}, "session": { "capture": "none", "windows": {
@@ -1163,7 +1176,7 @@ mod tests {
 
     static ONE: Catalog = Catalog::new(&[Registration::new::<Plain>(
         "one",
-        r#"{"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
+        r#"{"format":1,"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
             "launch":{"arguments":{"reserved":[]}},"project":{},"mcp":{},"session":{"capture":"none"},
             "typing":{},"reading":{}}"#,
     )]);

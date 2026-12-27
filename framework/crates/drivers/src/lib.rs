@@ -130,7 +130,7 @@ mod tests {
                 }
                 let refused = read.unwrap_err();
                 let problem = format!("own: missing field `{field}`");
-                assert!(refused.starts_with(&problem), "{cli}: {refused}");
+                assert!(refused.contains(&problem), "{cli}: {refused}");
             }
         }
     }
@@ -146,8 +146,8 @@ mod tests {
             }
             own["unknown"] = json!(true);
             let refused = edited(cli, "/own", Some(own)).unwrap_err();
-            let problem = "own: unknown field `unknown`";
-            assert!(refused.starts_with(problem), "{cli}: {refused}");
+            let problem = "own.unknown: unknown field `unknown`";
+            assert!(refused.contains(problem), "{cli}: {refused}");
         }
     }
 
@@ -189,6 +189,11 @@ mod tests {
         let test_build = cfg!(any(debug_assertions, feature = "perf"));
         assert!(tests.iter().any(|id| id == "fake"));
         assert_eq!(super::catalog().broken(), []);
+        // SET-19. The version comes first.
+        test_support::names(|rule| {
+            assert_eq!(rule.as_object().unwrap().keys().next().unwrap(), "format");
+            true
+        });
         let enabled = if test_build { tests.as_slice() } else { &[] };
         let every: Vec<_> = (super::catalog().clis().iter())
             .map(|cli| cli.name())

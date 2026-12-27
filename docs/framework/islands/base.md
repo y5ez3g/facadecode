@@ -318,7 +318,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `make_private`, `is_private` (Unix modes; nothing on Windows, where files inherit their folder's
   access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
   the running machine.
-- `settings::{read, settings_file, shown, is_space, Settings, SourceLocation}`. The settings path
+- `settings::{read, settings_file, shown, is_space, location_in, Settings, SourceLocation}`. The settings path
   is available before the file exists.
 - `instructions::{for_connection, for_managed, ManagedRun, Creator}` and
   `tools::DEFINITIONS` describe Facade API v1's MCP entry point and its eight tools.
