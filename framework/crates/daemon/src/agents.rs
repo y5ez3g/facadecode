@@ -835,9 +835,9 @@ pub(crate) mod tests {
     }
 
     /// What runs an agent can stop by itself while the CLI runs on. The exit that follows is
-    /// saved all the same, and the creator gets no notice of it.
+    /// saved all the same, with the notice the creator gets of it.
     #[tokio::test]
-    async fn an_exit_after_the_actor_stopped_by_itself_is_saved_without_a_notice() {
+    async fn msg_25_life_31_an_exit_after_the_actor_stopped_by_itself_reaches_the_creator() {
         let folder = TestFolder::new("exit-without-actor");
         let daemon = daemon(&folder).await;
         let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
@@ -847,7 +847,15 @@ pub(crate) mod tests {
         daemon.runtime.report_exit("a1", exit_with(0));
         let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
-        assert!(daemon.messages.inbox("a2").is_empty());
+        let notices = daemon.messages.inbox("a2");
+        let [notice] = notices.as_slice() else {
+            panic!("the exit is saved with one notice: {notices:?}");
+        };
+        assert!(
+            notice.text.contains("ended with exit code 0"),
+            "{}",
+            notice.text
+        );
         drained.remove().await;
     }
 }

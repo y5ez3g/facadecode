@@ -151,7 +151,8 @@ impl Daemon {
         let notice = wire::Notice::AgentEnded {
             agent,
             name: info.name,
-            exit: info.exit?,
+            // The status has no exit where the agent's actor stopped by itself.
+            exit: end.exit.clone(),
             how: info.state_detail.and_then(|detail| detail.how),
             resumable,
         };
