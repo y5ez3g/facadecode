@@ -174,10 +174,7 @@ impl Preparation {
             &mut contents,
         ));
         if let GivenTools::NotGiven(why) = &composed.tools {
-            let why = redacted(why, &credential);
-            notes.push(format!(
-                "Could not configure Facade Framework tools for this run: {why}."
-            ));
+            notes.push(folder::without_tools(&redacted(why, &credential)));
         }
         // The command found stands in for the program that the rule names.
         let launch = found.started_with(composed.command.into_iter().skip(1));
@@ -289,31 +286,27 @@ impl Preparation {
     /// Blocking.
     pub(crate) fn hold_entry(&self, id: &str, cwd: &Path, entry: &ProjectEntry) -> bool {
         let result = self.entries.hold(id, cwd, entry);
-        if entry.is_session_hook() {
-            if let Err(why) = &result {
-                facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
-            }
-            if let Some(run) = folder::find(&self.folders, id)
-                && let Err(error) = folder::note_session_entry(&run, &result)
-            {
-                facade_base::log::write("daemon", "warn", &format!("#{id}: {error}"));
-            }
-            return result.is_ok();
+        if let Err(why) = &result {
+            facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
         }
-        let Err(why) = result else {
-            return true;
+        let note = match (&result, entry.is_session_hook()) {
+            (Ok(()), false) => return true,
+            (Ok(()), true) => "Added a SessionStart hook to track the CLI session.".into(),
+            (Err(why), false) => folder::without_tools(why),
+            (Err(why), true) => {
+                format!("Facade Framework will not track CLI session changes for this run: {why}")
+            }
         };
-        facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
         if let Some(run) = folder::find(&self.folders, id)
-            && let Err(error) = folder::note_entry_refused(&run, &why)
+            && let Err(error) = folder::add_note(&run.join(folder::LAUNCH_NOTES), note)
         {
             facade_base::log::write(
                 "daemon",
                 "warn",
-                &format!("#{id}: could not note the refused entry: {error}"),
+                &format!("#{id}: could not add a launch note: {error}"),
             );
         }
-        false
+        result.is_ok()
     }
 
     /// Ends a run's use of what an earlier version placed and of the project entry, and removes
@@ -324,10 +317,12 @@ impl Preparation {
         self.entries.released(id);
     }
 
-    /// Retires files the CLI needed while running, while keeping its session report.
+    /// Deletes the files of the agent's ended run, or of its resume that did not start, but for its
+    /// session and launch notes (START-56), and what an earlier version placed in the project for
+    /// that run alone (START-55). Blocking; takes no lock.
     pub(crate) fn retire_run_files(&self, id: &str) {
         if let Some(run) = folder::find(&self.folders, id) {
-            folder::retire_run_files(&run);
+            folder::retire(&run);
         }
     }
 
@@ -672,7 +667,6 @@ mod tests {
             );
             assert_eq!(folder::launch_notes(&run), [expected], "{case}");
             assert_eq!(std::fs::read(cwd.join(&mcp.file)).unwrap(), mcp_bytes);
-            assert!(!run.join("entry-refused").exists());
             match case {
                 "success" => assert!(hook.is_in(&std::fs::read(file).unwrap())),
                 "conflict" => assert_eq!(
@@ -700,6 +694,7 @@ mod tests {
         let preparation = preparation(&home);
         let run = home.join("framework/runs/a1/run");
         std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join(folder::LAUNCH_NOTES), "[]").unwrap();
         let cwd = home.join("project");
         let entry = entries("kiro-cli").tools.unwrap();
         let file = cwd.join(&entry.file);
@@ -850,6 +845,7 @@ mod tests {
         let preparation = preparation(&home);
         let run = home.join("framework/runs/a1/run");
         std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join(folder::LAUNCH_NOTES), "[]").unwrap();
         let cwd = home.join("project");
         let entry = entries("devin").tools.unwrap();
         let file = cwd.join(&entry.file);

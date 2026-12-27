@@ -915,24 +915,7 @@ fn an_explicit_start_refusal_preserves_every_other_pipelined_start() {
     // Establish the keeper connection before sending all thirty calls.
     start_script(&mut wire, &home, "warm", "sleep 600");
     let keeper = home.lock_record("keeper").unwrap();
-    let invalid = home
-        .project
-        .join(format!("invalid-program{}", std::env::consts::EXE_SUFFIX));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // The executable bit lets resolution reach the keeper. A missing interpreter makes
-        // exec fail, while an executable text file without a shebang can run under sh.
-        let interpreter = home.project.join("missing-interpreter");
-        let script = format!("#!{}\n", interpreter.display());
-        write_executable(
-            &invalid,
-            script.as_bytes(),
-            std::fs::Permissions::from_mode(0o700),
-        );
-    }
-    #[cfg(windows)]
-    std::fs::write(&invalid, "not an executable").unwrap();
+    let invalid = install_broken_program(&home.project);
     home.add_custom_cli("invalid-program", &invalid);
     let start_error = format!("Could not start {}", invalid.display());
     let requests: Vec<_> = (0..30)

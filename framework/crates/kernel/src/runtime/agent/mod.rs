@@ -322,7 +322,7 @@ pub struct ActorStart {
 
 /// What an agent's state starts from.
 pub struct StateStart {
-    /// The marker for a confirmed startup trust answer in this run's private folder.
+    /// The run's launch notes, for a note once the CLI took an answer to its startup trust question.
     pub trust_note: Option<PathBuf>,
     /// A configuration file that names a Facade server, for connection diagnostics.
     pub tools_config: Option<PathBuf>,

@@ -306,7 +306,11 @@ impl Runtime {
         }
         let (exit, left) = match (saved_exit, held.is_some()) {
             (Some(exit), true) => (Some(exit), Some(Left::Output)),
-            (Some(exit), false) => (Some(exit), None),
+            (Some(exit), false) => {
+                // A daemon that ended first, or an earlier version, left the files of its last run.
+                blocking_in_place(|| runs.retire_files(&id));
+                (Some(exit), None)
+            }
             (None, true) => (None, Some(Left::Run(reported))),
             (None, false) => {
                 log(

@@ -52,7 +52,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
    below that row.
 10. **STORE-10** A run's private folder is `framework/runs/<agent>/<random>/`: the session file and the run's own
     settings and tool files. An agent has at most one; a resume removes the earlier one first, and a folder
-    name is never reused.
+    name is never reused. Once the run has ended, only the session file and the launch notes stay (START-56).
 11. **STORE-11** The service logs are `framework/logs/daemon.log` and `framework/logs/keeper.log`. Lines older than 30 days
     are pruned; the daemon's clients can read its last 200 lines.
 12. **STORE-12** Messages are kept 30 days from when they were sent. Ended agents are removed with their screens
@@ -82,7 +82,8 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `facade.json` | Base settings | Settings ([settings](settings.md)) |
 | `framework/facade.db`, `-wal`, `-shm` | Daemon store | The SQLite store |
 | `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` including `input_box` |
-| `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, the run's settings and tool files, the keeper's stop receipt |
+| `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, launch notes and, until the run ends, its settings and tool files |
+| `framework/runs/<agent>/creator-stop` | Keeper | The keeper's receipt for a stop by the agent's creator |
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
 | `framework/project-entries/` | Daemon runs | Records of Facade's writes to project entry files ([project entry records](#project-entry-records)) |
 | `framework/results/` | Daemon MCP | Result files from older builds, deleted when unused |
@@ -160,7 +161,8 @@ authenticated table for the hop in question.
 | Guest: record and inbox | Until it leaves or 30 days without a word | Its exit; hourly sweep; restore at daemon start |
 | Native relay binding | While the original relay process lives | Hourly sweep and daemon start after the process has ended or its scope has changed |
 | Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
-| Run folder | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
+| Run folder: session file and launch notes | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
+| Run folder: settings and tool files | Until the run ends (START-56) | The run's end; a resume that could not start its CLI; daemon start |
 | Log lines | 30 days | Hourly prune by each service |
 | `results/` files | Screens and agent lists for 30 days. Message files until the daemon deletes their first message. | At daemon startup and hourly |
 | `startup/` attempts | Until the next daemon startup at which the folder is no longer needed (LIFE-49) | Daemon start |

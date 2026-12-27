@@ -270,7 +270,7 @@ CLI's rule file. The build excludes test-only CLIs from release builds unless th
 | [`Launch`](../../../framework/crates/kernel/src/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `check` | On Windows, a launcher script may not be able to carry the arguments. |
 | | `leave_run`, `owns_wiring_value` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
-| | `end_run` | A CLI can need files only while it runs, and an earlier version placed a file in a project for one run. |
+| | `end_run` | An earlier version placed a file in a project for one run. The driver knows its record in the run's folder. |
 | [`Project`](../../../framework/crates/kernel/src/project.rs) | `recover`, `guest_reply` | Recovery needs to reconstruct the exact project entries without starting a run. A shared project server has a reply that explains the arrangement to a guest. |
 | | `placed_projects`, `retire_placed` | An earlier version placed files in a project for the runs that share it. The driver knows its records and which files are still Facade Framework's. |
 | [`Session`](../../../framework/crates/kernel/src/session.rs) | `history`, `read_reported`, `is_live` | The program chooses where and how it stores sessions. A reported transcript path can identify one directly, and a store can tie a connection to a particular process and start time. |

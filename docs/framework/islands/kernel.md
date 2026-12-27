@@ -600,7 +600,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     variable out of the environment it uses to start another agent.
   - Settings of the person's that Facade Framework cannot read stay as they are, for the CLI to report; Facade Framework then adds nothing
     to them, and the run reports no session that way.
-  - `runtime` writes managed settings into the run's folder and retires the private Antigravity plugin with its run.
+  - `runtime` writes managed settings into the run's folder and deletes them once the run has ended (START-56).
     Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1 placed after the last run that uses it.
   - The kernel's `environment::remove_run_environment` takes the run's tools and session-reporting entries out of the
     environment Facade Framework uses to start another agent. It also removes Facade Framework's old OpenCode skill
@@ -645,8 +645,9 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     kernel also sets it when the launch determines the new session's ID. `RunServer` says which
     server gives the run its tools. The kernel orders the arguments and determines whether the run uses a credential.
   - `runtime` supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed. At
-    the end of the run, `launch::end_run` asks every driver to remove files needed only while the CLI runs. For shared
-    files installed by earlier versions, `runtime` uses `project::recover` to identify the runs that use them and
+    the end of the run, `launch::end_run` asks every driver to remove what the run left outside its folder. `runtime`
+    then deletes the files that only the running CLI needed (START-55, START-56). For shared files installed by
+    earlier versions, `runtime` uses `project::recover` to identify the runs that use them and
     `project::placed_projects` to find recorded projects. Once no run of that CLI in the project still uses the files,
     `runtime` calls `project::retire_placed`. It logs each failure and continues cleanup.
   - A launch or `project::recover` can supply two independent entries in `ProjectEntries`. The optional `tools` entry

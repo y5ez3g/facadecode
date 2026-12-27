@@ -32,7 +32,6 @@ use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::programs::Held;
-use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
 use facade_kernel::catalog::Cli;
@@ -373,7 +372,7 @@ impl Runs {
 
     /// Takes back what [`Runs::write_files`] wrote for a run that did not start: its entries in the
     /// project's files, and the folder of an agent's `first` run. The folder of a resume keeps its
-    /// session, as its agent can be resumed again. Blocking.
+    /// session and launch notes, as its agent can be resumed again. Blocking.
     pub fn take_back_files(&self, id: &str, first: bool) {
         self.preparation.release_project_files(id);
         if first {
@@ -381,6 +380,12 @@ impl Runs {
         } else {
             self.preparation.retire_run_files(id);
         }
+    }
+
+    /// Deletes the files that only the running CLI needed, now that agent `id`'s run is over
+    /// (START-55, START-56). Blocking.
+    pub fn retire_files(&self, id: &str) {
+        self.preparation.retire_run_files(id);
     }
 
     /// Has the keeper start run `number` of agent `id`, whose files are written, and registers it
@@ -483,8 +488,6 @@ impl Runs {
     /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of the
     /// files in its project where it was the last run to use them. Reports whether it released a run.
     pub fn release(&self, id: &str) -> bool {
-        // Retire the exited run's workspace profile before the keeper path releases a resume.
-        blocking_in_place(|| self.preparation.retire_run_files(id));
         if !self.link.release(id) {
             return false;
         }

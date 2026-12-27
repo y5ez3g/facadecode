@@ -247,6 +247,11 @@ mod tests {
             restore_from(&mut edited, Some(rule), &runs);
             assert_eq!(edited[key], replacement);
 
+            // The run ended, and its folder no longer has the value it replaced.
+            let mut later = env.clone();
+            restore_from(&mut later, None, &runs.join("ended"));
+            assert_eq!(later[key], generated.to_string());
+
             restore_from(&mut env, None, &runs);
             assert_eq!(env, child);
         }

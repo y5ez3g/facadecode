@@ -33,8 +33,9 @@ pub enum Event {
     /// until its receipt is signed. Where that is dropped, the run is held for as long as this
     /// daemon runs, and its exit is not reported again.
     Exited { end: RunEnd, receipt: Receipt },
-    /// The ended run's last output was read, its last session was reported, and the run is let go.
-    /// This does not say that the last session was saved. Only the status can change after it.
+    /// The ended run's last output was read, its last session was reported, the run is let go, and
+    /// the files that only its CLI needed are deleted. This does not say that the last session was
+    /// saved. Only the status can change after it.
     Drained,
 }
 

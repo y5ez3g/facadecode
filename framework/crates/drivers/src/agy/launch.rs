@@ -9,8 +9,6 @@
 //! driver first merges the run's settings with the person's settings.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
@@ -51,17 +49,6 @@ impl Launch for Driver {
             place_plugin(plan, &naming, files, run.folder);
         }
         Ok(())
-    }
-
-    fn end_run(&self, run: &Path) -> Result<(), String> {
-        let plugin = run.join(PLUGIN_ROOT);
-        match fs::remove_dir_all(&plugin) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(format!(
-                "could not remove the private plugin at {}: {error}",
-                plugin.display()
-            )),
-            _ => Ok(()),
-        }
     }
 }
 
@@ -124,14 +111,14 @@ fn place_plugin(plan: &mut LaunchPlan, naming: &Naming, files: Vec<(String, Stri
             filter.0,
             theirs.display()
         ));
-        plan.add_file(FilePart::WhileRunning, filter.clone());
+        plan.add_file(FilePart::Noted, filter.clone());
     }
     for (file, text) in files {
         let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
         plan.note(NoteAt::End, format!(
             "Wrote {relative} in this run's private folder for the plugin. Facade Framework removes this file when the run ends."
         ));
-        plan.add_file(FilePart::WhileRunning, (relative, text));
+        plan.add_file(FilePart::Noted, (relative, text));
     }
     if naming.skips.is_some()
         && let Some(file) = (plan.files.iter_mut()).find(|file| file.name == RUN_FILE)

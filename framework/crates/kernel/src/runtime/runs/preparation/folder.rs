@@ -1,18 +1,23 @@
 //! Private files for one run. Choosing a path never creates it, so a resume can prepare its
-//! command line before retiring the previous run's files.
+//! command line before retiring the previous run's files. An ended run keeps only its session file
+//! and its launch notes, for as long as its agent is listed (START-56).
 
 use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use facade_kernel::launch;
+use facade_kernel::session::SESSION_FILE;
 
 use crate::catalog::catalog;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
+/// Where versions before 0.1.2 noted an answered trust question: an empty file of its own.
 const AUTOMATIC_TRUST: &str = "automatic-trust";
-/// Why the run's project entry could not be added as it started.
+/// Where versions before 0.1.2 noted why the run's project entry could not be added.
 const ENTRY_REFUSED: &str = "entry-refused";
+/// What stays of an ended run: the session, which a resume continues, and the launch notes.
+const KEPT: [&str; 4] = [SESSION_FILE, LAUNCH_NOTES, AUTOMATIC_TRUST, ENTRY_REFUSED];
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
@@ -32,10 +37,10 @@ impl RunFiles {
         }
     }
 
-    pub fn trust_note(&self) -> Option<PathBuf> {
-        self.folder
-            .as_ref()
-            .map(|folder| folder.join(AUTOMATIC_TRUST))
+    /// The file of the run's launch notes, where it has a folder.
+    pub fn launch_notes(&self) -> Option<PathBuf> {
+        let folder = self.folder.as_ref()?;
+        Some(folder.join(LAUNCH_NOTES))
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -79,10 +84,50 @@ impl RunFiles {
     }
 }
 
-pub(super) fn retire_run_files(run: &Path) {
-    for error in launch::end_run(catalog(), run) {
-        facade_base::log::write("daemon", "warn", &error);
+/// Deletes the files of an ended run, or of a run that did not start, and keeps [`KEPT`]. One that
+/// cannot be deleted goes as a later daemon starts, or with the folder.
+pub(super) fn retire(run: &Path) {
+    // A link in the folder's place would lead to files that are not the run's.
+    if !std::fs::symlink_metadata(run).is_ok_and(|found| found.is_dir()) {
+        return;
     }
+    end_run(run);
+    let entries = match std::fs::read_dir(run) {
+        Ok(entries) => entries,
+        Err(error) => return warn(&format!("could not read {}: {error}", run.display())),
+    };
+    for entry in entries.flatten() {
+        if KEPT.iter().any(|kept| entry.file_name() == *kept) {
+            continue;
+        }
+        if let Err(error) = delete(&entry) {
+            warn(&format!(
+                "could not delete {} of an ended run: {error}",
+                entry.path().display()
+            ));
+        }
+    }
+}
+
+/// Has the drivers remove what a run left outside its folder, whose files say what that is.
+fn end_run(run: &Path) {
+    for failure in launch::end_run(catalog(), run) {
+        warn(&failure);
+    }
+}
+
+/// Deletes a file, a folder with all it holds, or a link alone.
+fn delete(entry: &std::fs::DirEntry) -> io::Result<()> {
+    let path = entry.path();
+    if entry.file_type()?.is_dir() {
+        return std::fs::remove_dir_all(path);
+    }
+    // Windows deletes a link to a folder as it does a folder.
+    std::fs::remove_file(&path).or_else(|error| std::fs::remove_dir(&path).map_err(|_| error))
+}
+
+fn warn(message: &str) {
+    facade_base::log::write("daemon", "warn", message);
 }
 
 fn private_folder(path: &Path) -> io::Result<()> {
@@ -96,52 +141,33 @@ pub(super) fn is_run_folder(runs: &Path, path: &Path) -> bool {
 }
 
 pub(super) fn session_file(folder: &Path) -> PathBuf {
-    folder.join(facade_kernel::session::SESSION_FILE)
+    folder.join(SESSION_FILE)
 }
 
 pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
     facade_kernel::session::run_folder(runs, id)
 }
 
-/// Records a prompt that the CLI acknowledged after Facade sent the answer.
-pub fn note_automatic_trust(path: &Path) -> io::Result<()> {
-    match facade_base::files::private_options()
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
+const TRUSTED: &str = "Answered the workspace trust prompt because YOLO was on.";
+
+/// What the launch notes say of a run without Facade Framework's tools.
+pub(super) fn without_tools(why: &str) -> String {
+    format!("Could not configure Facade Framework tools for this run: {why}.")
 }
 
-/// Records why the run's project entry could not be added as it started, for its launch notes.
-pub(super) fn note_entry_refused(run: &Path, why: &str) -> io::Result<()> {
-    let mut file = facade_base::files::private_options()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(run.join(ENTRY_REFUSED))?;
-    file.write_all(why.as_bytes())
+/// Adds to the launch notes in `file` that the CLI took Facade's answer to its trust question.
+pub fn note_automatic_trust(file: &Path) -> io::Result<()> {
+    add_note(file, TRUSTED.into())
 }
 
-/// LIFE-48: the hook outcome joins the existing launch-note array; MCP keeps its own refusal.
-pub(super) fn note_session_entry(run: &Path, result: &Result<(), String>) -> io::Result<()> {
-    let file = run.join(LAUNCH_NOTES);
-    let mut notes: Vec<String> = serde_json::from_slice(&std::fs::read(&file)?)?;
-    notes.push(match result {
-        Ok(()) => "Added a SessionStart hook to track the CLI session.".into(),
-        Err(why) => {
-            format!("Facade Framework will not track CLI session changes for this run: {why}")
-        }
-    });
-    let bytes = serde_json::to_vec(&notes)?;
-    facade_base::files::private_options()
-        .write(true)
-        .truncate(true)
-        .open(file)?
-        .write_all(&bytes)
+/// Adds `note` to the launch notes in `file`. The file is replaced whole, so that a reader never
+/// finds half of it.
+pub(super) fn add_note(file: &Path, note: String) -> io::Result<()> {
+    let mut notes: Vec<String> = serde_json::from_slice(&std::fs::read(file)?)?;
+    notes.push(note);
+    let staged = file.with_extension("json.tmp");
+    facade_base::files::create_private_file(&staged)?.write_all(&serde_json::to_vec(&notes)?)?;
+    std::fs::rename(staged, file)
 }
 
 pub(super) fn launch_notes(run: &Path) -> Vec<String> {
@@ -150,12 +176,10 @@ pub(super) fn launch_notes(run: &Path) -> Vec<String> {
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
     if run.join(AUTOMATIC_TRUST).is_file() {
-        notes.push("Answered the workspace trust prompt because YOLO was on.".into());
+        notes.push(TRUSTED.into());
     }
     if let Ok(why) = std::fs::read_to_string(run.join(ENTRY_REFUSED)) {
-        notes.push(format!(
-            "Could not configure Facade Framework tools for this run: {why}."
-        ));
+        notes.push(without_tools(&why));
     }
     notes
 }
@@ -167,7 +191,7 @@ pub(super) fn remove(runs: &Path, id: &str) -> io::Result<()> {
             .flatten()
             .filter(|child| child.file_type().is_ok_and(|kind| kind.is_dir()))
         {
-            retire_run_files(&child.path());
+            end_run(&child.path());
         }
     }
     if let Err(error) = std::fs::remove_dir_all(folder)
@@ -201,7 +225,19 @@ pub(super) fn discard_unrecorded(runs: &Path, kept: &HashSet<String>) -> io::Res
 
 #[cfg(test)]
 mod tests {
+    use facade_base::test_support::TestFolder;
+
     use super::*;
+
+    /// The names in `folder`, in order.
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
 
     /// The folder a run is given is a run folder; its agent's folder and a folder inside it are not.
     #[test]
@@ -214,24 +250,71 @@ mod tests {
         assert!(!is_run_folder(&runs.join("a1"), &folder));
     }
 
-    /// A project entry refused as the run started shows in its launch notes, with why.
+    /// START-19: what happens to a run as it starts joins its launch notes, in their one file.
     #[test]
-    fn a_refused_entry_shows_in_the_launch_notes() {
-        let run = facade_base::test_support::TestFolder::new("run-entry-refused");
-        std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
-        assert_eq!(launch_notes(&run), ["Uses the facade server."]);
-        note_entry_refused(
-            &run,
-            "the file is not a JSON object that Facade Framework can read",
-        )
-        .unwrap();
+    fn what_happens_as_a_run_starts_joins_its_launch_notes() {
+        let run = TestFolder::new("run-notes");
+        let file = run.join(LAUNCH_NOTES);
+        std::fs::write(&file, r#"["Uses the facade server."]"#).unwrap();
+        let why = "the file is not a JSON object that Facade Framework can read";
+        add_note(&file, without_tools(why)).unwrap();
+        note_automatic_trust(&file).unwrap();
         assert_eq!(
             launch_notes(&run),
             [
                 "Uses the facade server.",
-                "Could not configure Facade Framework tools for this run: the file is not a JSON object that Facade Framework can read."
+                "Could not configure Facade Framework tools for this run: the file is not a JSON object that Facade Framework can read.",
+                "Answered the workspace trust prompt because YOLO was on.",
             ]
         );
+        assert_eq!(names(&run), [LAUNCH_NOTES]);
+    }
+
+    /// START-55, START-56: an ended run keeps its session and its launch notes, also those that an
+    /// earlier version kept in files of their own. The rest goes, even where a driver cannot read
+    /// its own record there. A link goes and what it leads to stays, as does what the keeper noted
+    /// of the run beside its folder.
+    #[test]
+    fn an_ended_run_keeps_only_its_session_and_launch_notes() {
+        let folder = TestFolder::new("run-ended");
+        let (run, theirs) = (folder.join("a1/run"), folder.join("theirs"));
+        std::fs::create_dir_all(run.join("plugin/hooks")).unwrap();
+        std::fs::create_dir(&theirs).unwrap();
+        // The last is Kiro's record of the agent file that an earlier version placed in the project.
+        let own = [
+            "mcp.json",
+            "plugin/hooks/hooks.json",
+            ".session.7.0",
+            "workspace-file.json",
+        ];
+        for name in own.iter().chain(&[SESSION_FILE, AUTOMATIC_TRUST]) {
+            std::fs::write(run.join(name), "").unwrap();
+        }
+        std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
+        std::fs::write(run.join(ENTRY_REFUSED), "it is not JSON").unwrap();
+        std::fs::write(theirs.join("file"), "theirs").unwrap();
+        std::fs::write(folder.join("a1/creator-stop"), "").unwrap();
+        #[cfg(unix)]
+        for (link, to) in [("folder", theirs.clone()), ("file", theirs.join("file"))] {
+            std::os::unix::fs::symlink(to, run.join(link)).unwrap();
+        }
+
+        assert_eq!(launch::end_run(catalog(), &run).len(), 1);
+        retire(&run);
+
+        let mut kept = KEPT.to_vec();
+        kept.sort();
+        assert_eq!(names(&run), kept);
+        assert_eq!(
+            launch_notes(&run),
+            [
+                "Uses the facade server.",
+                "Answered the workspace trust prompt because YOLO was on.",
+                "Could not configure Facade Framework tools for this run: it is not JSON.",
+            ]
+        );
+        assert_eq!(names(&theirs), ["file"]);
+        assert_eq!(names(&folder.join("a1")), ["creator-stop", "run"]);
     }
 
     /// The run folders of agents without records go. Those of agents with records stay.

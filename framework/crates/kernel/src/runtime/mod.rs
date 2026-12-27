@@ -622,7 +622,7 @@ impl Started {
         let started = started_at(&process);
         let launch_command = run.prepared.launch_command.take();
         let tools_config = run.prepared.tools_config.take();
-        let trust_note = run.prepared.files.trust_note();
+        let trust_note = run.prepared.files.launch_notes();
         let (agent, follows, status) = match run.of {
             RunOf::New { commands, mailbox } => {
                 let screen = runtime.0.screens.folder(id);
@@ -1378,6 +1378,10 @@ impl Agent {
         let (runtime, handle) = (self.runtime.clone(), self.handle.clone());
         tokio::spawn(async move {
             if follow_run(&runtime, &handle, run, left, &events, follower).await {
+                // Its last session was read from these files, and a resume, which waits for `over`,
+                // is about to replace them.
+                let runs = &runtime.0.runs;
+                blocking_in_place(|| runs.retire_files(handle.id()));
                 over.send_replace(true);
                 events.send(Event::Drained);
             }

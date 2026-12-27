@@ -214,6 +214,25 @@ pub fn write_executable(
     std::fs::set_permissions(program, permissions).unwrap();
 }
 
+/// Puts a program in `folder` that is found and cannot be started, and returns it.
+pub fn install_broken_program(folder: &Path) -> PathBuf {
+    let program = folder.join(format!("invalid-program{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    {
+        // The executable bit lets resolution reach the keeper. A missing interpreter makes
+        // exec fail, while an executable text file without a shebang can run under sh.
+        let script = format!("#!{}\n", folder.join("missing-interpreter").display());
+        write_executable(
+            &program,
+            script.as_bytes(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        );
+    }
+    #[cfg(windows)]
+    std::fs::write(&program, "not an executable").unwrap();
+    program
+}
+
 /// Puts the shell script `script` in `folder` as program `name`: on Unix the script itself, made
 /// executable, which starts with `#!/bin/sh`; on Windows `<name>.exe`, a copy of the fake CLI that
 /// runs `<name>.sh` beside it in the shell `<name>.shell` names ([`shell`]) with its arguments.

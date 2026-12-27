@@ -518,6 +518,33 @@ impl TestHome {
         );
     }
 
+    /// The folder of agent `id`'s run.
+    pub fn run_folder(&self, id: &str) -> PathBuf {
+        facade_kernel::session::run_folder(&self.path.join("framework/runs"), id)
+            .expect("the agent has one run folder")
+    }
+
+    /// The names in the folder of agent `id`'s run, in order.
+    pub fn run_files(&self, id: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(self.run_folder(id)).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Waits until the folder of agent `id`'s ended run holds `files` alone.
+    #[track_caller]
+    pub fn expect_run_files(&self, id: &str, files: &[&str]) {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || self.run_files(id) == files),
+            "{id}'s run keeps {:?}\n{}",
+            self.run_files(id),
+            self.daemon_log()
+        );
+    }
+
     /// `facade`, run with an empty home folder of the test's own, so that no CLI settings of the
     /// person running the tests are read.
     pub fn facade_in_an_empty_home(&self) -> Command {

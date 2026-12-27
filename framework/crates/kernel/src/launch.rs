@@ -311,8 +311,9 @@ pub trait Launch {
     /// is a run's beyond doubt may go.
     fn leave_run(&self, _profile: &Profile, _env: &mut Env, _own_run: bool) {}
 
-    /// Removes the files that only the running CLI needed. A run may never have created them, so
-    /// missing files are harmless.
+    /// Removes what an ended run of this CLI left outside its folder `run`, whose files say what
+    /// that is. Every driver is asked about every run, and most have nothing to remove. The folder's
+    /// own files are the caller's to delete once this is done.
     fn end_run(&self, _run: &Path) -> Result<(), String> {
         Ok(())
     }
@@ -542,8 +543,7 @@ pub struct RunFile {
     pub text: String,
 }
 
-/// What a file in a run's folder is for. Each stays until the run resumes or is removed, but for
-/// one that only the running CLI needs.
+/// What a file in a run's folder is for. It goes when the run ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FilePart {
     /// It gives the CLI the tools.
@@ -552,9 +552,8 @@ pub enum FilePart {
     Report,
     /// It holds the run's settings.
     Settings,
-    /// Only the running CLI needs it, and the driver removes it as the CLI ends
-    /// ([`Launch::end_run`]). The driver writes its launch note.
-    WhileRunning,
+    /// A note of the driver's describes it, so it gets no general one.
+    Noted,
 }
 
 /// The place of a driver's note among the launch notes.
@@ -692,7 +691,8 @@ pub fn check(
     }
 }
 
-/// Asks every driver to clean up the run folder and returns all failures ([`Launch::end_run`]).
+/// Has every driver remove what the ended run of the folder `run` left outside it
+/// ([`Launch::end_run`]). Returns all failures.
 pub fn end_run(catalog: &Catalog, run: &Path) -> Vec<String> {
     let results = catalog.drivers().map(|driver| driver.end_run(run));
     results.filter_map(Result::err).collect()
@@ -1061,10 +1061,10 @@ impl Notes<'_> {
 
     fn files(&mut self) {
         let files = self.plan.files.iter();
-        for RunFile { name, .. } in files.filter(|file| file.part != FilePart::WhileRunning) {
+        for RunFile { name, .. } in files.filter(|file| file.part != FilePart::Noted) {
             self.push(format!(
-                "Wrote {name} in this run's private folder. Facade Framework removes it when the \
-                 agent resumes or is removed."
+                "Wrote {name} in this run's private folder. Facade Framework removes this file \
+                 when the run ends."
             ));
         }
     }

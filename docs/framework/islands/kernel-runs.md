@@ -62,7 +62,7 @@ A run reports six events:
 | `SessionConfirmed` | The CLI reported the session that the record holds already, as after a resume | None |
 | `CreatorStopAccepted(process)` | The agent's creator stopped the run, and an older keeper keeps no receipt of it. Comes before the exit | None |
 | `Exited { end, receipt }` | The run ended, and every delivery it was given has settled. `RunEnd` has the exit and its `EndCause`: no stop, a stop and who asked for it, or a stop by the agent's creator | Yes |
-| `Drained` | The last output was read, the last session reported and the run let go. Only `StatusChanged` can follow | None |
+| `Drained` | The last output was read, the last session reported, the run let go and its files deleted. Only `StatusChanged` can follow | None |
 
 - **Keeps:**
   - Everything of a run belongs to the Facade home that `connect` was given, whatever the process's `FACADE_HOME` is:
@@ -78,8 +78,8 @@ A run reports six events:
   - Every run starts the same way, an agent's first and a resume alike, in `Runtime::launch`: it composes the run, waits
     for a ready keeper, writes the run's files and has the keeper start it. A resume first decides which session the run
     continues. Nothing is written before the keeper is ready. What a launch wrote that did not start is taken back in
-    one place: a new agent's folder goes, and a resumed agent's stays with its session, so that the agent can be resumed
-    again.
+    one place: a new agent's folder goes, and a resumed agent's keeps its session and launch notes, so that the agent
+    can be resumed again.
   - Whoever starts or resumes a run saves its facts, installs it, lists it and then calls `Installed::mark_listed`. The
     run's relays wait for that call, and only it gives the run's events.
   - A startup calls `connect`, opens the store, gives the messages' ledger to `Connected::open` and then calls
@@ -157,7 +157,8 @@ A run reports six events:
     `verify_credential(credential) -> Option<RunIdentity>` waits for that.
   - Stop and end: `stop(id, run, caller, by_creator) -> Result<bool, ErrorBody>` (true: it was running and the keeper
     was asked); `stop_in_progress(id, run)`; `creator_stopped(id, process)`, from the keeper's receipt; `holds_ended()`;
-    `release(id)`; `abandon(id)`; `remove(id)`; `remove_folders(id)`.
+    `release(id)`; `retire_files(id)`, once the last session is read or a daemon starts and finds the agent ended;
+    `abandon(id)`; `remove(id)`; `remove_folders(id)`.
   - Sessions: `session_report_path(id)`, `read_session(id)`, `captures(id)`. `runtime` starts a `Follower` for each
     installed run whose CLI reports its session.
   - Recovery: `take_back(&HeldAgent) -> PtyMaster`, `register_recovered(..)`, `restore_credential(..)`,
@@ -171,7 +172,7 @@ the other. `start` has keeper_link register the run. A recovered Antigravity run
 0.0.1 placed counts as that plugin's user. `record_exit` records the exit in keeper_link, which hands it to the run's
 `ExitSink`. `runtime` then has the run's `Follower` read its session once more. A run let go of by `release`, `remove`
 or its exit as a cleanup run is let go of as a plugin user too. `Agent::wait_drained` waits, under one deadline, for the
-exit's receipt, the last output, the last session read and keeper_link letting go of the run.
+exit's receipt, the last output, the last session read, keeper_link letting go of the run and the deletion of its files.
 
 ### keeper_link
 
@@ -227,8 +228,10 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   a resume removes the earlier folders before it creates its own. Preparation places each Antigravity run's plugin in
   the run's private folder and passes its dedicated root to Antigravity, never writing the workspace; where the
   workspace has a `facade` plugin, the run's plugin takes another name and a discovery manifest in that root skips the
-  workspace's. Preparation removes that
-  private plugin on run exit. A Devin, Grok Build or Kiro run holds its shared project entries as it starts, after a
+  workspace's. `retire_run_files` leaves the session file and the launch notes of a run that has ended, or of a resume
+  that did not start, and deletes the folder's other files. The drivers first remove what an earlier version placed in
+  the project for that run alone, as these files say what that is (START-55, START-56).
+  A Devin, Grok Build or Kiro run holds its shared project entries as it starts, after a
   resume has let go of the previous run. A run holds each file separately; Grok Build also holds its whole
   `.grok/hooks/facade.json` native session hook. The existing per-file version 1 write records and last-user restoration
   apply to both entries. Devin merges a server into `.devin/mcp_config.local.json`. Grok Build appends a TOML table to

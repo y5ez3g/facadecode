@@ -297,7 +297,7 @@ Paths are inside the Facade home unless they say otherwise.
 | `framework/logs/daemon.log`, `framework/logs/keeper.log` | Each service's log, its standard error | Daemon, keeper | Lines from the last 30 days; no size cap |
 | `framework/logs/hook.log` | Hooks given a run of another Facade home (START-67) | Hooks | Starts again once it exceeds 64 KiB |
 | `framework/screens/<aN>/` | The agent's screen log and state file | Daemon | Until its record goes |
-| `framework/runs/<aN>/<random>/` | The current run's session file, tool configuration and aliases | Daemon | Replaced by a resume; deleted with the record |
+| `framework/runs/<aN>/<random>/` | The last run's session file and launch notes, and its settings and tool files | Daemon | Settings and tool files until the run ends (START-56); the rest until a resume replaces it or the record goes |
 | `framework/runs/<aN>/creator-stop` | A creator's stop the keeper accepted | Keeper | Retired with the run folders |
 | `framework/results/` | Tool results too long for an answer | Daemon | Screens and agent lists for 30 days. Message files until the daemon deletes their first message. |
 | `framework/bin/<build>/` and the launchers | Installed builds | Installer, takeover | The current, previous and running builds and those changed in the last 10 minutes |
