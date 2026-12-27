@@ -2186,8 +2186,8 @@
       "assertion": "Resume an exact saved session through the daemon and verify the same Agent reference when reusing its record, with the expected new process and working folder.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:313",
-        "framework/tests/tests/resume.rs:205"
+        "framework/tests/tests/resume.rs:314",
+        "framework/tests/tests/resume.rs:206"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2201,7 +2201,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines_sessions.rs:85",
-        "framework/tests/tests/resume.rs:313",
+        "framework/tests/tests/resume.rs:314",
         "framework/tests/tests/machines_sessions.rs"
       ],
       "test": {
@@ -2285,7 +2285,7 @@
       "assertion": "Resize an owned watch and observe the shared screen adopt the expected dimensions, with a different connection's attempt rejected.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/attach.rs:981",
+        "framework/tests/tests/attach.rs:977",
         "framework/tests/tests/watches.rs"
       ],
       "test": {
@@ -2336,7 +2336,7 @@
       "assertion": "Complete a compatible takeover while retaining the same Keeper and CLI; verify disjoint Daemon or Keeper offers are refused without replacing the installed build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:852",
+        "framework/tests/tests/takeover.rs:853",
         "framework/tests/tests/takeover.rs:962"
       ],
       "test": {
@@ -2566,7 +2566,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/watches.rs:162",
-        "framework/tests/tests/keeper.rs:460",
+        "framework/tests/tests/keeper.rs:459",
         "framework/tests/tests/watches.rs"
       ],
       "test": {
@@ -2649,7 +2649,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:460"
+        "framework/tests/tests/keeper.rs:459"
       ]
     },
     {
@@ -2659,7 +2659,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:460"
+        "framework/tests/tests/keeper.rs:459"
       ]
     },
     {
@@ -2692,7 +2692,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:460"
+        "framework/tests/tests/keeper.rs:459"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2706,7 +2706,7 @@
       "stage": "native",
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
-        "framework/tests/tests/keeper.rs:819",
+        "framework/tests/tests/keeper.rs:817",
         "framework/tests/tests/recovery.rs:142"
       ]
     },
@@ -2986,7 +2986,7 @@
       "assertion": "Attach to one agent and read live terminal output for that process.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/attach.rs:893"
+        "framework/tests/tests/attach.rs:889"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3382,7 +3382,7 @@
       "assertion": "Exercise the supported failure and recovery path for Keeper and verify terminal ownership and process cleanup.",
       "stage": "native",
       "existing_tests": [
-        "framework/tests/tests/keeper.rs:460",
+        "framework/tests/tests/keeper.rs:459",
         "framework/tests/tests/keeper.rs"
       ],
       "test": {
@@ -3397,8 +3397,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/reliability.rs:328",
-        "framework/tests/tests/messages_restart.rs:199",
-        "framework/tests/tests/messages_restart.rs:320",
+        "framework/tests/tests/messages_restart.rs:200",
+        "framework/tests/tests/messages_restart.rs:321",
         "framework/tests/tests/recovery.rs"
       ],
       "test": {
@@ -3412,7 +3412,7 @@
       "assertion": "A failed launch publishes no agent record and leaves no live process.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/recovery.rs:240",
+        "framework/tests/tests/recovery.rs:238",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3441,7 +3441,7 @@
       "assertion": "Show current Claude and Pi session labels in running and resumable lists, including renamed and unnamed sessions. Resume the same saved session using its original full ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:1511"
+        "framework/tests/tests/resume.rs:1514"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3546,8 +3546,8 @@
       "assertion": "Observe the installed relay acknowledge the daemon's closing notice with empty params, then complete a pending MCP call across replacement without duplicating its effect.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover_messages.rs:528",
-        "framework/tests/tests/takeover_messages.rs:354"
+        "framework/tests/tests/takeover_messages.rs:529",
+        "framework/tests/tests/takeover_messages.rs:355"
       ]
     },
     {
@@ -3556,7 +3556,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_relay.rs:14",
-        "framework/tests/tests/lifecycle.rs:1322"
+        "framework/tests/tests/lifecycle.rs:1324"
       ]
     },
     {
@@ -3564,7 +3564,7 @@
       "assertion": "Connect the installed relay to the isolated daemon and verify the matching hello result selects the relay contract before MCP input is served.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/lifecycle.rs:1322",
+        "framework/tests/tests/lifecycle.rs:1324",
         "framework/crates/daemon/src/mcp/mod.rs:591"
       ]
     },
@@ -3573,8 +3573,8 @@
       "assertion": "Attach to the intended process, observe its output and detach with that process still alive.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/attach.rs:893",
-        "framework/tests/tests/commands.rs:1116",
+        "framework/tests/tests/attach.rs:889",
+        "framework/tests/tests/commands.rs:1117",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3603,7 +3603,7 @@
       "assertion": "Run the machine command group without a subcommand; verify scoped help, exit zero and no daemon startup.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/commands.rs:1116"
+        "framework/tests/tests/commands.rs:1117"
       ]
     },
     {
@@ -3613,7 +3613,7 @@
       "existing_tests": [
         "framework/tests/tests/machines_agents.rs:107",
         "framework/tests/tests/machines_add.rs:880",
-        "framework/tests/tests/commands.rs:1116",
+        "framework/tests/tests/commands.rs:1117",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3642,7 +3642,7 @@
       "existing_tests": [
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/machines_routes.rs:640",
-        "framework/tests/tests/commands.rs:1116",
+        "framework/tests/tests/commands.rs:1117",
         "framework/tests/tests/machines_routes.rs"
       ],
       "test": {
@@ -3684,7 +3684,7 @@
       "existing_tests": [
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/messages.rs:772",
-        "framework/tests/tests/commands.rs:1116",
+        "framework/tests/tests/commands.rs:1117",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3698,9 +3698,9 @@
       "assertion": "Resume the exact saved session and verify the new process and folder. Assert the listing route with no reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:313",
-        "framework/tests/tests/resume.rs:205",
-        "framework/tests/tests/commands.rs:1116",
+        "framework/tests/tests/resume.rs:314",
+        "framework/tests/tests/resume.rs:206",
+        "framework/tests/tests/commands.rs:1117",
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/resume.rs"
       ],
@@ -3731,7 +3731,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/messages.rs:30",
-        "framework/tests/tests/commands.rs:1116"
+        "framework/tests/tests/commands.rs:1117"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3788,7 +3788,7 @@
       "existing_tests": [
         "framework/tests/tests/input.rs:380",
         "framework/tests/tests/input.rs:309",
-        "framework/tests/tests/commands.rs:1116",
+        "framework/tests/tests/commands.rs:1117",
         "framework/tests/tests/guests.rs"
       ],
       "test": {
@@ -3811,7 +3811,7 @@
       "assertion": "Resume the given saved session with -d, verify the original agent address and a new running process, and check the CLI received the saved session ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:313"
+        "framework/tests/tests/resume.rs:314"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3824,7 +3824,7 @@
       "assertion": "Resume the given saved session on an isolated terminal, observe the resumed process's output and check Ctrl+] detaches while that process continues.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:313"
+        "framework/tests/tests/resume.rs:314"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3863,7 +3863,7 @@
       "assertion": "Compare root and scoped help output with the expected help pages for both help spellings and check that no Facade Framework services start.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/commands.rs:1116"
+        "framework/tests/tests/commands.rs:1117"
       ],
       "test": {
         "runner": "framework-scenario",

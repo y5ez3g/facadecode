@@ -554,7 +554,7 @@ fn a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart() {
 
     let old = home.kill_daemon();
     let new = home
-        .wait_for_daemon_after(old, LOADED_TIMEOUT)
+        .wait_for_daemon_after(old.clone(), LOADED_TIMEOUT)
         .expect("a replacement daemon");
     let replayed = connect(&home).call_ok("agent.start", args);
     assert_eq!(replayed["repeated"], true, "{replayed}");
@@ -585,7 +585,7 @@ fn a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart() {
             .wait_exit(LOADED_TIMEOUT)
             .is_some_and(|exit| exit.success())
     );
-    println!("daemon {old} -> {new}, one launch of {address} with process {process:?}");
+    println!("daemon {old:?} -> {new:?}, one launch of {address} with process {process:?}");
 }
 
 /// Two starts with one request ID at once start one agent: the second waits for the first's answer

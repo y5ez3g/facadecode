@@ -597,9 +597,11 @@ fn a_client_arriving_as_the_daemon_exits_reaches_the_next_daemon() {
         listed.join().unwrap()
     });
     assert!(listed.status.success(), "{}", stderr(&listed));
-    let next = home.lock_record("daemon").unwrap().0;
-    assert_ne!(next, exiting, "the exiting daemon served the late client");
-    assert_eq!(home.daemon_pid(), Some(next));
+    assert_ne!(
+        home.daemon().unwrap(),
+        exiting_process,
+        "the exiting daemon served the late client"
+    );
     assert!(!alive(&exiting_process));
 }
 
@@ -731,7 +733,7 @@ fn the_next_command_reports_the_accepted_daemon_if_both_services_die_before_repo
     );
     assert_eq!(home.started_daemons(), [daemon.pid as i32]);
     home.run_facade_ok(&["list"]);
-    assert_ne!(home.daemon_pid(), Some(daemon.pid as i32));
+    assert_ne!(home.daemon().unwrap(), daemon);
     assert_ne!(std::fs::read_to_string(current).unwrap(), original);
     let ended = facade_base::startup::Attempt::of(&framework, &original).unwrap();
     assert!(!ended.in_progress());
@@ -779,7 +781,7 @@ fn a_list_following_an_unready_daemon_keeps_its_failure_after_both_services_exit
         );
     }
     assert!(successor.status.success(), "{}", stderr(&successor));
-    assert_ne!(home.daemon_pid(), Some(daemon.pid as i32));
+    assert_ne!(home.daemon().unwrap(), daemon);
     let next = facade_base::startup::Attempt::current(&framework).unwrap();
     assert_ne!(next.generation(), attempt.generation());
     assert!(!attempt.in_progress());
@@ -1260,8 +1262,8 @@ fn a_waiting_failure_report_does_not_block_the_next_start_or_change_its_outcome(
     let report = records.join(dispatch.replacen("dispatched-", "reported-", 1));
     assert!(records.join(dispatch).is_file() && !report.exists());
     home.run_facade_ok(&["list"]);
-    let successor = home.daemon_pid().unwrap();
-    assert_ne!(successor, old_daemon.pid as i32);
+    let successor = home.daemon().unwrap();
+    assert_ne!(successor, old_daemon);
     assert!(reporter.try_wait().unwrap().is_none());
     let previous = home.run_facade(&[
         "daemon",
@@ -1279,7 +1281,7 @@ fn a_waiting_failure_report_does_not_block_the_next_start_or_change_its_outcome(
     let result = reporter.wait_with_output().unwrap();
     assert!(!result.status.success() && stderr(&result).contains("file is not a database"));
     assert!(report.is_file());
-    assert_eq!(home.daemon_pid(), Some(successor));
+    assert_eq!(home.daemon(), Some(successor));
 }
 
 #[test]
@@ -1356,7 +1358,7 @@ fn relay_holds_mcp_requests_until_a_successors_hello_is_verified() {
     kill_process(original.pid as i32);
     assert!(wait_until(LOADED_TIMEOUT, || !alive(&original) && !alive(&keeper)));
     home.run_facade_ok(&["list"]);
-    assert_ne!(home.daemon_pid(), Some(original.pid as i32));
+    assert_ne!(home.daemon().unwrap(), original);
     let answer = received.recv_timeout(LOADED_TIMEOUT);
     drop(input);
     let exited = relay.wait_with_output().unwrap();

@@ -289,7 +289,7 @@ fn net_4_a_topology_publication_survives_a_daemon_crash_as_one_version() {
     let gate = "before-topology-commit";
     origin.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
     let _agent = origin.start_fake("kept-run");
-    let daemon = origin.daemon_pid().unwrap();
+    let daemon = origin.daemon().unwrap();
     let wal = origin.path.join("framework/facade.db-wal");
     let wal_size = || std::fs::metadata(&wal).map_or(0, |file| file.len());
     let before = wal_size();
@@ -300,7 +300,7 @@ fn net_4_a_topology_publication_survives_a_daemon_crash_as_one_version() {
         wal_size() > before,
         "the route update did not spill to the WAL"
     );
-    kill_process(daemon);
+    kill_process(daemon.pid as i32);
     drop(interrupted);
     let restarted = origin
         .wait_for_daemon_after(daemon, LOADED_TIMEOUT)
@@ -312,7 +312,7 @@ fn net_4_a_topology_publication_survives_a_daemon_crash_as_one_version() {
     assert!(wait_until(LOADED_TIMEOUT, || {
         observe(&leaf_id).is_some_and(|(_, _, path)| path.as_ref() == Some(&new_path))
     }));
-    kill_process(restarted);
+    kill_process(restarted.pid as i32);
     drop(retry);
     origin
         .wait_for_daemon_after(restarted, LOADED_TIMEOUT)

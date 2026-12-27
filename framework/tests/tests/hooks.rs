@@ -52,7 +52,7 @@ fn start_23_a_codex_session_start_hook_runs_in_powershell_and_the_session_resume
     assert!(resumed.status.success(), "{}", stderr(&resumed));
     let second = home.started_agent(&stdout(&resumed));
     assert_eq!(second.id, first.id);
-    assert_ne!(second.pid, first.pid);
+    assert_ne!(second.process, first.process);
     let resumed_session = session_file(&home, &second.id);
     assert_ne!(
         resumed_session, first_session,
@@ -313,8 +313,8 @@ fn arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are
     home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
     let file = session_file(&home, "a1");
-    let daemon_pid = home.hello_result().unwrap()["pid"].as_i64().unwrap() as i32;
-    pause_process(daemon_pid);
+    let daemon = home.daemon().unwrap();
+    pause_process(daemon.pid as i32);
     let reported = run_hook(
         &home,
         &file,
@@ -322,8 +322,8 @@ fn arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are
         &[],
     );
     assert!(reported.status.success() && reported.stdout.is_empty() && reported.stderr.is_empty());
-    kill_process(daemon_pid);
-    home.wait_for_daemon_after(daemon_pid, secs(30))
+    kill_process(daemon.pid as i32);
+    home.wait_for_daemon_after(daemon, secs(30))
         .expect("a replacement daemon");
     // The first list after recovery already shows the session.
     assert_eq!(inspected_agent(&home, "worker")["session"], SECOND);

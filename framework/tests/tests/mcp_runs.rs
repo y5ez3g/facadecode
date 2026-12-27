@@ -1167,7 +1167,7 @@ fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
     let kill_end = reconnect_time(started);
     let replacement_begin = reconnect_time(started);
     let replacement = home
-        .wait_for_daemon_after(old, secs(30))
+        .wait_for_daemon_after(old.clone(), secs(30))
         .expect("a replacement daemon");
     let replacement_end = reconnect_time(started);
     let available = wait_until(secs(10), || {
@@ -1184,9 +1184,9 @@ fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
                 json!({
                     "agent_id": agent.id, "agent_pid": agent.pid, "polls": polls,
                     "before_kill": before_kill,
-                    "kill": { "begin": kill_begin, "end": kill_end, "returned_old_pid": old },
+                    "kill": { "begin": kill_begin, "end": kill_end, "returned_old_pid": old.pid },
                     "replacement": { "begin": replacement_begin, "end": replacement_end,
-                        "hello_returned_new_pid": replacement },
+                        "hello_returned_new_pid": replacement.pid },
                     "original_failure": failure,
                     "limits": "pre-kill sampling window, not kill instant or recovery input; sampling affects scheduling; late inspect is current public state",
                 }),

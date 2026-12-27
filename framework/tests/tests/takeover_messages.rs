@@ -272,6 +272,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let worker = home.start_named_fake("worker", &[]);
     let boss = home.start_named_fake("boss", &[]);
     let before = home.hello_result().expect("the original daemon answers");
+    let original_daemon = home.daemon().unwrap();
     let original_keeper = keeper(&home);
     home.run_facade_ok(&["type", &worker.address, "my draft"]);
     assert!(wait_for_screen_text(&home, &worker.address, "❯ my draft"));
@@ -311,7 +312,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let after = home.hello_result().expect("the replacement daemon answers");
     assert_eq!(after["api_version"], before["api_version"], "{after}");
     assert_eq!(after["build"], new_build, "{after}");
-    assert_ne!(after["pid"], before["pid"], "{after}");
+    assert_ne!(home.daemon().unwrap(), original_daemon, "{after}");
     assert_eq!(keeper(&home), original_keeper);
     assert!(alive(&boss.process) && alive(&worker.process));
     assert!(home.screen(&worker.address).contains("❯ my draft"));
@@ -715,7 +716,7 @@ fn net_31_a_remote_start_replayed_after_its_deadline_answers_only_a_saved_receip
 fn a_relay_that_has_not_confirmed_closing_keeps_the_old_daemon_selected() {
     let home = TestHome::new("relay-confirmation");
     let agent = home.start_named_fake("agent", &[]);
-    let daemon = home.daemon_pid();
+    let daemon = home.daemon().unwrap();
     let mut relay = McpTestClient::relay_configured(&home, &agent.id);
     let replacement = newer();
     let program = program_of_build(&home, &replacement);
@@ -732,7 +733,7 @@ fn a_relay_that_has_not_confirmed_closing_keeps_the_old_daemon_selected() {
         refused["error"]["data"]["reason"], "unavailable",
         "{refused}"
     );
-    assert_eq!(home.daemon_pid(), daemon);
+    assert_eq!(home.daemon().unwrap(), daemon);
     assert_eq!(home.hello_result().unwrap()["build"], before["build"]);
     relay.write(r#"{"jsonrpc":"2.0","method":"closing","params":{}}"#);
     drop(relay);
@@ -745,7 +746,7 @@ fn a_relay_that_has_not_confirmed_closing_keeps_the_old_daemon_selected() {
         .unwrap();
     assert!(replaced.status.success(), "{}", stderr(&replaced));
     assert_eq!(home.hello_result().unwrap()["build"], replacement);
-    assert_ne!(home.daemon_pid(), daemon);
+    assert_ne!(home.daemon().unwrap(), daemon);
 }
 
 #[test]
@@ -838,7 +839,7 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             agent
         })
         .collect();
-    let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
+    let (before, daemon) = (keeper(&home), home.daemon().unwrap());
     // The last agent holds a draft, so the messages to it wait, and the messages sent without pause
     // go to the others.
     let held = format!("w{}", AGENTS - 1);
@@ -1061,5 +1062,5 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
         (hello["keeper"]["pid"].as_u64(), hello["build"].as_str()),
         (Some(before.pid as u64), Some(newer().as_str()))
     );
-    assert_ne!(hello["pid"].as_i64(), Some(daemon as i64));
+    assert_ne!(home.daemon().unwrap(), daemon);
 }

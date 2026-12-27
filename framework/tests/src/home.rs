@@ -6,6 +6,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use facade_base::process::ProcessIdentity;
 use serde_json::{Value, json};
 
 use crate::*;
@@ -87,7 +88,7 @@ pub struct TestAgent {
     /// reachable machine; the address names this agent alone.
     pub address: String,
     pub pid: i32,
-    pub process: facade_base::process::ProcessIdentity,
+    pub process: ProcessIdentity,
 }
 
 static HOMES: AtomicU64 = AtomicU64::new(0);
@@ -668,15 +669,12 @@ impl TestHome {
         let record = self
             .agent_record(&id)
             .unwrap_or_else(|| panic!("{id} is not listed"));
-        let pid = record["pid"]
-            .as_i64()
-            .unwrap_or_else(|| panic!("{id}'s record names no process: {record}"))
-            as i32;
+        let process = process_of(&record);
         TestAgent {
-            process: process_identity(pid),
             id,
             address,
-            pid,
+            pid: process.pid as i32,
+            process,
         }
     }
 
@@ -730,11 +728,23 @@ impl TestHome {
             .collect()
     }
 
-    /// The PID of the daemon that answers `hello`, if one does. It starts nothing.
+    /// The PID of the daemon that answers `hello`, if one does. It starts nothing. To tell two daemons
+    /// apart, use [`TestHome::daemon`].
     pub fn daemon_pid(&self) -> Option<i32> {
         self.hello_result()
             .and_then(|hello| hello["pid"].as_i64())
             .map(|pid| pid as i32)
+    }
+
+    /// The daemon that answers `hello`, if one does, as its lock records it. It starts nothing. On
+    /// Windows the next daemon can have the same PID; its birth value still differs.
+    pub fn daemon(&self) -> Option<ProcessIdentity> {
+        let answers = self.daemon_pid()?;
+        let (pid, birth) = self.lock_record("daemon")?;
+        (pid == answers).then_some(ProcessIdentity {
+            pid: pid as u32,
+            birth,
+        })
     }
 
     /// Finds this test's processes: those whose environment selects its Facade home, and those
@@ -901,27 +911,24 @@ impl TestHome {
         );
     }
 
-    /// Kills the daemon at once and returns its process ID.
-    pub fn kill_daemon(&self) -> i32 {
-        let pid = self
-            .hello_result()
-            .and_then(|hello| hello["pid"].as_i64())
-            .expect("expected a running daemon") as i32;
-        kill_process(pid);
-        pid
+    /// Kills the daemon at once and returns which process it was.
+    pub fn kill_daemon(&self) -> ProcessIdentity {
+        let daemon = self.daemon().expect("expected a running daemon");
+        kill_process(daemon.pid as i32);
+        daemon
     }
 
     /// Waits for a replacement daemon to respond to hello after recovery finishes, for `timeout` or
     /// as long as a loaded machine may take, whichever is longer: each caller waits for one that
-    /// has to come. Returns its process ID.
-    pub fn wait_for_daemon_after(&self, old: i32, timeout: std::time::Duration) -> Option<i32> {
+    /// has to come. Returns the replacement.
+    pub fn wait_for_daemon_after(
+        &self,
+        old: ProcessIdentity,
+        timeout: std::time::Duration,
+    ) -> Option<ProcessIdentity> {
         let mut found = None;
         wait_until(timeout.max(LOADED_TIMEOUT), || {
-            found = self
-                .hello_result()
-                .and_then(|hello| hello["pid"].as_i64())
-                .map(|pid| pid as i32)
-                .filter(|pid| *pid != old);
+            found = self.daemon().filter(|daemon| *daemon != old);
             found.is_some()
         });
         found
@@ -981,7 +988,7 @@ impl TestHome {
         );
         for service in ["keeper", "daemon"] {
             if let Some((pid, birth)) = self.lock_record(service) {
-                let identity = facade_base::process::ProcessIdentity {
+                let identity = ProcessIdentity {
                     pid: pid as u32,
                     birth,
                 };

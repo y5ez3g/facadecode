@@ -996,9 +996,7 @@ fn a_member_and_what_waits_for_it_outlast_a_daemon_restart() {
     );
     let old = home.kill_daemon();
     assert!(
-        wait_until(secs(10), || home
-            .hello_result()
-            .is_some_and(|hello| hello["pid"].as_i64() != Some(old as i64))),
+        home.wait_for_daemon_after(old, secs(10)).is_some(),
         "no daemon took over"
     );
     let read = member.call("read_messages", json!({ "timeout_seconds": 30 }));

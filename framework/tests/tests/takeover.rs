@@ -53,7 +53,7 @@ fn dapi_42_closing_notification_names_the_live_replacement_and_acknowledgement_r
         .hello_result()
         .expect("the launched Daemon answers hello");
     assert_eq!(before["api_version"], 1);
-    let keeper_before = keeper(&home);
+    let (keeper_before, daemon_before) = (keeper(&home), home.daemon().unwrap());
     let running = home.start_fake("survivor");
     let reference = home.inspect_agent(&running.address)["agent"]["reference"].clone();
     let mut prior = ManualReadClient::open(&home);
@@ -118,7 +118,7 @@ fn dapi_42_closing_notification_names_the_live_replacement_and_acknowledgement_r
     assert_eq!(after["api_version"], 1);
     assert_eq!(after["build"], replacement);
     assert_eq!(after["machine_id"], before["machine_id"]);
-    assert_ne!(after["pid"], before["pid"]);
+    assert_ne!(home.daemon().unwrap(), daemon_before);
     assert_eq!(keeper(&home), keeper_before);
     let mut fresh = ManualReadClient::open(&home);
     fresh.send(2, "watch", args);
@@ -147,6 +147,7 @@ fn dapi_42_closing_notification_names_the_live_replacement_and_acknowledgement_r
 fn an_editor_refinds_its_running_agent_after_v1_takeover() {
     let home = TestHome::new("windowupgrade");
     home.start_facade_with(&[]);
+    let daemon = home.daemon().unwrap();
     let mut editor = DaemonTestClient::open(&home);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(hello["result"]["api_version"], 1, "{hello}");
@@ -199,7 +200,7 @@ fn an_editor_refinds_its_running_agent_after_v1_takeover() {
     assert_eq!(upgraded["result"]["api_version"], 1, "{upgraded}");
     assert_eq!(upgraded["result"]["ops"], hello["result"]["ops"]);
     assert_eq!(upgraded["result"]["build"], newer(), "{upgraded}");
-    assert_ne!(upgraded["result"]["pid"], hello["result"]["pid"]);
+    assert_ne!(home.daemon().unwrap(), daemon);
     assert_eq!(
         upgraded["result"]["keeper"]["pid"],
         hello["result"]["keeper"]["pid"]
@@ -286,7 +287,7 @@ fn life_43_net_37_a_newer_build_s_command_takes_over_while_agents_run() {
     let home = TestHome::new("takeover");
     home.start_facade_with(&[("FACADE_TEST_TRIAL_MS", "10000")]);
     let (w1, w2) = (home.start_fake("w1"), home.start_fake("w2"));
-    let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
+    let (before, daemon) = (keeper(&home), home.daemon().unwrap());
     // A build older than the one before, unchanged for an hour.
     let older = home.path.join(format!("framework/bin/{}", older()));
     std::fs::create_dir_all(&older).unwrap();
@@ -357,11 +358,7 @@ fn life_43_net_37_a_newer_build_s_command_takes_over_while_agents_run() {
         ),
         "the keeper stays as it was: {hello}"
     );
-    assert_ne!(
-        hello["pid"].as_i64(),
-        Some(daemon as i64),
-        "a new daemon serves"
-    );
+    assert_ne!(home.daemon().unwrap(), daemon, "a new daemon serves");
     assert!(alive(&w1.process) && alive(&w2.process), "the CLIs run on");
     type_raw(&mut connect(&home), "w1", "after the takeover\r");
     assert!(
@@ -416,7 +413,7 @@ fn agents_a_newer_build_took_over_leave_no_handle_of_their_terminals() {
     let home = TestHome::new("takeoverends");
     home.start_facade_with(&[]);
     let agents = home.start_plain(MANY);
-    let older = home.daemon_pid();
+    let older = home.daemon().unwrap();
     let program = program_of_build(&home, &newer());
     let run = |args: &[&str]| {
         let ran = home
@@ -428,7 +425,11 @@ fn agents_a_newer_build_took_over_leave_no_handle_of_their_terminals() {
         assert!(ran.status.success(), "{args:?}: {}", stderr(&ran));
     };
     run(&["list"]);
-    assert_ne!(home.daemon_pid(), older, "the newer build's daemon serves");
+    assert_ne!(
+        home.daemon().unwrap(),
+        older,
+        "the newer build's daemon serves"
+    );
     let running = home.daemon_handles();
     for agent in &agents {
         run(&["stop", agent]);
@@ -935,8 +936,7 @@ fn dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_ins
     let replacement = home
         .lock_record("daemon")
         .expect("the replacement daemon lock");
-    assert_ne!(replacement.0, daemon.0);
-    assert_ne!(replacement.1, daemon.1);
+    assert_ne!(replacement, daemon);
     assert_eq!(home.lock_record("keeper"), Some(keeper));
     assert_eq!(launcher_build(&home.path).as_deref(), Some(build.as_str()));
     let mut current = connect(&home);
@@ -1009,8 +1009,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
         .is_some_and(|hello| hello["build"] == next_build)));
     let mut reconnected = connect(&home);
     let current = home.lock_record("daemon").unwrap();
-    assert_ne!(current.0, daemon.0);
-    assert_ne!(current.1, daemon.1);
+    assert_ne!(current, daemon);
     let old_daemon = facade_base::process::ProcessIdentity {
         pid: daemon.0 as u32,
         birth: daemon.1,
@@ -1548,6 +1547,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     let before = previous.hello("terminal", DAEMON_API_VERSIONS, json!({}));
     assert_eq!(before["result"]["api_version"], 1, "{before}");
     assert_eq!(before["result"]["build"], CURRENT_BUILD, "{before}");
+    let daemon = home.daemon().unwrap();
     let programs = home.folder().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
     let path = format!(
@@ -1623,7 +1623,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     assert_eq!(after["api_version"], 1, "{after}");
     assert_eq!(after["build"], newer());
     assert_eq!(after["keeper"]["pid"], before["result"]["keeper"]["pid"]);
-    assert_ne!(after["pid"], before["result"]["pid"]);
+    assert_ne!(home.daemon().unwrap(), daemon);
     let devin_relay = devin_relay.expect("Devin's relay before takeover");
     for (cli, name, process) in &runs {
         assert!(

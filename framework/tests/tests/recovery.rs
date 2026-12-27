@@ -142,11 +142,9 @@ fn a_killed_daemon_is_replaced_and_takes_back_every_agent() {
 fn a_daemon_that_stops_answering_is_replaced() {
     let home = TestHome::new("stalled");
     let agent = home.start_fake("w1");
-    let old = home
-        .hello_result()
-        .and_then(|hello| hello["pid"].as_i64())
-        .unwrap() as i32;
-    pause_process(old);
+    let old = home.daemon().unwrap();
+    let old_pid = old.pid;
+    pause_process(old_pid as i32);
     let stalled = Instant::now();
     home.wait_for_daemon_after(old, secs(30))
         .expect("a replacement daemon");
@@ -157,7 +155,7 @@ fn a_daemon_that_stops_answering_is_replaced() {
     );
     assert!(
         home.keeper_log()
-            .contains(&format!("daemon {old} sent no ping for 15 seconds")),
+            .contains(&format!("daemon {old_pid} sent no ping for 15 seconds")),
         "{}",
         home.keeper_log()
     );
@@ -241,10 +239,7 @@ fn a_start_interrupted_before_its_record_is_undone_and_its_number_never_reused()
     let home = TestHome::new("halfstarted");
     home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "after-run-start")]);
     let mut wire = open(&home);
-    let daemon = home
-        .hello_result()
-        .and_then(|hello| hello["pid"].as_i64())
-        .unwrap() as i32;
+    let daemon = home.daemon().unwrap();
     let args = json!({
         "cli": home.shell_cli(),
         "args": ["-c", "echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) > orphan-pid; sleep 60"],
@@ -253,12 +248,12 @@ fn a_start_interrupted_before_its_record_is_undone_and_its_number_never_reused()
     });
     wire.send("call", json!({ "op": "agent.start", "args": args }));
     assert!(
-        wait_until(secs(10), || stopped(daemon)),
+        wait_until(secs(10), || stopped(daemon.pid as i32)),
         "the daemon did not stop after starting the run"
     );
     let orphan = read_pid(&home, "orphan-pid");
     let orphan_process = process_identity(orphan);
-    kill_process(daemon);
+    kill_process(daemon.pid as i32);
     home.wait_for_daemon_after(daemon, secs(30))
         .expect("a replacement daemon");
     assert!(home.agents().is_empty(), "{:?}", home.agents());
@@ -664,7 +659,7 @@ fn a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once() 
     assert!(
         wait_until(secs(60), || {
             let hello = home.hello_result();
-            if let Some(hello) = hello.filter(|hello| hello["pid"].as_i64() != Some(old as i64)) {
+            if let Some(hello) = hello.filter(|_| home.daemon().is_some_and(|new| new != old)) {
                 seen = Some(hello["agent_count"].clone());
             }
             seen.is_some()
@@ -696,9 +691,8 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     let keeper = home.keeper_pid().expect("a keeper");
     // The paused keeper starts no daemon while the published generation's log becomes a FIFO.
     pause_process(keeper);
-    let old_process = process_identity(home.lock_record("daemon").unwrap().0);
     let old = home.kill_daemon();
-    assert!(wait_until(secs(5), || !alive(&old_process)));
+    assert!(wait_until(secs(5), || !alive(&old)));
     let screens = home.path.join("framework/screens").join(&agent_id);
     let published = std::fs::read_to_string(screens.join("current")).unwrap();
     let log = screens.join(format!("{}.log", published.trim()));
@@ -707,8 +701,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     std::fs::remove_file(&log).unwrap();
     make_fifo(&log);
     resume_process(keeper);
-    let recovering = next_started_daemon(&home, &[old]);
-    let recovering_process = process_identity(recovering);
+    let recovering = process_identity(next_started_daemon(&home, &[old.pid as i32]));
     // A writer can open the FIFO without waiting only once the recovering daemon opened it to read.
     let mut fifo = None;
     assert!(
@@ -748,7 +741,7 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         }
         std::thread::sleep(Duration::from_secs(4));
         assert!(
-            alive(&recovering_process),
+            alive(&recovering),
             "step {step}: the slow recovery was killed: {}",
             home.keeper_log()
         );

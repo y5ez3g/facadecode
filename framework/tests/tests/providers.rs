@@ -722,7 +722,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.send("ada", ANY_WRITING);
     stand.send("ada", "one line");
 
-    let pid = stand.row("ada")["pid"].clone();
+    let process = process_of(&stand.row("ada"));
     stand.facade(&["stop", "ada"], &[]);
     stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
@@ -753,7 +753,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.is_wired("ada", &args, true, true);
     let resumed = stand.row("ada");
     assert_eq!(resumed["reference"]["agent_id"], id, "{resumed}");
-    assert_ne!(resumed["pid"], pid, "{resumed}");
+    assert_ne!(process_of(&resumed), process, "{resumed}");
     assert!(wait_for_screen_text(
         &stand.home,
         "ada",
@@ -1083,12 +1083,12 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     );
     assert_eq!(std::fs::read(&config).unwrap(), managed);
 
-    let previous_pid = stand.home.daemon_pid().unwrap();
+    let previous = stand.home.daemon().unwrap();
     stand.home.kill_home_processes();
     let retried = stand.run(&["list", "--local"], &[]);
     assert!(retried.status.success(), "{}", stderr(&retried));
-    let restarted_pid = stand.home.daemon_pid().unwrap();
-    assert_ne!(restarted_pid, previous_pid);
+    let restarted = stand.home.daemon().unwrap();
+    assert_ne!(restarted, previous);
     let copy = backup.with_extension("original");
     let prefix = "Could not restore the project configuration at ";
     let instruction = ". Please copy it back to restore the configuration.";
@@ -1135,7 +1135,7 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     let restored = stand.run(&["list", "--local"], &[]);
     assert!(restored.status.success(), "{}", stderr(&restored));
     assert!(!stderr(&restored).contains(prefix));
-    assert_ne!(stand.home.daemon_pid().unwrap(), restarted_pid);
+    assert_ne!(stand.home.daemon().unwrap(), restarted);
     assert_eq!(std::fs::read(config).unwrap(), original);
     assert!(!backup.exists());
     assert!(!copy.exists());

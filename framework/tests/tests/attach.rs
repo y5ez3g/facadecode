@@ -766,11 +766,7 @@ fn no_reconnect_note_follows_the_note_of_a_signal() {
             .exists()),
         "the signal did not restore the terminal"
     );
-    let daemon = home
-        .hello_result()
-        .and_then(|hello| hello["pid"].as_i64())
-        .expect("the daemon answers") as i32;
-    kill_process(daemon);
+    let daemon = home.kill_daemon();
     home.wait_for_daemon_after(daemon, secs(30))
         .expect("the keeper starts the next daemon");
     std::fs::write(framework.join("release-attach-restored"), b"").unwrap();

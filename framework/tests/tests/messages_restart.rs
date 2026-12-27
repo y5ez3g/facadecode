@@ -68,8 +68,9 @@ fn crash_at(home: &TestHome, point: &str) {
     let (pid, _) = home
         .lock_record("daemon")
         .expect("the daemon's lock record");
+    let daemon = process_identity(pid);
     kill_process(pid);
-    home.wait_for_daemon_after(pid, secs(30))
+    home.wait_for_daemon_after(daemon, secs(30))
         .expect("the keeper starts the next daemon");
 }
 

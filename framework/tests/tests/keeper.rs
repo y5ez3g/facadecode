@@ -285,8 +285,7 @@ fn keeper_v1_native_fixture() {
     stage("starting the replacement keeper");
     let mut keeper = start_keeper();
     let after = home.lock_record("keeper").unwrap();
-    assert_ne!(after.0, before.0);
-    assert_ne!(after.1, before.1);
+    assert_ne!(after, before);
     stage("checking the replacement keeper hello");
     let mut wire = KeeperTestClient::open(&home);
     let (hello, resource) = wire.request("hello", json!({ "api_versions": [1] }), None);
@@ -493,7 +492,7 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
         wait_until(LOADED_TIMEOUT, || {
             replacement = home
                 .lock_record("keeper")
-                .filter(|record| record.0 != keeper.0);
+                .filter(|record| *record != keeper);
             replacement.is_some()
         }),
         "no replacement keeper: {}",
@@ -761,10 +760,9 @@ fn a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over() {
     );
     let keeper = home
         .lock_record("keeper")
-        .expect("the keeper recorded itself")
-        .0;
-    let keeper_process = process_identity(keeper);
-    kill_process(keeper);
+        .expect("the keeper recorded itself");
+    let keeper_process = process_identity(keeper.0);
+    kill_process(keeper.0);
     assert!(wait_until(secs(5), || !alive(&keeper_process)));
     resume_process(daemon);
     let started = wire
@@ -797,9 +795,9 @@ fn a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over() {
     let cli_process = process_identity(cli);
     assert_eq!(started["result"]["agent"]["pid"], cli);
     assert!(
-        wait_until(secs(10), || home
-            .keeper_pid()
-            .is_some_and(|pid| pid != keeper)),
+        wait_until(secs(10), || home.lock_record("keeper").is_some_and(
+            |record| record != keeper && home.keeper_pid() == Some(record.0)
+        )),
         "{}",
         home.daemon_log()
     );

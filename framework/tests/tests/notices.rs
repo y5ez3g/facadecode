@@ -772,13 +772,13 @@ fn a_creator_stop_stays_silent_when_the_daemon_crashes_before_saving_it() {
     let boss = home.start_named_fake("boss", &[]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let child = start_child(&home, &mut creator, "child", None);
-    let old = home.lock_record("daemon").unwrap().0;
+    let old = home.daemon().unwrap();
     creator.send(
         "tools/call",
         json!({ "name": "stop_agent", "arguments": { "agent": child["id"] } }),
     );
-    assert!(wait_until(LOADED_TIMEOUT, || stopped(old)));
-    kill_process(old);
+    assert!(wait_until(LOADED_TIMEOUT, || stopped(old.pid as i32)));
+    kill_process(old.pid as i32);
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
 
@@ -857,7 +857,7 @@ fn a_creator_stop_of_an_adopted_resume_stays_silent_through_a_second_crash() {
     assert!(wait_until(LOADED_TIMEOUT, || {
         home.inspect_agent(id)["agent"]["session"] == session
     }));
-    let original = home.inspect_agent(id)["agent"]["pid"].clone();
+    let original = process_of(&home.inspect_agent(id)["agent"]);
     type_raw(&mut connect(&home), id, "\x04");
     assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
         &home,
@@ -880,7 +880,7 @@ fn a_creator_stop_of_an_adopted_resume_stays_silent_through_a_second_crash() {
         .expect("the keeper replaces the daemon and the new daemon adopts the resume");
     let adopted = home.inspect_agent(id);
     assert_eq!(adopted["agent"]["process"], "running", "{adopted}");
-    assert_ne!(adopted["agent"]["pid"], original, "{adopted}");
+    assert_ne!(process_of(&adopted["agent"]), original, "{adopted}");
 
     let mut creator = McpTestClient::open(&home, &boss.id);
     creator.send(
@@ -921,7 +921,7 @@ fn an_exit_before_keeper_accepts_a_creator_stop_still_reaches_the_creator() {
     let id = child["id"].as_str().unwrap();
     let pid = home.inspect_agent(id)["agent"]["pid"].as_i64().unwrap() as i32;
     let process = process_identity(pid);
-    let daemon = home.lock_record("daemon").unwrap().0;
+    let daemon = home.daemon().unwrap();
     creator.send(
         "tools/call",
         json!({ "name": "stop_agent", "arguments": { "agent": id } }),
@@ -929,9 +929,9 @@ fn an_exit_before_keeper_accepts_a_creator_stop_still_reaches_the_creator() {
     home.wait_for_gate("before-keeper-stop");
     assert!(alive(&process));
     kill_process(pid);
-    assert!(wait_until(LOADED_TIMEOUT, || stopped(daemon)));
+    assert!(wait_until(LOADED_TIMEOUT, || stopped(daemon.pid as i32)));
     assert!(!exit_is_saved(&home, &child["id"]));
-    kill_process(daemon);
+    kill_process(daemon.pid as i32);
     home.wait_for_daemon_after(daemon, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
     assert!(wait_until(LOADED_TIMEOUT, || exit_is_saved(
