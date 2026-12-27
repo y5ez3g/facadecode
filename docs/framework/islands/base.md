@@ -162,7 +162,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 **Every program**
 - Build and version helpers include `build_id()`, `version()`, `VERSION`, `build_version(build)`,
-  `version_of(build)`, `compare_builds(left, right)` and `takes_over(newer, running)`.
+  `version_of(build)`, `compare_builds(left, right)`, `takes_over(newer, running)` and
+  `needs_own_home(build, installed)`. `needs_own_home` returns true if a development build is newer
+  than the installed release.
   Builds from the Framework version line carry `+framework.<time>.<hash>` or
   `+framework.dev`. They sort after every pre-split build. Within each line, compare
   the stable version and then the source commit time. Equal ranks keep the selected set.
@@ -388,7 +390,9 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 - One limit for a protocol line, `MAX_LINE_BYTES` (64 MiB, newline included), for both protocols
   and for lines that carry descriptors.
 - A build takes over from a running one only when both versions are three numbers and its own are
-  higher (`takes_over`). The command that asks and the daemon that is asked both decide by it.
+  higher. The command and the daemon both use `takes_over` to check that the proposed build ranks
+  higher and that a development build replaces only another development build. Both use
+  `programs::refuse_over_release` to report the error.
 - An authenticated connection selects the highest common version offered in hello. The daemon
   and keeper support sets each begin at `[1]`. Daemon hello lists operations and topics available
   to that caller. The external MCP relay keeps its own `relay:1` boundary. Its authenticated

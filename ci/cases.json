@@ -2336,8 +2336,8 @@
       "assertion": "Complete a compatible takeover while retaining the same Keeper and CLI; verify disjoint Daemon or Keeper offers are refused without replacing the installed build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:770",
-        "framework/tests/tests/takeover.rs:880"
+        "framework/tests/tests/takeover.rs:851",
+        "framework/tests/tests/takeover.rs:961"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3354,7 +3354,7 @@
       "assertion": "Resolve an unqualified agent selector across a disconnected saved route, check literal names containing @ and ambiguity, and verify automatic name allocation does not probe that route.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_versions.rs:1351"
+        "framework/tests/tests/machines_versions.rs:1352"
       ],
       "test": {
         "runner": "framework-scenario",

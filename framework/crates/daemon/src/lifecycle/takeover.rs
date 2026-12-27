@@ -1,8 +1,9 @@
 //! A newer Facade Framework taking over while every agent runs on (`daemon.upgrade`): a command of a newer
 //! build that finds this daemon asks it to hand over.
 //!
-//! 1. Check: the build must be newer and share a daemon API version. While the keeper holds CLIs,
-//!    the build must also support that keeper's negotiated API version.
+//! 1. Check: the build must be newer and share a daemon API version, and a development build
+//!    replaces only another. While the keeper holds CLIs, the build must also support that keeper's
+//!    negotiated API version.
 //! 2. Install the build, settle the relay effects and await their closing confirmations. Point
 //!    the launchers at the build only after the relay cut is confirmed.
 //! 3. Drain: new calls answer `upgrading`; an attached terminal's keys go on; calls under way get
@@ -111,6 +112,8 @@ impl Lifecycle {
         activity: &impl LifecycleActivity,
     ) -> Result<(DaemonUpgradeResult, RelayFreeze), ErrorBody> {
         let ours = facade_base::build_id();
+        facade_base::programs::refuse_over_release(&args.build, &ours)
+            .map_err(|error| operation_error(Reason::Refused, error.to_string()))?;
         if !facade_base::takes_over(&args.build, &ours) {
             return Err(operation_error(
                 Reason::Refused,

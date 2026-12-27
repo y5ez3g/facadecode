@@ -464,7 +464,8 @@ impl OlderDevbox {
         local.kill_home_processes();
         devbox.kill_home_processes();
         std::fs::remove_dir_all(devbox.path.join("framework/bin")).unwrap();
-        let older = format!("0.0.0+framework.1700000000.{}", "d".repeat(40));
+        // A development build, which the tested one can replace (LIFE-43).
+        let older = "0.0.0+framework.dev".to_string();
         let played = devbox.folder().join("older-build");
         let program = install_script(
             &played,

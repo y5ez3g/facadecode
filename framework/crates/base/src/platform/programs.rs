@@ -290,6 +290,18 @@ pub fn current_build() -> Option<String> {
     Bin::here().ok()?.current()
 }
 
+/// Fails where `build` is a development build that would have to replace the release `installed` in
+/// this home (LIFE-43), and says to use another home.
+pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
+    if crate::needs_own_home(build, installed) {
+        bail!(
+            "Development build {build} cannot replace release {installed} in {}.\n  Tip: Set FACADE_HOME to the absolute path of a temporary folder, then try again.",
+            crate::paths::facade_home()?.display()
+        );
+    }
+    Ok(())
+}
+
 /// Checks the invoked build before a daemon command can take service locks.
 pub fn validate_running_build() -> anyhow::Result<()> {
     Bin::here()?.validate_build(&crate::build_id())
@@ -673,6 +685,7 @@ impl Bin {
         let Some(current) = self.current() else {
             return Ok(true);
         };
+        refuse_over_release(candidate, &current)?;
         match crate::compare_builds(candidate, &current) {
             Some(order) => Ok(order == Ordering::Greater),
             None => bail!(

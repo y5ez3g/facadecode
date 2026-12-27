@@ -766,6 +766,87 @@ fn life_43_net_36_the_daemon_refuses_a_takeover_by_an_equal_or_older_build() {
     );
 }
 
+/// A development build leaves a home alone where an older release is installed, asleep or running:
+/// its commands fail, start nothing and say to use another home, and the daemon refuses its offer.
+/// A newer release still takes over.
+#[test]
+fn life_43_net_36_37_a_development_build_does_not_replace_a_release() {
+    let home = TestHome::new("releasehome");
+    let release_of = |version: String, time: u32, hash: &str| {
+        format!("{version}+framework.{time}.{}", hash.repeat(40))
+    };
+    let release = release_of(older(), 1_700_000_000, "a");
+    let installed = program_of_build(&home, &release);
+    let run = |program: &Path, args: &[&str]| {
+        home.command(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let selected = run(&installed, &["daemon", "--install-only"]);
+    assert!(selected.status.success(), "{}", stderr(&selected));
+    let bin = home.path.join("framework/bin");
+    let untouched = |when: &str| {
+        assert_eq!(launcher_build(&home.path), Some(release.clone()), "{when}");
+        assert!(
+            !bin.join(CURRENT_BUILD).exists(),
+            "the development build installed itself {when}"
+        );
+    };
+    let why = format!(
+        "Development build {CURRENT_BUILD} cannot replace release {release} in {}.\n  Tip: Set \
+         FACADE_HOME to the absolute path of a temporary folder, then try again.",
+        home.path.display()
+    );
+    let development = &test_binaries().facade;
+    let refused = |args: &[&str], said: &str| {
+        let output = run(development, args);
+        assert_eq!(
+            (output.status.code(), stdout(&output), stderr(&output)),
+            (Some(1), String::new(), format!("{said}\n")),
+            "{args:?}"
+        );
+    };
+    let no_connection = format!("Error: Could not connect to Facade Framework: {why}");
+
+    refused(&["list"], &no_connection);
+    refused(&["daemon", "--install-only"], &format!("facade: {why}"));
+    refused(&["daemon", "--takeover"], &format!("facade: {why}"));
+    assert!(
+        home.hello_result().is_none(),
+        "a refused command started it"
+    );
+    untouched("asleep");
+
+    let started = run(&installed, &["start", "-d", "--name", "w1", "fake"]);
+    assert!(started.status.success(), "{}", stderr(&started));
+    let w1 = home.started_agent(&stdout(&started));
+    let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
+    refused(&["list"], &no_connection);
+    refused(&["daemon", "--takeover"], &format!("facade: {why}"));
+    let status = run(development, &["status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let offer = json!({
+        "program": development, "build": CURRENT_BUILD,
+        "daemon_api_versions": DAEMON_API_VERSIONS, "keeper_api_versions": [1],
+    });
+    let answer = connect(&home).call("daemon.upgrade", offer);
+    assert_eq!(
+        (error_reason(&answer), answer["error"]["message"].as_str()),
+        ("refused", Some(why.as_str())),
+        "{answer}"
+    );
+    assert_eq!((keeper(&home), home.daemon_pid()), (before, Some(daemon)));
+    untouched("while it runs");
+
+    let next = release_of(newer_version(), 1_800_000_000, "b");
+    let listed = run(&program_of_build(&home, &next), &["list"]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert_eq!(home.hello_result().unwrap()["build"], next.as_str());
+    assert!(alive(&w1.process));
+}
+
 #[test]
 fn dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing() {
     let home = TestHome::new("v1-takeover-refused");
