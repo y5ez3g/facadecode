@@ -30,13 +30,10 @@
 			"gives": [
 				{
 					"to": ["facade"],
-					"for": "Run the daemon. Without starting it, read the local machine name or look up the process identity of a session hook's run. Explain why a lookup skipped some machines. Handle the remote part of machine removal over SSH.",
-					"names": [
-						"offline_machine_name", "OtherMachine", "run", "session_hook_run", "Unsearched",
-						"unsearched_machines"
-					],
-					"promises": "One daemon serves each Facade home. Reading the store starts no services and writes no data. The daemon controls the order of machine removal. It calls the `OtherMachine` implementation that `facade` supplies and waits for SSH to finish.",
-					"on_error": "On startup failure, `run` reports the error through the startup channel if available, then returns it. `offline_machine_name` returns `None` if no name is saved. `session_hook_run` returns `None` if no matching active run has a saved process identity. Both return `None` if the store is unreadable. `OtherMachine::remove` returns the outcome on the remote machine."
+					"for": "Run the daemon with `serve`. Use `saved` to read the local machine name or look up the process identity of an agent's current run without starting the daemon.",
+					"names": ["saved", "serve"],
+					"promises": "Only one daemon serves a Facade home at a time. If another daemon already serves the home, `serve` returns success immediately. The functions in `saved` start no services and write no data. The daemon controls the order of operations when removing a machine. If removal requires a request over SSH, the daemon calls the function that `facade` passes to `serve` and waits for SSH to finish.",
+					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::run_process` returns `None` if it finds no saved process identity for an active run matching both the agent and the CLI. Both functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
 				}
 			]
 		},

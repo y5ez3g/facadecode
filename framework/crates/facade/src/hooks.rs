@@ -233,7 +233,7 @@ fn rules(cli: Option<&str>) -> Option<HookRules<'static>> {
 /// exactly the committed active run, including its birth identity. No credential is read here.
 fn session_hook_is_current_run(cli: &str, agent: Option<&str>) -> bool {
     let Some(agent) = agent else { return false };
-    let Some(expected) = facade_daemon::session_hook_run(agent, cli) else {
+    let Some(expected) = facade_daemon::saved::run_process(agent, cli) else {
         return false;
     };
     let Some(image) = process::executable(&expected).ok().flatten() else {

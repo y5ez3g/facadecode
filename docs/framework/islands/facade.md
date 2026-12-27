@@ -131,7 +131,8 @@ holds the home's daemon lock (LIFE-44). The paths can differ because of redundan
 an ordinary command, it starts a keeper when neither service is running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
 daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
 not. An awake machine has 10 seconds to list its CLIs, so one that went silent with its session still open shows
-that the request timed out, and the others are listed. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
+that the request timed out, and the others are listed. When the services are asleep,
+`facade start --help` reads the committed machine name with `facade_daemon::saved::machine_name`.
 When a name or number alone matches nothing, the error adds `unsearched_machines`'s sentence for the sleeping
 and unreachable machines in its `machines` detail. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
 Attach reconnect while the socket opens or while Facade Framework answers hello.
@@ -319,7 +320,7 @@ compatibility with earlier versions, the hook reads all built-in rule files if t
 A hook uses the home that `--home` names in its command. `main.rs` selects it before anything reads `FACADE_HOME`. A
 run of another home is left alone and noted in `framework/logs/hook.log` (START-67).
 For Grok Build, the shared hook's `--cli grok` without a session file additionally reads the active run's existing PID and birth identity through
-`facade_daemon::session_hook_run`. The nearest CLI ancestor must match that exact identity before the
+`facade_daemon::saved::run_process`. The nearest CLI ancestor must match that exact identity before the
 hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
@@ -363,11 +364,12 @@ an older caller still uses its original first-line display.
 
 `remove` hands the person's words to `machine.remove` with the `plain` scope, so the daemon says which machine they
 name, and prints what became of the key on the other
-machine and of the saved connection; it leaves the local key files alone (SEC-36, DAPI-38). The daemon asks the other
-machine through `OverSsh`, which this program hands it when it runs as the daemon: over the saved SSH login it confirms
-the remote machine ID and requests the removal. `remove --bidirectional` uses the `bidirectional` scope, which requests
-reciprocal cleanup there and revokes the other machine's lines here; without a saved login, or for a full ID that no
-machine here has, the daemon cleans up this machine alone (SEC-37). The remote side checks authorization even when a saved return connection is
+machine and of the saved connection; it leaves the local key files alone (SEC-36, DAPI-38). When `facade` runs as the
+daemon, it passes `remove_over_ssh` to `serve`. The daemon calls this function for the remote part of the removal. The
+function connects using the saved SSH login, verifies the remote machine's ID and requests removal.
+`remove --bidirectional` uses the `bidirectional` scope, which requests reciprocal cleanup there and revokes the other
+machine's lines here; without a saved login, or for a full ID that no machine here has, the daemon cleans up this
+machine alone (SEC-37). The remote side checks authorization even when a saved return connection is
 absent. Shell reports each side's outcome and returns 1 when it cannot confirm both sides. Removal matches
 authorization to a machine ID so a machine rename does not interfere. Where a two-way add or removal has to edit the
 Windows Administrators file without the rights, Shell runs its hidden `machine authorized-keys` edit through Windows'

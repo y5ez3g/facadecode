@@ -120,7 +120,7 @@ saved settings for the next request.
 ### The daemon's threads
 
 - **Runtime**: the daemon uses two Tokio workers on macOS, Linux and Windows
-  (`framework/crates/daemon/src/lib.rs` `run`). Its blocking pool has up to 64 threads, which retire after
+  (`framework/crates/daemon/src/lib.rs` `serve`). Its blocking pool has up to 64 threads, which retire after
   one second of inactivity. See [the sizing measurements](../quality/performance.md#daemon-sizing-in-004).
 - **Tasks** include one actor for each managed agent with its terminal, screen, state and typist, one task that takes
   the events of each installed run, and one task for each connection, call and watch. The layer also follows Guests,
@@ -450,7 +450,7 @@ The [island table](#islands) lists each crate's responsibilities and dependencie
 | [`facade-drivers`](drivers.md) | [`catalog`](../../../framework/crates/drivers/src/lib.rs), which `facade` installs as the kernel's catalog | [`-p facade-drivers --test reading`](../../../framework/crates/drivers/tests/reading.rs), [`-p facade-drivers --test input_box`](../../../framework/crates/drivers/tests/input_box.rs) |
 | [`facade-keeper`](keeper.md) | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
 | [`facade-relay`](relay.md) | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | [`-p facade-scenarios --test mcp_relay`](../../../framework/tests/tests/mcp_relay.rs) |
-| [`facade-daemon`](daemon.md) | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
+| [`facade-daemon`](daemon.md) | [`serve`](../../../framework/crates/daemon/src/lib.rs) and [`saved`](../../../framework/crates/daemon/src/store/saved.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
 | [`facade`](facade.md) | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | [`-p facade-scenarios --test cli --test commands`](../../../framework/tests/tests/cli.rs) |
 
 ### Interfaces inside the crates
@@ -476,11 +476,12 @@ The [island table](#islands) lists each crate's responsibilities and dependencie
   folder checks and Git worktree creation. [Exports](../../../framework/crates/daemon/src/windows/mod.rs) ·
   [Location request](../../../framework/crates/daemon/src/service.rs) (`Daemon::location_request`) ·
   [Start preflight](../../../framework/crates/daemon/src/operations.rs) (`Daemon::check_local_start`).
-- **The other machine's side of a removal.** The daemon owns the order of a `machine.remove` with a `scope` and asks
-  the other machine through `OtherMachine`, which the program that runs it provides. The `facade` crate implements it
-  over the saved connection, with the Shell's own SSH login (SEC-36, SEC-37).
-  [Interface](../../../framework/crates/daemon/src/lib.rs) (`OtherMachine`) ·
-  [Implementation](../../../framework/crates/facade/src/machine/admin.rs) (`OverSsh`) ·
+- **The other machine's side of a removal.** The daemon decides the order of operations for `machine.remove` when the
+  caller specifies a `scope`. If there is a saved connection, the daemon uses the `RemoveOverSsh` callback passed to
+  `serve` to request removal on the other machine. The `facade` crate supplies `remove_over_ssh`, which uses the Shell's
+  SSH login procedure with the saved connection settings (SEC-36, SEC-37).
+  [Interface](../../../framework/crates/daemon/src/lib.rs) (`RemoveOverSsh`) ·
+  [Implementation](../../../framework/crates/facade/src/machine/admin.rs) (`remove_over_ssh`) ·
   [Scenario](../../../framework/tests/tests/machines_add.rs)
   (`dapi_38_sec_36_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it`).
 - **MCP catalog and relay.** The daemon binds each shipped tool definition to a typed action. The live catalog feeds

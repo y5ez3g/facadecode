@@ -670,6 +670,7 @@ pub(crate) mod tests {
             MACHINE.into(),
             Network::new(machine, None, mpsc::unbounded_channel().0),
             Connected::unconnected(folder, held),
+            |_, _, _, _| unreachable!("no test removes a machine"),
         );
         let progress = RecoveryProgress::start();
         let unreadable = HashSet::new();

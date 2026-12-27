@@ -9,6 +9,8 @@ description = "Agent records, screens, viewers, and the daemon protocol server."
 [features]
 # Measurement builds: performance records.
 perf = ["facade-base/perf", "facade-kernel/perf"]
+# Exposes the store's schema version to scenario tests.
+test-support = []
 
 [dependencies]
 facade-base.workspace = true

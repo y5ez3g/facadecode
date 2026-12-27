@@ -408,7 +408,7 @@ fn local_machine_name() -> String {
                     .find(|machine| machine.machine_id == client.hello_result.machine_id)
                     .map(|machine| machine.name)
             }),
-        Ok(None) => facade_daemon::offline_machine_name(),
+        Ok(None) => facade_daemon::saved::machine_name(),
         Err(_) => None,
     };
     name.unwrap_or_else(|| {
@@ -598,7 +598,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
         } => daemon_client::await_startup(&words),
         Command::Daemon { .. } => {
             facade_base::install::check_this_build()?;
-            facade_daemon::run(std::sync::Arc::new(machine::OverSsh)).map(|()| 0)
+            facade_daemon::serve(machine::remove_over_ssh).map(|()| 0)
         }
         Command::Machine { action } => {
             let connect: fn() -> anyhow::Result<DaemonClient> = match &action {

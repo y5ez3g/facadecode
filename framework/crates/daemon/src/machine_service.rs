@@ -612,12 +612,10 @@ impl Daemon {
                     ssh_args: saved.argv,
                     remote_home: saved.config.remote_home,
                 };
-                let other = self.other_machine.get().cloned().ok_or_else(|| {
-                    ErrorBody::internal(anyhow::anyhow!("no way to ask the other machine"))
-                })?;
+                let remove_over_ssh = self.remove_over_ssh;
                 let (machine_id, local_id) = (id.clone(), self.machine_id.clone());
                 let asking = tokio::task::spawn_blocking(move || {
-                    other.remove(&login, &machine_id, &local_id, scope)
+                    remove_over_ssh(&login, &machine_id, &local_id, scope)
                 });
                 Some(asking.await.map_err(ErrorBody::internal)?)
             }

@@ -4,7 +4,7 @@
 
 The daemon manages one Facade home's agents. It serves the shell, the editor, MCP relays and other
 machines. The crate is `facade-daemon` in `framework/crates/daemon/`. The command `facade daemon` runs its
-public `run()` entry point.
+public `serve()` entry point.
 
 Its documentation has two pages: this one for the layer, its store and its interfaces, and [daemon:
 modules](daemon-modules.md) for messages, records, locations, network, guests, lifecycle, server and MCP. The
@@ -64,7 +64,7 @@ flowchart LR
 | Peer daemons | Machine sessions over SSH, forwarding along routes | [network](daemon-modules.md#network) |
 | The kernel | `facade_kernel::runtime`: it calls `Runtime` and `Agent`, takes each run's `Events`, and answers the typist's `Ledger` calls | [runtime](kernel-runs.md#runtime) |
 | The keeper | Keeper API v1 on the keeper socket, with terminal copies, through the kernel | [kernel: runs](kernel-runs.md), [Keeper API](../spec/interfaces/keeper-api.md) |
-| The `facade` program | `run()`, `offline_machine_name()` and `unsearched_machines()` | [Interface](#interface) |
+| The `facade` program | `serve()`, `saved::machine_name()` and `saved::run_process()` | [Interface](#interface) |
 
 #### Depends on
 
@@ -97,7 +97,7 @@ flowchart LR
 | `api.rs` | Projects typed API v1 values around the daemon's existing records and errors. |
 | `lib.rs` | Starts and serves this home, schedules the hourly sweep and owns shared saved-connection, numbering and receipt policy. |
 | `agents.rs` | Keeps each listed agent's record and accepted stop, joins them with the status of its runs, publishes the result, and saves what each run reports. See [the listed record](#the-listed-record). |
-| `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
+| `store/` | Owns SQLite schema, migrations, table handles and transactions. `saved.rs` lets programs read the store without starting the daemon. The daemon publishes saved connections after the store commits. |
 | `operations.rs` | Starts, resumes, renames and removes agents. |
 | `stops.rs` | Accepts stops, for one agent or a batch across machines, carries them out in admission order and answers everyone who waits for one. |
 | `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
@@ -188,20 +188,18 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 - A guarded `machine.remove` uses the supplied full machine ID as the store key under the machine
   mutation lock. It returns the full normalized transport from the deleted row. An absent saved
   route gives not-found for that ID. Requests without a guard use the published machine selector.
-- A `machine.remove` with a `scope` first asks the other machine over the saved connection, outside the mutation lock,
-  through the `OtherMachine` the program that runs the daemon provides, then removes as above; once begun it runs to
-  its end, also where the caller leaves (SEC-36, SEC-37). With `bidirectional`, a full ID that no machine here has
-  still gets its key lines revoked.
+- For a `machine.remove` request with a `scope`, the daemon first checks for a saved SSH connection. If one exists, it
+  requests removal on the other machine by calling the function passed to `serve()` without holding the mutation lock.
+  It then performs the local removal as described above. Once removal begins, it continues even if the caller
+  disconnects (SEC-36, SEC-37). With `bidirectional`, a full ID that no machine here has still gets its key lines
+  revoked.
 - The daemon reads the persisted Facade home and follows the [daemon API compatibility policy](../spec/interfaces/daemon-api.md).
 - The person's diagnostics read up to 200 lines of `framework/logs/daemon.log`, with the home written
   as `~`. Only the daemon writes and prunes this log.
-- After a passive probe finds the service sleeping, Shell can call `offline_machine_name()`
-  to read the committed local machine name through Store. A read-only connection uses a
-  retained WAL and SQLite's shared memory. A checkpointed database is opened as immutable.
-- `unsearched_machines(input, machines)` is the sentence a lookup of `input` alone adds for the
-  machines it did not search, each an `Unsearched` that is sleeping or unreachable with its
-  reason, or "it could not be reached" without one. The daemon's not-found error and Shell's both
-  use it, so a person and a model read the same words.
+- The `saved` module reads the store without starting the daemon. If a passive probe finds the daemon asleep, the Shell
+  can call `saved::machine_name()` to read the committed name of the local machine. Grok Build's shared session hook
+  calls `saved::run_process(agent, rule_name)` to get the process identity for the agent's current run (LIFE-48). A
+  read-only connection uses a retained WAL and SQLite's shared memory. A checkpointed database is opened as immutable.
 
 ### Invariants
 
@@ -282,9 +280,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 
 During recovery, the daemon holds the home's service lock and opens `$FACADE_HOME/framework/facade.db`.
 It owns one mutex-protected SQLite write connection in WAL mode with `synchronous=FULL`. Table
-handles share that connection. Shell's offline machine-name reader opens a separate read-only
+handles share that connection. The functions in `saved` open a separate read-only
 connection. [Store::open](../../../framework/crates/daemon/src/store/mod.rs) ·
-[Offline name reader](../../../framework/crates/daemon/src/store/mod.rs) (`Store::offline_machine_name`)
+[Reads without the daemon](../../../framework/crates/daemon/src/store/saved.rs) (`machine_name`, `run_process`)
 
 | Tables and keys | What they keep |
 |---|---|
@@ -409,7 +407,7 @@ Changes to the stored contract follow the [compatibility review](engineering.md#
 
 Read the code in this order:
 
-1. `lib.rs`: `run`, `start_and_serve` and the `Daemon` value.
+1. `lib.rs`: `serve`, `start_and_serve` and the `Daemon` value.
 2. `service.rs` dispatches protocol operations and projects public records.
 3. `agents.rs`: `AgentHandle`, one listed agent, and `follow_run`, which takes what its run reports.
 4. `operations.rs` starts a run in `start_in` and handles `resume` and `remove`.

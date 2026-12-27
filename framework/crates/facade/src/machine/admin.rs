@@ -1221,32 +1221,27 @@ fn ask_there(
 
 /// The other machine's side of a `machine.remove` with a scope, for the daemon this program runs
 /// (SEC-36, SEC-37).
-pub(crate) struct OverSsh;
-
-impl facade_daemon::OtherMachine for OverSsh {
-    fn remove(
-        &self,
-        saved: &SshTransport,
-        machine_id: &str,
-        local_id: &str,
-        scope: RemovalScope,
-    ) -> RemovalThere {
-        let caller = Caller::Daemon {
-            until: Instant::now() + DAEMON_SSH_LIMIT,
-        };
-        let mut target = saved_login(saved);
-        target.identify_login();
-        let machine_id_here = local_id.to_owned();
-        let operation = match scope {
-            RemovalScope::Plain => Operation::RevokeKey {
-                machine_id: machine_id_here,
-            },
-            RemovalScope::Bidirectional => Operation::Remove {
-                machine_id: machine_id_here,
-            },
-        };
-        removal_there(ask_there(&target, machine_id, operation, caller), scope)
-    }
+pub(crate) fn remove_over_ssh(
+    saved: &SshTransport,
+    machine_id: &str,
+    local_id: &str,
+    scope: RemovalScope,
+) -> RemovalThere {
+    let caller = Caller::Daemon {
+        until: Instant::now() + DAEMON_SSH_LIMIT,
+    };
+    let mut target = saved_login(saved);
+    target.identify_login();
+    let machine_id_here = local_id.to_owned();
+    let operation = match scope {
+        RemovalScope::Plain => Operation::RevokeKey {
+            machine_id: machine_id_here,
+        },
+        RemovalScope::Bidirectional => Operation::Remove {
+            machine_id: machine_id_here,
+        },
+    };
+    removal_there(ask_there(&target, machine_id, operation, caller), scope)
 }
 
 fn removal_there(

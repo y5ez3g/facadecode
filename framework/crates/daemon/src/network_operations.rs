@@ -811,13 +811,13 @@ fn name_unsearched(
         .collect();
     let unsearched: Vec<_> = skipped
         .iter()
-        .map(|machine| crate::Unsearched {
+        .map(|machine| facade_base::texts::Unsearched {
             name: &machine.name,
             sleeping: machine.state == MachineState::Sleeping,
             error: machine.error.as_deref().or(machine.ssh_error.as_deref()),
         })
         .collect();
-    if let Some(sentence) = crate::unsearched_machines(input, &unsearched) {
+    if let Some(sentence) = facade_base::texts::unsearched_machines(input, &unsearched) {
         error.message = format!("{}. {sentence}", error.message);
         error.data.machines = skipped.into_iter().cloned().collect();
     }
@@ -969,7 +969,14 @@ pub(crate) mod tests {
         let framework = folder.join("framework");
         std::fs::create_dir_all(&framework).unwrap();
         let connected = Connected::unconnected(folder, held);
-        let (daemon, _recovery) = Daemon::new(&framework, store, HOLDER.into(), network, connected);
+        let (daemon, _recovery) = Daemon::new(
+            &framework,
+            store,
+            HOLDER.into(),
+            network,
+            connected,
+            |_, _, _, _| unreachable!("no test removes a machine"),
+        );
         let daemon = Arc::new(daemon);
         for number in 1..=count {
             let id = format!("a{number}");

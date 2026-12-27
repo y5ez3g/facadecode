@@ -31,7 +31,7 @@ use crate::{MachineAction, ServeArgs, SshTarget, single_line};
 mod admin;
 mod roster;
 
-pub(crate) use admin::OverSsh;
+pub(crate) use admin::remove_over_ssh;
 
 /// What starts an SSH login.
 #[derive(Clone, Copy)]

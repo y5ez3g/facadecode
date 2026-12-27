@@ -86,7 +86,9 @@ use resume::SessionNameRead;
 use store::Store;
 use windows::Windows;
 
-#[doc(hidden)]
+pub use store::saved;
+
+#[cfg(feature = "test-support")]
 pub use store::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
 
 /// The queued agent changes allowed before a client must get a complete list instead.
@@ -293,8 +295,7 @@ pub(crate) struct Daemon {
     /// Why this daemon runs on Windows in a login without a desktop, read as it starts; each start
     /// and resume result carries it (START-65).
     outside_desktop: Option<OutsideDesktop>,
-    /// Set as the daemon starts to serve.
-    other_machine: std::sync::OnceLock<Arc<dyn OtherMachine>>,
+    remove_over_ssh: RemoveOverSsh,
 }
 
 impl LifecycleActivity for Daemon {
@@ -376,77 +377,28 @@ impl LifecycleActivity for Daemon {
     }
 }
 
-/// A machine that a lookup by name or number alone did not search, as its query left it.
-pub struct Unsearched<'a> {
-    pub name: &'a str,
-    /// It was sleeping and left asleep; otherwise it could not be reached.
-    pub sleeping: bool,
-    /// Why its query failed, where known.
-    pub error: Option<&'a str>,
-}
+/// The callback for the remote part of a machine removal. See [`serve`] for its arguments and
+/// behavior.
+pub(crate) type RemoveOverSsh = fn(
+    saved: &wire::SshTransport,
+    machine_id: &str,
+    local_id: &str,
+    scope: wire::RemovalScope,
+) -> wire::RemovalThere;
 
-/// What a lookup of `input` alone says about the machines it did not search, if any: the sleeping
-/// ones it left asleep and the ones it could not reach, each with its reason. The daemon's
-/// not-found error and the Shell's both say it, so a person and a model read the same words.
-pub fn unsearched_machines(input: &str, machines: &[Unsearched<'_>]) -> Option<String> {
-    let sleeping: Vec<_> = machines
-        .iter()
-        .filter(|machine| machine.sleeping)
-        .map(|machine| machine.name)
-        .collect();
-    let mut parts = Vec::new();
-    let skipped = match sleeping[..] {
-        [] => None,
-        [machine] => Some(format!(
-            "{machine} is sleeping and was not searched; use {input}@{machine} to target it"
-        )),
-        [first, .., last] => Some(format!(
-            "{} and {last} are sleeping and were not searched; use a machine-qualified address, \
-             e.g. {input}@{first}",
-            sleeping[..sleeping.len() - 1].join(", ")
-        )),
-    };
-    if let Some(skipped) = skipped {
-        parts.push(format!(
-            "{skipped}, or run 'facade resume' to list resumable agents and sessions there"
-        ));
-    }
-    for machine in machines.iter().filter(|machine| !machine.sleeping) {
-        let reason = machine.error.unwrap_or("it could not be reached");
-        let reason = reason.trim_end_matches('.');
-        parts.push(format!("{} could not be searched: {reason}", machine.name));
-    }
-    (!parts.is_empty()).then(|| parts.join(". "))
-}
-
-/// Reads the committed name of the local machine while its daemon is sleeping.
-pub fn offline_machine_name() -> Option<String> {
-    Store::offline_machine_name(&facade_base::paths::framework_folder().ok()?)
-}
-
-/// The current committed process for a shared session hook. Reads existing store fields only;
-/// a missing, ended or unreadable run supplies no identity and starts no service (LIFE-48).
-pub fn session_hook_run(agent: &str, rule: &str) -> Option<facade_base::process::ProcessIdentity> {
-    Store::session_hook_run(&facade_base::paths::framework_folder().ok()?, agent, rule)
-}
-
-/// The other machine's side of a `machine.remove` with a scope, asked over the saved connection
-/// (SEC-36, SEC-37). The program that runs the daemon provides it; the daemon owns the order.
-pub trait OtherMachine: Send + Sync {
-    /// Asks `machine_id` to remove the key lines marked with `local_id` and, with the
-    /// `bidirectional` scope, the connection it saved back. It blocks until SSH ends.
-    fn remove(
-        &self,
-        saved: &wire::SshTransport,
-        machine_id: &str,
-        local_id: &str,
-        scope: wire::RemovalScope,
-    ) -> wire::RemovalThere;
-}
-
-/// Runs the daemon: `facade daemon`. The keeper starts it in the background; it can also run in
-/// the foreground.
-pub fn run(other_machine: Arc<dyn OtherMachine>) -> anyhow::Result<()> {
+/// Runs the daemon for this Facade home (`facade daemon`). The keeper starts the daemon in the
+/// background. The daemon can also run in the foreground. This function returns immediately if
+/// another daemon already serves the home.
+///
+/// For the remote part of `machine.remove`, the daemon calls
+/// `remove_over_ssh(saved, machine_id, local_id, scope)` (SEC-36, SEC-37). `machine_id` identifies
+/// the remote machine. `local_id` identifies this machine. The callback connects using the SSH
+/// settings in `saved` and verifies that the remote machine's ID matches `machine_id`. It then asks
+/// that machine to remove the key lines marked with `local_id`. With `Bidirectional` scope, it also
+/// asks the remote machine to remove its saved connection to this machine. The call blocks until
+/// SSH exits. The daemon decides when to make the request. The program that calls `serve` handles
+/// the SSH login.
+pub fn serve(remove_over_ssh: RemoveOverSsh) -> anyhow::Result<()> {
     let mut channel = StartupChannel::take();
     base_service::close_inherited(channel.as_ref(), None)
         .map_err(|err| failed(&mut channel, err.into()))?;
@@ -471,7 +423,7 @@ pub fn run(other_machine: Arc<dyn OtherMachine>) -> anyhow::Result<()> {
         .map_err(|err| failed(&mut channel, err.into()))?;
     runtime.block_on(async {
         let mut progress = None;
-        start_and_serve(&mut channel, &mut progress, other_machine)
+        start_and_serve(&mut channel, &mut progress, remove_over_ssh)
             .await
             .map_err(|err| {
                 if let (Some(progress), Ok(framework)) =
@@ -523,7 +475,7 @@ fn failed(channel: &mut Option<StartupChannel>, err: anyhow::Error) -> anyhow::E
 async fn start_and_serve(
     channel: &mut Option<StartupChannel>,
     startup: &mut Option<DaemonProgress>,
-    other_machine: Arc<dyn OtherMachine>,
+    remove_over_ssh: RemoveOverSsh,
 ) -> anyhow::Result<()> {
     let framework = base_service::create_private_home()?;
     // The lock comes before the store, the keeper and the socket: a daemon that does not get it
@@ -596,9 +548,15 @@ async fn start_and_serve(
         Some(home),
         network_events,
     );
-    let (daemon, recovery) = Daemon::new(&framework, store, opened.machine_id, network, connected);
+    let (daemon, recovery) = Daemon::new(
+        &framework,
+        store,
+        opened.machine_id,
+        network,
+        connected,
+        remove_over_ssh,
+    );
     let daemon = Arc::new(daemon);
-    let _ = daemon.other_machine.set(other_machine);
     if daemon.outside_desktop == Some(OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
             .and_then(|attempt| attempt.desktop_failure())
@@ -768,6 +726,7 @@ impl Daemon {
         machine_id: String,
         network: Network,
         connected: Connected,
+        remove_over_ssh: RemoveOverSsh,
     ) -> (Self, Recovery) {
         let messages = Arc::new(Messages::new(store.message_table(), machine_id.clone()));
         let (runtime, recovery) = connected.open(Arc::new(messages.delivery_handle()));
@@ -787,7 +746,7 @@ impl Daemon {
             results: mcp::results_folder(framework),
             watch_ends: Mutex::default(),
             outside_desktop: facade_base::service::outside_desktop(framework),
-            other_machine: std::sync::OnceLock::new(),
+            remove_over_ssh,
             messages,
             send_store: tokio::sync::Mutex::default(),
             command_replies: command_replies::CommandReplies::default(),

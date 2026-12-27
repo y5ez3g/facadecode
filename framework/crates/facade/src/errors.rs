@@ -740,13 +740,13 @@ fn agent_failure(
             .collect();
         let unsearched: Vec<_> = machines
             .iter()
-            .map(|(machine, error)| facade_daemon::Unsearched {
+            .map(|(machine, error)| facade_base::texts::Unsearched {
                 name: &machine.name,
                 sleeping: machine.state == MachineState::Sleeping,
                 error: error.as_deref(),
             })
             .collect();
-        if let Some(sentence) = facade_daemon::unsearched_machines(input, &unsearched) {
+        if let Some(sentence) = facade_base::texts::unsearched_machines(input, &unsearched) {
             // The sentence starts with a machine name, which keeps its own spelling.
             return Problem::Operation(format!("{message}\n{sentence}.")).into();
         }

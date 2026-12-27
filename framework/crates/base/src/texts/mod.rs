@@ -6,6 +6,49 @@ pub mod tools;
 
 use crate::model::machine::OutsideDesktop;
 
+/// A machine that a lookup by name or number alone did not search, as its query left it.
+pub struct Unsearched<'a> {
+    pub name: &'a str,
+    /// It was sleeping and left asleep; otherwise it could not be reached.
+    pub sleeping: bool,
+    /// Why its query failed, where known.
+    pub error: Option<&'a str>,
+}
+
+/// What a lookup of `input` alone says about the machines it did not search, if any: the sleeping
+/// ones it left asleep and the ones it could not reach, each with its reason. The daemon's
+/// not-found error and the Shell's both say it, so a person and a model read the same words.
+pub fn unsearched_machines(input: &str, machines: &[Unsearched<'_>]) -> Option<String> {
+    let sleeping: Vec<_> = machines
+        .iter()
+        .filter(|machine| machine.sleeping)
+        .map(|machine| machine.name)
+        .collect();
+    let mut parts = Vec::new();
+    let skipped = match sleeping[..] {
+        [] => None,
+        [machine] => Some(format!(
+            "{machine} is sleeping and was not searched; use {input}@{machine} to target it"
+        )),
+        [first, .., last] => Some(format!(
+            "{} and {last} are sleeping and were not searched; use a machine-qualified address, \
+             e.g. {input}@{first}",
+            sleeping[..sleeping.len() - 1].join(", ")
+        )),
+    };
+    if let Some(skipped) = skipped {
+        parts.push(format!(
+            "{skipped}, or run 'facade resume' to list resumable agents and sessions there"
+        ));
+    }
+    for machine in machines.iter().filter(|machine| !machine.sleeping) {
+        let reason = machine.error.unwrap_or("it could not be reached");
+        let reason = reason.trim_end_matches('.');
+        parts.push(format!("{} could not be searched: {reason}", machine.name));
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
+}
+
 /// What `facade start` and `facade resume` print where Facade Framework on the agent's machine runs
 /// on Windows outside a desktop session (START-65): the fact for `Warning: ` and what to do for
 /// `Tip: `. None for a reason this build does not know.
