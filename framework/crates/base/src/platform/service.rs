@@ -36,6 +36,7 @@ use nix::errno::Errno;
 #[cfg(unix)]
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg};
 
+use super::programs::same_path;
 use super::socket_paths::ClientSocket;
 #[cfg(unix)]
 use super::startup::{self, Attempt};
@@ -269,13 +270,14 @@ pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Resul
     windows::try_lock_unowned(folder, service)
 }
 
-/// Finds the socket named by a live daemon whose home has the same path components as `home`.
-/// The caller authenticates the connection against the returned lock holder before using it.
+/// Finds the socket named by a live daemon that spells the path of `home` another way, as through a
+/// symbolic link (LIFE-44). The caller authenticates the connection against the returned lock holder
+/// before using it.
 pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, ProcessIdentity)>> {
     let Some((running_home, holder)) = running_daemon_home(home)? else {
         return Ok(None);
     };
-    if running_home == home && running_home.as_os_str() != home.as_os_str() {
+    if running_home.as_os_str() != home.as_os_str() && same_path(&running_home, home) {
         let socket = crate::paths::daemon_socket_for(&running_home)?;
         Ok(Some((socket, holder)))
     } else {

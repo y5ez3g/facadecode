@@ -124,10 +124,10 @@ from a program missing on PATH.
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.
 
-`daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and a live daemon use spellings
-with the same path components, including redundant separators, Shell can use the daemon's original socket after
-verifying the selected home's daemon lock. For an ordinary command, it starts a keeper when neither service is
-running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
+`daemon_client.rs` opens the socket for the selected `FACADE_HOME`. If the command and the running daemon use
+different paths to the same home, Shell uses the daemon's original socket after verifying that the process there
+holds the home's daemon lock (LIFE-44). The paths can differ because of redundant separators or symbolic links. For
+an ordinary command, it starts a keeper when neither service is running. The keeper starts the daemon. `status` starts sleeping services but connects to a running daemon of any build without taking it over, and asks the
 daemon to wake each saved machine; it lists CLIs for each machine that answered and the reason for each that did
 not. An awake machine has 10 seconds to list its CLIs, so one that went silent with its session still open shows
 that the request timed out, and the others are listed. When the services sleep, start help uses the committed machine name through the daemon's offline reader.
