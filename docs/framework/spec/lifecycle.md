@@ -86,8 +86,9 @@ stateDiagram-v2
     `crashed` for another code or a signal, and nothing when no code or signal is known. A stopped agent also says
     who asked for the stop: a person in the Shell, a person in the Facade Extension, or the agent that asked. That
     is kept with the agent's state and outlives the daemon; a stop whose caller is not known says only `stopped`.
-16. **LIFE-16** A CLI that ends by itself leaves the processes it started running. Only a stop signals the rest of
-    its process group.
+16. **LIFE-16** When a CLI exits for any reason, the keeper terminates the remaining processes in the CLI's job on
+    Windows or in its process group on macOS and Linux. On macOS and Linux, processes in separate groups keep
+    running.
 17. **LIFE-17** When no service held a CLI's terminal, as when both services ended, the next daemon lists that
     agent as Ended with the reason `terminal_closed`. It never signals the recorded process ID.
 18. **LIFE-18** A foreground `facade start`, `resume` or `attach` whose agent ends returns the agent's exit code,
@@ -346,6 +347,16 @@ Paths are inside the Facade home unless they say otherwise.
 - No install or upgrade by a lookup, stop, rename or listing (`network.md`).
 - No log size cap; logs are trimmed by age only.
 
+Known limits of stopping a CLI's processes (LIFE-16):
+
+- When a CLI exits, the keeper can interrupt a background update of the CLI if the updater still belongs to the CLI's
+  process group or, on Windows, to the CLI's job.
+- If a keeper from Facade Framework 0.1.1 or earlier still manages any CLIs during an upgrade, it stays in place
+  until it has no CLIs left and exits (LIFE-40). In the meantime, it also manages newly started CLIs. If a CLI exits
+  or crashes without a stop request, that keeper does not stop the processes the CLI started.
+- On Windows, if a CLI's version check takes longer than 2 seconds at startup, Facade Framework stops only the
+  command that checks the version. Processes started by that command can keep running.
+
 ## Reference
 
 ### Rules
@@ -367,7 +378,7 @@ Paths are inside the Facade home unless they say otherwise.
 | LIFE-13 | IF a stop names an ended agent or a Guest, THEN THE daemon MUST refuse it as `ended` or `unsupported` and signal nothing. | `framework/crates/daemon/src/records.rs` `OperationTarget::rejection`; `framework/crates/daemon/src/stops.rs` `accept_stop`, `stop_selection` | `framework/tests/tests/agents.rs` `stop_returns_process_exit`; `framework/tests/tests/cli.rs` `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests` | implemented |
 | LIFE-14 | WHEN the keeper reports a run's exit, THE daemon MUST save the first exit once, retrying from 0.5 s doubling to 30 s while the store refuses and delaying its idle exit meanwhile, and MUST keep the agent's last screen readable. | `framework/crates/daemon/src/agents.rs` `Daemon::save_exit`; `framework/crates/kernel/src/runtime/mod.rs` `follow_run`; `framework/crates/keeper/src/keeper.rs` `Keeper::cli_ended` | `framework/tests/tests/agents.rs` `immediate_exit_is_recorded_with_exit_code`; `framework/tests/tests/recovery.rs` `a_failed_exit_commit_retains_evidence_and_delays_idle_until_it_succeeds`; `framework/tests/tests/memory.rs` `an_ended_agent_s_screen_leaves_memory_and_comes_back_when_read_or_shown`; `framework/crates/daemon/src/agents.rs` `a_run_is_held_until_the_store_takes_its_exit`, `an_exit_after_the_actor_stopped_by_itself_is_saved_without_a_notice` | implemented |
 | LIFE-15 | WHEN a run ends, THE daemon MUST set `how` to `stopped` if a stop ended it, else `normal` for code 0, else `crashed` for another code or a signal, and MUST omit it when neither is known; IF a stop ended it, THEN THE daemon MUST give the stop's caller as `stopped_by`, MUST keep it with the agent's state for the next daemon, and MUST omit it when the caller is not known. | `framework/crates/kernel/src/runtime/agent/state.rs` `StateTracker::ended`, `Kept`; `framework/crates/daemon/src/stops.rs` `stopper`, `Daemon::accept_stop`, `Daemon::execute_stop`; `framework/crates/daemon/src/service.rs` `Daemon::stopped_by`; `framework/crates/base/src/model/agent.rs` `HowEnded`, `Stopper`; `framework/crates/facade/src/commands.rs` `state_words` | `framework/crates/kernel/src/runtime/agent/state.rs` `an_ended_run_says_how_and_a_resumed_one_starts_anew_keeping_what_was_said`; `framework/tests/tests/states.rs` `an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed`, `life_15_a_stopped_agent_names_who_stopped_it_after_the_daemon_restarts`; `framework/crates/facade/src/commands.rs` `inspect_describes_custom_programs_guests_and_ended_agents` | implemented |
-| LIFE-16 | WHEN a CLI ends without a stop, THE keeper MUST NOT signal its process group; WHEN a stopped CLI ends, THE keeper MUST kill the rest of its group while the unreaped leader proves it. | `framework/crates/keeper/src/keeper.rs` `Keeper::cli_ended`; `framework/crates/keeper/src/cli.rs` `Cli::kill_group` | `framework/tests/tests/agents.rs` `an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_removal` | implemented |
+| LIFE-16 | WHEN a CLI exits for any reason, THE keeper MUST terminate the remaining processes in the CLI's job on Windows or in its verified process group on macOS and Linux. On macOS and Linux, for a CLI it forked, the keeper MUST verify the group through the unreaped leader. For a CLI it took over, it MUST verify the group through a previously recorded member that still belongs to it. | `framework/crates/keeper/src/keeper.rs` `Keeper::cli_ended`; `framework/crates/keeper/src/cli.rs` `Cli::kill_group`; `framework/crates/keeper/src/windows/cli.rs` `Cli::kill_job` | `framework/tests/tests/agents.rs` `life_16_a_cli_that_ends_by_itself_ends_the_processes_it_started`; `framework/tests/tests/keeper.rs` `life_16_a_replacement_keeper_ends_the_processes_a_cli_leaves` | implemented |
 | LIFE-17 | IF a recovered record has no exit and the keeper holds no run for it, THEN THE daemon MUST save an exit with reason `terminal_closed` at the time it notices and MUST NOT signal the recorded process ID. | `framework/crates/kernel/src/runtime/mod.rs` `Runtime::recover_agent`; `framework/crates/daemon/src/agents.rs` `Daemon::save_exit` | `framework/tests/tests/recovery.rs` `when_both_services_end_agents_are_ended_because_their_terminals_closed_and_nothing_is_signalled` | implemented |
 | LIFE-18 | WHEN the agent of a foreground start, resume or attach ends, THE Shell MUST exit with its code, else 128 plus its signal's number, else 1. | `framework/crates/facade/src/attach.rs` `exit_code` | `framework/tests/tests/attach.rs` `life_18_term_3_foreground_attach_returns_the_selected_process_exit_status` | implemented |
 | LIFE-19 | WHEN an agent is renamed, THE daemon MUST trim the name, give a blank one a default, save it in the record (the Guest table for a Guest) and keep the number, address, folder and session; THE Shell MUST refuse an all-space name. | `framework/crates/daemon/src/operations.rs` `Daemon::rename`; `framework/crates/daemon/src/store/mod.rs` `Store::rename`; `framework/crates/facade/src/commands.rs` `rename`; `framework/crates/facade/src/cli.rs` `validate` | `framework/tests/tests/messages.rs` `life_19_rename_trims_a_name_and_gives_a_blank_one_a_default`; `framework/tests/tests/configuration.rs` `a_blank_rename_and_a_guest_are_named_from_names` | implemented |
@@ -408,8 +419,9 @@ Paths are inside the Facade home unless they say otherwise.
 - A record exists for as long as its agent runs. Only a removal or the 30-day expiry of an ended record deletes
   it, and a removal stops a running agent first.
 - A run has at most one exit. The exit is saved before the creator's notice is sent and before the run is let go.
-- Only the keeper signals a CLI, and only for a stop the daemon asked for. A group is signalled only while its
-  unreaped leader proves it is the CLI's group.
+- Only the keeper signals a CLI, and only for a stop the daemon asked for. After the CLI exits, the keeper
+  terminates the rest of its group only if the unreaped leader or a previously recorded member confirms that the
+  group still belongs to the CLI.
 - The daemon serves no client before recovery ends, and it exits idle only with no running agent, no Guest and
   no open machine session.
 - The keeper never exits while it holds a CLI, except on SIGTERM or SIGINT.

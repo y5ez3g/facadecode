@@ -239,15 +239,13 @@ impl Keeper {
         self.post(&Notification::new(methods::CHANGED, change));
     }
 
-    /// A CLI ended. If it was being stopped, the rest of its job is ended now. Then the keeper
-    /// lets go of its terminal and tells the daemon.
+    /// A CLI ended, by itself or by a stop. The rest of its job is ended now (LIFE-16). Then the
+    /// keeper lets go of its terminal and tells the daemon.
     fn cli_ended(&mut self, agent: &str, exit: ProcessExit) {
         let Some(mut cli) = self.clis.remove(agent) else {
             return;
         };
-        if cli.is_stopping() {
-            cli.kill_job(Instant::now());
-        }
+        cli.kill_job(Instant::now());
         drop(cli);
         log("info", &format!("{agent}'s CLI ended"));
         self.report_exit(agent, exit);

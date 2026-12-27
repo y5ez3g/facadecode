@@ -212,7 +212,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups
   (`group_members`, `signal_group`), `reap_child`, `peer_pid(socket)`; Windows only: `WaitPacket`,
   and `AsHandle` and `exit` on `ProcessObservation`.
-  On macOS, an `EPERM` from a verified group signal can mean the group has already exited.
+  `signal_group` sends no signal if the only remaining group member is the leader and it has exited,
+  even though Linux would accept it. On macOS, `EPERM` can mean the group exited between verification
+  and the signal.
   `signal_group` confirms the leader's identity and exit state, requires it in the kernel's group
   listing and checks the exit of each remaining member. Inconclusive evidence preserves the
   original signal error.
@@ -304,8 +306,10 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `Held` (`open`, `restore`, `facade_mcp`, `facade_launcher`), and path lookup:
   `program_of(command, env, cwd)`, `on_path(program, path, folder)`, `runnable(file)`,
   `direct_command(program, env, cwd)`, `program_name(path)`; `command(program)`, which opens no
-  window on Windows;
+  window on Windows; `output_within(command, limit, max)`;
   `CONPTY_FOLDER`; on Windows, `quoted_command` for the keeper.
+  On timeout, `output_within(command, limit, max)` kills the command's entire process group on macOS
+  and Linux and only the command on Windows.
 - `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`,
   `make_private`, `is_private` (Unix modes; nothing on Windows, where files inherit their folder's
   access), `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on

@@ -462,16 +462,18 @@ fn proof_read_fails(pid: u32) -> bool {
     named && std::fs::remove_file(&fault).is_ok()
 }
 
-/// Sends `signal` to process group `group` only where its `leader`, unreaped if it ended, shows it
-/// is the same group. The group can end, and its ID pass on, between the check and the signal; a
-/// signal to a group's number cannot rule that out.
+/// Sends `signal` to process group `group` only where its `leader`, unreaped if it ended, or one of
+/// the `members` recorded before shows it is the same group, and a process is left to take it. Then
+/// `members` also holds the group's current processes. The group can end, and its ID pass on,
+/// between the check and the signal; a signal to a group's number cannot rule that out.
 #[cfg(unix)]
 pub fn signal_group(
     group: i32,
     leader: &ProcessIdentity,
+    members: &mut Vec<ProcessIdentity>,
     signal: Signal,
 ) -> io::Result<GroupSignal> {
-    if !refresh_group_members(group, leader, &mut Vec::new())? {
+    if !refresh_group_members(group, leader, members)? {
         let anyone_left = !group_members(group)?.is_empty();
         return Ok(if anyone_left {
             GroupSignal::Unverified
@@ -479,12 +481,16 @@ pub fn signal_group(
             GroupSignal::Ended
         });
     }
+    // Linux would accept a signal for a leader that has exited and is alone in its group.
+    if os::group_has_no_signal_recipient(group, leader).unwrap_or(false) {
+        return Ok(GroupSignal::Ended);
+    }
     let Err(refused) = nix::sys::signal::killpg(Pid::from_raw(group), signal) else {
         return Ok(GroupSignal::Sent);
     };
     match refused {
         Errno::ESRCH => Ok(GroupSignal::Ended),
-        // macOS can refuse a group whose members have already exited.
+        // macOS can refuse a group whose members have exited since.
         Errno::EPERM if os::group_has_no_signal_recipient(group, leader).unwrap_or(false) => {
             Ok(GroupSignal::Ended)
         }
@@ -1315,10 +1321,10 @@ mod os {
         leader_exiting(group, leader)
     }
 
-    /// Whether `leader` still leads `group` and is exiting. Asked only after a group signal got
-    /// EPERM. Its exit may wait for PTY output nobody read, which closing a removed run's master
-    /// lets go. XNU sets `P_WEXIT` before every thread has ended, so presence and exits require
-    /// their own evidence.
+    /// Whether `leader` still leads `group` and is exiting, when it takes no signal any more. Its
+    /// exit may wait for PTY output nobody read, which closing a removed run's master lets go. XNU
+    /// sets `P_WEXIT` before every thread has ended, so presence and exits require their own
+    /// evidence.
     pub(super) fn leader_exiting(group: i32, leader: &ProcessIdentity) -> io::Result<bool> {
         let Some(record) = checked(leader.pid)? else {
             return Ok(false);
@@ -1574,20 +1580,43 @@ mod tests {
             pid: identity.pid,
             birth: "0".into(),
         };
+        let kill = |leader: &ProcessIdentity, members: &mut Vec<ProcessIdentity>| {
+            signal_group(group, leader, members, Signal::SIGKILL).unwrap()
+        };
         assert_eq!(
-            signal_group(group, &stranger, Signal::SIGKILL).unwrap(),
+            kill(&stranger, &mut Vec::new()),
             GroupSignal::Unverified,
             "a reused leader ID proves nothing"
         );
         assert!(leader.try_wait().unwrap().is_none(), "nothing was sent");
+        let mut member = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .env("FACADE_HOME", &home)
+            .process_group(group)
+            .spawn()
+            .unwrap();
+        let mut members = Vec::new();
         assert_eq!(
-            signal_group(group, &identity, Signal::SIGKILL).unwrap(),
+            signal_group(group, &identity, &mut members, Signal::SIGCONT).unwrap(),
             GroupSignal::Sent,
             "the leader proves the group"
         );
+        leader.kill().unwrap();
         leader.wait().unwrap();
         assert_eq!(
-            signal_group(group, &identity, Signal::SIGKILL).unwrap(),
+            kill(&identity, &mut Vec::new()),
+            GroupSignal::Unverified,
+            "a reaped leader proves nothing"
+        );
+        assert!(member.try_wait().unwrap().is_none(), "nothing was sent");
+        assert_eq!(
+            kill(&identity, &mut members),
+            GroupSignal::Sent,
+            "a member recorded beside the leader proves the group"
+        );
+        member.wait().unwrap();
+        assert_eq!(
+            kill(&identity, &mut members),
             GroupSignal::Ended,
             "an empty group has ended without a skipped signal"
         );
@@ -1861,7 +1890,8 @@ mod tests {
         }
         let waiting = peek_child_exit(child.id() as i32);
         let before = presence(&identity);
-        let outcome = signal_group(child.id() as i32, &identity, Signal::SIGKILL);
+        let group = child.id() as i32;
+        let outcome = signal_group(group, &identity, &mut Vec::new(), Signal::SIGKILL);
         // Release unread output before checking assertions, so the child can finish kernel exit
         // cleanup.
         drop(pty.master);
@@ -1916,9 +1946,9 @@ mod tests {
             pid,
             birth: birth(pid).unwrap().unwrap(),
         };
-        let whole_group = signal_group(group, &identity, Signal::SIGKILL);
+        let whole_group = signal_group(group, &identity, &mut Vec::new(), Signal::SIGKILL);
         member.wait().unwrap();
-        let leader_only = signal_group(group, &identity, Signal::SIGKILL);
+        let leader_only = signal_group(group, &identity, &mut Vec::new(), Signal::SIGKILL);
         child.wait().unwrap();
         assert_eq!(whole_group.unwrap(), GroupSignal::Ended);
         assert_eq!(leader_only.unwrap(), GroupSignal::Ended);

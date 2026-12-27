@@ -243,16 +243,14 @@ impl Keeper {
         }
     }
 
-    /// A CLI ended. If it was being stopped, the rest of its group gets SIGKILL now, while the
-    /// unreaped leader can still prove whose group it is. Then the keeper lets go and tells the
-    /// daemon.
+    /// A CLI ended, by itself or by a stop. The rest of its group gets SIGKILL now, while the
+    /// unreaped leader can still prove whose group it is (LIFE-16). Then the keeper lets go and
+    /// tells the daemon.
     fn cli_ended(&mut self, agent: &str, exit: ProcessExit) {
         let Some(mut cli) = self.clis.remove(agent) else {
             return;
         };
-        if cli.is_parent() && cli.is_stopping() {
-            cli.kill_group(Instant::now());
-        }
+        cli.kill_group(Instant::now());
         cli.forget();
         log("info", &format!("{agent}'s CLI ended"));
         self.report_exit(agent, exit);

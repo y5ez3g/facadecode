@@ -608,6 +608,43 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
     );
 }
 
+/// A keeper that took a CLI over from one that died also ends the processes the CLI leaves. Init
+/// reaps that CLI at once, so a process the keeper saw in its group before proves the group.
+#[cfg(unix)]
+#[test]
+fn life_16_a_replacement_keeper_ends_the_processes_a_cli_leaves() {
+    let home = TestHome::new("adoptedgroup");
+    let mut wire = connect(&home);
+    let id = start_script(
+        &mut wire,
+        &home,
+        "parent",
+        "sh -c 'trap \"\" HUP; echo $$ > left; exec sleep 600' & \
+         while [ ! -s left ]; do sleep 0.05; done; echo READY; read line; exit 0",
+    );
+    assert!(wait_for_screen_text(&home, &id, "READY"));
+    let left = std::fs::read_to_string(home.project.join("left")).unwrap();
+    let left = process_identity(left.trim().parse().unwrap());
+    kill_process(home.lock_record("keeper").expect("a running keeper").0);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home
+            .keeper_log()
+            .contains(&format!("holding {id}'s CLI"))),
+        "{}\n{}",
+        home.keeper_log(),
+        home.daemon_log()
+    );
+    type_raw(&mut wire, &id, "end\r");
+    assert!(
+        wait_until(secs(10), || !alive(&left)),
+        "a process outlived its CLI: {}",
+        home.keeper_log()
+    );
+    assert!(wait_until(secs(5), || home
+        .agent_record(&id)
+        .is_some_and(|agent| agent["process"] == "ended")));
+}
+
 /// START-66: on macOS the keeper runs from the home's fixed file as its own responsible process,
 /// and the daemon and every CLI answer to it. So does the keeper the daemon starts after one ends.
 #[cfg(target_os = "macos")]

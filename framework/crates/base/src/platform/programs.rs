@@ -15,10 +15,12 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail, ensure};
+use tokio::io::AsyncReadExt;
 
 #[cfg(unix)]
 use std::fs::{OpenOptions, Permissions};
@@ -219,6 +221,49 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
         let mut command = std::process::Command::new(program);
         command.creation_flags(CREATE_NO_WINDOW);
         command
+    }
+}
+
+/// Runs `command` without input and returns how it ended and at most `max` bytes of what it wrote;
+/// None where that took longer than `limit`. Then, and where the caller stops waiting, it is killed:
+/// on macOS and Linux with every process in the group it gets for this, on Windows alone. What a
+/// command that ends in time leaves running stays.
+pub async fn output_within(
+    mut command: tokio::process::Command,
+    limit: Duration,
+    max: u64,
+) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut command = Timed(command.spawn()?);
+    let stdout = command.0.stdout.take();
+    let ended = async {
+        let mut output = Vec::new();
+        if let Some(stdout) = stdout {
+            stdout.take(max).read_to_end(&mut output).await?;
+        }
+        // Reaped last: until then no other process or group can get its ID.
+        Ok((command.0.wait().await?, output))
+    };
+    tokio::time::timeout(limit, ended).await.ok().transpose()
+}
+
+/// A command under way, killed when dropped unless it was waited for.
+struct Timed(tokio::process::Child);
+
+// Its process group goes with it.
+#[cfg(unix)]
+impl Drop for Timed {
+    fn drop(&mut self) {
+        if let Some(group) = self.0.id().and_then(|pid| i32::try_from(pid).ok()) {
+            // SAFETY: kill takes plain numbers. The command is not reaped, so the group is its own.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
     }
 }
 
@@ -1150,6 +1195,59 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// A command that takes too long ends with the processes it started, even where it ended itself
+    /// and one of them still holds its output. What one that ends in time leaves running stays.
+    #[tokio::test]
+    async fn a_timed_command_ends_with_what_it_started_only_at_its_limit() {
+        let folder = TestFolder::new("programs-timed");
+        let script = |script: &str| {
+            let mut command = tokio::process::Command::from(command("/bin/sh"));
+            command
+                .args(["-c", script])
+                .current_dir(&folder)
+                .env("FACADE_HOME", &folder);
+            command
+        };
+        let runs = |pid: u32| {
+            let found = crate::unix_process::snapshot(pid).unwrap();
+            found.is_some_and(|found| found.exited != Some(true))
+        };
+        let child = folder.join("child");
+        for then in ["wait", "exit 0"] {
+            // A busy machine may not have started the child by a short limit.
+            let mut limit = Duration::from_millis(200);
+            let pid = loop {
+                let started = script(&format!("sleep 60 & echo $! > child; {then}"));
+                assert_eq!(output_within(started, limit, 64).await.unwrap(), None);
+                let started = std::fs::read_to_string(&child).unwrap_or_default();
+                if let Ok(pid) = started.trim().parse() {
+                    break pid;
+                }
+                limit *= 3;
+                assert!(limit < Duration::from_secs(60), "the child did not start");
+            };
+            std::fs::remove_file(&child).unwrap();
+            let until = SystemTime::now() + Duration::from_secs(5);
+            while runs(pid) {
+                assert!(SystemTime::now() < until, "'{then}' left its child running");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        let in_time = script("sleep 60 >/dev/null & echo $!; echo more; exit 3");
+        let (status, output) = output_within(in_time, Duration::from_secs(60), 64)
+            .await
+            .unwrap()
+            .expect("it ends in time");
+        let output = String::from_utf8(output).unwrap();
+        let (pid, rest) = output.split_once('\n').unwrap();
+        assert_eq!((status.code(), rest), (Some(3), "more\n"));
+        let pid: u32 = pid.parse().unwrap();
+        assert!(runs(pid), "it ended in time, so its child stays");
+        // SAFETY: the test started this process, which runs.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
     }
 
     /// Makes every folder in `bin` an hour old, so that only the rules keep it.

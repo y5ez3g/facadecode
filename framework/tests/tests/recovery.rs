@@ -608,8 +608,9 @@ fn a_stop_in_progress_when_the_daemon_dies_still_ends_the_agent_at_its_deadline(
     );
 }
 
-/// An ended CLI may leave another process holding its terminal open. That process must not delay
-/// recovery. Test on Linux; macOS closes that process's terminal when the CLI ends.
+/// An ended CLI may leave another process holding its terminal open: one it gave a process group of
+/// its own, which its end does not kill (LIFE-16). That process must not delay recovery. Test on
+/// Linux; macOS closes that process's terminal when the CLI ends.
 #[test]
 fn an_ended_run_whose_terminal_a_descendant_holds_does_not_hold_up_recovery() {
     let home = TestHome::new("heldterminal");
@@ -618,7 +619,7 @@ fn an_ended_run_whose_terminal_a_descendant_holds_does_not_hold_up_recovery() {
         &mut wire,
         &home,
         "parent",
-        "sh -c 'trap \"\" HUP; exec sleep 60' & echo READY; exit 3",
+        "set -m; sh -c 'trap \"\" HUP; exec sleep 60' & echo READY; exit 3",
     );
     assert!(wait_until(secs(10), || home
         .agent_record(&agent_id)

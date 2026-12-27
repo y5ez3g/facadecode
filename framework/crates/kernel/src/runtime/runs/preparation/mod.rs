@@ -9,7 +9,6 @@ mod session;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +23,6 @@ use facade_kernel::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::mcp::Relay;
 use facade_kernel::project::{self, ProjectEntries, ProjectEntry, Withdrawal};
 use facade_kernel::session as cli_session;
-use tokio::io::AsyncReadExt;
 
 use super::{PreparedRun, RunKind, ToolsGiven, credential_digest};
 use crate::catalog;
@@ -464,33 +462,15 @@ pub async fn check_version(
     let mut env = env.clone();
     clean_inherited(&mut env);
     let mut command = tokio::process::Command::from(facade_base::programs::command(runner));
-    command
-        .args(args)
-        .current_dir(folder)
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let limit = Duration::from_secs(2);
+    command.args(args).current_dir(folder).env_clear().envs(env);
+    const LIMIT: Duration = Duration::from_secs(2);
+    const MAX_VERSION_BYTES: u64 = 4096;
+    let limit = budget.map_or(LIMIT, |budget| budget.min(LIMIT));
     facade_base::perf_count!("spawn.version", 1);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(_) => return Ok(()),
-    };
-    let read = async {
-        const MAX_VERSION_BYTES: u64 = 4096;
-        let mut output = Vec::new();
-        let mut stdout = child.stdout.take()?.take(MAX_VERSION_BYTES + 1);
-        stdout.read_to_end(&mut output).await.ok()?;
-        if output.len() as u64 > MAX_VERSION_BYTES || !child.wait().await.ok()?.success() {
-            return None;
-        }
-        String::from_utf8(output).ok()
-    };
-    if let Ok(Some(output)) =
-        tokio::time::timeout(budget.map_or(limit, |budget| budget.min(limit)), read).await
+    let answer = facade_base::programs::output_within(command, limit, MAX_VERSION_BYTES).await;
+    if let Ok(Some((status, output))) = answer
+        && status.success()
+        && let Ok(output) = String::from_utf8(output)
     {
         entry.check_launch_version(&output)?;
     }
@@ -709,6 +689,46 @@ mod tests {
             folder::find(&runs, "a1").is_none(),
             "no launch notes were written"
         );
+    }
+
+    /// A version command that takes too long ends with the processes it started, and the start goes
+    /// on without its answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_version_check_that_takes_too_long_leaves_no_process_running() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = facade_base::test_support::TestFolder::new("version-limit");
+        let program = folder.join("opencode");
+        std::fs::write(&program, "#!/bin/sh\nsleep 60 &\necho $! > child\nwait\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = facade_base::settings::parse("{}", "facade.json").unwrap();
+        let entry = facade_kernel::entries::read(catalog::catalog(), &settings)
+            .into_iter()
+            .find(|entry| entry.name == "opencode")
+            .unwrap();
+        let env = BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]);
+        let (program, path) = (program.to_str().unwrap(), folder.to_str().unwrap());
+        let mut child = None;
+        // A busy machine may not have started the child by a short limit.
+        for limit in [200, 500, 1000, 2000, 2000, 2000].map(Duration::from_millis) {
+            let checked = check_version(&entry, program, path, &env, &[], Some(limit)).await;
+            assert!(checked.is_ok(), "{checked:?}");
+            child = std::fs::read_to_string(folder.join("child"))
+                .ok()
+                .and_then(|pid| pid.trim().parse::<u32>().ok());
+            if child.is_some() {
+                break;
+            }
+        }
+        let child = child.expect("the version command started its child");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while facade_base::unix_process::snapshot(child)
+            .unwrap()
+            .is_some_and(|found| found.exited != Some(true))
+        {
+            assert!(std::time::Instant::now() < until, "the child runs on");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// A run whose project entry file is a symbolic link starts without Facade's tools, and its

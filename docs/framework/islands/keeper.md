@@ -127,8 +127,8 @@ before pruning. A prune failure is logged and the keeper continues.
 
 `Keeper` (`keeper.rs`) holds the listener, the link, the supervisor, and the CLIs by agent ID.
 
-A `Cli` (`cli.rs`) is the leader's pid and birth, the master, its `Tie` and, while it is being
-stopped, its SIGKILL deadline. The `Tie` says how the keeper learns of the CLI's end:
+A `Cli` (`cli.rs`) holds the leader's PID and start time, recorded group members, the PTY master, its
+`Tie` and, during a stop, the SIGKILL deadline. The `Tie` says how the keeper learns of the CLI's end:
 
 - `Parent`: the keeper forked it, and SIGCHLD tells, with the exit code or signal.
 - `Observed`: synced to the keeper by `agent.sync`, and a pidfd (Linux) or kqueue (macOS) descriptor tells,
@@ -167,10 +167,11 @@ its terminal copy when the operation calls for one. When an input line exceeds
 
 #### Ends
 
-When a CLI ends, the keeper kills the rest of its group if a stop was under way, while the unreaped
-leader still proves the group. Then it reaps the CLI, closes its master, drops it, and sends
-`changed` if a daemon said hello. A CLI that ends by itself leaves behind any processes it started,
-as closing a terminal does.
+When a CLI exits for any reason, the keeper kills the rest of its group (LIFE-16). For a CLI it forked,
+the keeper verifies the group through the leader before reaping it. The system reaps an `Observed` CLI on
+exit, so the keeper records group members at takeover and at each signal. The keeper can then verify the
+group through a recorded member that still belongs to it. Processes in separate groups keep running. The
+keeper closes the PTY master, drops the `Cli` and sends `changed` if the daemon has completed `hello`.
 
 #### The daemon
 
@@ -254,7 +255,8 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 - **Ends** (`cli.rs`, `supervisor.rs`): a wait completion packet (`WaitPacket`) for each CLI and the
   daemon, on the process handle the keeper holds, so a CLI's exit always has its code, whether the
   keeper started it or took it over through `agent.sync`. A CLI that cannot be watched is refused
-  with an error.
+  with an error. When a CLI exits for any reason, the keeper calls `TerminateJobObject` to end the rest
+  of its job (LIFE-16).
 - **A stop**: hang up by closing the keeper's copy of the signal pipe, after the daemon closed its
   own; the console host then closes its programs. `TerminateJobObject` at `STOP_TIMEOUT` or once the
   CLI ends, whichever comes first, tried again after 100 ms if it fails.
@@ -315,8 +317,9 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
   for that connection. A call before hello or another hello after success returns `invalid_argument`.
 - A CLI starts with every signal at its default, no signal blocked, exactly the environment
   `agent.start` gave, in its own session with the PTY as its controlling terminal.
-- A group signal is sent only after the leader's pid, birth and group prove the group is still
-  the CLI's. A forked CLI stays unreaped until its group is dealt with, so its IDs cannot be reused.
+- Before signaling a group, the keeper verifies that it belongs to the CLI by checking the PID, start time
+  and group ID of the leader or a previously recorded member. A forked CLI stays unreaped until its group
+  is dealt with, so its IDs cannot be reused.
 - The keeper sends `changed` after the associated start, stop or sync response, and only on a link
   that completed `hello`.
 - Base starts the selected daemon build. On Windows it can use the stable launcher after
