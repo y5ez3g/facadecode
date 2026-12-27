@@ -167,7 +167,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/own_session.rs:366",
+        "framework/tests/tests/own_session.rs:379",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },

@@ -265,14 +265,13 @@ pub trait Program {
         None
     }
 
-    /// The command that tells the version, where a launch with `args` needs to know it. An error
-    /// refuses the launch.
+    /// The command that tells the version, where a launch of `command` with `args` needs to know it.
+    /// `command` starts the program itself, never a wrapper ([`direct_command`]). An error refuses the
+    /// launch.
     fn version_probe(
         &self,
         _profile: &Profile,
-        _file: &Path,
-        _cwd: &Path,
-        _env: &Env,
+        _command: &[String],
         _args: &[String],
     ) -> Result<Option<Vec<String>>, String> {
         Ok(None)
@@ -529,13 +528,10 @@ pub fn direct_command(cli: Option<&Cli>, file: &Path, env: &Env, cwd: &Path) -> 
 /// See [`Program::version_probe`]. The caller runs the command.
 pub(crate) fn version_probe(
     cli: &Cli,
-    file: &Path,
-    cwd: &Path,
-    env: &Env,
+    command: &[String],
     args: &[String],
 ) -> Result<Option<Vec<String>>, String> {
-    cli.driver()
-        .version_probe(cli.profile(), file, cwd, env, args)
+    cli.driver().version_probe(cli.profile(), command, args)
 }
 
 /// See [`Program::check_version`].

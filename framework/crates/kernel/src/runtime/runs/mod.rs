@@ -36,7 +36,6 @@ use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
 use facade_kernel::catalog::Cli;
-use facade_kernel::entries::Entry;
 use facade_kernel::project::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,6 +47,7 @@ use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
+pub use preparation::{Checked, Resolved, Want};
 pub(crate) use preparation::{FirstRead, Follower, RunFiles, SessionReport, note_automatic_trust};
 
 /// Where a run's exit goes, and where the run reports, both made before it starts.
@@ -323,20 +323,13 @@ impl Runs {
         Ok(self.preparation.creator_environment(read, cli))
     }
 
-    /// Checks that `program`, which `entry` starts, is a version its rule supports.
+    /// Refuses a version of the CLI in `found` that its driver does not support.
     pub async fn check_version(
         &self,
-        entry: &Entry,
-        program: &str,
-        folder: &str,
-        env: &BTreeMap<String, String>,
-        args: &[String],
-        budget: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let preparation = &self.preparation;
-        preparation
-            .check_version(entry, program, folder, env, args, budget)
-            .await
+        found: Resolved,
+        left: Option<Duration>,
+    ) -> Result<Checked, ErrorBody> {
+        self.preparation.check_version(found, left).await
     }
 
     /// Composes the command line and environment of a run of agent `id`, with its private relay.

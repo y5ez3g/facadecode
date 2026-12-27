@@ -43,6 +43,7 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 | --- | --- |
 | `Connected`, `Recovery`, `KeeperReports` | The steps of a daemon's start. Each gives the next, so none can be left out or come too early |
 | `Runtime` | All that runs in one Facade home. Starts runs (`check_version`, `reserve_start`), learns whose run a relay's credential is of (`verify_credential`), hands over to a newer build (`pause_pastes`, `quiesce`) and ends (`busy`, `close`) |
+| `Want`, `Resolved`, `Checked` | What a start or resume asks to run; what `Want::resolve()` found for it, once: the command that starts the program, its words, environment and folder; and the same once its version was checked. `resolve()` refuses a program that cannot run there and words that a managed run cannot have |
 | `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save, and `install` gives the `Installed`. A `Started` that is dropped is undone: the keeper stops the run |
 | `Installed` | An installed run that nobody can find yet. Gives its `Agent`, holds the place of its start prompt and, once it is listed, gives its `Events` |
 | `Agent` | One installed agent. Gives its `status()`; resumes and stops it; delivers messages, types and reads its screen; admits viewers and tools connections |
@@ -91,8 +92,8 @@ A run reports six events:
     record, holds one whose record is unreadable as it is, and deletes the screen and run folders of agents without a
     record.
   - `reserve_start() -> StartReservation` counts a start from then on. `StartReservation::start(id, Launch) -> Started`
-    waits up to 10 seconds for a ready keeper. `Launch` says what the run is to be: the CLI's rule and settings, the
-    folder, the session, YOLO, the instructions, the size and colors, and its `StartSlot`.
+    waits up to 10 seconds for a ready keeper. `Launch` says what the run is to be: its checked program, the session,
+    YOLO, the instructions, the size and colors, and its `StartSlot`.
   - `Started::install()` and `Recovered::install(SavedRun)` give an `Installed`. `SavedRun` adds the session, the launch
     command, the relay credential and the startup slot that the daemon's records hold. `RecoveredFacts` says whether the
     run is running, still has output to read or ended, and how its session differs from the recorded one.
@@ -113,11 +114,12 @@ A run reports six events:
   - `Agent::status()` is a copy. `mark_status_shown()` also notes what clients see (MSG-48). `input_run()` is the run
     that input goes to. `is_unavailable()` says that the agent's actor stopped by itself.
     `hold_tools_connection(run, stage)` counts a verified relay until its `ToolsConnection` is dropped.
-  - `Agent::environment()`, `environment_for_child()`, `saved_session(..)`, `has_unsaved_session()` and `launch_notes()`
-    read the run's process and files. `environment_for_child()` gives a launch by the agent its CLI's environment
-    without what the agent's own launch added. `Runtime::restore_environment(env)` takes that out of an environment that
-    comes from a shell inside a run.
-  - `Runtime::check_version(entry, program, folder, env, args, budget)` refuses a CLI too old for its rule.
+  - `Agent::environment()`, `environment_for_child()`, `saved_session(..)`, `find_session(..)`, `has_unsaved_session()`
+    and `launch_notes()` read the run's process and files. `environment_for_child()` gives a launch by the agent its
+    CLI's environment without what the agent's own launch added. `Runtime::restore_environment(env)` takes that out of
+    an environment that comes from a shell inside a run.
+  - `Runtime::check_version(Resolved, left) -> Checked` refuses a CLI version that its driver does not support
+    (START-68). `Launch` takes only a `Checked`, so no start or resume goes unchecked.
   - `busy()` says why the daemon may not exit, as a `Busy`. `writing_screens()` says whether a screen is being written.
     `close()` waits until none is and every ended run is let go.
 
@@ -203,12 +205,13 @@ The keeper connection, the run registry, and starts not yet registered.
 ### preparation
 
 A run's command line, environment, folder, plugin, workspace configuration and session following.
-`runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `session.rs`).
+`runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `program.rs`, `session.rs`).
 
 - **Owns:** composing a run's command line from its profile (`facade_kernel::launch::plan`) with a fresh credential for
-  the private relay and the managed instructions. It starts the program directly where the program found on the run's
-  `PATH` is a wrapper (`facade_kernel::catalog::direct_command`). It builds the run's environment from the client's by
-  the rule of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders
+  the private relay and the managed instructions. `program.rs` finds the entry's program once for a launch, with what a
+  wrapper runs in its place (`facade_kernel::catalog::direct_command`), and checks the CLI's version. Preparation starts
+  exactly that command. It builds the run's environment from the client's by the rule of `env` in
+  [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders
   `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity project plugins Facade
   Framework 0.0.1 placed, their ownership records under `framework/plugin-claims/`, which its driver reads, and the
   recovered runs using those plugins; the project entries shared by Devin, Grok Build and Kiro runs, and the runs using
@@ -253,13 +256,13 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
-- **Interface** (runs only): `Preparation::new(home, Arc<Held>)`, `restore_environment`, `creator_environment`,
-  `check_version`, `prepare(id, &Launch, RunKind) -> Result<PreparedRun, ErrorBody>`, `replace_folders`,
-  `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`, `remove_folders`,
-  `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`, `session_report_path`,
-  `read_session`, `has_unsaved_session`, `launch_notes`, `captures`; the type `RunFiles`. For `runtime`:
-  `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and `finished()`,
-  where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate
+- **Interface** (runs only): `Want::resolve`, `Preparation::new(home, Arc<Held>)`, `restore_environment`,
+  `creator_environment`, `check_version`, `prepare(id, &Launch, RunKind) -> Result<PreparedRun, ErrorBody>`,
+  `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
+  `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
+  `session_report_path`, `read_session`, `has_unsaved_session`, `launch_notes`, `captures`; the type `RunFiles`. For
+  `runtime`: `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and
+  `finished()`, where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate
   `before-placed-retire` is passed only when a run that used a 0.0.1 plugin lets go of it.
 
 ### Change guide

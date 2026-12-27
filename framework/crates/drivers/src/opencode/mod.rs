@@ -3,12 +3,11 @@
 mod launch;
 mod session;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use facade_base::programs::{direct_command, has_native_executable_header};
-use facade_kernel::catalog::{Env, Profile, Program, Registration};
+use facade_base::programs::has_native_executable_header;
+use facade_kernel::catalog::{Profile, Program, Registration};
 use facade_kernel::project::Project;
 use facade_kernel::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
@@ -42,12 +41,10 @@ impl Program for Driver {
     fn version_probe(
         &self,
         _: &Profile,
-        file: &Path,
-        cwd: &Path,
-        env: &Env,
+        command: &[String],
         args: &[String],
     ) -> Result<Option<Vec<String>>, String> {
-        probe(file, cwd, env, args)
+        probe(command, args)
     }
 
     fn check_version(&self, output: &str) -> Result<(), String> {
@@ -80,15 +77,10 @@ static VERSION: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the version pattern is valid")
 });
 
-/// Checks OpenCode's package metadata or returns a version command for the selected program.
-fn probe(
-    program: &Path,
-    folder: &Path,
-    env: &BTreeMap<String, String>,
-    launch_args: &[String],
-) -> Result<Option<Vec<String>>, String> {
-    let mut words = direct_command(program, env, folder);
-    let executable = words.last().map_or(program, Path::new);
+/// Checks the package metadata of the OpenCode that `command` starts, or returns its version command.
+fn probe(command: &[String], launch_args: &[String]) -> Result<Option<Vec<String>>, String> {
+    // The last word is the program, also where Node runs it.
+    let executable = Path::new(command.last().map_or("", String::as_str));
     let real = executable
         .canonicalize()
         .unwrap_or_else(|_| executable.into());
@@ -113,6 +105,7 @@ fn probe(
     if !launch_args.is_empty() && !has_native_executable_header(&real) {
         return Ok(None);
     }
+    let mut words = command.to_vec();
     words.push("--version".into());
     words.extend_from_slice(launch_args);
     Ok(Some(words))
@@ -168,8 +161,6 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
     use facade_kernel::input_box::{Landing, Shape, new_symbol, plain_landing, text_on_other_rows};
@@ -428,17 +419,14 @@ mod tests {
         std::fs::write(&program, b"#!/bin/sh\n").unwrap();
         let manifest = folder.join("package.json");
         let entry = entry("oc", r#"{"oc":{"type":"opencode"}}"#);
-        let env = BTreeMap::new();
+        let started = [program.to_str().unwrap().to_owned()];
         for (name, version) in [("another-package", "1.19.6"), ("opencode-ai", "unknown")] {
             std::fs::write(
                 &manifest,
                 serde_json::json!({ "name": name, "version": version }).to_string(),
             )
             .unwrap();
-            let command = entry
-                .launch_version_probe(&program, &folder, &env, &[])
-                .unwrap()
-                .unwrap();
+            let command = entry.launch_version_probe(&started, &[]).unwrap().unwrap();
             assert_eq!(command.last().map(String::as_str), Some("--version"));
         }
         let options = entry
@@ -446,7 +434,7 @@ mod tests {
             .unwrap();
         assert!(
             entry
-                .launch_version_probe(&program, &folder, &env, &options.args)
+                .launch_version_probe(&started, &options.args)
                 .unwrap()
                 .is_none()
         );
@@ -460,7 +448,7 @@ mod tests {
             )
             .unwrap();
         let command = entry
-            .launch_version_probe(&program, &folder, &env, &options.args)
+            .launch_version_probe(&started, &options.args)
             .unwrap()
             .unwrap();
         assert!(command.ends_with(&[
@@ -469,15 +457,10 @@ mod tests {
             "provider/qa-control".into(),
         ]));
         std::fs::write(&manifest, br#"{"name":"@opencode/cli","version":"2.1.4"}"#).unwrap();
-        assert!(
-            entry
-                .launch_version_probe(&program, &folder, &env, &[])
-                .unwrap()
-                .is_none()
-        );
+        assert!(entry.launch_version_probe(&started, &[]).unwrap().is_none());
         std::fs::write(&manifest, br#"{"name":"opencode-ai","version":"1.19.6"}"#).unwrap();
         let refusal = entry
-            .launch_version_probe(&program, &folder, &env, &options.args)
+            .launch_version_probe(&started, &options.args)
             .unwrap_err();
         assert_eq!(refusal.data.reason, Reason::Unsupported);
         assert_eq!(refusal.data.entry.as_deref(), Some("oc"));
@@ -499,6 +482,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn opencode_is_found_in_its_own_install_folder_when_the_path_lacks_it() {
+        use std::collections::BTreeMap;
         use std::os::unix::fs::PermissionsExt;
 
         use facade_kernel::entries::select;

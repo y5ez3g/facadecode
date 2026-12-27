@@ -53,7 +53,6 @@ use facade_base::service::{blocking_in_place, gate_for_test, mark_for_test};
 use facade_base::startup::DaemonProgress;
 use facade_base::terminal::PtyMaster;
 use facade_kernel::catalog::Cli;
-use facade_kernel::entries::Entry;
 use facade_kernel::history::SavedSession;
 use facade_kernel::launch::LaunchOrigin;
 use facade_kernel::session;
@@ -82,7 +81,7 @@ pub use recovery::{
     Handover, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredFacts, RecoveredRun,
     Recovery, SavedRun, SessionUpdate,
 };
-pub use runs::{Busy, EnvironmentError, RunCredential, RunIdentity};
+pub use runs::{Busy, Checked, EnvironmentError, Resolved, RunCredential, RunIdentity, Want};
 
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -172,21 +171,11 @@ impl Connected {
     }
 }
 
-/// What a run is to be: the CLI's rule and settings, where it starts, and who starts it.
+/// What a run is to be: what it runs and where, and who starts it.
 pub struct Launch<'a> {
-    /// The built-in CLI; without one the command runs as it is.
-    pub built_in: Option<&'static Cli>,
-    /// The entry's words after the program.
-    pub words: &'a [String],
-    /// The entry's own program, run in place of its rule's.
-    pub program: Option<&'a str>,
-    /// The program a start without a rule runs where the entry names none.
-    pub plain_program: &'a str,
-    /// The environment the settings give the CLI; Facade Framework's variables go on top.
-    pub inherited: BTreeMap<String, String>,
-    /// The variables its CLI entry's `env` sets or removes in `inherited` (SET-10).
-    pub entry_variables: Vec<String>,
-    pub cwd: &'a str,
+    /// The program with its words, environment and folder, from [`Runtime::check_version`]. Facade
+    /// Framework's variables go on top.
+    pub program: Checked,
     /// Who requested the run.
     pub origin: LaunchOrigin,
     /// Whether it starts without a person present.
@@ -239,21 +228,15 @@ impl Runtime {
         self.0.runs.restore_environment(env);
     }
 
-    /// Checks that `program`, which `entry` starts in `folder` with `env` and `args`, is a version
-    /// its rule supports, before any run is created. One that does not say within two seconds, or
-    /// `budget` where that is less, may start.
+    /// START-68: refuses a version of the CLI in `found` that its driver does not support. A
+    /// [`Launch`] takes only what passed. A CLI that does not say its version within two seconds,
+    /// or `left` where that is less, may start.
     pub async fn check_version(
         &self,
-        entry: &Entry,
-        program: &str,
-        folder: &str,
-        env: &BTreeMap<String, String>,
-        args: &[String],
-        budget: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let runs = &self.0.runs;
-        runs.check_version(entry, program, folder, env, args, budget)
-            .await
+        found: Resolved,
+        left: Option<Duration>,
+    ) -> Result<Checked, ErrorBody> {
+        self.0.runs.check_version(found, left).await
     }
 
     /// Counts a start from now until its run is started or it fails: the runtime is busy meanwhile.
@@ -302,7 +285,7 @@ impl Runtime {
             run: Some(NewRun {
                 number,
                 of,
-                rule: launch.built_in.map(|cli| cli.name().to_owned()),
+                rule: launch.program.cli().map(|cli| cli.name().to_owned()),
                 session: launch.session.map(str::to_owned),
                 size: Size {
                     cols: launch.cols,
@@ -1389,6 +1372,16 @@ impl Agent {
             session,
             report.as_deref(),
         )
+    }
+
+    /// Finds the saved `session` as a run of `program` would. Blocking.
+    pub fn find_session(
+        &self,
+        program: &Checked,
+        session: &str,
+    ) -> Result<Option<SavedSession>, ErrorBody> {
+        let report = self.runtime.0.runs.session_report_path(self.id());
+        program.saved_session(session, report.as_deref())
     }
 
     /// Whether a hook of the run said where `cli` keeps `session`. Blocking.

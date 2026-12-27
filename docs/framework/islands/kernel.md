@@ -312,8 +312,8 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `problems_with(env)`;
     - `resolve_program(folder, env)` and `resolve_program_from_login_shell(folder, env, login_shell)`.
 
-    Before the daemon starts a run, `runtime` checks the CLI's version with the entry's
-    `launch_version_probe(program, folder, env, launch_args)` and `check_launch_version(output)`.
+    Before every start and resume, `runtime` finds the entry's program with the last two methods and checks the
+    CLI's version with `launch_version_probe(command, launch_args)` and `check_launch_version(output)` (START-68).
 
     For a custom program, the `type` field has the value `"custom"`, defined by `catalog::PROGRAM_TYPE`.
   - To `runtime/agent/readiness.rs`: the `TrustQuestion`, through `reading::startup`. It is the screen question that a

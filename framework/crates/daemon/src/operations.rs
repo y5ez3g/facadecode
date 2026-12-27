@@ -17,7 +17,7 @@ use facade_base::{
     model::message::{Message, Sender},
 };
 use facade_kernel::launch::LaunchOrigin;
-use facade_kernel::runtime::{Launch, StartSlot};
+use facade_kernel::runtime::{Launch, Resolved, StartSlot, Want};
 use std::path::Path;
 use tokio::sync::watch;
 
@@ -27,7 +27,6 @@ use crate::lifecycle::Work;
 use crate::messages::{self, OwedResult, PromptWatch};
 use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
-use crate::windows::Destination;
 use crate::{
     Cancel, Daemon, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, gate_for_test,
     log, pause_for_test,
@@ -71,6 +70,14 @@ pub(crate) struct StartOrigin {
 struct AdmittedStart {
     origin: StartOrigin,
     slot: StartupSlot,
+}
+
+/// Where an agent starts: its folder, the ID of the location that holds the folder, and what runs
+/// there.
+struct Destination {
+    cwd: String,
+    location_id: String,
+    resolved: Resolved,
 }
 
 impl StartOrigin {
@@ -337,8 +344,7 @@ impl Daemon {
         } else {
             None
         };
-        let (settings, mut configured, destination) =
-            self.check_local_start(&args, by_model).await?;
+        let (settings, configured, destination) = self.check_local_start(&args, by_model).await?;
         if session.is_some() {
             command_line::check_session(&configured)?;
         }
@@ -370,8 +376,8 @@ impl Daemon {
             .create_local_worktree(Path::new(&destination.cwd), &branch)
             .await?;
         let start = async {
-            configured.find_program(&made.path, &settings, &args.env, args.from_login_shell)?;
             let destination = Destination {
+                resolved: configured.resolve(&made.path, &settings, &args)?,
                 cwd: made.path.clone(),
                 location_id: made.location_id,
             };
@@ -411,7 +417,7 @@ impl Daemon {
             .ok_or_else(|| ErrorBody::internal("Could not resolve the starting folder"))?;
         crate::service::check_size(args.cols, args.rows)?;
         let settings = command_line::read_settings()?;
-        let mut configured = command_line::configure(&settings, args, folder, by_model)?;
+        let configured = command_line::configure(&settings, args, folder, by_model)?;
         if let Some(prompt) = args.prompt.as_deref() {
             facade_base::model::message::check_message_text(prompt).map_err(|why| {
                 ErrorBody::invalid_argument(format!(
@@ -430,15 +436,10 @@ impl Daemon {
         }
         crate::windows::preflight(Path::new(folder), args.worktree.as_deref()).await?;
         let destination = Destination {
+            resolved: configured.resolve(folder, &settings, args)?,
             cwd: folder.to_string(),
             location_id: location_id(folder),
         };
-        configured.find_program(
-            &destination.cwd,
-            &settings,
-            &args.env,
-            args.from_login_shell,
-        )?;
         Ok((settings, configured, destination))
     }
 
@@ -452,14 +453,15 @@ impl Daemon {
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
         let AdmittedStart { origin, slot } = admitted;
-        let folder = destination.cwd;
-        let location = destination.location_id;
-        if session.is_none() {
-            configured
-                .check_launch_version(&self.runtime, &folder, effect_time_left(origin.deadline)?)
-                .await?;
-            effect_time_left(origin.deadline)?;
-        }
+        let Destination {
+            cwd: folder,
+            location_id: location,
+            resolved,
+        } = destination;
+        // START-68: before the agent gets its number, and never past the start's deadline.
+        let left = effect_time_left(origin.deadline)?;
+        let program = self.runtime.check_version(resolved, left).await?;
+        effect_time_left(origin.deadline)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
         // A person's start takes the setting.
@@ -522,13 +524,7 @@ impl Daemon {
         let started = match instructions {
             Ok(instructions) => {
                 let launch = Launch {
-                    built_in,
-                    words: &configured.options.args,
-                    program: configured.program.as_deref(),
-                    plain_program: &args.cli,
-                    inherited: configured.env.clone(),
-                    entry_variables: configured.entry_variables(),
-                    cwd: &folder,
+                    program,
                     origin: origin.launch,
                     unattended: origin.unattended,
                     yolo,
@@ -1006,19 +1002,21 @@ impl Daemon {
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
-        let resumed = command_line::resume_entry(
-            &settings,
-            cli,
-            &info.cli,
-            &info.cwd,
-            &args.env,
-            args.from_login_shell,
+        let entry = command_line::resume_entry(&settings, cli, &info.cli, &info.cwd, &args.env)?;
+        let want = Want {
+            entry: &entry,
             options,
-        )?;
+            env: &args.env,
+            from_login_shell: args.from_login_shell,
+            folder: &info.cwd,
+        };
+        let resolved = crate::blocking_in_place(|| want.resolve())?;
+        // START-68: the CLI may be another version than the one the agent ran.
+        let program = self.runtime.check_version(resolved, None).await?;
         let find = || {
-            crate::blocking_in_place(|| {
-                crate::resume::saved_session(agent, &info, &resumed.env, &resumed.words)
-            })
+            let session = info.session.as_deref();
+            let find = |session| runs.find_session(&program, session);
+            crate::blocking_in_place(|| session.map(find).transpose()).map(Option::flatten)
         };
         if !unsaved && facade_kernel::session::requires_saved_session(cli) {
             unsaved = find()?.is_none();
@@ -1054,13 +1052,7 @@ impl Daemon {
         )?;
         let started = runs
             .resume(Launch {
-                built_in: Some(cli),
-                words: &resumed.words,
-                program: resumed.program.as_deref(),
-                plain_program: cli.name(),
-                inherited: resumed.env.clone(),
-                entry_variables: resumed.entry_variables.clone(),
-                cwd: &info.cwd,
+                program,
                 origin: LaunchOrigin::Person,
                 unattended: args.unattended,
                 yolo,

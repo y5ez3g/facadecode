@@ -107,7 +107,7 @@ flowchart LR
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. |
-| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use the kernel's `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
+| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment and settings, and pick the CLI entry of a start or resume. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately. Both find the program with the runtime's `Want::resolve`, which names the file the login shell reads when that context came from it. |
 | `notices.rs` | Writes and delivers what Facade Framework itself tells an agent or a Guest, including across machines: a managed run's lasting trouble or its end to its live agent creator, a failed send to its sender, and a start's result. |
 
 #### The listed record

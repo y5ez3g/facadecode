@@ -5,6 +5,7 @@ mod entry;
 mod environment;
 mod folder;
 mod placed;
+mod program;
 mod session;
 
 use std::collections::{BTreeMap, HashSet};
@@ -14,11 +15,8 @@ use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{Held, display_command};
-use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
-use facade_base::system::{env_var, set_env_var};
 use facade_kernel::catalog::Cli;
-use facade_kernel::entries::Entry;
 use facade_kernel::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::mcp::Relay;
 use facade_kernel::project::{self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal};
@@ -27,10 +25,10 @@ use facade_kernel::session::{self as cli_session, HookHost};
 use super::{PreparedRun, RunKind, ToolsGiven, credential_digest};
 use crate::catalog;
 use crate::runtime::Launch;
-use environment::clean_inherited;
 
 pub(crate) use folder::RunFiles;
 pub use folder::note_automatic_trust;
+pub use program::{Checked, Resolved, Want};
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
 /// Owns preparation's folders and the uses of project files. Its locks are leaves.
@@ -77,20 +75,14 @@ impl Preparation {
         environment::creator_environment(read, cli, &self.folders, &self.own)
     }
 
-    /// Checks `program`'s version as [`check_version`] does, its process in this Facade home.
+    /// Refuses a version of the CLI in `found` that its driver does not support (START-68), asking
+    /// for at most two seconds, or `left` where that is less.
     pub(crate) async fn check_version(
         &self,
-        entry: &Entry,
-        program: &str,
-        folder: &str,
-        env: &BTreeMap<String, String>,
-        args: &[String],
-        budget: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let mut env = env.clone();
-        let home = self.home.to_string_lossy().into_owned();
-        set_env_var(&mut env, "FACADE_HOME", home);
-        check_version(entry, program, folder, &env, args, budget).await
+        found: Resolved,
+        left: Option<Duration>,
+    ) -> Result<Checked, ErrorBody> {
+        found.check_version(&self.home, left).await
     }
 
     /// Composes the tools, command line and environment of a run of agent `id`, and writes a
@@ -116,22 +108,19 @@ impl Preparation {
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = &self.home;
-        let inherited = request.inherited.clone();
-        let (mut env, built) = environment::build(inherited, request.cwd, home, id, &self.own);
+        let found = &request.program.0;
+        let inherited = found.env.clone();
+        let (mut env, built) = environment::build(inherited, &found.folder, home, id, &self.own);
         let mut notes = request.notes.clone();
         notes.extend(built);
+        let changed: Vec<_> = (found.entry.env.iter())
+            .map(|(name, _)| name.clone())
+            .collect();
         notes.extend(facade_kernel::environment::entry_changes(
-            &mut env,
-            &request.inherited,
-            &request.entry_variables,
+            &mut env, &found.env, &changed,
         ));
-        let Some(cli) = request.built_in else {
-            let launch = StartCommand {
-                program: request.program.unwrap_or(request.plain_program).to_owned(),
-                args: request.words.to_vec(),
-                folder: request.cwd.to_owned(),
-            };
-            let launch = started_directly(None, launch, &env).await;
+        let Some(cli) = found.cli() else {
+            let launch = found.started_with(found.words.clone());
             return Ok(PreparedRun {
                 launch_command: shown_command(&launch, &env, None),
                 launch,
@@ -155,12 +144,12 @@ impl Preparation {
         let mcp = self.held.facade_mcp();
         let run = Run {
             cli,
-            words: request.words,
+            words: &found.words,
             resume: request.session,
             origin: request.origin,
             unattended: request.unattended,
             yolo: request.yolo,
-            cwd: Path::new(request.cwd),
+            cwd: Path::new(&found.folder),
             folder: files.path(),
             env: &env,
             facade: &facade.to_string_lossy(),
@@ -189,11 +178,8 @@ impl Preparation {
                 "Could not configure Facade Framework tools for this run: {why}."
             ));
         }
-        let mut launch = StartCommand::from_words(composed.command, request.cwd.to_owned());
-        if let Some(program) = request.program {
-            launch.program = program.to_owned();
-        }
-        let launch = started_directly(Some(cli), launch, &env).await;
+        // The command found stands in for the program that the rule names.
+        let launch = found.started_with(composed.command.into_iter().skip(1));
         launch::check(cli, &launch, &env, composed.scoped_effort, request.origin)?;
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
         // new session Facade picked for a CLI that takes one.
@@ -466,71 +452,6 @@ async fn file_work<T: Send + 'static>(
         .map_err(ErrorBody::internal)
 }
 
-/// Starts a wrapper's program directly where possible, such as npm's shim of a Node script
-/// (`facade_kernel::catalog::direct_command`), found on the run's `PATH` from the launch folder.
-async fn started_directly(
-    cli: Option<&'static Cli>,
-    mut launch: StartCommand<String>,
-    env: &BTreeMap<String, String>,
-) -> StartCommand<String> {
-    let program = launch.program.clone();
-    let env = env.clone();
-    let cwd = PathBuf::from(&launch.folder);
-    let direct = tokio::task::spawn_blocking(move || {
-        let path = env_var(&env, "PATH");
-        let file = facade_base::programs::on_path(&program, path, &cwd)?;
-        let direct = facade_kernel::catalog::direct_command(cli, &file, &env, &cwd);
-        (direct != [file.to_string_lossy()]).then_some(direct)
-    })
-    .await
-    .ok()
-    .flatten();
-    if let Some(direct) = direct {
-        let mut words = direct.into_iter();
-        launch.program = words.next().expect("a direct command has a program");
-        launch.args.splice(..0, words);
-    }
-    launch
-}
-
-/// Checks that `program`, which `entry` starts in `folder` with `env` and `args`, is a version its
-/// rule supports, before any run is created. One that does not say within two seconds, or `budget`
-/// where that is less, may start.
-async fn check_version(
-    entry: &Entry,
-    program: &str,
-    folder: &str,
-    env: &BTreeMap<String, String>,
-    args: &[String],
-    budget: Option<Duration>,
-) -> Result<(), ErrorBody> {
-    let words = blocking_in_place(|| {
-        entry.launch_version_probe(Path::new(program), Path::new(folder), env, args)
-    })?;
-    let Some(words) = words else {
-        return Ok(());
-    };
-    let Some((runner, args)) = words.split_first() else {
-        return Ok(());
-    };
-    let mut env = env.clone();
-    clean_inherited(&mut env);
-    let mut command = tokio::process::Command::from(facade_base::programs::command(runner));
-    command.args(args).current_dir(folder).env_clear().envs(env);
-    const LIMIT: Duration = Duration::from_secs(2);
-    const MAX_VERSION_BYTES: u64 = 4096;
-    let limit = budget.map_or(LIMIT, |budget| budget.min(LIMIT));
-    facade_base::perf_count!("spawn.version", 1);
-    let answer = facade_base::programs::output_within(command, limit, MAX_VERSION_BYTES).await;
-    if let Ok(Some((status, output))) = answer
-        && status.success()
-        && let Ok(output) = String::from_utf8(output)
-    {
-        entry.check_launch_version(&output)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +484,52 @@ mod tests {
         Preparation::new(home.to_path_buf(), Arc::new(held))
     }
 
+    /// A program that a `PATH` with `folder` finds as `name`.
+    fn program(folder: &Path, name: &str) {
+        let file = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&file, "program").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// What a launch in `folder` runs of the entry `name` in `clis`, with `env`.
+    fn resolved(clis: &str, name: &str, folder: &Path, env: &[(&str, &str)]) -> Resolved {
+        let settings = format!(r#"{{"clis":{clis}}}"#);
+        let settings = facade_base::settings::parse(&settings, "facade.json").unwrap();
+        let entries = facade_kernel::entries::read(catalog::catalog(), &settings);
+        let env = env.iter().map(|(name, value)| (*name, *value));
+        let found = Want {
+            entry: entries.iter().find(|entry| entry.name == name).unwrap(),
+            options: Default::default(),
+            env: &env
+                .map(|(name, value)| (name.into(), value.into()))
+                .collect(),
+            from_login_shell: false,
+            folder: folder.to_str().unwrap(),
+        };
+        found.resolve().unwrap()
+    }
+
+    /// A person's launch of `found`, its version not asked.
+    fn request(found: Resolved) -> Launch<'static> {
+        Launch {
+            program: Checked(found),
+            origin: launch::LaunchOrigin::Person,
+            unattended: false,
+            yolo: false,
+            session: None,
+            notes: Vec::new(),
+            instructions: String::new(),
+            cols: 80,
+            rows: 24,
+            colors: None,
+            slot: StartSlot::new(()),
+        }
+    }
+
     /// START-57, START-67: a run belongs to the home its preparation was given, whatever this
     /// process's own is. Its `FACADE_HOME`, its tools and its hook name that home. A launch from
     /// inside the run finds there what the run replaced, and gets the daemon's own values as they
@@ -575,51 +542,28 @@ mod tests {
         preparation.own = BTreeMap::from([("QA_PROFILE".into(), "the daemon's".into())]);
         let key = "OPENCODE_CONFIG_CONTENT";
         let theirs = r#"{ "mcp": { "facade": { "command": ["mine"] } } }"#;
-        let inherited = [(key, theirs), ("QA_PROFILE", "the entry's")];
+        program(&home, "opencode");
         let named = home.to_str().unwrap();
-        let opencode = known("opencode");
-        let request = Launch {
-            built_in: Some(opencode),
-            words: &[],
-            program: None,
-            plain_program: "opencode",
-            inherited: inherited
-                .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                .into(),
-            entry_variables: vec!["QA_PROFILE".into()],
-            cwd: named,
-            origin: launch::LaunchOrigin::Person,
-            unattended: false,
-            yolo: false,
-            session: None,
-            notes: Vec::new(),
-            instructions: String::new(),
-            cols: 80,
-            rows: 24,
-            colors: None,
-            slot: StartSlot::new(()),
-        };
+        let clis = r#"{"opencode":{"env":{"QA_PROFILE":"the entry's"}}}"#;
+        let found = resolved(clis, "opencode", &home, &[("PATH", named), (key, theirs)]);
+        assert_eq!(found.env["QA_PROFILE"], "the entry's");
         let run = preparation
-            .prepare("a1", &request, RunKind::Start)
+            .prepare("a1", &request(found), RunKind::Start)
             .await
             .unwrap();
         assert_eq!(run.env["FACADE_HOME"], named);
         let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
         let tools = &config["mcp"]["facade"]["environment"];
         assert_eq!(tools["FACADE_HOME"], named);
-        let child = preparation.creator_environment(run.env, Some(opencode));
+        let child = preparation.creator_environment(run.env, Some(known("opencode")));
         assert_eq!(child[key], theirs);
         assert_eq!(child["QA_PROFILE"], "the daemon's");
 
-        let request = Launch {
-            built_in: Some(known("claude")),
-            plain_program: "claude",
-            inherited: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), named.into())]),
-            entry_variables: Vec::new(),
-            ..request
-        };
+        program(&home, "claude");
+        let env = [("PATH", named), ("CLAUDE_CONFIG_DIR", named)];
+        let found = resolved("{}", "claude", &home, &env);
         let run = preparation
-            .prepare("a1", &request, RunKind::Start)
+            .prepare("a1", &request(found), RunKind::Start)
             .await
             .unwrap();
         let args = run.launch.args.iter();
@@ -650,29 +594,14 @@ mod tests {
             .arg(&program)
             .status();
         assert!(written.unwrap().success());
-        let settings = facade_base::settings::parse("{}", "facade.json").unwrap();
-        let entries = facade_kernel::entries::read(catalog::catalog(), &settings);
-        let entry = entries.iter().find(|entry| entry.name == "opencode");
-        let (program, folder) = (program.to_str().unwrap(), home.to_str().unwrap());
-        let inherited = [
-            ("PATH", "/usr/bin:/bin"),
-            ("FACADE_HOME", "/elsewhere/.facade"),
-        ];
-        let inherited = inherited.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let folder = home.to_str().unwrap();
+        let env = [("PATH", folder), ("FACADE_HOME", "/elsewhere/.facade")];
         let told = || std::fs::read_to_string(home.join("told")).unwrap_or_default();
         // A busy machine may not have run it within the check's two seconds.
         for _ in 0..5 {
-            let checked = preparation
-                .check_version(
-                    entry.unwrap(),
-                    program,
-                    folder,
-                    &inherited.clone().into(),
-                    &[],
-                    None,
-                )
-                .await;
-            assert!(checked.is_ok(), "{checked:?}");
+            let found = resolved("{}", "opencode", &home, &env);
+            let checked = preparation.check_version(found, None).await;
+            assert!(checked.is_ok(), "{:?}", checked.err());
             if !told().is_empty() {
                 break;
             }
@@ -859,25 +788,9 @@ mod tests {
         let wrapper = project.join("muse.cmd");
         std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
         let cwd = project.to_str().unwrap();
-        let muse = catalog::cli(Some("muse")).unwrap();
         let request = Launch {
-            built_in: Some(muse),
-            words: &[],
-            program: Some(wrapper.to_str().unwrap()),
-            plain_program: "muse",
-            inherited: BTreeMap::from([("PATH".into(), cwd.into())]),
-            entry_variables: Vec::new(),
-            cwd,
-            origin: launch::LaunchOrigin::Person,
             unattended: true,
-            yolo: false,
-            session: None,
-            notes: Vec::new(),
-            instructions: String::new(),
-            cols: 80,
-            rows: 24,
-            colors: None,
-            slot: StartSlot::new(()),
+            ..request(resolved("{}", "muse", &project, &[("PATH", cwd)]))
         };
         let Err(error) = preparation
             .compose("a1", &request, RunKind::Start, || CREDENTIAL.into())
@@ -907,18 +820,14 @@ mod tests {
         let program = folder.join("opencode");
         std::fs::write(&program, "#!/bin/sh\nsleep 60 &\necho $! > child\nwait\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let settings = facade_base::settings::parse("{}", "facade.json").unwrap();
-        let entry = facade_kernel::entries::read(catalog::catalog(), &settings)
-            .into_iter()
-            .find(|entry| entry.name == "opencode")
-            .unwrap();
-        let env = BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]);
-        let (program, path) = (program.to_str().unwrap(), folder.to_str().unwrap());
+        let preparation = preparation(&folder);
+        let path = format!("{}:/usr/bin:/bin", folder.display());
         let mut child = None;
         // A busy machine may not have started the child by a short limit.
         for limit in [200, 500, 1000, 2000, 2000, 2000].map(Duration::from_millis) {
-            let checked = check_version(&entry, program, path, &env, &[], Some(limit)).await;
-            assert!(checked.is_ok(), "{checked:?}");
+            let found = resolved("{}", "opencode", &folder, &[("PATH", &path)]);
+            let checked = preparation.check_version(found, Some(limit)).await;
+            assert!(checked.is_ok(), "{:?}", checked.err());
             child = std::fs::read_to_string(folder.join("child"))
                 .ok()
                 .and_then(|pid| pid.trim().parse::<u32>().ok());
