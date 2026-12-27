@@ -20,13 +20,15 @@ use facade_base::model::agent::AgentState;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
 #[cfg(test)]
+use facade_base::model::message::HUMAN;
+#[cfg(test)]
 use facade_base::model::terminal::display_name;
 #[cfg(test)]
 use facade_base::process::ProcessState;
 
-use crate::store::NumberTable;
 #[cfg(test)]
-use crate::{HUMAN, agent_number};
+use crate::agent_number;
+use crate::store::NumberTable;
 
 /// The agents a client reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]

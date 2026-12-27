@@ -17,7 +17,7 @@ use facade_base::model::agent::ManagedAgent;
 use facade_base::model::agent::Stopper;
 use facade_base::model::machine::location_id;
 use facade_base::model::message::StartOutcome;
-use facade_base::model::message::{Message, sender_role_label};
+use facade_base::model::message::{Message, Sender, sender_role_label};
 use facade_base::model::terminal::DEFAULT_SCREEN_LINES;
 use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
@@ -53,7 +53,7 @@ use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{self, CallStatus, Client, WhenFull};
 use crate::startup_slots::{StartupNotice, StartupWait};
 use crate::store::{CreationSource, LaunchDetails};
-use crate::{Cancel, Daemon, Sender, blocking_in_place, effect_time_left};
+use crate::{Cancel, Daemon, blocking_in_place, effect_time_left};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 

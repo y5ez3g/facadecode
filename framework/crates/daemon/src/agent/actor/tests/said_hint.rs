@@ -190,7 +190,7 @@ async fn msg_35_a_hint_after_the_person_s_enter_over_a_paste_records_nothing() {
         let (kept, settled) = post_new(&messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.clone(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + Duration::from_secs(15),
             Submission {
                 text: text.clone(),

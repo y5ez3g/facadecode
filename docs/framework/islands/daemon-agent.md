@@ -35,7 +35,7 @@ flowchart LR
 - **Boundaries.** The actor never touches the database, knows other agents, decides when a run starts or ends, or
   types into a terminal that is not Facade Framework's. Each child's own boundaries are under its "Never does".
 - **Talks to.** The daemon layer, through `AgentHandle` and `AgentCommand`; the server's screen watches, through the
-  viewer channel; messages, through `DeliveryHandle`; [screen](screen.md) and [drivers](drivers.md) for reading what the
+  viewer channel; messages, through the `Ledger` they implement; [screen](screen.md) and [drivers](drivers.md) for reading what the
   CLI draws.
 
 ## Reference
@@ -163,7 +163,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
 - **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Framework's.
 - **Interface:**
   - `spawn(ActorStart, rx, tx, changes) -> anyhow::Result<AgentHandle>`. `ActorStart` carries the
-    record, `PtyMaster`, `ScreenStart`, rule name, `DeliveryHandle`, `StateStart` and initial colors.
+    record, `PtyMaster`, `ScreenStart`, rule name, `Ledger`, `StateStart` and initial colors.
     `InstallRun` carries `Option<TerminalColors>`. `None` leaves the screen's colors in use and `Some`
     replaces all of them, before the actor reads the run's terminal.
   - `AgentHandle` provides the current `info()`, `title()`, `rule()`, `exit()` and `installed_record()`.
@@ -324,7 +324,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   message its own first write and keeps the before and occupied frames for that delivery.
 - **Keeps:**
   - Each call goes in whole and in order; a pause counts from when its bytes reached the terminal.
-  - `DeliveryHandle::begin_paste` records the start of the paste before the typist offers the symbol
+  - `Ledger::begin_paste` records the start of the paste before the typist offers the symbol
     to the terminal. Until the terminal accepts it, the typist rechecks the input at each step. If
     the checks fail, the typist calls `release_unissued_paste`. On success, the typist returns the
     message to the queue with its original deadline. If the call fails, the typist writes nothing
@@ -374,7 +374,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)`. The actor uses
-  `new(cli, console_typing, DeliveryHandle)`, `push`, `deliver`, `deliver_first`,
+  `new(cli, console_typing, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`,
   `fail_prompt(prompt, reason)`, `fail_all(written, why)`, `hold_pastes()`, and
   `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, tool_start_deadline }`.
   The startup deadline accompanies the stroke that the actor will offer to the terminal.
@@ -386,8 +386,12 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   The actor supplies a complete frame and the current native wait, and calls `input_edited()`
   when an outside key can change the text. It reads `take_submitted()`, `take_entered()`,
   `held_bytes()`, `typing()`, `busy()`, `pasting()`, `occupies_input()`, `paste_hold_until()`,
-  `types_calls()` and `reads_input()`. Through `DeliveryHandle` it asks `still_to_type(number)`, records
-  `begin_paste(numbers)` and settles a delivery with `settle(numbers, outcome)`.
+  `types_calls()` and `reads_input()`.
+- `agent/ledger.rs` states what the typist asks and tells the keeper of the messages: `Ledger`, which messages
+  implement as `DeliveryHandle`. Its calls are `still_to_type(number)`; `begin_paste(number, now, deadline, needs) ->
+  Begin`, which answers until when the delivery may last, that the message is gone, or that it could not be recorded;
+  `release_unissued_paste(numbers)`; and `settle(numbers, outcome)` with an `Outcome`. The typist says how long its text
+  takes to write, and messages set the deadline from it.
 
 #### viewers
 

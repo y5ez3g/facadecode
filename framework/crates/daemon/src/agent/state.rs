@@ -25,7 +25,7 @@ use tokio::{sync::watch, time::Instant};
 
 use super::startup_window::{StartupOutput, StartupWindow};
 use super::{STATE_HOLD, Submission, ToolsConnections, ToolsStage};
-use crate::ToolsGiven;
+use crate::runs::ToolsGiven;
 
 const SAID_CHARS: usize = 1024;
 const WORDS_CHARS: usize = 2048;
@@ -1118,7 +1118,7 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 #[cfg(test)]
 mod tests {
     use crate::agent::{FIRST_RUN, START_TIMEOUT, STATE_HOLD, ToolsStage};
-    use crate::{HUMAN, Sender};
+    use facade_base::model::message::{HUMAN, Sender};
     use facade_screen::{BlockKind, Screen};
 
     /// Grok Build: its MCP client replaces its first connection as it opens the session,

@@ -1014,7 +1014,7 @@ async fn msg_58_an_enter_that_sends_a_message_left_in_the_box_says_no_line() {
         let (kept, settled) = post_new(&messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.into(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + Duration::from_secs(30),
             Submission {
                 text: "received".into(),

@@ -1,113 +1,11 @@
-//! How a delivery ends, and by when it must.
+//! The delivery a read records, and by when a delivery must end.
 
 use std::time::{Duration, SystemTime};
 
-use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, TextWritten,
-};
+use facade_base::model::message::{DeliveredVia, Delivery, DeliveryStatus, TextWritten};
 use tokio::time::Instant;
 
 use crate::delivery_limit;
-
-/// How a delivery ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    /// The CLI took the submitted message out of its input.
-    Typed,
-    /// A reserved paste was never issued, so nothing reached the CLI.
-    Withdrawn {
-        reason: DeliveryFailure,
-        text_written: TextWritten,
-        enter_written: Option<bool>,
-        seen: Option<DeliverySeen>,
-    },
-    /// Not delivered. `text_written` tracks the text that reached the terminal.
-    /// `enter_written` tracks the submission key and is None when the write outcome is unknown.
-    /// `seen` is what the input showed, where the reason can say more.
-    Failed {
-        reason: DeliveryFailure,
-        text_written: TextWritten,
-        enter_written: Option<bool>,
-        seen: Option<DeliverySeen>,
-    },
-}
-
-impl Outcome {
-    /// Typing began and nobody can say how it ended.
-    pub(crate) const UNCONFIRMED: Outcome = Outcome::Failed {
-        reason: DeliveryFailure::SubmissionUnconfirmed,
-        text_written: TextWritten::Unknown,
-        enter_written: None,
-        seen: None,
-    };
-
-    /// Not delivered, for `reason`, and none of it typed.
-    pub(crate) fn untyped(reason: DeliveryFailure) -> Outcome {
-        Outcome::Failed {
-            reason,
-            text_written: TextWritten::None,
-            enter_written: Some(false),
-            seen: None,
-        }
-    }
-
-    /// Takes a message out of its inbox when it expired before any of it was written.
-    pub(super) fn withdraws(self, pasted: bool) -> bool {
-        match self {
-            Outcome::Withdrawn { .. } => pasted,
-            Outcome::Failed {
-                reason:
-                    DeliveryFailure::Timeout
-                    | DeliveryFailure::InputDraft
-                    | DeliveryFailure::InputInteraction
-                    | DeliveryFailure::InputUnknown,
-                text_written: TextWritten::None,
-                ..
-            } => !pasted,
-            _ => false,
-        }
-    }
-
-    /// The delivery this outcome records, ending at `at`.
-    pub(super) fn delivery(self, at: &str) -> Delivery {
-        let (reason, text_written, enter_written, seen) = match self {
-            Outcome::Typed => {
-                return Delivery {
-                    status: DeliveryStatus::Success,
-                    reason: None,
-                    seen: None,
-                    text_written: TextWritten::Full,
-                    enter_written: Some(true),
-                    deadline: None,
-                    delivered_via: Some(DeliveredVia::TypedIntoInput),
-                    delivered_at: Some(at.to_string()),
-                };
-            }
-            Outcome::Withdrawn {
-                reason,
-                text_written,
-                enter_written,
-                seen,
-            }
-            | Outcome::Failed {
-                reason,
-                text_written,
-                enter_written,
-                seen,
-            } => (reason, text_written, enter_written, seen),
-        };
-        Delivery {
-            status: DeliveryStatus::Failure,
-            reason: Some(reason),
-            seen,
-            text_written,
-            enter_written,
-            deadline: None,
-            delivered_via: None,
-            delivered_at: None,
-        }
-    }
-}
 
 /// The delivery a read gives a message at `at`. Where its typist had begun pasting it, nobody knows
 /// how much of it reached the terminal.

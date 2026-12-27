@@ -230,7 +230,7 @@ async fn msg_30_controls_in_the_message_being_typed_read_as_a_dialog() {
     let (kept, settled) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: text.into(),
@@ -291,7 +291,7 @@ async fn msg_36_opencode_takes_a_message_that_ends_in_line_breaks() {
         let (kept, settled) = post_new(&messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             field("text").into(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + Duration::from_secs(30),
             Submission {
                 text: field("text").into(),
@@ -497,7 +497,7 @@ async fn msg_30_oh_my_pi_reports_an_approval_above_our_draft() {
     let (kept, _receipt) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: text.into(),
@@ -602,7 +602,7 @@ async fn msg_30_a_question_drawn_like_the_box_holds_enter() {
     let (kept, settled) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: text.into(),
@@ -655,7 +655,7 @@ async fn msg_30_a_menu_with_the_box_s_lower_edge_holds_enter() {
     let (kept, settled) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: text.into(),
@@ -727,7 +727,7 @@ async fn msg_36_a_message_folded_after_its_symbol_with_the_cursor_hidden_takes_i
     let (kept, settled) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: text.into(),
@@ -772,7 +772,7 @@ async fn msg_35_the_hint_shown_before_a_message_confirms_it_while_the_cli_works(
     let (kept, settled) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: text.into(),
@@ -995,7 +995,7 @@ async fn partly_pasted_to_qoder(
     let (kept, settled) = post_new(messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         text.clone(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(60),
         Submission {
             text,

@@ -12,6 +12,7 @@ mod actor;
 mod card;
 mod frames;
 mod glyph;
+pub(crate) mod ledger;
 mod person;
 mod readiness;
 mod reading;
@@ -28,17 +29,19 @@ mod viewers;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use facade_base::api_v1::{Size, daemon::AttachmentInfo};
 use facade_base::key_input::{PASTE_END, PASTE_START};
 use facade_base::model::error::ErrorBody;
+use facade_base::model::message::Sender;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
     model::agent::{
-        AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper, WaitKind,
+        AgentLabel, AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper,
+        WaitKind,
     },
     model::terminal::InputInfo,
 };
@@ -46,9 +49,8 @@ use facade_screen::{Screen, TerminalColors};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::messages::DeliveryHandle;
-use crate::startup_slots::StartupSlot;
-use crate::{Sender, ToolsGiven};
+use crate::runs::ToolsGiven;
+use ledger::Ledger;
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
 pub(crate) use frames::release_view_storage;
@@ -68,6 +70,10 @@ pub(crate) const SCROLLBACK_ROWS: usize = 10_000;
 pub(crate) const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
 pub(crate) const FIRST_RUN: u64 = 1;
+
+/// The place a launch holds among those its machine starts at once, given back when it is dropped:
+/// the actor drops it once the CLI's startup settles (START-63).
+pub(crate) type StartSlot = Box<dyn Send>;
 
 /// The pause after an Escape, so that the CLI does not read it with the next key as Alt.
 const ESCAPE_DELAY: Duration = Duration::from_millis(50);
@@ -230,7 +236,7 @@ pub(crate) enum AgentCommand {
         pid: u32,
         birth: Option<String>,
         started: Instant,
-        start_slot: Option<StartupSlot>,
+        start_slot: Option<StartSlot>,
         captures: bool,
         launch_command: Option<String>,
         tools: ToolsGiven,
@@ -296,7 +302,7 @@ pub(crate) struct ActorStart {
     pub(crate) captures: bool,
     pub(crate) launch_command: Option<String>,
     /// Where the typist settles the messages it delivers.
-    pub(crate) deliveries: DeliveryHandle,
+    pub(crate) deliveries: Arc<dyn Ledger>,
     /// Recovery just observed the loss of the terminal for this run.
     pub(crate) observed_loss: bool,
     pub(crate) state: StateStart,
@@ -318,7 +324,7 @@ pub(crate) struct StateStart {
     pub(crate) started: Instant,
     /// The launch's process identity for CPU samples.
     pub(crate) process: Option<ProcessIdentity>,
-    pub(crate) start_slot: Option<StartupSlot>,
+    pub(crate) start_slot: Option<StartSlot>,
 }
 
 /// What an agent's screen starts from.
@@ -409,7 +415,7 @@ struct Shared {
 struct Record {
     info: ManagedAgent,
     installed_run: u64,
-    stop: Option<Arc<crate::stops::StopTicket>>,
+    stop: Option<Arc<StopTicket>>,
     title: Option<String>,
     observed_end: bool,
     /// MSG-48: the state and detail the `agents` topic last carried.
@@ -478,6 +484,69 @@ impl Trouble {
 pub(crate) struct Incident {
     pub(crate) number: u64,
     pub(crate) trouble: Option<Trouble>,
+}
+
+/// What everyone who waits for a stop is told.
+pub(crate) type StopAnswer = Result<StoppedRun, ErrorBody>;
+
+#[derive(Clone, Debug)]
+pub(crate) struct StoppedRun {
+    pub(crate) exit: ProcessExit,
+    // A caller removing the agent needs the exit even if the address cannot be projected.
+    pub(crate) label: Result<AgentLabel, ErrorBody>,
+}
+
+/// An accepted stop of one run, shared by everyone who waits for it (LIFE-12).
+pub(crate) struct StopTicket {
+    pub(crate) run: u64,
+    /// LIFE-15: who asked for the stop, for the run's state.
+    pub(crate) stopper: Option<Stopper>,
+    // The actor can record a queued run's exit and then install a different run.
+    ended: OnceLock<ManagedAgent>,
+    reply: watch::Sender<Option<StopAnswer>>,
+}
+
+impl StopTicket {
+    fn new(run: u64, stopper: Option<Stopper>) -> Self {
+        Self {
+            run,
+            stopper,
+            ended: OnceLock::new(),
+            reply: watch::channel(None).0,
+        }
+    }
+
+    fn record_exit(&self, record: &ManagedAgent) {
+        self.ended.get_or_init(|| record.clone());
+    }
+
+    /// The record of its run as it ended by itself, before the stop was carried out.
+    pub(crate) fn ended(&self) -> Option<&ManagedAgent> {
+        self.ended.get()
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.reply.borrow().is_none()
+    }
+
+    pub(crate) fn answer(&self) -> Option<StopAnswer> {
+        self.reply.borrow().clone()
+    }
+
+    pub(crate) fn settle(&self, answer: StopAnswer) {
+        self.reply.send_replace(Some(answer));
+    }
+
+    pub(crate) async fn wait(&self) -> StopAnswer {
+        let mut reply = self.reply.subscribe();
+        reply
+            .wait_for(Option::is_some)
+            .await
+            .expect("the stop ticket holds its sender")
+            .as_ref()
+            .expect("the stop has settled")
+            .clone()
+    }
 }
 
 /// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
@@ -618,7 +687,7 @@ impl AgentHandle {
         &self,
         stopper: Option<Stopper>,
         changes: &broadcast::Sender<AgentsUpdate>,
-    ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
+    ) -> Option<(Arc<StopTicket>, ManagedAgent, bool)> {
         let mut record = self.shared.record.lock().unwrap();
         if record.info.process != ProcessState::Running || record.info.exit.is_some() {
             return None;
@@ -628,7 +697,7 @@ impl AgentHandle {
         {
             return Some((stop.clone(), record.info.clone(), false));
         }
-        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run, stopper));
+        let stop = Arc::new(StopTicket::new(record.installed_run, stopper));
         record.stop = Some(stop.clone());
         record.publish(changes);
         let info = record.info.clone();
@@ -640,7 +709,7 @@ impl AgentHandle {
     /// LIFE-12: Clears the settled stop. A run that it did not end shows as running again.
     pub(crate) fn finish_stop(
         &self,
-        stop: &Arc<crate::stops::StopTicket>,
+        stop: &Arc<StopTicket>,
         changes: &broadcast::Sender<AgentsUpdate>,
     ) {
         let mut record = self.shared.record.lock().unwrap();
@@ -661,7 +730,7 @@ impl AgentHandle {
     }
 
     /// The accepted stop of run `run` while it has not settled.
-    pub(crate) fn pending_stop(&self, run: u64) -> Option<Arc<crate::stops::StopTicket>> {
+    pub(crate) fn pending_stop(&self, run: u64) -> Option<Arc<StopTicket>> {
         let record = self.shared.record.lock().unwrap();
         record
             .stop_pending(run)
@@ -763,6 +832,14 @@ impl AgentHandle {
     pub(crate) fn tools_connected(&self) -> ToolsConnection {
         self.hold_tools_connection(self.run(), ToolsStage::Listed)
             .expect("the test's run accepts tool connections")
+    }
+
+    /// START-46: whether the tools keep the last relay's reading until the run ends, as during a
+    /// stop.
+    #[cfg(test)]
+    pub(crate) fn holds_tools_to_the_end(&self) -> bool {
+        let held = self.tools.borrow().held;
+        held.is_some_and(|held| held.until.is_none())
     }
 
     /// Records when the live run's first relay connected, which a verified relay learns once it

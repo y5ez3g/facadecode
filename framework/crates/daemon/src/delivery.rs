@@ -17,7 +17,7 @@ use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::AgentLabel;
 use facade_base::model::message::{
     COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
-    FACADE_LABEL, Message, SendOutcome, StartOutcome, TextWritten, start_result_text_at,
+    FACADE_LABEL, Message, SendOutcome, Sender, StartOutcome, TextWritten, start_result_text_at,
 };
 use facade_base::{
     jsonrpc::decode_arguments,
@@ -31,6 +31,7 @@ use facade_base::{
 use tokio::sync::{OwnedRwLockReadGuard, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::agent::ledger::Outcome;
 use crate::agent::{
     self, AgentCommand, AgentHandle, Input, InputRejection, MessageTyping, Submission,
 };
@@ -38,15 +39,14 @@ use crate::api;
 use crate::command_replies::{Answer, CommandWait};
 use crate::lifecycle::{RelayLink, Work};
 use crate::machine_service::machine_address_part;
-use crate::messages::{self, Due, Earlier, Outcome, Posted, PostedResult, Settled};
+use crate::messages::{self, Due, Earlier, Posted, PostedResult, Settled};
 use crate::operations::{check_request_id, request_words};
 use crate::records::{OperationTarget, Reach};
 use crate::result_waits::{reply_key, start_key};
 use crate::service::{Forwarded, sender_from};
 use crate::store::{SendRoute, SendRouteBinding};
 use crate::{
-    Cancel, Daemon, MAX_TERMINAL_SEND, Sender, delivery_limit, gate_for_test, log,
-    send_route_cutoff,
+    Cancel, Daemon, MAX_TERMINAL_SEND, delivery_limit, gate_for_test, log, send_route_cutoff,
 };
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};

@@ -15,9 +15,10 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{
-    Deliveries, Due, Messages, OpenMap, Outcome, OwedResult, PostedResult, PromptNotice,
-    PromptWatch, RESPONSE_GRACE, Settled, warn,
+    Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
+    RESPONSE_GRACE, Settled, warn,
 };
+use crate::agent::ledger::{Outcome, failure_warning};
 use crate::blocking_in_place;
 use crate::store::{Settlement, Store};
 
@@ -301,7 +302,7 @@ impl Deliveries {
                 && delivery.status == DeliveryStatus::Failure
                 && let Some(reason) = delivery.reason
             {
-                warn(&super::failure_warning(
+                warn(&failure_warning(
                     &ended.message.from,
                     number,
                     &ended.message.to,

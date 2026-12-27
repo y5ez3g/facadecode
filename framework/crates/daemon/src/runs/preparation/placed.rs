@@ -37,7 +37,7 @@ impl Placed {
         if !self.usage.lock().unwrap().contains_key(id) {
             return;
         }
-        crate::gate_for_test("before-placed-retire");
+        facade_base::service::gate_for_test("before-placed-retire");
         let mut usage = self.usage.lock().unwrap();
         if let Some((cli, project)) = usage.remove(id) {
             self.retire(&usage, cli, &project);

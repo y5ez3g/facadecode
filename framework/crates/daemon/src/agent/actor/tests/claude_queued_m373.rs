@@ -47,7 +47,7 @@ async fn start_m373(
         .take_input(
             Input::Message(MessageTyping::new(
                 M373.into(),
-                crate::messages::number(&kept),
+                number(&kept),
                 Instant::now() + Duration::from_secs(20),
                 Submission {
                     text: M373.into(),

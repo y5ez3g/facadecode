@@ -10,7 +10,7 @@ use facade_base::model::agent::{
 };
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
-    DeliveryFailure, DeliveryStatus, FACADE, Message, send_failure_text,
+    DeliveryFailure, DeliveryStatus, FACADE, Message, Sender, send_failure_text,
 };
 use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
@@ -24,7 +24,7 @@ use crate::api;
 use crate::delivery::pending_message;
 use crate::lifecycle::Work;
 use crate::messages::{self, Due, Posted, PromptNotice, PromptWatch, Settled};
-use crate::{Daemon, Sender, log};
+use crate::{Daemon, log};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
 const WAIT_REPORT_DELAY: Duration = Duration::from_secs(30);

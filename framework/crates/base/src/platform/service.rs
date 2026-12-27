@@ -781,7 +781,7 @@ pub fn mark_for_test(point: &str) {
 
 /// In a debug build where `FACADE_TEST_GATES` lists `point`, holds the calling thread the first
 /// time it reaches it, marked by `framework/reached-<point>`, until the test makes
-/// `framework/release-<point>`.
+/// `framework/release-<point>`. Blocks as [`blocking_in_place`] does.
 pub fn gate_for_test(point: &str) {
     let listed = || {
         let gates = std::env::var("FACADE_TEST_GATES");
@@ -790,12 +790,31 @@ pub fn gate_for_test(point: &str) {
     if !cfg!(debug_assertions) || !listed() {
         return;
     }
-    let Some(framework) = first_to_reach(&format!("reached-{point}")) else {
-        return;
-    };
-    let release = framework.join(format!("release-{point}"));
-    while !release.exists() {
-        std::thread::sleep(Duration::from_millis(10));
+    blocking_in_place(|| {
+        let Some(framework) = first_to_reach(&format!("reached-{point}")) else {
+            return;
+        };
+        let release = framework.join(format!("release-{point}"));
+        while !release.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+}
+
+/// Whether a test asked for a fault or a hold by making the file `framework/<name>`.
+#[cfg(debug_assertions)]
+pub fn failing_for_test(name: &str) -> bool {
+    test_file(name).is_some_and(|file| file.exists())
+}
+
+/// Runs blocking work, such as a store write, on this thread; on a worker of the multi-thread
+/// runtime, the worker's other tasks move to another thread first.
+pub fn blocking_in_place<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
     }
 }
 

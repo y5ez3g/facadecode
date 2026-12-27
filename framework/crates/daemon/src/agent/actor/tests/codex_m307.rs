@@ -80,7 +80,7 @@ async fn msg_34_codex_m307_gets_its_enter_over_letters_conpty_left_unprinted() {
     let (kept, settled) = post_new(&messages, message(0, "a1"));
     actor.typist.deliver(MessageTyping::new(
         M307.into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         Submission {
             text: M307.into(),

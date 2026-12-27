@@ -202,8 +202,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `launch(service, program, words) -> Candidate` and `Candidate::into_process() ->
   ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
   `authenticate_server(socket, framework, service)`, `termination_requested()`, `redirect_stderr(file)`,
-  and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`). Unix only: `authenticate`,
-  `peer`, `close_inherited_fds`, `lock_keeper_if_unowned`; Windows only: `authenticate_client`.
+  `blocking_in_place`, and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`,
+  `failing_for_test`). Unix only: `authenticate`, `peer`, `close_inherited_fds`,
+  `lock_keeper_if_unowned`; Windows only: `authenticate_client`.
 - `unix_process` (named before Windows): identities and births, `presence`, `ProcessObservation`
   with `until_ended` and `wait_for_end`, `environment(identity)`, `calling_program_of(pid)`,
   `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups

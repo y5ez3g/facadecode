@@ -116,7 +116,8 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
 ### Interface
 
 - [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/catalog.rs):
-  `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back. `get(name)` returns
+  `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back, as `catalog::catalog()`
+  does. `catalog::cli(rule)` finds one CLI in it: none for an unknown name or an invalid rule. `get(name)` returns
   `Ok(None)` for an unknown name and an error for a registered CLI with an invalid rule. `clis()` returns the CLIs with
   valid rules in display order. `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
   with an invalid rule and explains why validation failed.

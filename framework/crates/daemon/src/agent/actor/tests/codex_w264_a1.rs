@@ -120,7 +120,7 @@ async fn paste_numbered(
     assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
 
     let (kept, settled) = post_new(messages, message(0, "a1"));
-    let number = crate::messages::number(&kept);
+    let number = number(&kept);
     actor.typist.deliver(MessageTyping::new(
         text.into(),
         number,
@@ -388,7 +388,7 @@ async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadli
         Instant::now() < deadline,
         "{seat}: the draft grew before the deadline"
     );
-    let graces = crate::messages::RESPONSE_GRACE * 2;
+    let graces = RESPONSE_GRACE * 2;
     tokio::time::sleep_until(deadline + graces + Duration::from_millis(250)).await;
     assert!(
         settled.borrow().is_none(),

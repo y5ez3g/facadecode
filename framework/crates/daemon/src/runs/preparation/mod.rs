@@ -10,25 +10,30 @@ mod session;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{Held, display_command};
+use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
 use facade_base::system::env_var;
 use facade_kernel::catalog::Cli;
+use facade_kernel::entries::Entry;
 use facade_kernel::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::mcp::Relay;
 use facade_kernel::project::{self, ProjectEntries, ProjectEntry, Withdrawal};
 use facade_kernel::session as cli_session;
+use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::{PreparedRun, RunEvent, RunKind, RunRequest, credential_digest};
-use crate::ToolsGiven;
+use super::{PreparedRun, RunEvent, RunKind, RunRequest, ToolsGiven, credential_digest};
 use crate::catalog;
+use environment::clean_inherited;
 
-pub(crate) use environment::{clean_inherited, restore_launch_environment};
+pub(crate) use environment::{creator_environment, restore_launch_environment};
 pub(crate) use folder::{RunFiles, note_automatic_trust};
 pub(crate) use session::FirstRead;
 
@@ -482,6 +487,62 @@ async fn started_directly(
         launch.args.splice(..0, words);
     }
     launch
+}
+
+/// Checks that `program`, which `entry` starts in `folder` with `env` and `args`, is a version its
+/// rule supports, before any run is created. One that does not say within two seconds, or `budget`
+/// where that is less, may start.
+pub(crate) async fn check_version(
+    entry: &Entry,
+    program: &str,
+    folder: &str,
+    env: &BTreeMap<String, String>,
+    args: &[String],
+    budget: Option<Duration>,
+) -> Result<(), ErrorBody> {
+    let words = blocking_in_place(|| {
+        entry.launch_version_probe(Path::new(program), Path::new(folder), env, args)
+    })?;
+    let Some(words) = words else {
+        return Ok(());
+    };
+    let Some((runner, args)) = words.split_first() else {
+        return Ok(());
+    };
+    let mut env = env.clone();
+    clean_inherited(&mut env);
+    let mut command = tokio::process::Command::from(facade_base::programs::command(runner));
+    command
+        .args(args)
+        .current_dir(folder)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let limit = Duration::from_secs(2);
+    facade_base::perf_count!("spawn.version", 1);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => return Ok(()),
+    };
+    let read = async {
+        const MAX_VERSION_BYTES: u64 = 4096;
+        let mut output = Vec::new();
+        let mut stdout = child.stdout.take()?.take(MAX_VERSION_BYTES + 1);
+        stdout.read_to_end(&mut output).await.ok()?;
+        if output.len() as u64 > MAX_VERSION_BYTES || !child.wait().await.ok()?.success() {
+            return None;
+        }
+        String::from_utf8(output).ok()
+    };
+    if let Ok(Some(output)) =
+        tokio::time::timeout(budget.map_or(limit, |budget| budget.min(limit)), read).await
+    {
+        entry.check_launch_version(&output)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

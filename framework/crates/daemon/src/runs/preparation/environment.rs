@@ -12,7 +12,7 @@ use facade_kernel::environment::{
 use crate::catalog::catalog;
 
 /// Drops an enclosing agent's identity and launch settings before starting another process.
-pub(crate) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
+pub(super) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
     environment::clean_inherited(inherited, catalog());
 }
 
@@ -46,6 +46,22 @@ pub(crate) fn restore_launch_environment(env: &mut BTreeMap<String, String>, sou
         .map(|dir| dir.join("runs"));
     restore_from(env, source, runs.as_deref());
     take_back_entry(env, |name| std::env::var(name).ok());
+}
+
+/// The environment a creator's CLI started with, `read` from its process, less the wiring and
+/// launch settings its rule added and what its entry's `env` set or removed, so one CLI's settings
+/// never reach another's (START-41, START-57). The caller read the running process by its
+/// keeper-verified identity.
+pub(crate) fn creator_environment(
+    read: Option<BTreeMap<String, String>>,
+    cli: Option<&Cli>,
+) -> Result<BTreeMap<String, String>, &'static str> {
+    let Some(mut env) = read else {
+        return Err("its CLI is not running");
+    };
+    restore_launch_environment(&mut env, cli);
+    env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
+    Ok(env)
 }
 
 fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Cli>, runs: Option<&Path>) {
@@ -235,7 +251,7 @@ mod tests {
             })
             .to_string(),
         )]);
-        let child = crate::command_line::creator_environment(Some(env), Some(rule)).unwrap();
+        let child = creator_environment(Some(env), Some(rule)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&child[key]).unwrap(),
             json!({"permission": {"read": "ask"}, "permissions": permissions})
@@ -344,5 +360,70 @@ mod tests {
         assert!(apply(env, added, files.path(), &mut contents).is_some());
         files.fill(None, contents);
         files.create().unwrap();
+    }
+
+    /// A verified run supplies its ordinary environment without relay wiring or old identity.
+    #[test]
+    fn a_creator_s_environment_comes_without_what_its_rule_added() {
+        let fake = crate::catalog::cli(Some("fake")).unwrap();
+        let read: BTreeMap<String, String> = [
+            ("FACADE_AGENT", "a1"),
+            ("FAKECLI_MCP", "/opt/facade-mcp"),
+            ("FAKECLI_SESSION_HOOK", "/opt/facade hook"),
+            ("MINE", "kept"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+        let env = creator_environment(Some(read.clone()), Some(fake)).unwrap();
+        assert_eq!(
+            env.keys().collect::<Vec<_>>(),
+            ["MINE"],
+            "the person's own stays and the rule's goes"
+        );
+        assert_eq!(
+            creator_environment(Some(read.clone()), None).unwrap(),
+            read.iter()
+                .filter(|(name, _)| name.as_str() != "FACADE_AGENT")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            "only the legacy identity is removed without a rule"
+        );
+        let hidden = read
+            .into_iter()
+            .filter(|(name, _)| name != "FACADE_AGENT")
+            .collect();
+        assert_eq!(creator_environment(Some(hidden), Some(fake)).unwrap(), env);
+        assert_eq!(
+            creator_environment(None, Some(fake)),
+            Err("its CLI is not running")
+        );
+    }
+
+    /// START-57: The source agent ID identifies the private directory Copilot added.
+    #[test]
+    fn a_copilot_child_keeps_only_the_person_s_instruction_directories() {
+        let read = BTreeMap::from([
+            ("FACADE_HOME".into(), "/home/.facade".into()),
+            ("FACADE_AGENT".into(), "a1".into()),
+            (
+                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS".into(),
+                "/person,/home/.facade/framework/runs/a1/1f/copilot-instructions,/project".into(),
+            ),
+        ]);
+        let copilot = crate::catalog::cli(Some("copilot")).unwrap();
+        let inherited = creator_environment(Some(read.clone()), Some(copilot)).unwrap();
+        assert_eq!(
+            inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
+            "/person,/project"
+        );
+        assert!(!inherited.contains_key("FACADE_AGENT"));
+
+        let mut shell = read;
+        facade_kernel::environment::leave_runs(crate::catalog::catalog(), &mut shell);
+        assert_eq!(
+            shell["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
+            "/person,/project"
+        );
     }
 }

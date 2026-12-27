@@ -40,9 +40,10 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+use crate::agent::ledger::Outcome;
 use crate::agent::{self, ActorStart, AgentHandle, MessageTyping, ScreenStart, StateStart};
 use crate::lifecycle::Work;
-use crate::messages::{self, Outcome, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
+use crate::messages::{self, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
 use crate::store::{AgentRecord, KeptMessage};
 use crate::{Daemon, blocking_in_place};
@@ -352,7 +353,7 @@ impl Daemon {
             rule: record.rule,
             captures: follows_session,
             launch_command,
-            deliveries: self.messages.delivery_handle(),
+            deliveries: Arc::new(self.messages.delivery_handle()),
             observed_loss: matches!(then, Then::SaveExit(_)) && !creator_stopped,
             state,
         };
@@ -485,7 +486,7 @@ impl Daemon {
         let start_slot = (info.process == ProcessState::Running
             && kept.awaiting_startup()
             && started.elapsed() < agent::MAX_START_TIME)
-            .then(|| self.startup_slots.restore());
+            .then(|| Box::new(self.startup_slots.restore()) as agent::StartSlot);
         Ok(StateStart {
             trust_note: None,
             tools_config: None,

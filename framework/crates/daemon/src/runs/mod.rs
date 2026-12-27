@@ -32,22 +32,24 @@ use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::programs::Held;
+use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
 use facade_kernel::catalog::Cli;
 use facade_kernel::launch::LaunchOrigin;
 use facade_kernel::project::{ProjectEntry, Withdrawal};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::ToolsGiven;
 use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, StartReservation};
 pub(crate) use preparation::{
-    FirstRead, RunFiles, clean_inherited, note_automatic_trust, restore_launch_environment,
+    FirstRead, RunFiles, check_version, creator_environment, note_automatic_trust,
+    restore_launch_environment,
 };
 
 /// Where a run's exit goes: set up by the daemon at launch, it hands the exit to the agent's actor.
@@ -148,6 +150,19 @@ pub(crate) struct PreparedRun {
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
+}
+
+/// How a run's CLI was given Facade Framework's tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ToolsGiven {
+    /// Not given: the CLI has no rule, or its rule gives none.
+    #[default]
+    NotInjected,
+    /// Given: the CLI starts Facade Framework's MCP server.
+    Injected,
+    /// Its rule gives them, but Facade Framework could not; the log says why.
+    NotGiven,
 }
 
 /// Whether a run is the agent's first run or a resume of it. A start that continues a session is
@@ -282,7 +297,7 @@ impl Runs {
             // On a resume, the previous run's release has already taken the entry out where no
             // other run used it; this run's hold puts it back.
             let cwd = Path::new(&prepared.launch.folder);
-            if !crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
+            if !blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
                 prepared.tools = ToolsGiven::NotGiven;
                 prepared.credential_digest = None;
                 // SEC-42: an entry we refused must not receive a run credential.
@@ -300,7 +315,7 @@ impl Runs {
         if let Some(entry) = &prepared.session_entry {
             // LIFE-48: a hook conflict never removes the independent MCP entry or launch ID.
             let cwd = Path::new(&prepared.launch.folder);
-            crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry));
+            blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry));
         }
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {
@@ -444,7 +459,7 @@ impl Runs {
     /// files in its project where it was the last run to use them. Reports whether it released a run.
     pub(crate) fn release(&self, id: &str) -> bool {
         // Retire the exited run's workspace profile before the keeper path releases a resume.
-        crate::blocking_in_place(|| self.preparation.retire_run_files(id));
+        blocking_in_place(|| self.preparation.retire_run_files(id));
         if !self.link.release(id) {
             return false;
         }

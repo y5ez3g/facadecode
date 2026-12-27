@@ -225,7 +225,7 @@ async fn track(
             && session != &committed
         {
             if last {
-                crate::gate_for_test("before-last-session-commit");
+                facade_base::service::gate_for_test("before-last-session-commit");
             }
             let (ack, response) = oneshot::channel();
             let sent = events

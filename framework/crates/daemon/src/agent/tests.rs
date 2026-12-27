@@ -6,6 +6,7 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::{model::agent::ManagedAgentState, model::message::TextWritten};
 use facade_screen::TerminalColors;
 
+use super::ledger::tests::{Messages, Settled, message, messages, number, post_new};
 use super::person::{Enter, PersonKeys};
 use super::screen as screen_log;
 use super::*;
@@ -110,7 +111,7 @@ struct Harness {
     cli: Cli,
     dir: PathBuf,
     /// The messages the actor delivers from.
-    messages: Arc<crate::messages::Messages>,
+    messages: Arc<Messages>,
 }
 
 pub(super) fn record(
@@ -216,7 +217,7 @@ impl Harness {
             process: None,
             start_slot: None,
         };
-        let messages = crate::messages::tests::messages().0;
+        let messages = messages().0;
         let screen = screen(dir.clone());
         let untouched_input = matches!(screen, ScreenStart::New(_));
         let start = ActorStart {
@@ -694,13 +695,7 @@ async fn the_start_prompt_reserves_encoded_input_room_before_other_messages() {
         taken.await.unwrap()
     };
     let message = || {
-        let number = crate::messages::number(
-            &crate::messages::tests::post_new(
-                &harness.messages,
-                crate::messages::tests::message(0, "a1"),
-            )
-            .0,
-        );
+        let number = number(&post_new(&harness.messages, message(0, "a1")).0);
         Input::Message(MessageTyping::new(
             text.clone(),
             number,
@@ -1663,7 +1658,7 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         captures: false,
         launch_command: None,
         observed_loss: false,
-        deliveries: crate::messages::tests::messages().0.delivery_handle(),
+        deliveries: messages().0.delivery_handle(),
         state,
     };
     let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
@@ -1683,257 +1678,6 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         .unwrap();
     removed.await.unwrap();
     std::fs::remove_dir_all(&home).unwrap();
-}
-
-async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
-    use facade_base::api_v1::daemon::{Caller, ConnectedMachine};
-    use facade_base::api_v1::{encode_line, keeper};
-    use facade_base::programs::Held;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-
-    let home = home("keeper-stop-and-relay-loss");
-    let harness = Harness::start_kept(
-        &home,
-        record(ProcessState::Running, None, 80, 24),
-        plain_claude_frame("", "").as_bytes(),
-        Some("claude"),
-        (Kept::new_run(ToolsGiven::Injected), Instant::now()),
-        false,
-        ScreenStart::New,
-    );
-    let agent = harness.handle.clone();
-    let mut relay = Some(agent.tools_connected());
-    let wait_for_tools = |state| {
-        let agent = &agent;
-        async move {
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while agent.info().tools_state != state {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            })
-            .await
-            .expect("the actor publishes the tools reading");
-        }
-    };
-    wait_for_tools(ToolsState::Available).await;
-
-    let program = home.join("facade-fixture");
-    std::fs::write(&program, []).unwrap();
-    let held = Arc::new(Held::open(&program, "fixture").unwrap());
-    let runs = crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0);
-    let (master, _cli) = test_terminal(80, 24).unwrap();
-    let mut keeper = runs
-        .test_stop_connection(agent.id(), agent.run(), master)
-        .await;
-    let machine = ConnectedMachine {
-        machine_id: "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".into(),
-        boot_id: facade_base::model::machine::new_boot_id(),
-        name: "keeper-fixture".into(),
-        build: facade_base::build_id(),
-        ssh_cleans_processes: None,
-    };
-    let machine_id = machine.machine_id.clone();
-    let network = crate::network::Network::new(machine, None, mpsc::unbounded_channel().0);
-    let daemon = Arc::new(crate::Daemon::new(
-        &home,
-        crate::store::Store::in_memory(),
-        machine_id.clone(),
-        network,
-        runs,
-    ));
-    // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
-    let mut published = daemon.changes.subscribe();
-    let stopped = tokio::spawn({
-        let agent = agent.clone();
-        async move {
-            let caller = Caller::Terminal { machine_id };
-            daemon
-                .accept_stop(&agent, Some(&caller), &crate::Cancel::default(), None)?
-                .0
-                .wait()
-                .await
-        }
-    });
-    let mut request = String::new();
-    tokio::time::timeout(Duration::from_secs(5), keeper.read_line(&mut request))
-        .await
-        .expect("the keeper receives the stop")
-        .unwrap();
-    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
-    assert_eq!(request["method"], keeper::methods::CALL);
-    assert_eq!(request["params"]["op"], "agent.stop");
-    assert!(agent.stop_projection().1);
-    let Ok(AgentsUpdate::Updated { agent: stopping }) = published.try_recv() else {
-        panic!("the accepted stop is published before the keeper is asked");
-    };
-    assert_eq!(
-        (stopping.process, stopping.state),
-        (ProcessState::Ended, ManagedAgentState::Ended)
-    );
-    assert_eq!(
-        stopping.state_detail.and_then(|detail| detail.how),
-        Some(HowEnded::Stopped)
-    );
-    assert!(stopping.exit.is_none());
-    if disconnect_before_reply {
-        drop(relay.take());
-        assert!(held_until_the_run_ends(&agent));
-    }
-    let _refusing_peer = if refused {
-        let error = crate::api::project_error(ErrorBody::refused("the keeper refused the stop"));
-        let reply = serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "error": error});
-        keeper
-            .get_mut()
-            .write_all(&encode_line(&reply))
-            .await
-            .unwrap();
-        Some(keeper)
-    } else {
-        drop(keeper);
-        None
-    };
-    let error = stopped.await.unwrap().expect_err("the stop failed");
-    let Ok(Ok(AgentsUpdate::Updated { agent: restored })) =
-        tokio::time::timeout(Duration::from_secs(5), published.recv()).await
-    else {
-        panic!("LIFE-12: the failed stop publishes the running agent again");
-    };
-    assert_eq!(restored.process, ProcessState::Running);
-    assert_ne!(restored.state, ManagedAgentState::Ended);
-    let (record, stop_pending) = agent.stop_projection();
-    assert!(
-        !stop_pending,
-        "DAPI-13: a failed stop makes the run visible again"
-    );
-    assert_eq!(record.process, ProcessState::Running);
-    drop(relay);
-    if refused {
-        assert_eq!(error.data.reason, Reason::Refused);
-        wait_for_tools(ToolsState::Unavailable).await;
-        let info = agent.info();
-        assert_eq!(info.state, ManagedAgentState::Error);
-        assert_eq!(
-            info.tools_reason,
-            Some(facade_base::model::agent::ToolsReason::Disconnected)
-        );
-    } else {
-        assert_eq!(error.data.reason, Reason::Unavailable);
-        assert!(held_until_the_run_ends(&agent));
-        assert_eq!(agent.info().tools_state, ToolsState::Available);
-    }
-    harness.stop().await;
-}
-
-/// START-46: The tools keep the last relay's reading until the run ends, as during a stop.
-fn held_until_the_run_ends(agent: &AgentHandle) -> bool {
-    agent
-        .tools
-        .borrow()
-        .held
-        .is_some_and(|held| held.until.is_none())
-}
-
-/// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
-#[tokio::test]
-async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
-    keeper_stop_and_relay_loss(true, false).await;
-    keeper_stop_and_relay_loss(true, true).await;
-}
-
-/// START-46: The keeper may already be ending the CLI when its connection drops.
-#[tokio::test]
-async fn start_46_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
-    keeper_stop_and_relay_loss(false, false).await;
-}
-
-/// DAPI-21: Repeated waits share the queued run's natural exit, even after a new run is installed.
-#[tokio::test]
-async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
-    use facade_base::api_v1::daemon::ConnectedMachine;
-    use facade_base::model::agent::AgentState;
-    use facade_base::programs::Held;
-
-    let home = home("queued-stop-exit");
-    let machine_id = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".to_owned();
-    let machine = ConnectedMachine {
-        machine_id: machine_id.clone(),
-        boot_id: facade_base::model::machine::new_boot_id(),
-        name: "keeper-fixture".into(),
-        build: facade_base::build_id(),
-        ssh_cleans_processes: None,
-    };
-    let program = home.join("facade-fixture");
-    std::fs::write(&program, []).unwrap();
-    let held = Arc::new(Held::open(&program, "fixture").unwrap());
-    let daemon = Arc::new(crate::Daemon::new(
-        &home,
-        crate::store::Store::in_memory(),
-        machine_id.clone(),
-        crate::network::Network::new(machine, None, mpsc::unbounded_channel().0),
-        crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0),
-    ));
-    let mut permits = Vec::new();
-    for _ in 0..32 {
-        permits.push(daemon.stops.slots_for_test().acquire_stop().await);
-    }
-    let mut info = record(ProcessState::Running, None, 80, 24);
-    info.machine_id = machine_id;
-    let harness = Harness::start_kept(
-        &home,
-        info,
-        b"",
-        Some("claude"),
-        (Kept::new_run(ToolsGiven::NotInjected), Instant::now()),
-        false,
-        ScreenStart::New,
-    );
-    let agent = &harness.handle;
-    let accept = || daemon.accept_stop(agent, None, &crate::Cancel::default(), None);
-    let (ticket, accepted) = accept().unwrap();
-    let (repeated, _) = accept().unwrap();
-    assert_eq!(accepted.name, "Pixel");
-    assert!(Arc::ptr_eq(&ticket, &repeated));
-    tokio::task::yield_now().await;
-
-    let rename = |name: &str| {
-        let (reply, renamed) = oneshot::channel();
-        (
-            AgentCommand::Rename {
-                name: name.into(),
-                reply,
-            },
-            renamed,
-        )
-    };
-    let (command, renamed) = rename("Renamed before exit");
-    harness.send(command).await;
-    renamed.await.unwrap();
-    harness.end_run(ticket.run, 23).await;
-    let next_run = ticket.run + 1;
-    let (master, _cli) = test_terminal(80, 24).unwrap();
-    harness.prepare_restart(next_run, 80, 24).await;
-    harness.install(next_run, master).await;
-    let (command, renamed) = rename("Replacement run");
-    harness.send(command).await;
-    renamed.await.unwrap();
-
-    assert!(ticket.pending());
-    drop(permits);
-    for waiting in [ticket, repeated] {
-        let stopped = tokio::time::timeout(Duration::from_secs(5), waiting.wait())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(stopped.exit, exit_with(23));
-        let label = stopped.label.unwrap();
-        assert_eq!(label.name, "Renamed before exit");
-        assert_eq!(label.state, AgentState::Ended);
-    }
-    let (run, record) = agent.installed_record();
-    assert_eq!(run, next_run);
-    assert_eq!(record.name, "Replacement run");
-    assert_eq!(record.process, ProcessState::Running);
-    harness.stop().await;
 }
 
 /// A run's start prompt waits for its start to settle, the CLI's tools connected, and a message
@@ -1958,7 +1702,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         process: None,
         start_slot: None,
     };
-    let post = crate::messages::tests::messages().0;
+    let post = messages().0;
     let start = ActorStart {
         colors: TerminalColors::default(),
         info: record(ProcessState::Running, None, 40, 6),
@@ -1985,9 +1729,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let deadline = Instant::now() + Duration::from_secs(30);
     // A message kept in the message store, for the actor to deliver as `text`.
     let kept = |text: &str, prompt: bool| {
-        let number = crate::messages::number(
-            &crate::messages::tests::post_new(&post, crate::messages::tests::message(0, "a1")).0,
-        );
+        let number = number(&post_new(&post, message(0, "a1")).0);
         let said = Submission {
             text: text.into(),
             sender: Sender::person(),
@@ -2108,7 +1850,7 @@ async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
         assert_eq!(handle.info().tools_state, ToolsState::Connecting);
         let relay = handle.tools_connected();
         drop(relay);
-        assert_eq!(held_until_the_run_ends(&handle), keeper_stopping);
+        assert_eq!(handle.holds_tools_to_the_end(), keeper_stopping);
         remove_actor(&handle).await;
     }
 }
@@ -2137,7 +1879,7 @@ fn recovered_tools_run(
         screen: Box::new(Screen::new(80, 24, SCROLLBACK_ROWS)),
         log: None,
     };
-    let messages = crate::messages::tests::messages().0;
+    let messages = messages().0;
     let start = ActorStart {
         colors: TerminalColors::default(),
         info: record(ProcessState::Running, None, 80, 24),
@@ -2268,13 +2010,7 @@ async fn a_start_readies_antigravity_s_tools_before_its_first_turn() {
     let home = home("readytools");
     let mut harness = antigravity(&home);
     harness.cli.write_all(IDLE_REPORT).unwrap();
-    let number = crate::messages::number(
-        &crate::messages::tests::post_new(
-            &harness.messages,
-            crate::messages::tests::message(0, "a1"),
-        )
-        .0,
-    );
+    let number = number(&post_new(&harness.messages, message(0, "a1")).0);
     let hello = Submission {
         text: "hello".into(),
         sender: Sender::person(),
@@ -2950,7 +2686,7 @@ async fn a_message_gets_its_enter_while_its_cli_draws_frame_after_frame() {
         }
         assert_eq!(read, b"\r", "{name}: {frames} frames drawn");
         harness.plain_claude_input("", "");
-        let crate::messages::Settled::Kept(message) = message_settled(message).await else {
+        let Settled::Kept(message) = message_settled(message).await else {
             panic!("the message is kept");
         };
         assert_eq!(
@@ -3003,14 +2739,11 @@ impl Harness {
         &self,
         text: &str,
         deadline: Duration,
-    ) -> watch::Receiver<Option<crate::messages::Settled>> {
-        let (kept, settled) = crate::messages::tests::post_new(
-            &self.messages,
-            crate::messages::tests::message(0, "a1"),
-        );
+    ) -> watch::Receiver<Option<Settled>> {
+        let (kept, settled) = post_new(&self.messages, message(0, "a1"));
         let message = MessageTyping::new(
             text.into(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + deadline,
             Submission {
                 text: text.into(),
@@ -3029,9 +2762,7 @@ impl Harness {
     }
 }
 
-async fn message_settled(
-    mut outcome: watch::Receiver<Option<crate::messages::Settled>>,
-) -> crate::messages::Settled {
+async fn message_settled(mut outcome: watch::Receiver<Option<Settled>>) -> Settled {
     let settled = tokio::time::timeout(Duration::from_secs(6), outcome.wait_for(Option::is_some))
         .await
         .expect("the message is settled")
@@ -3161,10 +2892,7 @@ const REPORTS: [&[u8]; 10] = [
 
 impl Harness {
     /// Queues a message of `text` and reads its paste off the terminal.
-    async fn message_pasted(
-        &mut self,
-        text: &str,
-    ) -> watch::Receiver<Option<crate::messages::Settled>> {
+    async fn message_pasted(&mut self, text: &str) -> watch::Receiver<Option<Settled>> {
         let message = self.queue_message(text, Duration::from_secs(20)).await;
         self.cli_reads_paste(text);
         message
@@ -3192,9 +2920,9 @@ impl Harness {
     }
 }
 
-async fn assert_delivered(outcome: watch::Receiver<Option<crate::messages::Settled>>) {
+async fn assert_delivered(outcome: watch::Receiver<Option<Settled>>) {
     let settled = message_settled(outcome).await;
-    let crate::messages::Settled::Kept(message) = settled else {
+    let Settled::Kept(message) = settled else {
         panic!("the message is delivered: {settled:?}");
     };
     assert_eq!(
@@ -3264,11 +2992,7 @@ async fn an_enter_over_a_message_and_then_ctrl_c_deliver_nothing() {
     assert_eq!(harness.cli_reads(1), b"\x03");
     harness.plain_claude_input("", "");
     let settled = message_settled(message).await;
-    let (crate::messages::Settled::Kept(message) | crate::messages::Settled::Withdrawn(message)) =
-        settled
-    else {
-        panic!("the message ends: {settled:?}");
-    };
+    let (Settled::Kept(message) | Settled::Withdrawn(message)) = settled;
     assert_eq!(
         (message.delivery.status, message.delivery.reason),
         (
@@ -3475,7 +3199,7 @@ async fn msg_39_an_edit_before_a_person_s_enter_ends_automatic_delivery() {
         }
         harness.plain_claude_input("", "");
         {
-            let crate::messages::Settled::Kept(kept) = message_settled(message).await else {
+            let Settled::Kept(kept) = message_settled(message).await else {
                 panic!("a message whose paste began is kept");
             };
             assert_eq!(
@@ -3509,7 +3233,7 @@ async fn a_person_s_enter_over_an_edited_message_does_not_confirm_the_original()
         "the person can submit their draft"
     );
     harness.plain_claude_input("", "");
-    let crate::messages::Settled::Kept(message) = message_settled(message).await else {
+    let Settled::Kept(message) = message_settled(message).await else {
         panic!("the edited paste has a receipt");
     };
     assert_eq!(message.delivery.status, DeliveryStatus::Failure);
@@ -3532,7 +3256,7 @@ async fn keys_held_for_a_message_end_with_their_run() {
     let message = harness.message_pasted("a message").await;
     harness.type_bytes(b"x").await.unwrap();
     harness.end_run(FIRST_RUN, 0).await;
-    let crate::messages::Settled::Kept(ended) = message_settled(message).await else {
+    let Settled::Kept(ended) = message_settled(message).await else {
         panic!("a message whose paste began is kept");
     };
     assert_eq!(
@@ -3845,9 +3569,7 @@ async fn a_quiet_agent_types_no_message() {
     harness.send(AgentCommand::Quiesce { reply }).await;
     quiet.await.unwrap();
     let post = harness.messages.clone();
-    let number = crate::messages::number(
-        &crate::messages::tests::post_new(&post, crate::messages::tests::message(0, "a1")).0,
-    );
+    let number = number(&post_new(&post, message(0, "a1")).0);
     let said = Submission {
         text: "a message".into(),
         sender: Sender::person(),
@@ -4034,17 +3756,14 @@ async fn an_ended_run_is_in_its_record_before_a_message_being_typed_learns_it_en
         Some("fake"),
         ScreenStart::New,
     );
-    let (kept, mut settled) = crate::messages::tests::post_new(
-        &harness.messages,
-        crate::messages::tests::message(0, "a1"),
-    );
+    let (kept, mut settled) = post_new(&harness.messages, message(0, "a1"));
     let said = Submission {
         text: "a message".into(),
         sender: Sender::person(),
     };
     let typing = MessageTyping::new(
         "a message".into(),
-        crate::messages::number(&kept),
+        number(&kept),
         Instant::now() + Duration::from_secs(30),
         said,
     );
@@ -4096,7 +3815,7 @@ async fn an_ended_run_is_in_its_record_before_a_message_being_typed_learns_it_en
         .await
         .expect("the message learns it once the record says so")
         .unwrap();
-    let Some(crate::messages::Settled::Kept(message)) = settled.borrow().clone() else {
+    let Some(Settled::Kept(message)) = settled.borrow().clone() else {
         panic!("the message is kept")
     };
     let failed = (

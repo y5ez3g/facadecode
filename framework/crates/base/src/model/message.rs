@@ -155,6 +155,8 @@ pub struct WindowDeliveryFailure {
     pub reason: String,
 }
 
+/// The person, as a message's sender or recipient names it.
+pub const HUMAN: &str = "human";
 /// The sender of Facade Framework's own results.
 pub const FACADE: &str = "facade";
 
@@ -166,6 +168,23 @@ pub fn sender_role_label(from: &str) -> Option<&'static str> {
         "human" | "command_line" => Some(COMMAND_LINE_LABEL),
         FACADE => Some(FACADE_LABEL),
         _ => None,
+    }
+}
+
+/// Who said something to an agent: an agent, by ID and its name then, or the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    /// An agent ID, or [`HUMAN`].
+    pub from: String,
+    pub from_name: Option<String>,
+}
+
+impl Sender {
+    pub fn person() -> Sender {
+        Sender {
+            from: HUMAN.into(),
+            from_name: None,
+        }
     }
 }
 

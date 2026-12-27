@@ -10,7 +10,7 @@ use facade_screen::Screen;
 use tokio::time::Instant;
 
 use super::{ESCAPE_DELAY, START_TIMEOUT, typist::QUIET};
-use crate::ToolsGiven;
+use crate::runs::ToolsGiven;
 
 const SCREEN_STILL: Duration = Duration::from_secs(1);
 const SELECTION_TIMEOUT: Duration = Duration::from_secs(10);

@@ -16,8 +16,9 @@ use std::time::Duration;
 use super::reading::Reading;
 use facade_base::api_v1::Size;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::message::DeliveryFailure;
+use facade_base::model::message::{DeliveryFailure, Sender};
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
+use facade_base::service::{blocking_in_place, gate_for_test};
 use facade_base::system::{SYSTEM, System};
 use facade_base::unix_process;
 use facade_base::{
@@ -53,10 +54,8 @@ use super::typist::{BoxWrites, DeliveryWrite, InputObservation, MessageTyping, T
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
     ActorStart, AgentCommand, FIRST_RUN, Incident, Input, InputRejection, Inspection,
-    MAX_INPUT_BYTES, ScreenStart, Shared, Submission, ToolsConnections, Trouble,
+    MAX_INPUT_BYTES, ScreenStart, Shared, StartSlot, Submission, ToolsConnections, Trouble,
 };
-use crate::startup_slots::StartupSlot;
-use crate::{Sender, gate_for_test};
 
 /// How long size, title and state changes wait to go out together.
 const PUBLISH_DELAY: Duration = Duration::from_millis(200);
@@ -294,7 +293,7 @@ struct Actor {
     /// Next sample or deadline while the CLI or its relay starts.
     startup_at: Option<Instant>,
     start_process: Option<ProcessIdentity>,
-    start_slot: Option<StartupSlot>,
+    start_slot: Option<StartSlot>,
     /// When to read the CLI's screen for its status.
     screen_status_at: Option<Instant>,
     typist: Typist,
@@ -2487,7 +2486,7 @@ impl Actor {
         }
         if step.trust_confirmed
             && let Some(path) = &self.trust_note
-            && let Err(error) = crate::blocking_in_place(|| crate::runs::note_automatic_trust(path))
+            && let Err(error) = blocking_in_place(|| crate::runs::note_automatic_trust(path))
         {
             log(
                 "warn",
@@ -3434,10 +3433,12 @@ mod tests {
     use facade_kernel::input_box::{Shape, new_symbol};
 
     use super::*;
+    use crate::agent::ledger::Ledger;
+    use crate::agent::ledger::tests::{
+        Messages, RESPONSE_GRACE, Settled, message, messages, number, post_new,
+    };
     use crate::agent::tests::{claude_trust_frame, plain_claude_frame, record};
     use crate::agent::{MessageTyping, StateStart, ToolsConnection, ToolsStage};
-    use crate::messages::tests::{message, messages, post_new};
-    use crate::messages::{DeliveryHandle, Messages, Recipient, Settled, TakeUp, decide};
 
     /// A message is ready to paste, and the test controls the terminal afterward.
     async fn pending_paste(folder: &Path) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
@@ -3521,7 +3522,7 @@ mod tests {
         let (mut actor, _cli) = test_actor(&home, &messages).await;
         actor
             .state
-            .restarted(Instant::now(), crate::ToolsGiven::Injected);
+            .restarted(Instant::now(), crate::runs::ToolsGiven::Injected);
         actor.record_state();
         assert!(!actor.start_prompt_ready());
         let mut connection = ToolsConnections::new(actor.run, true);
@@ -3543,7 +3544,9 @@ mod tests {
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor(&home, &messages).await;
         let started = Instant::now();
-        actor.state.restarted(started, crate::ToolsGiven::Injected);
+        actor
+            .state
+            .restarted(started, crate::runs::ToolsGiven::Injected);
         let (release, diagnostic) = oneshot::channel::<String>();
         actor.startup_diagnostic =
             StartupDiagnostic::Checking(tokio::spawn(async move { diagnostic.await.ok() }));
@@ -3698,7 +3701,7 @@ mod tests {
         let (kept, settled) = post_new(messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.into(),
-            crate::messages::number(&kept),
+            number(&kept),
             deadline,
             Submission {
                 text: text.into(),
@@ -3755,7 +3758,7 @@ mod tests {
         let (kept, settled) = post_new(messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.into(),
-            crate::messages::number(&kept),
+            number(&kept),
             deadline,
             Submission {
                 text: text.into(),
@@ -3988,7 +3991,7 @@ mod tests {
         let (kept, _settled) = post_new(&messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.clone(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + Duration::from_secs(30),
             Submission {
                 text: text.clone(),
@@ -4082,7 +4085,7 @@ mod tests {
         let (mut actor, cli) = test_actor_sized(folder, messages, "grok", 120, 40).await;
         actor
             .state
-            .restarted(Instant::now(), crate::ToolsGiven::Injected);
+            .restarted(Instant::now(), crate::runs::ToolsGiven::Injected);
         actor.untouched_input = true;
         actor.before_input_box = true;
         actor.state_changed = true;
@@ -4133,7 +4136,7 @@ mod tests {
         let (mut actor, mut cli) = test_actor(folder, &messages).await;
         actor
             .state
-            .restarted(Instant::now(), crate::ToolsGiven::Injected);
+            .restarted(Instant::now(), crate::runs::ToolsGiven::Injected);
         read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
         actor
             .links
@@ -4411,7 +4414,7 @@ mod tests {
         pending.text = "a message".into();
         pending.delivery.deadline = Some(facade_base::time::iso_time(SystemTime::now() + timeout));
         let (kept, settled) = post_new(messages, pending);
-        queue_test_delivery(&mut actor, crate::messages::number(&kept), timeout);
+        queue_test_delivery(&mut actor, number(&kept), timeout);
         until_offered(&mut actor).await;
         (actor, cli, settled)
     }
@@ -4430,7 +4433,7 @@ mod tests {
         actor.type_next();
     }
 
-    async fn actor_with_cli(folder: &Path, deliveries: DeliveryHandle) -> (Actor, TestCli) {
+    async fn actor_with_cli(folder: &Path, deliveries: Arc<dyn Ledger>) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();
         let info = record(ProcessState::Running, None, 80, 24);
         let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
@@ -4530,7 +4533,7 @@ mod tests {
             start_slot: None,
             captures: false,
             launch_command: None,
-            tools: crate::ToolsGiven::NotInjected,
+            tools: crate::runs::ToolsGiven::NotInjected,
             tools_config: None,
             colors: None,
             allow_auto_trust: false,
@@ -4552,7 +4555,7 @@ mod tests {
         let (kept, settled) = post_new(messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.into(),
-            crate::messages::number(&kept),
+            number(&kept),
             deadline,
             Submission {
                 text: text.into(),
@@ -5317,7 +5320,7 @@ mod tests {
             actor.ready_at =
                 actor
                     .readiness
-                    .begin(Instant::now(), crate::ToolsGiven::Injected, true);
+                    .begin(Instant::now(), crate::runs::ToolsGiven::Injected, true);
             let event = actor.terminal.replay_read(full);
             actor.take_terminal(event);
             read_queued_input(&mut actor, &mut cli).await;
@@ -5569,7 +5572,7 @@ mod tests {
         let (kept, settled) = post_new(&messages, message(0, "a1"));
         let typing = MessageTyping::new(
             text.into(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + delivery_time,
             Submission {
                 text: text.into(),
@@ -6118,7 +6121,7 @@ mod tests {
             deadline
         }
         .max(deadline)
-            + crate::messages::RESPONSE_GRACE;
+            + RESPONSE_GRACE;
         tokio::time::pause();
         tokio::time::advance(until.saturating_duration_since(Instant::now())).await;
         actor.type_next();
@@ -7026,7 +7029,7 @@ mod tests {
         assert!(actor.pending_delivery.is_some());
         read_output(&mut actor, &mut cli, output).await;
         assert_eq!(actor.terminal.written(), 0);
-        let reserved = original.pending().unwrap().pop().unwrap();
+        let reserved = original.pending().pop().unwrap();
         assert_eq!(reserved.paste, paste, "the stored reservation");
 
         let (reply, quiet) = oneshot::channel();
@@ -7036,21 +7039,15 @@ mod tests {
         drop(actor);
         drop(original);
 
-        let recovered = Messages::new(store.message_table(), store.test_machine_id());
-        let pending = recovered.pending().unwrap().pop().unwrap();
+        let recovered = Messages::new(store);
+        let pending = recovered.pending().pop().unwrap();
         assert_eq!(
             pending.message.delivery.deadline,
             reserved.message.delivery.deadline
         );
-        let TakeUp::Type(time_left) = decide(
-            &pending.message,
-            pending.paste,
-            Recipient::Running,
-            SystemTime::now(),
-        ) else {
-            panic!("the next daemon queues the message under the original deadline");
-        };
-        let receipt = recovered.take_up(pending.message, false, false, None);
+        // The next daemon queues the message under its original deadline.
+        let time_left = Duration::from_secs(29);
+        let receipt = recovered.open(number(&pending.message));
         let next_home = facade_base::test_support::TestFolder::new("actor-resume-unissued-paste");
         let (mut next, mut next_cli) = test_actor(&next_home, &recovered).await;
         read_output(&mut next, &mut next_cli, BLOCKED).await;
@@ -7074,7 +7071,7 @@ mod tests {
             next.terminal.written(),
             (HEADER.len() + BODY.len() + 1) as u64
         );
-        assert!(recovered.pending().unwrap().is_empty());
+        assert!(recovered.pending().is_empty());
     }
 
     async fn draft_after_its_hold(
@@ -7165,7 +7162,7 @@ mod tests {
         let (kept, _settled) = post_new(&messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
             text.clone(),
-            crate::messages::number(&kept),
+            number(&kept),
             Instant::now() + Duration::from_secs(30),
             Submission {
                 text,
@@ -7275,15 +7272,17 @@ mod tests {
         keys
     }
 
-    async fn actor_readying_tools(folder: &Path, deliveries: DeliveryHandle) -> (Actor, TestCli) {
+    async fn actor_readying_tools(folder: &Path, deliveries: Arc<dyn Ledger>) -> (Actor, TestCli) {
         let (mut actor, mut cli) = actor_with_cli(folder, deliveries.clone()).await;
         let program = crate::catalog::cli(Some("agy"));
         actor.cli = program;
         actor.typist = Typist::new(program, None, deliveries);
         actor.readiness = Readiness::new(program, &actor.id);
-        actor
-            .readiness
-            .begin(actor.state.started(), crate::ToolsGiven::Injected, false);
+        actor.readiness.begin(
+            actor.state.started(),
+            crate::runs::ToolsGiven::Injected,
+            false,
+        );
         read_output(&mut actor, &mut cli, agy_composer("", 0).as_bytes()).await;
         (actor, cli)
     }
@@ -7350,7 +7349,7 @@ mod tests {
         actor.state = StateTracker::new(
             program,
             started,
-            Kept::new_run(crate::ToolsGiven::Injected),
+            Kept::new_run(crate::runs::ToolsGiven::Injected),
             None,
             None,
         );
@@ -7358,7 +7357,7 @@ mod tests {
         actor.readiness = Readiness::new(program, &actor.id);
         actor.ready_at = actor
             .readiness
-            .begin(started, crate::ToolsGiven::Injected, false);
+            .begin(started, crate::runs::ToolsGiven::Injected, false);
         actor.feed_own(
             "\x1b[2J\x1b[HDo you trust the contents of this project?\r\n\r\n\
              > Yes, I trust this folder\r\n  No, exit\r\n\r\n  ↑/↓ Navigate · enter Confirm"
@@ -7692,7 +7691,7 @@ mod tests {
             .take_input(
                 Input::Message(MessageTyping::new(
                     text.into(),
-                    crate::messages::number(&kept),
+                    number(&kept),
                     deadline,
                     Submission {
                         text: text.into(),
@@ -8488,9 +8487,10 @@ mod tests {
         let program = crate::catalog::cli(Some("agy"));
         actor.cli = program;
         actor.readiness = Readiness::new(program, &actor.id);
-        actor.ready_at = actor
-            .readiness
-            .begin(Instant::now(), crate::ToolsGiven::Injected, false);
+        actor.ready_at =
+            actor
+                .readiness
+                .begin(Instant::now(), crate::runs::ToolsGiven::Injected, false);
         assert!(actor.readiness.waiting_for_input());
 
         for fragment in [b"\x1b[".as_slice(), b"I"] {

@@ -9,13 +9,13 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
+use facade_base::service::blocking_in_place;
 use facade_kernel::reading::Frame;
 use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
 use tokio::task::JoinHandle;
 
 use super::SCROLLBACK_ROWS;
 use super::frames::Frames;
-use crate::blocking_in_place;
 use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
 use codec::*;

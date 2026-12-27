@@ -275,6 +275,18 @@ struct All {
     broken: Box<[CatalogError]>,
 }
 
+/// The program's catalog, as [`Catalog::installed`] gives it.
+pub fn catalog() -> &'static Catalog {
+    Catalog::installed()
+}
+
+/// The CLI with this rule name in the program's catalog. None for a program without a rule, and for
+/// a rule this build does not have. A rule that cannot be read counts as none here too, which only
+/// a broken build has.
+pub fn cli(rule: Option<&str>) -> Option<&'static Cli> {
+    catalog().get(rule?).ok().flatten()
+}
+
 impl Catalog {
     /// Creates a catalog that loads each registration on first use.
     pub const fn new(registrations: &'static [Registration]) -> Self {

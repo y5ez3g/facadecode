@@ -199,7 +199,7 @@ impl KeeperLink {
                 }
                 Ok(copy) => {
                     if kind == RunKind::Start {
-                        crate::gate_for_test("after-run-start-response");
+                        service::gate_for_test("after-run-start-response");
                     }
                     let identity = ProcessIdentity {
                         pid: process.pid,
@@ -238,7 +238,7 @@ impl KeeperLink {
         }
         drop(reservation);
         if started.is_ok() && kind == RunKind::Start {
-            crate::pause_for_test("after-run-start");
+            service::pause_for_test("after-run-start");
         }
         started
     }
@@ -272,7 +272,7 @@ impl KeeperLink {
             caller: if was_stopping { None } else { caller },
             save_creator_stop,
         };
-        crate::gate_for_test("before-keeper-stop");
+        service::gate_for_test("before-keeper-stop");
         let result = keeper
             .stop(
                 &StopArgs {
@@ -304,11 +304,12 @@ impl KeeperLink {
             .cloned()
             .or_else(|| self.runs.identity(id))
             .is_some_and(|process| {
-                crate::blocking_in_place(|| {
+                service::blocking_in_place(|| {
                     facade_base::stop_receipt::exists(&self.framework, id, &process)
                 })
                 .unwrap_or_else(|error| {
-                    crate::log(
+                    facade_base::log::write(
+                        "daemon",
                         "warn",
                         &format!("could not read the creator stop of {id}: {error}"),
                     );
@@ -528,7 +529,7 @@ impl KeeperLink {
             };
             match result {
                 Ok(keeper) => {
-                    crate::gate_for_test("before-accepting-startup-keeper-hello");
+                    service::gate_for_test("before-accepting-startup-keeper-hello");
                     if service::live_holder(&self.framework, Service::Keeper)?.as_ref()
                         != Some(&holder)
                     {

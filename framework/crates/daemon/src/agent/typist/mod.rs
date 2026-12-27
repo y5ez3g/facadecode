@@ -18,10 +18,11 @@ use super::reading::Reading;
 use facade_base::api_v1::daemon::InputStep;
 use facade_base::key_input::{Key, MAX_INPUT_BYTES, MAX_KEYS};
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::service::gate_for_test;
 use facade_base::system::{SYSTEM, System};
 use facade_base::{
     model::agent::WaitKind,
-    model::message::{DeliveryFailure, TextWritten},
+    model::message::{DeliveryFailure, Sender, TextWritten},
     model::terminal::first_control,
 };
 use facade_kernel::catalog::Cli;
@@ -31,10 +32,9 @@ use facade_kernel::typing::{self, ConsoleTyping, Modes, TypedInput, console_time
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use super::ledger::{Begin, Ledger, Outcome, failure_warning};
 use super::person::{ComposerKey, PersonKeys};
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
-use crate::Sender;
-use crate::messages::{DeliveryHandle, Outcome};
 
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
@@ -513,6 +513,29 @@ enum DeliveryPhase {
 }
 
 impl Batch {
+    /// The batch that types `message` as `text`, which takes `needs` to write, from `now` until
+    /// its delivery must end.
+    fn new(
+        message: MessageTyping,
+        text: String,
+        now: Instant,
+        until: Instant,
+        needs: Duration,
+    ) -> Batch {
+        Batch {
+            posting: posting::Posting::default(),
+            messages: vec![message],
+            text,
+            began: now,
+            paste_deadline: until,
+            hold_until: until.min(now + needs + KEYS_HELD_TIMEOUT),
+            edited: false,
+            phase: DeliveryPhase::AwaitingPaste,
+            enter_written: false,
+            evidence: DeliveryEvidence::Pending,
+        }
+    }
+
     fn trace(&self, stage: &'static str, n: u64) {
         for message in &self.messages {
             facade_base::perf_mark!(stage, facade_base::perf::MessageKey(message.number), n);
@@ -583,7 +606,7 @@ pub(crate) struct Typist {
     /// What the input showed when last read (MSG-54).
     seen: posting::Seen,
     pub(super) native_working: bool,
-    deliveries: DeliveryHandle,
+    deliveries: Arc<dyn Ledger>,
     cli: Option<&'static Cli>,
     /// How the CLI takes typing where it reads console input records.
     console: Option<ConsoleTyping>,
@@ -629,7 +652,7 @@ impl FailureNote {
         };
         let mut line = format!(
             "{}: {evidence}",
-            crate::messages::failure_warning(&self.from, self.number, to, reason)
+            failure_warning(&self.from, self.number, to, reason)
         );
         line.push_str(&format!("; cli {cli}"));
         if let Some((generation, record)) = screen {
@@ -641,7 +664,7 @@ impl FailureNote {
 
 /// Settles `numbers` as `outcome` says, and notes each of them still open that fails.
 fn settle_noting(
-    deliveries: &DeliveryHandle,
+    deliveries: &dyn Ledger,
     failed: &mut Vec<FailureNote>,
     numbers: &[u64],
     outcome: Outcome,
@@ -666,7 +689,7 @@ impl Typist {
     pub(crate) fn new(
         cli: Option<&'static Cli>,
         console: Option<ConsoleTyping>,
-        deliveries: DeliveryHandle,
+        deliveries: Arc<dyn Ledger>,
     ) -> Typist {
         Self {
             view: None,
@@ -794,7 +817,7 @@ impl Typist {
                 batch.enter_written = true;
                 batch.trace("c1.typist.enter", 1);
                 #[cfg(debug_assertions)]
-                crate::gate_for_test("message-enter-written");
+                gate_for_test("message-enter-written");
             }
         }
         if let Some(call) = self.current.take_if(|c| c.strokes.is_empty()) {
@@ -865,7 +888,7 @@ impl Typist {
         }
         let pending: Vec<_> = self.inbox.drain(..).collect();
         settle_noting(
-            &self.deliveries,
+            self.deliveries.as_ref(),
             &mut self.failed,
             &numbers(&pending),
             Outcome::untyped(DeliveryFailure::Ended),
@@ -1076,7 +1099,7 @@ impl Typist {
     fn emit_call(&mut self, now: Instant, offset: u64, modes: Modes) -> Step {
         let expired = |c: &mut Typing| c.start_by.is_some_and(|at| at <= now);
         if let Some(call) = self.current.take_if(expired) {
-            let error = crate::effect_deadline_passed();
+            let error = ErrorBody::deadline_passed();
             let _ = call.answer.map(|a| a.send(Err(error)));
             return Step::wait(Some(now));
         }
@@ -1196,7 +1219,7 @@ impl Typist {
             self.receipt = None;
         }
         settle_noting(
-            &self.deliveries,
+            self.deliveries.as_ref(),
             &mut self.failed,
             &numbers(&batch.messages),
             outcome,
@@ -1239,7 +1262,7 @@ impl Typist {
             self.submitted = Some((*last.submission).clone());
         }
         settle_noting(
-            &self.deliveries,
+            self.deliveries.as_ref(),
             &mut self.failed,
             &numbers(messages),
             outcome,
@@ -1262,7 +1285,7 @@ impl Typist {
         if self.paste_rule().is_none() {
             let messages: Vec<_> = self.inbox.drain(..).collect();
             settle_noting(
-                &self.deliveries,
+                self.deliveries.as_ref(),
                 &mut self.failed,
                 &numbers(&messages),
                 Outcome::untyped(DeliveryFailure::Unsupported),
@@ -1298,21 +1321,27 @@ impl Typist {
                 .enumerate()
                 .min_by_key(|(_, message)| (!message.prompt, message.number))
                 .expect("at least one message");
-            let (number, may_probe) = (next.number, next.may_probe);
+            let (number, may_probe, due) = (next.number, next.may_probe, next.deadline);
             let retracted = next.retracted.clone();
             // MSG-54. The box is read even while nothing may be written, for the deadline's report.
             match self.begin(now, &seen, may_probe, retracted.as_ref()) {
                 Err(at) => wake = wake.into_iter().chain(at).min(),
                 Ok(()) if !may_write => {}
                 Ok(()) => {
-                    crate::gate_for_test("before-paste-begins");
-                    if let Some(granted) = self.deliveries.begin_paste(&[number]) {
-                        let next = self.inbox.remove(index).expect("admitted message");
-                        if granted.is_empty() {
+                    gate_for_test("before-paste-begins");
+                    let text = self.pasted_text(&self.inbox[index]);
+                    let needs = console_time(self.console, &text);
+                    match self.deliveries.begin_paste(number, now, due, needs) {
+                        Begin::NotNow => {}
+                        Begin::Gone => {
+                            self.inbox.remove(index);
                             return Step::wait((!self.inbox.is_empty()).then_some(now));
                         }
-                        let batch = self.batch_for(next, now);
-                        return self.post(batch, now, modes, may_write, &seen);
+                        Begin::Until(until) => {
+                            let next = self.inbox.remove(index).expect("admitted message");
+                            let batch = Batch::new(next, text, now, until, needs);
+                            return self.post(batch, now, modes, may_write, &seen);
+                        }
                     }
                 }
             }
@@ -1320,36 +1349,16 @@ impl Typist {
         Step::wait(wake.into_iter().chain(paused).min())
     }
 
-    /// The batch that types `next`, with its deadline moved for the time its paste takes.
-    fn batch_for(&mut self, next: MessageTyping, now: Instant) -> Batch {
-        let mut text = next.text.clone();
+    /// The text that goes in for `message`, as this CLI's composer keeps it.
+    fn pasted_text(&self, message: &MessageTyping) -> String {
+        let mut text = message.text.clone();
         if self.drops_final_breaks {
             text.truncate(without_final_breaks(&text).len());
         }
-        if !next.prompt && needs_paste_space(&text) {
+        if !message.prompt && needs_paste_space(&text) {
             text.push(' ');
         }
-        let estimate = console_time(self.console, &text);
-        let until = next
-            .deadline
-            .max(now + estimate + crate::delivery_limit())
-            .min(now + crate::MAX_TERMINAL_SEND);
-        if until != next.deadline {
-            self.deliveries.move_deadline(&[next.number], until);
-        }
-        let hold_until = until.min(now + estimate + KEYS_HELD_TIMEOUT);
-        Batch {
-            posting: posting::Posting::default(),
-            messages: vec![next],
-            text,
-            began: now,
-            paste_deadline: until,
-            hold_until,
-            edited: false,
-            phase: DeliveryPhase::AwaitingPaste,
-            enter_written: false,
-            evidence: DeliveryEvidence::Pending,
-        }
+        text
     }
 
     fn expire_inbox(&mut self, now: Instant, reason: DeliveryFailure) {
@@ -1365,7 +1374,12 @@ impl Typist {
             true
         });
         let outcome = Outcome::untyped(reason);
-        settle_noting(&self.deliveries, &mut self.failed, &expired, outcome);
+        settle_noting(
+            self.deliveries.as_ref(),
+            &mut self.failed,
+            &expired,
+            outcome,
+        );
     }
 
     fn expire_reserved_paste(
@@ -1382,7 +1396,7 @@ impl Typist {
             seen: None,
         };
         if settle_noting(
-            &self.deliveries,
+            self.deliveries.as_ref(),
             &mut self.failed,
             &numbers(&batch.messages),
             outcome,
@@ -1440,7 +1454,7 @@ impl Typist {
     fn send_submission(&mut self, batch: Batch) -> Step {
         let write = self.encoded(TypedInput::Submit, Modes::default());
         self.batch = Some(batch);
-        crate::gate_for_test("message-enter");
+        gate_for_test("message-enter");
         Step::delivery(write, DeliveryWrite::Submit, None)
     }
 }
@@ -1512,10 +1526,12 @@ mod tests {
     use facade_kernel::input_box::new_symbol;
 
     use super::*;
-    use crate::messages::Messages;
+    use crate::agent::ledger::tests::{
+        self as kept, DELIVERY_LIMIT, Messages, Settled, messages, number, post_new,
+    };
 
     fn test_messages() -> Arc<Messages> {
-        crate::messages::tests::messages().0
+        messages().0
     }
 
     const ANY: Modes = Modes {
@@ -2194,13 +2210,12 @@ mod tests {
     }
 
     /// What its send is told of a message, once it is settled.
-    type Told = tokio::sync::watch::Receiver<Option<crate::messages::Settled>>;
+    type Told = tokio::sync::watch::Receiver<Option<Settled>>;
 
     /// A message as [`message`] keeps it, with what its send is told.
     fn message_told(post: &Messages, text: &str, deadline: Instant) -> (MessageTyping, u64, Told) {
-        let (posted, told) =
-            crate::messages::tests::post_new(post, crate::messages::tests::message(0, "a1"));
-        let number = crate::messages::number(&posted);
+        let (posted, told) = post_new(post, kept::message(0, "a1"));
+        let number = number(&posted);
         let said = Submission {
             text: text.into(),
             sender: Sender {
@@ -2222,7 +2237,7 @@ mod tests {
             post.message(&format!("m{number}")).is_none(),
             "#m{number} is withdrawn"
         );
-        let Some(crate::messages::Settled::Withdrawn(message)) = told.borrow().clone() else {
+        let Some(Settled::Withdrawn(message)) = told.borrow().clone() else {
             panic!("#m{number}'s send was told nothing");
         };
         let delivery = message.delivery;
@@ -2389,11 +2404,7 @@ mod tests {
         let (typing, number) = message(&post, "hello", start + Duration::from_secs(30));
         typist.deliver(typing);
         terminal.step(&mut typist, start, ANY);
-        assert_eq!(
-            post.read("a1", &Default::default()).unwrap().messages.len(),
-            1,
-            "a read takes it before its paste"
-        );
+        assert_eq!(post.read("a1").len(), 1, "a read takes it before its paste");
         terminal.person_key = None;
         terminal.step(&mut typist, start + Duration::from_secs(3), ANY);
         assert!(terminal.write_all().is_empty());
@@ -2411,7 +2422,7 @@ mod tests {
         let (typing, number) = message(&post, "hello", start + Duration::from_secs(30));
         typist.deliver(typing);
         let read_by_the_agent = || {
-            post.read("a1", &Default::default()).unwrap();
+            post.read("a1");
             InputObservation {
                 current: input(InputState::Usable),
                 native_wait: None,
@@ -2485,7 +2496,7 @@ mod tests {
     /// step, and pastes once the beginning is recorded.
     #[test]
     fn a_paste_whose_beginning_cannot_be_recorded_waits_and_is_tried_again() {
-        let (post, store) = crate::messages::tests::messages();
+        let (post, store) = messages();
         let mut typist = typist_for("fake", &post);
         let mut terminal = Terminal {
             reading: input(InputState::Usable),
@@ -3677,7 +3688,7 @@ mod tests {
     /// ever writing it.
     #[test]
     fn msg_33_a_reservation_that_cannot_be_released_writes_nothing() {
-        let (post, store) = crate::messages::tests::messages();
+        let (post, store) = messages();
         let mut typist = typist_for("fake", &post);
         typist.stored = Some(stored_box());
         let terminal = Terminal::default();
@@ -3698,10 +3709,7 @@ mod tests {
         store.set_read_only(false);
         let released = step(&mut typist, start + READ_INTERVAL);
         assert!(released.write.is_empty() && !typist.pasting());
-        assert_eq!(
-            post.read("a1", &Default::default()).unwrap().messages.len(),
-            1
-        );
+        assert_eq!(post.read("a1").len(), 1);
         assert!(
             step(&mut typist, start + 2 * READ_INTERVAL)
                 .write
@@ -3944,7 +3952,6 @@ mod tests {
             assert_eq!(
                 s.post
                     .pending()
-                    .unwrap()
                     .iter()
                     .filter(|p| p.paste.is_some())
                     .count(),
@@ -3963,7 +3970,7 @@ mod tests {
             s.see(ms + 430, "");
             assert!(s.at(ms + 431).is_empty());
             assert_eq!(became(&s.post, id), TYPED);
-            assert!(s.post.pending().unwrap().iter().all(|p| p.paste.is_none()));
+            assert!(s.post.pending().iter().all(|p| p.paste.is_none()));
         }
     }
 
@@ -4029,7 +4036,7 @@ mod tests {
             let transfer = CONSOLE.per_char * (length as u32 + 3 + u32::from(length != 0));
             let begin = s.start + Duration::from_secs(9);
             let end = (s.start + limit)
-                .max(begin + transfer + crate::delivery_limit())
+                .max(begin + transfer + DELIVERY_LIMIT)
                 .min(begin + Duration::from_secs(300));
             assert!(!s.at(9000).is_empty());
             assert_eq!(s.typist.delivery_deadline(), end);

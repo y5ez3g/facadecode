@@ -25,7 +25,7 @@ flowchart LR
 
 | Child | Owns | Reports to the layer through |
 | --- | --- | --- |
-| [messages](#messages) | Message numbers in the inbox transaction, delivery state, inbox reads and settlement | `MessageTable`, `DeliveryHandle`, `Messages::read_inbox` |
+| [messages](#messages) | Message numbers in the inbox transaction, delivery state, inbox reads and settlement | `MessageTable`, the agent's `Ledger` as `DeliveryHandle`, `Messages::read_inbox` |
 | [runs](#runs) | The keeper connection, the run registry, run folders, plugins and session following | `RunEvent`, `ExitSink` |
 | [records](#records) | Agent numbers, default names and target lookup within the caller's reach | return values |
 | [windows and locations](#windows-and-locations) | Location reading, start preflight and worktree creation | return values |
@@ -106,7 +106,7 @@ the private reply receipt. The persisted original remains identifiable after the
   (MSG-2, MSG-4, MSG-10). Cross-machine sends keep their route before forwarding (MSG-45).
   A private receipt is available to retry lookup. Inbox and history queries only see visible mail.
 - `MessageTable` gives Post the stored records and the settlement transaction. The actor submits
-  paste and delivery facts through `DeliveryHandle`, and relays read through `Messages::read_inbox`.
+  paste and delivery facts through its `Ledger`, which `DeliveryHandle` implements, and relays read through `Messages::read_inbox`.
 
 ### runs
 
@@ -130,6 +130,9 @@ runs, each run's terminal and exit, its files and plugin, and the session its CL
     `RunExit { run, exit, stopped }`.
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
+  - Before a start: `check_version(entry, program, folder, env, args, budget)` refuses a CLI too old for its
+    rule, and `creator_environment(read, cli)` and `restore_launch_environment(env, source)` give a launch from
+    inside a run the environment without what that run added.
   - Start and resume, in this order: `reserve_start() -> StartReservation`,
     `reservation.wait_for_keeper()` and `prepare_managed(RunRequest, address, context)`.
     `RunRequest` carries the launch options and any CLI session. The address and context supply the

@@ -418,7 +418,7 @@ impl KeeperClient {
     pub fn ping(self: &Arc<Self>) {
         let connection = Arc::clone(self);
         tokio::spawn(async move {
-            crate::gate_for_test("before-first-keeper-ping");
+            service::gate_for_test("before-first-keeper-ping");
             let mut closed = connection.closed();
             while !*closed.borrow() {
                 let _ = connection

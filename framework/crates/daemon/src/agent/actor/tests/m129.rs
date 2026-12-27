@@ -56,7 +56,7 @@ async fn enter_ready(
         .take_input(
             Input::Message(MessageTyping::new(
                 M129.into(),
-                crate::messages::number(&kept),
+                number(&kept),
                 Instant::now() + Duration::from_secs(20),
                 Submission {
                     text: M129.into(),

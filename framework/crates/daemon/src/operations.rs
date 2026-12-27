@@ -17,7 +17,7 @@ use facade_base::{model::agent::AgentRef, model::message::MessageRef};
 use facade_base::{
     model::agent::{AgentsUpdate, ManagedAgent, ManagedAgentState, ToolsState},
     model::machine::location_id,
-    model::message::Message,
+    model::message::{Message, Sender},
 };
 use facade_kernel::launch::LaunchOrigin;
 use std::path::Path;
@@ -33,8 +33,8 @@ use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
 use crate::windows::Destination;
 use crate::{
-    Cancel, Daemon, Sender, StartKey, agent_number, an_hour_ago, blocking, effect_time_left,
-    gate_for_test, log, pause_for_test,
+    Cancel, Daemon, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, gate_for_test,
+    log, pause_for_test,
 };
 
 /// The stop worker's wait for exit, including the keeper request and its hang-up grace.
@@ -817,7 +817,7 @@ impl Daemon {
             rule: built_in.map(|cli| cli.name().to_owned()),
             captures: prepared.captures,
             launch_command: prepared.launch_command.take(),
-            deliveries: self.messages.delivery_handle(),
+            deliveries: Arc::new(self.messages.delivery_handle()),
             observed_loss: false,
             state: StateStart {
                 trust_note: prepared.files.trust_note(),
@@ -827,7 +827,7 @@ impl Daemon {
                 keeper_stopping: false,
                 started: process_start_instant(&started.process),
                 process: Some(started.process),
-                start_slot: Some(slot),
+                start_slot: Some(Box::new(slot)),
             },
         };
         let handle =
@@ -971,7 +971,7 @@ impl Daemon {
                 .runs
                 .environment_of(id)
                 .map_err(|err| unreadable(err.to_string()))?;
-            command_line::creator_environment(read, cli).map_err(|why| unreadable(why.into()))
+            crate::runs::creator_environment(read, cli).map_err(|why| unreadable(why.into()))
         })
     }
 
@@ -1489,7 +1489,7 @@ impl Daemon {
             pid: started.pid,
             started: process_start_instant(&started.process),
             birth: Some(started.process.birth),
-            start_slot: Some(slot),
+            start_slot: Some(Box::new(slot)),
             captures: prepared.captures,
             launch_command: prepared.launch_command.take(),
             tools: prepared.tools,

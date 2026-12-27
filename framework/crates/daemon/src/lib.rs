@@ -64,13 +64,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 use facade_base::api_v1::{ApiVersion, daemon as wire};
 use facade_base::model::agent::AgentsUpdate;
-use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::new_boot_id;
 use facade_base::process::ProcessState;
 use facade_base::programs::Held;
-use facade_base::service::{self as base_service, Locked, StartupChannel};
+use facade_base::service::{
+    self as base_service, Locked, StartupChannel, blocking_in_place, gate_for_test, pause_for_test,
+};
 use facade_base::startup::DaemonProgress;
-use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use agent::{AgentCommand, AgentHandle, Screens};
@@ -153,9 +154,6 @@ fn agent_number(id: &str) -> u64 {
     digits.parse().unwrap_or(u64::MAX)
 }
 
-/// The person, as a message's sender or recipient names it.
-pub(crate) const HUMAN: &str = "human";
-
 /// A request is scoped to its caller and the machine holding the start.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StartKey {
@@ -187,43 +185,6 @@ pub(crate) enum SavedReader {
     WindowsShell,
 }
 
-/// Who said something to an agent: an agent, by ID and its name then, or the person.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Sender {
-    /// An agent ID, or [`HUMAN`].
-    pub(crate) from: String,
-    pub(crate) from_name: Option<String>,
-}
-
-impl Sender {
-    pub(crate) fn person() -> Sender {
-        Sender {
-            from: HUMAN.into(),
-            from_name: None,
-        }
-    }
-}
-
-/// How a run's CLI was given Facade Framework's tools.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ToolsGiven {
-    /// Not given: the CLI has no rule, or its rule gives none.
-    #[default]
-    NotInjected,
-    /// Given: the CLI starts Facade Framework's MCP server.
-    Injected,
-    /// Its rule gives them, but Facade Framework could not; the log says why.
-    NotGiven,
-}
-
-pub(crate) fn effect_deadline_passed() -> ErrorBody {
-    ErrorBody::new(
-        Reason::OperationTimeout,
-        "The request deadline passed before execution",
-    )
-}
-
 /// Time left to begin the effect itself. Request-key receipt lookups may outlive this budget.
 pub(crate) fn effect_time_left(deadline: Option<Instant>) -> Result<Option<Duration>, ErrorBody> {
     deadline
@@ -231,7 +192,7 @@ pub(crate) fn effect_time_left(deadline: Option<Instant>) -> Result<Option<Durat
             deadline
                 .checked_duration_since(Instant::now())
                 .filter(|left| !left.is_zero())
-                .ok_or_else(effect_deadline_passed)
+                .ok_or_else(ErrorBody::deadline_passed)
         })
         .transpose()
 }
@@ -263,38 +224,6 @@ impl Cancel {
 
 fn log(level: &str, message: &str) {
     facade_base::log::write("daemon", level, message);
-}
-
-/// A test barrier: holds here while a test asks, in debug builds only. On a worker of the
-/// multi-thread runtime its other tasks move to another thread first.
-pub(crate) fn gate_for_test(point: &str) {
-    #[cfg(debug_assertions)]
-    if std::env::var("FACADE_TEST_GATES")
-        .is_ok_and(|gates| gates.split(',').any(|gate| gate == point))
-        && tokio::runtime::Handle::try_current().is_ok_and(|handle| {
-            handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
-        })
-    {
-        tokio::task::block_in_place(|| base_service::gate_for_test(point));
-        return;
-    }
-    base_service::gate_for_test(point);
-}
-
-/// A test pause, in debug builds only.
-pub(crate) fn pause_for_test(point: &str) {
-    base_service::pause_for_test(point);
-}
-
-/// Runs blocking work, such as a store write, on this thread; on a worker of the multi-thread
-/// runtime, the worker's other tasks move to another thread first.
-pub(crate) fn blocking_in_place<T>(work: impl FnOnce() -> T) -> T {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-            tokio::task::block_in_place(work)
-        }
-        _ => work(),
-    }
 }
 
 /// Runs blocking work on a blocking worker; a failure is an internal error.

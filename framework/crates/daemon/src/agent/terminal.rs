@@ -1157,6 +1157,7 @@ mod tests {
     use facade_base::terminal::{TestCli, key_down_records, key_down_records_len, test_terminal};
 
     use super::*;
+    use crate::agent::ledger::tests::messages;
     use crate::agent::typist::Typist;
 
     fn opened() -> (Terminal, TestCli) {
@@ -1214,7 +1215,7 @@ mod tests {
     #[tokio::test]
     async fn msg_37_omp_s_paste_cut_inside_a_record_closes_with_key_records() {
         let program = crate::catalog::cli(Some("omp"));
-        let (messages, _) = crate::messages::tests::messages();
+        let (messages, _) = messages();
         let mut typist = Typist::new(program, None, messages.delivery_handle());
         typist.set_typing(facade_kernel::typing::key_records(program.unwrap(), true));
         let end = typist.paste_closer();
