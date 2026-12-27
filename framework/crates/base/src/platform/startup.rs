@@ -1,7 +1,7 @@
 //! The current attempt to wake a home, and the facts each process can report about that attempt.
 //! Claims and outcomes share a startup lock. A separate open file reference survives launch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +21,8 @@ pub use wait::StartupWait;
 
 pub const NO_PROGRESS: Duration = Duration::from_secs(75);
 pub const TOTAL: Duration = Duration::from_secs(180);
+/// How long a command may still be following a startup attempt. This exceeds [`TOTAL`].
+const FOLLOWED_FOR: Duration = Duration::from_secs(10 * 60);
 const MAX_RECORD: u64 = 16 * 1024;
 
 pub(super) const GENERATION_ENV: &str = "FACADE_STARTUP_GENERATION";
@@ -1155,6 +1157,54 @@ pub fn acknowledge(framework: &Path, dispatch: &DispatchedFailure) -> io::Result
     Ok(())
 }
 
+/// Deletes obsolete startup folders (LIFE-49). Keeps the folders for the attempt that started this
+/// process, the current attempt, unreported failures and attempts that began within the last 10
+/// minutes. Invalid timestamps, including ones in the future after a reboot, do not count as
+/// recent. Continues after a deletion fails and returns the first error.
+pub fn delete_old_attempts(framework: &Path) -> io::Result<()> {
+    delete_old_attempts_at(framework, now())
+}
+
+fn delete_old_attempts_at(framework: &Path, at: u64) -> io::Result<()> {
+    let root = directory(framework);
+    // Hold the startup lock while listing attempts so we never see a partial claim. IDs are never
+    // reused, so we can release the lock before deleting folders.
+    let (attempts, needed) = {
+        let _ordering = startup_order(&root)?;
+        let attempts = fs::read_dir(&root)?
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| valid_generation(name))
+            .collect::<Vec<_>>();
+        let needed = pending_failures(&root)?
+            .into_iter()
+            .map(|(_, _, failure)| failure.generation)
+            .chain(read(&root.join("current")).map(|current| current.trim().to_owned()))
+            .chain(std::env::var(GENERATION_ENV))
+            .collect::<HashSet<_>>();
+        (attempts, needed)
+    };
+    let followed_since = at.saturating_sub(nanos(FOLLOWED_FOR));
+    let mut first_error = Ok(());
+    for generation in attempts {
+        if needed.contains(&generation)
+            || Attempt::of(framework, &generation)
+                .is_some_and(|attempt| attempt.origin.started >= followed_since)
+        {
+            continue;
+        }
+        let folder = root.join(generation);
+        if let Err(error) = fs::remove_dir_all(&folder)
+            && first_error.is_ok()
+        {
+            first_error = Err(io::Error::new(
+                error.kind(),
+                format!("{}: {error}", folder.display()),
+            ));
+        }
+    }
+    first_error
+}
+
 pub fn live(framework: &Path) -> io::Result<bool> {
     Ok(service::live_holder(framework, Service::Keeper)?.is_some()
         || service::live_holder(framework, Service::Daemon)?.is_some())
@@ -1225,6 +1275,53 @@ mod tests {
         drop(order);
         assert!(try_startup_order(&home.0).is_ok());
         drop(inherited);
+    }
+
+    #[test]
+    fn life_49_only_the_attempts_still_needed_are_kept() {
+        let home = Home::new();
+        let framework = &home.0;
+        let begin = || Attempt::begin(framework).unwrap();
+        let old = begin();
+        let from_an_earlier_boot = begin();
+        let origin = Origin {
+            started: u64::MAX,
+            ..from_an_earlier_boot.origin.clone()
+        };
+        save(&from_an_earlier_boot.directory.join("origin"), &origin).unwrap();
+        let unreported = begin();
+        unreported
+            .enqueue_failure(&Failure {
+                generation: unreported.generation.clone(),
+                process: own_identity().unwrap(),
+                stage: "opening the store".into(),
+                reason: "file is not a database".into(),
+                log: framework.join("logs/daemon.log"),
+            })
+            .unwrap();
+        let current = begin();
+        // The clock counts from the system's start, which can be less than 10 minutes ago. The
+        // cleanups therefore run at later times instead of the attempts beginning earlier.
+        let begun = now();
+        let delete_after = |age: Duration| delete_old_attempts_at(framework, begun + nanos(age));
+        let assert_kept = |attempts: &[&Attempt]| {
+            for kept in attempts {
+                assert!(kept.directory.join("origin").is_file(), "{kept:?}");
+            }
+        };
+
+        delete_after(FOLLOWED_FOR / 2).unwrap();
+        assert_kept(&[&old, &unreported, &current]);
+        assert!(!from_an_earlier_boot.directory.exists());
+
+        delete_after(FOLLOWED_FOR + Duration::from_secs(1)).unwrap();
+        assert_kept(&[&unreported, &current]);
+        assert!(!old.directory.exists());
+        assert_eq!(
+            Attempt::current(framework).unwrap().generation,
+            current.generation
+        );
+        assert_eq!(pending_failures(&directory(framework)).unwrap().len(), 1);
     }
 
     #[test]

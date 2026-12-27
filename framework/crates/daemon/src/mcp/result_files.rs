@@ -1,40 +1,41 @@
 //! The result files under `framework/results/` that tools wrote when a result was too long for their
-//! answer, readable by this user alone. A file's name says what it holds and when it may go:
+//! answer, readable by this user alone. A file's name says what it holds and when it may go.
 //!
-//! - `screen-<time>-<process>-<n>.txt`: a screen, deleted after 30 days;
+//! - The daemon deletes screen files (`screen-<time>-<process>-<n>.txt`) and agent lists
+//!   (`agents-<time>-<process>-<n>.json`) after 30 days.
 //! - `messages-m<first>-<time>-<process>-<n>.json`: messages, deleted once its first, oldest
-//!   message is no longer kept (LIFE-46);
-//! - `agents-<time>-<process>-<n>.json`: a list of agents, never deleted.
+//!   message is no longer kept (LIFE-46).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const SCREEN: &str = "screen-";
+const AGENTS: &str = "agents-";
 const MESSAGES: &str = "messages-";
 
-/// How long a screen's file is kept.
-const SCREEN_KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long to keep screen and agent list files.
+const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The folder of result files in the Facade Framework folder `framework`.
 pub(crate) fn results_folder(framework: &Path) -> PathBuf {
     framework.join("results")
 }
 
-/// Deletes the result files in `folder` that no one can use any more, at `now`: a screen's after 30
-/// days, and messages' once their first message is no longer kept, as `kept` says of a message's
-/// number. Other files stay.
+/// Deletes expired result files in `folder` as of `now`. Screen and agent list files expire 30 days
+/// after their last modification. A message file expires if its name lacks a valid first message
+/// number or `kept` returns false for that number. Leaves other files untouched.
 pub(crate) fn clean_results(folder: &Path, now: SystemTime, kept: &dyn Fn(u64) -> bool) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let unused = if name.starts_with(SCREEN) {
+        let unused = if name.starts_with(SCREEN) || name.starts_with(AGENTS) {
             let modified = entry.metadata().and_then(|metadata| metadata.modified());
             modified
                 .ok()
                 .and_then(|modified| now.duration_since(modified).ok())
-                .is_some_and(|age| age > SCREEN_KEPT_FOR)
+                .is_some_and(|age| age > KEPT_FOR)
         } else if name.starts_with(MESSAGES) {
             first_message_of(&name).is_none_or(|first| !kept(first))
         } else {

@@ -347,7 +347,7 @@ impl Lifecycle {
         }
     }
 
-    /// Waits for screen writers and exit drains, removes the daemon socket, and exits the process.
+    /// Waits for screen writers and exit drains, removes the daemon's endpoints, and exits the process.
     async fn finish_and_exit(&self, activity: &impl LifecycleActivity) -> ! {
         loop {
             activity.close_runs().await;
@@ -356,10 +356,7 @@ impl Lifecycle {
             }
             tokio::time::sleep(WRITERS_INTERVAL).await;
         }
-        if let Ok(socket) = facade_base::paths::daemon_socket() {
-            let _ = std::fs::remove_file(socket);
-        }
-        std::process::exit(0)
+        crate::remove_endpoints_and_exit()
     }
 }
 

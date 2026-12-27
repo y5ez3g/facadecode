@@ -98,8 +98,15 @@ pub const fn ssh_supports_control_master() -> bool {
     cfg!(not(windows))
 }
 
-/// Creates the current user's private, short control directory for this Facade home.
-/// Returns no directory on systems without support for OpenSSH connection reuse.
+/// Returns the path to this Facade home's SSH control folder.
+#[cfg(unix)]
+fn control_path(home: &Path) -> anyhow::Result<PathBuf> {
+    Ok(super::socket_paths::socket_dir()?.join(format!("ssh-{}", crate::paths::home_key(home))))
+}
+
+/// Creates the private SSH control folder if necessary and checks its ownership and permissions
+/// (NET-58). The system may clear `/tmp`, and OpenSSH needs the folder for its control socket.
+/// Returns `None` on platforms without connection sharing.
 pub fn ssh_control_dir(home: &Path) -> anyhow::Result<Option<PathBuf>> {
     #[cfg(unix)]
     {
@@ -107,8 +114,7 @@ pub fn ssh_control_dir(home: &Path) -> anyhow::Result<Option<PathBuf>> {
         use std::io::ErrorKind;
         use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 
-        let directory = super::socket_paths::socket_dir()?
-            .join(format!("ssh-{}", crate::paths::home_key(home)));
+        let directory = control_path(home)?;
         if let Err(error) = DirBuilder::new().mode(0o700).create(&directory)
             && error.kind() != ErrorKind::AlreadyExists
         {
@@ -129,6 +135,18 @@ pub fn ssh_control_dir(home: &Path) -> anyhow::Result<Option<PathBuf>> {
         let _ = home;
         Ok(None)
     }
+}
+
+/// Removes the control folder only if it is empty (NET-58). The user's `ControlPersist` setting can
+/// keep a connection open after the daemon exits. OpenSSH needs the socket to reuse or close that
+/// connection.
+pub fn remove_ssh_control_dir(home: &Path) {
+    #[cfg(unix)]
+    if let Ok(directory) = control_path(home) {
+        let _ = std::fs::remove_dir(directory);
+    }
+    #[cfg(windows)]
+    let _ = home;
 }
 
 /// Arguments for OpenSSH. The remote home is encoded so every remote shell sees it as one word.
@@ -1350,4 +1368,27 @@ fn ssh_pipe(access: u32) -> std::io::Result<(std::os::windows::io::OwnedHandle, 
         .custom_flags(FILE_FLAG_OVERLAPPED)
         .open(&name)?;
     Ok((ours, theirs))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn net_58_the_control_folder_is_made_again_and_removed_only_when_empty() {
+        let home = std::env::temp_dir().join(format!("facade-ssh-test-{}", crate::random_u64()));
+        let folder = ssh_control_dir(&home).unwrap().unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(ssh_control_dir(&home).unwrap().unwrap(), folder);
+        assert!(folder.is_dir(), "made again after the system cleaned it");
+
+        let socket = folder.join("socket");
+        std::fs::write(&socket, []).unwrap();
+        remove_ssh_control_dir(&home);
+        assert!(socket.exists(), "a connection is still shared");
+
+        std::fs::remove_file(&socket).unwrap();
+        remove_ssh_control_dir(&home);
+        assert!(!folder.exists());
+    }
 }

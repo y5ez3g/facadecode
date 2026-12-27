@@ -17,17 +17,19 @@ to speak of, so every other crate can depend on it and it depends on none of the
   and the error shows the path received. An implicit installation uses the
   default spelling when it names that same directory. If it already has a daemon, the Shell can use the
   v1 spelling supplied by the process named in that home's lock.
-- The services' sockets: on macOS and Linux the socket folder `/tmp/facade-framework-<uid>/` and
-  `keeper-<key>.sock` and `daemon-<key>.sock` in it; on Windows the named pipes
-  `\\.\pipe\facade-framework-keeper-<key>` and `\\.\pipe\facade-framework-daemon-<key>`, which let in
-  the service's account alone, across Windows logon sessions (SEC-14).
+- The services' sockets. On macOS and Linux, `/tmp/facade-framework-<uid>/` contains `keeper-<key>.sock`
+  and `daemon-<key>.sock`. Its `ssh-<key>/` subfolder holds the control sockets for shared SSH
+  connections (NET-58). On Windows, the named pipes `\\.\pipe\facade-framework-keeper-<key>` and
+  `\\.\pipe\facade-framework-daemon-<key>` let in the service's account alone, across Windows logon
+  sessions (SEC-14).
 - `framework/keeper.lock` and `framework/daemon.lock`, and the record in each. Both services use the same
   30-day retention policy for their own log in `framework/logs/`.
 - `framework/startup/` holds local startup attempts, with progress and outcomes tied to a generation and
   the PID and birth of the service. Startup order verifies the live candidates, seals the previous
   attempt and issues a claim. A separate inherited file reference keeps the claim until the Keeper
   takes its lock, even if the launcher ends first. The `programs.lock` section selects and publishes
-  the program set after the claim.
+  the program set after the claim. After restoring the saved agent records, the daemon asks Base to
+  delete obsolete startup folders (LIFE-49).
 - `framework/clean-end` holds the departing daemon's build ID after a clean takeover drain.
   Base owns the note's path, format and access. Daemon Lifecycle determines when the terminal
   output has drained and when recovery consumes the note.

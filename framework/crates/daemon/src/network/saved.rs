@@ -245,7 +245,7 @@ impl Network {
             &local.build,
             wake,
             may_install,
-            self.0.control_dir.as_deref(),
+            self.control_dir().as_deref(),
             || wire::initial_frames(&local, advertise::encode(self.machines())),
         )
         .await?;

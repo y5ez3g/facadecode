@@ -89,7 +89,8 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/bin/` | Installer | Installed builds, the `facade` and `facade-mcp` launchers and, on macOS, `.keeper/facade`, which every keeper starts from (START-66) |
 
 Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
-pipes on Windows (DAPI-1).
+pipes on Windows (DAPI-1). On macOS and Linux, the `ssh-<key>/` folder beside the daemon and keeper sockets holds
+the control sockets for shared SSH connections (NET-58).
 
 ### Project entry records
 
@@ -154,7 +155,8 @@ authenticated table for the hop in question.
 | Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
 | Run folder | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
 | Log lines | 30 days | Hourly prune by each service |
-| `results/` files | Screens 30 days; message files while their first message is kept; agent lists kept | Hourly sweep |
+| `results/` files | Screens and agent lists for 30 days. Message files until the daemon deletes their first message. | At daemon startup and hourly |
+| `startup/` attempts | Until the next daemon startup at which the folder is no longer needed (LIFE-49) | Daemon start |
 | Project entry record | While a run uses its file | The file's last run's end; daemon start after recovery |
 
 ### Migrations

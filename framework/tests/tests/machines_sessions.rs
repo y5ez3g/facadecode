@@ -333,6 +333,44 @@ fn net_26_list_agents_answers_in_time_when_a_machine_never_answers() {
     );
 }
 
+/// The daemon makes the folder of its shared SSH connections when it dials, makes it again after
+/// the system cleaned `/tmp`, and removes it when it exits.
+#[cfg(unix)]
+#[test]
+fn net_58_a_saved_connection_survives_a_cleaned_tmp_and_leaves_no_folder() {
+    let local = TestHome::new("control-laptop");
+    let remote = TestHome::new("control-devbox");
+    install_machine_ssh(
+        &[("laptop", &local), ("devbox", &remote)],
+        &test_binaries().facade,
+    );
+    name_machine(&local, "laptop");
+    let remote_id = name_machine(&remote, "devbox");
+    let socket = local.daemon_socket();
+    let key = socket.file_stem().unwrap().to_str().unwrap();
+    let folder = socket.with_file_name(key.replace("daemon-", "ssh-"));
+    assert!(!folder.exists(), "the daemon has dialed no machine");
+
+    add_saved(&local, "devbox", &remote);
+    for _ in 0..2 {
+        // The next command dials the saved connection again.
+        remote.kill_home_processes();
+        assert!(
+            wait_until(LOADED_TIMEOUT, || machine_json(&local, &remote_id)
+                .is_some_and(|row| row["state"] != "online")),
+            "devbox still looks connected"
+        );
+        let _ = std::fs::remove_dir(&folder);
+        local.run_facade_ok(&["list", "--machine", "devbox"]);
+        assert!(folder.is_dir(), "{}", local.daemon_log());
+    }
+
+    let daemon = process_identity(local.daemon_pid().expect("local daemon"));
+    send_signal(daemon.pid as i32, libc::SIGTERM);
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&daemon)));
+    assert!(!folder.exists(), "{}", local.daemon_log());
+}
+
 #[test]
 fn dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");

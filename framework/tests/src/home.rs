@@ -776,6 +776,7 @@ impl Drop for TestHome {
         // Remove sockets left by killed processes.
         let _ = std::fs::remove_file(self.keeper_socket());
         let _ = std::fs::remove_file(self.daemon_socket());
+        facade_base::ssh::remove_ssh_control_dir(&self.path);
         if std::env::var_os("FACADE_SCENARIO_KEEP").is_none()
             && let Some(base) = self.path.parent()
         {

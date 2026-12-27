@@ -873,6 +873,25 @@ fn a_late_shell_hello_uses_the_remaining_window_for_the_same_daemon() {
     }
 }
 
+#[test]
+fn life_49_a_starting_daemon_deletes_the_startup_attempts_no_one_needs() {
+    let home = TestHome::new("startup-old");
+    let startup = home.path.join("framework/startup");
+    let old = startup.join("0123456789abcdef");
+    facade_base::files::create_private_folder_all(&old).unwrap();
+    // As a start before the system last started left it.
+    let origin = json!({ "started": u64::MAX, "owner": { "pid": 1, "birth": "1" } });
+    std::fs::write(old.join("origin"), origin.to_string()).unwrap();
+    home.run_facade_ok(&["list"]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || !old.exists()),
+        "{}",
+        home.daemon_log()
+    );
+    let current = std::fs::read_to_string(startup.join("current")).unwrap();
+    assert!(startup.join(current).join("succeeded").is_file());
+}
+
 fn backdate_startup(home: &TestHome, elapsed_seconds: u64, progress_ago_seconds: u64) {
     let startup = home.path.join("framework/startup");
     let generation = std::fs::read_to_string(startup.join("current")).unwrap();

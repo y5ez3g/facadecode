@@ -231,6 +231,17 @@ fn log(level: &str, message: &str) {
     facade_base::log::write("daemon", level, message);
 }
 
+/// Removes the daemon socket and, if empty, the SSH control folder, then exits (NET-58).
+pub(crate) fn remove_endpoints_and_exit() -> ! {
+    if let Ok(socket) = facade_base::paths::daemon_socket() {
+        let _ = std::fs::remove_file(socket);
+    }
+    if let Ok(home) = facade_base::paths::facade_home() {
+        facade_base::ssh::remove_ssh_control_dir(&home);
+    }
+    std::process::exit(0)
+}
+
 /// Runs blocking work on a blocking worker; a failure is an internal error.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
@@ -574,7 +585,6 @@ async fn start_and_serve(
     let home = framework
         .parent()
         .expect("framework is inside the Facade home");
-    let control_dir = facade_base::ssh::ssh_control_dir(home)?;
     let network = Network::new(
         wire::ConnectedMachine {
             machine_id: opened.machine_id.clone(),
@@ -584,7 +594,7 @@ async fn start_and_serve(
             ssh_cleans_processes: facade_base::system::ssh_cleans_processes(Duration::from_secs(1))
                 .await,
         },
-        control_dir,
+        Some(home.to_path_buf()),
         network_events,
     );
     let daemon = Arc::new(Daemon::new(
@@ -651,6 +661,16 @@ async fn start_and_serve(
         daemon.changes.subscribe(),
     ));
     tokio::spawn(sweep_every_hour(daemon.clone()));
+    // LIFE-49. A Facade home can contain thousands of old startup folders. Delete them in the
+    // background so clients need not wait.
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = facade_base::startup::delete_old_attempts(&framework) {
+            log(
+                "warn",
+                &format!("could not clean up old startup folders: {error}"),
+            );
+        }
+    });
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = server::bind()?;
     facade_base::perf_mark!("c6.daemon.listening", "");

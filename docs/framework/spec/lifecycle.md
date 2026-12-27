@@ -177,8 +177,8 @@ stateDiagram-v2
     A command that reaches the same home through a symbolic link uses the daemon already running there.
 45. **LIFE-45** Each service writes its own log in `framework/logs/` and drops lines older than 30 days. A person's
     client can read the last 200 lines of the daemon's log; a model cannot.
-46. **LIFE-46** Messages are kept 30 days. A Guest not heard from for 30 days ends. Long tool results are deleted
-    with what they hold: a screen's after 30 days, messages' with their first message.
+46. **LIFE-46** Messages are kept 30 days. A Guest not heard from for 30 days ends. The daemon deletes screen and
+    agent list files after 30 days and message files when it deletes their first message.
 47. **LIFE-47** At recovery the daemon deletes the screen and run folders of agents that have no record.
 48. **LIFE-48** For Grok Build, whose session is chosen at launch, Facade Framework picks a new session ID (a random
     version 4 UUID) for each start and passes it with `-s`; the run's session file holds it from the launch, so
@@ -197,6 +197,10 @@ stateDiagram-v2
     compares the nearest Grok process's PID and birth identity with the current active run; a nested CLI,
     missing identity or reused PID cannot replace that run's session. No session is inferred from the screen
     or recent files. After the CLI saves the new session, stop and resume uses that session.
+49. **LIFE-49** Each attempt to start the services has a folder in `framework/startup/` that records its progress and
+    outcome. After restoring the saved agent records, the daemon deletes old startup folders in the background. It
+    keeps the folders for the attempt that started it, the current attempt, unreported failures and attempts begun in
+    the last 10 minutes. A command may still be following a recent attempt.
 
 ### Commands
 
@@ -270,22 +274,24 @@ Paths are inside the Facade home unless they say otherwise.
 
 | Path | Holds | Written by | Kept |
 | --- | --- | --- | --- |
-| `facade.json` | Settings: `yolo`, `names`, CLI entries | The person; Facade Framework only reads it | Until the person changes it |
+| `facade.json` | Settings: `yolo`, `names`, CLI entries | The person; Facade Framework writes a template when it is missing (SET-2) | Until the person changes it |
 | `framework/facade.db` (with `-wal`, `-shm`) | The store: machine identity, counters, agent records, messages, Guests, saved connections, removal causes | Daemon | Ended records 30 days after exit; messages 30 days; counters and removal causes always |
 | `framework/daemon.lock`, `framework/keeper.lock` | Which process serves this home | Daemon, keeper | Always |
 | `framework/logs/daemon.log`, `framework/logs/keeper.log` | Each service's log, its standard error | Daemon, keeper | Lines from the last 30 days; no size cap |
 | `framework/screens/<aN>/` | The agent's screen log and state file | Daemon | Until its record goes |
 | `framework/runs/<aN>/<random>/` | The current run's session file, tool configuration and aliases | Daemon | Replaced by a resume; deleted with the record |
 | `framework/runs/<aN>/creator-stop` | A creator's stop the keeper accepted | Keeper | Retired with the run folders |
-| `framework/results/` | Tool results too long for an answer | Daemon | Screens 30 days; messages while their first message is kept; agent lists never deleted |
+| `framework/results/` | Tool results too long for an answer | Daemon | Screens and agent lists for 30 days. Message files until the daemon deletes their first message. |
 | `framework/bin/<build>/` and the launchers | Installed builds | Installer, takeover | The current, previous and running builds and those changed in the last 10 minutes |
 | `framework/bin/.keeper/facade` | On macOS, the program every keeper starts from (START-66) | Keeper start | Always; given the selected build's program before a keeper starts |
 | `framework/clean-end` | The departing daemon's note of a clean handover | Daemon | Until the next daemon reads it |
 | `framework/plugin-claims/` | Ownership of Antigravity plugins placed by 0.0.1 | Daemon | Until their last run ends |
-| `framework/startup/` | Startup attempts, one folder per generation | Launchers and the keeper | Never deleted |
+| `framework/project-entries/` | What Facade Framework wrote to project entry files, and what they held before (STORE-16) | Daemon | Until the last run using the file ends and the daemon cleans up the file |
+| `framework/startup/` | Startup attempts, one folder per generation | Launchers, the keeper and the daemon | Until the next daemon startup at which the folder is no longer needed (LIFE-49) |
 | `framework/ssh/` | Dedicated SSH keys | See `network.md` | See there |
 | `extension/` | Facade Extension workspace state and Pins | Facade Extension | Not covered here |
 | `/tmp/facade-framework-<uid>/` (macOS, Linux) | `daemon-<key>.sock`, `keeper-<key>.sock` | Daemon, keeper | Removed when the service exits |
+| `/tmp/facade-framework-<uid>/ssh-<key>/` (macOS, Linux) | The control sockets of shared SSH connections (NET-58) | Daemon, OpenSSH | Removed on daemon exit if empty |
 
 ### Scenarios
 
@@ -409,9 +415,10 @@ Known limits of stopping a CLI's processes (LIFE-16):
 | LIFE-43 | WHEN the daemon receives a handover request, THE daemon MUST refuse it if the proposed build is no newer than its own, would replace a release with a development build, shares no daemon API version with it, or fails to support the keeper's negotiated API version while CLIs are running. Otherwise, it MUST stage the build, allow up to 3 s for calls to finish, record a clean exit, send `closing` and exit. The keeper MUST keep the CLIs running. | `framework/crates/facade/src/daemon_client.rs` `connect_with_takeover`, `ask_to_take_over`; `framework/crates/daemon/src/lifecycle/takeover.rs` `Lifecycle::take_over`, `Lifecycle::prepare_takeover`, `Lifecycle::hand_over`; `framework/crates/base/src/build.rs` `takes_over`, `needs_own_home` | `framework/tests/tests/takeover.rs` `life_43_net_37_a_newer_build_s_command_takes_over_while_agents_run`, `life_43_net_36_the_daemon_refuses_a_takeover_by_an_equal_or_older_build`, `life_43_net_36_37_a_development_build_does_not_replace_a_release`, `life_43_net_39_a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends` | implemented |
 | LIFE-44 | WHEN a program locates the Facade home, IT MUST use an absolute `FACADE_HOME`, refuse a relative one, treat an empty one as unset, and otherwise use `.facade` in `HOME` or `USERPROFILE`. WHERE a running daemon uses another path to the same Facade home, THE Shell MUST connect to that daemon. | `framework/crates/base/src/paths.rs` `facade_home`, `home_from`, `framework_dir`; `framework/crates/base/src/platform/service.rs` `alternate_daemon_socket` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents`, `life_44_a_command_reaches_a_home_s_daemon_under_another_spelling` | implemented |
 | LIFE-45 | THE daemon and keeper MUST each prune their own log in `framework/logs/` to the last 30 days (the daemon at start and hourly, the keeper on its first turn and hourly), and THE daemon MUST give a person's client at most 200 lines with the home written `~` and refuse a model. | `framework/crates/daemon/src/lifecycle/log_file.rs` `prune`, `last_lines`; `framework/crates/keeper/src/lib.rs` `prune_log_if_due`; `framework/crates/base/src/log.rs` `prune` | `framework/crates/base/src/log.rs` `old_lines_go_with_the_lines_that_follow_them`; `framework/tests/tests/protocol.rs` `the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused` | implemented |
-| LIFE-46 | WHEN the daemon starts and every hour, THE daemon MUST delete messages older than 30 days, end Guests unheard for 30 days, and delete screen result files older than 30 days and message result files whose first message is gone. | `framework/crates/daemon/src/lib.rs` `Daemon::sweep`, `sweep_every_hour`; `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/mcp/result_files.rs` `clean_results`; `framework/crates/daemon/src/presence.rs` `Daemon::end_unheard_guests` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_starts`; `framework/tests/tests/mcp.rs` `life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use`; `framework/crates/daemon/src/guests/mod.rs` `a_kept_guest_ends_at_start_for_a_machine_start_or_30_days_each_on_its_own` | implemented |
+| LIFE-46 | WHEN the daemon starts and every hour thereafter, THE daemon MUST delete messages older than 30 days, end Guests it has not heard from for 30 days, delete screen and agent list files older than 30 days and delete message files whose first message is no longer stored. | `framework/crates/daemon/src/lib.rs` `Daemon::sweep`, `sweep_every_hour`; `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/mcp/result_files.rs` `clean_results`; `framework/crates/daemon/src/presence.rs` `Daemon::end_unheard_guests` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_starts`; `framework/tests/tests/mcp.rs` `life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use`; `framework/crates/daemon/src/guests/mod.rs` `a_kept_guest_ends_at_start_for_a_machine_start_or_30_days_each_on_its_own` | implemented |
 | LIFE-47 | WHEN the daemon recovers, IT MUST delete screen and run folders whose agent has no record, and MUST keep those of unreadable records. | `framework/crates/kernel/src/runtime/mod.rs` `Runtime::recover`; `framework/crates/kernel/src/runtime/agent/mod.rs` `Screens::delete_without_records`; `framework/crates/kernel/src/runtime/runs/mod.rs` `Runs::delete_folders_without_records` | none | implemented |
 | LIFE-48 | WHEN a CLI whose rule captures its session at launch (Grok Build) starts, THE daemon MUST pick a new random version 4 UUID, pass it with the rule's `session.new` arguments (`-s <id>`) and write it to the run's session file at launch, and WHERE the person's words give a value to one of the rule's `session.options`, THE daemon MUST instead pass no `session.new` arguments and write that value in its one spelling; IF the words hold one of the rule's `session.needs_id` options without a session ID in one of the rule's `session.id` forms as its value, THEN the start MUST be refused before the CLI runs, naming the option as written; a resume MUST pass `session.resume` (`--resume <id>`) and IF the CLI has not saved that session, THEN it MUST be refused (LIFE-24); native `SessionStart` events MUST update the existing session file only when the nearest Grok process matches the current active run by PID and birth identity; nested, missing or reused process identities MUST leave the launch or last attributed ID unchanged. | `framework/crates/kernel/src/launch.rs` `new_session`; `framework/crates/kernel/src/session.rs` `Capture::Launch`; `framework/crates/kernel/src/arguments.rs` `untold_session`; `framework/crates/kernel/src/entries.rs` `Entry::launch_options`; `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `Preparation::compose`; `framework/crates/facade/src/hooks.rs` `session_hook_is_current_run`; `framework/crates/daemon/src/store/mod.rs` `Store::session_hook_run` | `framework/crates/drivers/src/grok/session.rs` `a_grok_start_picks_its_session_id`, `a_grok_start_records_the_session_its_words_name`; `framework/crates/drivers/src/grok/launch.rs` `grok_refuses_a_start_whose_session_it_cannot_tell`; `framework/tests/tests/own_session.rs` `grok_records_and_resumes_the_session_its_words_name`, `grok_refuses_a_start_that_does_not_name_its_session`; `framework/tests/tests/providers.rs` `grok_starts_takes_messages_and_resumes_its_session`, `grok_cannot_resume_a_session_without_a_prompt`, `a_session_grok_saved_outside_facade_is_resumed`; `framework/tests/tests/own_session.rs` `grok_resumes_the_session_selected_by_its_attributed_native_hook`; `framework/crates/facade/src/hooks.rs` `shared_session_hook_requires_the_nearest_cli_and_its_birth` | implemented |
+| LIFE-49 | WHEN the daemon finishes restoring the saved agent records, THE daemon MUST delete obsolete folders in `framework/startup/` without delaying clients. It MUST keep the folders for the attempt that started it, the current attempt, any attempt with an unreported failure and any attempt that began within the last 10 minutes. | `framework/crates/base/src/platform/startup.rs` `delete_old_attempts`; `framework/crates/daemon/src/lib.rs` `start_and_serve` | `framework/crates/base/src/platform/startup.rs` `life_49_only_the_attempts_still_needed_are_kept`; `framework/tests/tests/lifecycle.rs` `life_49_a_starting_daemon_deletes_the_startup_attempts_no_one_needs` | implemented |
 
 ### Invariants
 
@@ -493,11 +500,9 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    `framework/crates/daemon/src/stops.rs` `Daemon::stop_selection` and `framework/crates/daemon/src/resume.rs`
    `Daemon::api_resume`). The MCP tools never send these calls, so only raw API clients see it. Options: a message
    per operation.
-6. **Data kept with no end.** `agents-*.json` result files (`framework/crates/daemon/src/mcp/result_files.rs`
-   `clean_results`), `agent_removals` rows (`framework/crates/daemon/src/store/mod.rs` `Store::delete_listed`) and
-   the generation folders of `framework/startup/` (`framework/crates/base/src/platform/startup.rs` removes only a
-   pending failure note once it is dispatched) are never deleted. Effect: slow growth of small files and rows.
-   Options: expire them with the 30-day window; or keep, as each is small.
+6. **Data retained indefinitely.** The daemon never deletes `agent_removals` rows
+   (`framework/crates/daemon/src/store/mod.rs` `Store::delete_listed`). The table grows slowly. Rows could expire
+   after 30 days or stay indefinitely because each is small.
 7. **Exit time of a closed terminal.** `framework/crates/kernel/src/runtime/mod.rs` `Runtime::recover_agent` dates a
    `terminal_closed` exit when the next daemon notices it, which can be long after the CLI's end. Effect: the record is
    kept 30 days from that later time. Options: keep; or date it from the last known activity.
