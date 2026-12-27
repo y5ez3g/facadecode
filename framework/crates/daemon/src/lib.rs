@@ -18,8 +18,8 @@
 //! record, and saves what the run reports.
 //!
 //! This level keeps the list of agents, the store and every write across its tables, and the
-//! order in which the parts are called (`agents.rs`, `operations.rs`, `delivery.rs`,
-//! `presence.rs`, `topics.rs`, `relays.rs`, `service.rs`, `recovery.rs`).
+//! order in which the parts are called (`agents.rs`, `operations.rs`, `stops.rs`, `recovery.rs`,
+//! `delivery.rs`, `notices.rs`, `presence.rs`, `topics.rs`, `relays.rs`, `service.rs`).
 
 #![expect(
     clippy::result_large_err,
@@ -43,6 +43,7 @@ mod command_replies;
 mod delivery;
 mod machine_service;
 mod network_operations;
+mod notices;
 mod operations;
 mod presence;
 mod recovery;
@@ -55,7 +56,6 @@ mod startup_slots;
 mod stops;
 mod store;
 mod topics;
-mod waits;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -644,7 +644,7 @@ async fn start_and_serve(
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
     daemon.runtime.serve();
     if let Some(results) = daemon.messages.take_results() {
-        tokio::spawn(delivery::deliver_results(daemon.clone(), results));
+        tokio::spawn(notices::deliver_results(daemon.clone(), results));
     }
     tokio::spawn(follow_session_names(
         daemon.clone(),

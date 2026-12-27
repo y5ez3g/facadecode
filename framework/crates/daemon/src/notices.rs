@@ -1,30 +1,40 @@
-//! Creator watchdog notices and authenticated delivery to the recipient's system inbox.
+//! What Facade Framework itself tells an agent or a Guest: that an agent it started waits, is in
+//! Error or ended, that one of its sends failed, and the result of a start it asked for. Each goes
+//! into the recipient's inbox. The machine that holds the inbox takes it only from the machine that
+//! it is about.
 
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use facade_base::address::selector as addresses;
 use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{
     ANSWER_WAIT, AgentRef, ManagedAgent, Stopper, WaitKind, error_words, exit_words,
 };
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::machine::MachineIdentity;
 use facade_base::model::message::{
-    DeliveryFailure, DeliveryStatus, FACADE, Message, Sender, send_failure_text,
+    Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, MessageRef, Sender, StartOutcome,
+    TextWritten, send_failure_text, start_result_text_at,
 };
 use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use crate::agents::AgentHandle;
 use crate::api;
-use crate::delivery::pending_message;
+use crate::delivery::{pending_message, settled_answer};
 use crate::lifecycle::Work;
-use crate::messages::{self, Due, Posted, PromptNotice, PromptWatch, Settled};
-use crate::{Daemon, log};
+use crate::machine_service::machine_address_part;
+use crate::messages::{
+    self, Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled,
+};
+use crate::result_waits::start_key;
+use crate::{Daemon, gate_for_test, log};
 use facade_kernel::runtime::{Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
@@ -408,6 +418,147 @@ impl Daemon {
         message.from_machine_id = (source != self.machine_id).then(|| source.to_string());
         message
     }
+
+    /// Reports the settlement of an Inbox send marked at admission for its verified sender.
+    pub(crate) fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
+        let (delivery, withdrawn) = match settled {
+            Some(Settled::Kept(message)) => (message.delivery, false),
+            Some(Settled::Withdrawn(message) | Settled::WithdrawnWhileWaiting { message, .. }) => {
+                (message.delivery, true)
+            }
+            Some(Settled::Cancelled) => return,
+            // The inbox was removed after admission, so the submission is unconfirmed.
+            None => (
+                Delivery {
+                    status: DeliveryStatus::Failure,
+                    reason: Some(DeliveryFailure::Ended),
+                    seen: None,
+                    text_written: TextWritten::Unknown,
+                    enter_written: None,
+                    deadline: None,
+                    delivered_via: None,
+                    delivered_at: None,
+                },
+                false,
+            ),
+        };
+        if delivery.status != DeliveryStatus::Failure {
+            return;
+        }
+        let sender = AgentRef {
+            machine_id: sent
+                .from_machine_id
+                .clone()
+                .unwrap_or_else(|| self.machine_id.clone()),
+            agent_id: sent.from.clone(),
+        };
+        self.route_notice(
+            sender,
+            wire::Notice::SendFailed {
+                target: wire::AgentRef {
+                    machine_id: self.machine_id.clone(),
+                    agent_id: sent.to.clone(),
+                },
+                message: wire::MessageRef {
+                    machine_id: self.machine_id.clone(),
+                    message_id: sent.message_id.clone(),
+                },
+                delivery,
+                withdrawn,
+            },
+        );
+    }
+
+    /// Selects the current member subscriptions before keeping one message under one number.
+    pub(crate) async fn accept_start_result(
+        self: &Arc<Self>,
+        caller: &Caller,
+        forwarded: wire::InternalDeliverStartResultArgs,
+        remaining: Option<Duration>,
+    ) -> Result<(), ErrorBody> {
+        let mut args = facade_base::model::message::AgentDeliverStartResultArgs {
+            recipient: api::agent_ref(forwarded.recipient),
+            message: crate::service::stored_message(forwarded.message),
+        };
+        if !matches!(caller, Caller::Terminal { .. })
+            || args.recipient.machine_id != self.machine_id
+            || args.message.from != facade_base::model::message::FACADE
+            || args
+                .message
+                .result
+                .as_ref()
+                .is_none_or(|result| result.agent.machine_id != caller.machine_id())
+        {
+            return Err(ErrorBody::refused(
+                "The start result does not belong to the forwarding machine and local recipient",
+            ));
+        }
+        self.result_waits
+            .release(&start_key(&self.machine_id, &args.message.message_id));
+        args.message.from_machine_id = Some(caller.machine_id().to_string());
+        let due = Due::within(remaining.map(|time| time.as_millis().min(u64::MAX as u128) as u64));
+        args.message.delivery.deadline = Some(due.at);
+        let Some(posted) = self
+            .messages
+            .accept_reserved_result(&args.recipient, &args.message)?
+        else {
+            return Err(ErrorBody::new(
+                Reason::NotFound,
+                "The original creator or its reserved result is gone",
+            ));
+        };
+        let to = &args.recipient.agent_id;
+        let id = &args.message.message_id;
+        let delivered = match posted {
+            Posted::New(message, settled) => {
+                let outcome = self
+                    .deliver_local_result(message, due.instant, settled)
+                    .await;
+                settled_answer(outcome, to, id)?.0
+            }
+            Posted::Earlier(Earlier::Delivering(_, mut settled)) => {
+                let outcome = settled
+                    .wait_for(Option::is_some)
+                    .await
+                    .ok()
+                    .and_then(|outcome| outcome.clone());
+                settled_answer(outcome, to, id)?.0
+            }
+            Posted::Earlier(Earlier::Settled(message) | Earlier::Withdrawn(message)) => message,
+            Posted::Earlier(Earlier::HumanReady(_)) => {
+                return Err(ErrorBody::internal(
+                    "A start result was addressed to the person",
+                ));
+            }
+        };
+        if delivered.delivery.status != DeliveryStatus::Success {
+            return Err(ErrorBody::new(
+                Reason::Unavailable,
+                delivered.delivery.failure_words(to),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn deliver_local_result(
+        &self,
+        message: Message,
+        deadline: tokio::time::Instant,
+        mut settled: watch::Receiver<Option<Settled>>,
+    ) -> Option<Settled> {
+        gate_for_test(if message.result.is_some() {
+            "before-result-delivery"
+        } else {
+            "before-end-notice-delivery"
+        });
+        let to = self.get_agent(&message.to)?;
+        if to.is_guest() || self.hand_to_typist(&to, &message, deadline, false).await {
+            self.messages
+                .settle_by_deadline(messages::number(&message), &mut settled, deadline)
+                .await;
+        }
+        settled.borrow().clone()
+    }
 }
 
 /// Times agent `id`'s incidents, until the agent is removed.
@@ -444,4 +595,86 @@ fn log_notice_error(result: Result<(), ErrorBody>) {
             &format!("could not deliver a notice: {}", error.message),
         );
     }
+}
+
+/// Delivers each result messages wrote, as a message is: to its recipient's typist by its
+/// deadline. A guest's waits for its next turn to take it.
+pub(crate) async fn deliver_results(
+    daemon: Arc<Daemon>,
+    mut results: mpsc::UnboundedReceiver<PostedResult>,
+) {
+    while let Some(result) = results.recv().await {
+        let daemon = daemon.clone();
+        tokio::spawn(async move {
+            match result {
+                PostedResult::Local {
+                    message,
+                    deadline,
+                    settled,
+                } => {
+                    daemon
+                        .deliver_local_result(message, deadline, settled)
+                        .await;
+                }
+                PostedResult::Remote { args, deadline } => {
+                    let target = args.recipient.machine_id.clone();
+                    let owed =
+                        args.message.message_ref.as_ref().map(|reference| {
+                            start_key(&reference.machine_id, &reference.message_id)
+                        });
+                    let caller = Caller::Terminal {
+                        machine_id: daemon.machine_id.clone(),
+                    };
+                    let message = match daemon.public_message(args.message) {
+                        Ok(message) => message,
+                        Err(error) => {
+                            log("warn", &error.message);
+                            if let Some(owed) = owed {
+                                daemon.result_waits.release(&owed);
+                            }
+                            return;
+                        }
+                    };
+                    if let Err(error) = daemon
+                        .routed_call::<wire::InternalDeliverStartResult>(
+                            &target,
+                            &caller,
+                            wire::InternalDeliverStartResultArgs {
+                                recipient: api::wire_ref(&args.recipient),
+                                message,
+                            },
+                            deadline,
+                        )
+                        .await
+                    {
+                        log(
+                            "warn",
+                            &format!("could not deliver the start result: {}", error.message),
+                        );
+                    }
+                    if let Some(owed) = owed {
+                        daemon.result_waits.release(&owed);
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Projects the result's agent and prompt, which both belong to the machine that started it.
+pub(crate) fn render_start_result(
+    result: &StartOutcome,
+    visible: &[MachineIdentity],
+) -> Result<String, ErrorBody> {
+    let agent = result.agent.reference();
+    let selector = machine_address_part(&agent.machine_id, visible)?;
+    let prompt = MessageRef {
+        machine_id: agent.machine_id.clone(),
+        message_id: result.prompt.message_id.clone(),
+    };
+    Ok(start_result_text_at(
+        result,
+        &addresses::format_agent_address(&agent.agent_id, &selector),
+        &addresses::format_message_address(&prompt.message_id, &selector),
+    ))
 }

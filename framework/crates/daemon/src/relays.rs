@@ -485,7 +485,7 @@ impl Daemon {
                 let mut render = page.clone();
                 for message in &mut render.messages {
                     if let Some(result) = &message.result {
-                        message.text = crate::delivery::render_start_result(result, &machines)?;
+                        message.text = crate::notices::render_start_result(result, &machines)?;
                     }
                 }
                 Some(render)

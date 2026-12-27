@@ -1324,7 +1324,7 @@ impl Daemon {
             .or(message.from_name);
         let text = match &message.result {
             Some(result) => {
-                crate::delivery::render_start_result(result, &self.machine_identities()?)?
+                crate::notices::render_start_result(result, &self.machine_identities()?)?
             }
             None => message.text,
         };

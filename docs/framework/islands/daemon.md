@@ -99,16 +99,16 @@ flowchart LR
 | `agents.rs` | Keeps each listed agent's record and accepted stop, joins them with the status of its runs, publishes the result, and saves what each run reports. See [the listed record](#the-listed-record). |
 | `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
 | `operations.rs` | Starts, resumes, renames and removes agents. |
-| `stops.rs`, `stops/batch.rs` | Accept stops, carry them out in admission order and answer everyone who waits for one. |
+| `stops.rs` | Accepts stops, for one agent or a batch across machines, carries them out in admission order and answers everyone who waits for one. |
 | `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
-| `delivery.rs`, `command_replies.rs` | Deliver typed input, messages, initial prompts and results. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
+| `delivery.rs`, `command_replies.rs` | Deliver messages, initial prompts and command-line replies, and take up the messages that the daemon before this one left pending. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
 | `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
 | `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
-| `recovery.rs` | Gives the kernel the agent records to bring back, saves what it learned of them, lists the agents and recovers pending deliveries. |
+| `recovery.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. |
 | `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use the kernel's `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
-| `waits.rs` | Times a managed run's trouble and reports it to its live agent creator, including across machines. |
+| `notices.rs` | Writes and delivers what Facade Framework itself tells an agent or a Guest, including across machines: a managed run's lasting trouble or its end to its live agent creator, a failed send to its sender, and a start's result. |
 
 #### The listed record
 
@@ -410,7 +410,7 @@ Read the code in this order:
 2. `service.rs` dispatches protocol operations and projects public records.
 3. `agents.rs`: `AgentHandle`, one listed agent, and `follow_run`, which takes what its run reports.
 4. `operations.rs` starts a run in `start_in` and handles `resume` and `remove`.
-5. `delivery.rs` routes sends in `route_send`.
+5. `delivery.rs` routes sends in `route_send` and takes up pending messages in `take_up_messages`.
 6. `store/mod.rs`: `Store::open` and the cross-table transactions.
 7. `recovery.rs`: `recover`, which lists the agents before clients are served.
 
