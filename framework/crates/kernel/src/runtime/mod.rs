@@ -59,7 +59,7 @@ use facade_base::test_points::{gate_for_test, mark_for_test};
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::history::SavedSession;
 use facade_kernel::rules::launch::LaunchOrigin;
-use facade_screen::{Reading, TerminalColors};
+use facade_screen::{LastLines, TerminalColors};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -1151,7 +1151,7 @@ impl Agent {
     }
 
     /// The last `lines` lines of the screen, with the status as they were read.
-    pub async fn read_screen(&self, lines: usize) -> Result<(Reading, Status), ErrorBody> {
+    pub async fn read_screen(&self, lines: usize) -> Result<(LastLines, Status), ErrorBody> {
         let (reply, read) = oneshot::channel();
         self.handle
             .send(AgentCommand::ReadScreen { lines, reply })

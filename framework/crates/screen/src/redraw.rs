@@ -79,7 +79,7 @@ impl Screen {
 
     /// Overwrites the visible rows in the active buffer of a terminal at least as large as the
     /// grid. Clears stale row tails and restores the grid's cursor and interactive modes.
-    pub fn redraw_in_viewport_update(&self) -> Vec<u8> {
+    pub fn redraw_visible_rows(&self) -> Vec<u8> {
         let mut redraw = Redraw::new(self);
         redraw.put(DRAW_SETTINGS);
         let mut rows = self.all_rows();
@@ -686,7 +686,7 @@ mod tests {
                 "\x1b[2;1H01234567890123456789\x1b[H\x1b[Ka\t界\x1b[?1h\x1b]2;updated\x07"
                     .as_bytes(),
             );
-            let frame = screen.redraw_in_viewport_update();
+            let frame = screen.redraw_visible_rows();
             assert!(frame.ends_with(&screen.title_output()));
             let updated = viewer.feed(&frame);
             assert!(viewer.on_alternate_screen());
@@ -730,7 +730,7 @@ mod tests {
             screen.redraw_for_attach(false, true),
             screen.redraw_for_attach(true, true),
             screen.redraw_in_viewport(false, true),
-            screen.redraw_in_viewport_update(),
+            screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(decorated));
         }
@@ -1092,7 +1092,7 @@ mod tests {
                 [
                     screen.redraw(false, true),
                     screen.redraw_in_viewport(false, true),
-                    screen.redraw_in_viewport_update(),
+                    screen.redraw_visible_rows(),
                     screen.redraw_for_attach(false, true),
                     screen.redraw_for_attach(true, true),
                     screen.redraw_scrollback_view(0),

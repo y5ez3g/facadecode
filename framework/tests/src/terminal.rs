@@ -246,7 +246,7 @@ impl TestTerminal {
                         screen.feed_observing(
                             &bytes,
                             Some(&mut |update| {
-                                if let facade_screen::InputEvent::Frame(screen, ..) = update {
+                                if let facade_screen::FeedEvent::Frame(screen, ..) = update {
                                     observe(at_ns, screen);
                                 }
                             }),

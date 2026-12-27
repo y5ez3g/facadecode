@@ -860,7 +860,7 @@ mod tests {
     /// The rows kept, the bytes they take and what a read says, after `lines` lines of `line(k)` on
     /// a 120 x 40 screen keeping the daemon's 10,000 rows; and the reference's text of the rows the
     /// compact screen kept.
-    fn flood(lines: usize, line: impl Fn(usize) -> String) -> (usize, usize, Reading) {
+    fn flood(lines: usize, line: impl Fn(usize) -> String) -> (usize, usize, LastLines) {
         let mut screen = Screen::new(120, 40, 10_000);
         let mut reference = reference(120, 40, 10_000);
         let mut most = 0;

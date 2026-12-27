@@ -1940,3 +1940,43 @@ pub(crate) fn not_listed(id: &str) -> ErrorBody {
 pub(crate) fn value_of(value: impl Serialize) -> Value {
     serde_json::to_value(value).expect("protocol value must serialize")
 }
+
+#[cfg(test)]
+mod tests {
+    use facade_base::test_support::TestFolder;
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::agents::tests::{FIVE_SECONDS, daemon, pixel};
+
+    /// `older_lines` means more lines are available above the ones returned. Only `trimmed`
+    /// indicates that the screen has discarded rows.
+    #[tokio::test]
+    async fn term_11_lines_above_the_ones_read_are_not_lines_lost() {
+        let folder = TestFolder::new("lines-above-none-lost");
+        let daemon = daemon(&folder).await;
+        let (agent, mut cli) = pixel(&daemon, None, false).await;
+        // Write enough lines to scroll past the terminal's 24 rows without filling the scrollback
+        // buffer.
+        let lines: Vec<_> = (1..=40).map(|line| format!("line {line}")).collect();
+        let output = format!("\x1b[2J\x1b[H{}", lines.join("\r\n"));
+        cli.write_output(output.as_bytes()).unwrap();
+        let read = timeout(FIVE_SECONDS, async {
+            loop {
+                let read = daemon.read_screen_of(&agent, Some(4), String::new());
+                let read = read.await.unwrap();
+                if read.text.ends_with("line 40") {
+                    break read;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the screen shows the CLI's last line");
+        assert_eq!(read.text, lines[36..].join("\n"));
+        assert_eq!(
+            (read.line_count, read.older_lines, read.trimmed),
+            (4, true, false)
+        );
+    }
+}

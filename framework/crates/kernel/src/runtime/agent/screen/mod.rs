@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock};
 
 use facade_base::task::blocking_in_place;
 use facade_kernel::rules::reading::Frame;
-use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
+use facade_screen::{FeedEvent, ParsedOutput, Screen, TerminalColors};
 use tokio::task::JoinHandle;
 
 use super::SCROLLBACK_ROWS;
@@ -520,7 +520,7 @@ impl LoggedScreen {
     pub(crate) fn feed_observing(
         &mut self,
         bytes: &[u8],
-        observe: &mut dyn FnMut(InputEvent<'_>, &Frames),
+        observe: &mut dyn FnMut(FeedEvent<'_>, &Frames),
     ) -> ParsedOutput {
         self.append_output(bytes);
         let frames = std::mem::take(&mut self.frames);
@@ -538,8 +538,8 @@ impl LoggedScreen {
         }
     }
 
-    pub(crate) fn mark_pending_frame_earlier(&mut self) {
-        self.mutable_screen().mark_pending_frame_earlier();
+    pub(crate) fn mark_input_boundary(&mut self) {
+        self.mutable_screen().mark_input_boundary();
     }
 
     /// Logs a changed size before applying it; may block on disk and takes no lock.

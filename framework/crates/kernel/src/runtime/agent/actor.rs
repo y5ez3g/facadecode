@@ -28,7 +28,7 @@ use facade_base::{
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::reading;
 use facade_kernel::rules::typing;
-use facade_screen::{CursorRowWrites, InputEvent, ParsedOutput, StatusEvent, TerminalColors};
+use facade_screen::{CursorRowWrites, FeedEvent, ParsedOutput, StatusEvent, TerminalColors};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -674,7 +674,7 @@ impl Actor {
         if self.state.uses_native_reports() && self.state.answers_ask() {
             // MSG-48. Keep replayed paint and any frame already open on the earlier side of the
             // boundary: only the CLI's own redraw can show that a question was answered.
-            self.screen_mut().mark_pending_frame_earlier();
+            self.screen_mut().mark_input_boundary();
         }
         let read = self.read_unread_output();
         if read == 0 && !self.screen().is_full() && !self.whole_frame() {
@@ -1265,7 +1265,7 @@ impl Actor {
                 }
                 if matches!(pending.kind, DeliveryWrite::Submit) {
                     self.input_drawn_at = None;
-                    self.screen_mut().mark_pending_frame_earlier();
+                    self.screen_mut().mark_input_boundary();
                 }
                 self.typist
                     .delivery_issued(pending.kind, offset, pending.write.len());
@@ -1401,7 +1401,7 @@ impl Actor {
             || self.terminal.read_starts_at_paste()
             || self.terminal.read_starts_at_draft_edit()
         {
-            self.screen_mut().mark_pending_frame_earlier();
+            self.screen_mut().mark_input_boundary();
         }
         let (fed, drew_input) = self.feed_cli_output(&output);
         self.observe_input_view(received);
@@ -1616,8 +1616,8 @@ impl Actor {
             &mut self.terminal,
         );
         let mut drew_input = None;
-        let mut observe = |event: InputEvent<'_>, frames: &Frames| match event {
-            InputEvent::Status {
+        let mut observe = |event: FeedEvent<'_>, frames: &Frames| match event {
+            FeedEvent::Status {
                 event,
                 start,
                 sync_open,
@@ -1641,7 +1641,7 @@ impl Actor {
                     interrupt_submissions(typist, submitting, terminal, evidence);
                 }
             }
-            InputEvent::Frame(screen, terminal_writes) => {
+            FeedEvent::Frame(screen, terminal_writes) => {
                 let whole = !screen.is_drawing() && !screen.awaiting_sync_end();
                 let watch = gate.blocks_delivery()
                     || typist.reads_input()

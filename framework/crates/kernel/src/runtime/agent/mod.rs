@@ -215,7 +215,7 @@ pub enum AgentCommand {
     },
     ReadScreen {
         lines: usize,
-        reply: oneshot::Sender<(facade_screen::Reading, Status)>,
+        reply: oneshot::Sender<(facade_screen::LastLines, Status)>,
     },
     /// Reads the status, the input and whether the session is followed.
     Inspect {

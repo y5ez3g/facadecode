@@ -238,7 +238,7 @@ the first alternate buffer keeps the size from before the terminal was resized a
 as scrollback, so Attach enters the alternate screen twice. Attach keeps that view through screen switches, resizes and
 reconnects. Full frames use `Screen::redraw_for_attach` and carry the known native title. During ordinary output,
 an equally sized console accepts native bytes and a larger console rewrites the shared rows in place with
-`Screen::redraw_in_viewport_update`. A new connection, geometry change or output containing a screen switch or
+`Screen::redraw_visible_rows`. A new connection, geometry change or output containing a screen switch or
 terminal reset takes the full draw path. A full frame includes what an open synchronized update holds back, because
 the console then receives only the rest of that update. An undersized console reports the current layout size in the
 alternate screen. Screen carries the CLI's native activity bytes through derived draws.

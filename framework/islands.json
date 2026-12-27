@@ -219,7 +219,7 @@
 					"to": ["kernel"],
 					"for": "Keep each agent's screen, read it, and redraw it for a viewer.",
 					"names": [
-						"BlockKind", "CursorRowWrites", "InputEvent", "ParsedOutput", "Reading", "ReportedState",
+						"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput", "ReportedState",
 						"Screen", "ScreenView", "StatusEvent", "StatusReport", "TerminalColors", "VisibleCell"
 					],
 					"promises": "The screen processes data in memory. The caller handles all I/O.",

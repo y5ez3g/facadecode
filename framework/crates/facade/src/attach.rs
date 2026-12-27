@@ -1709,7 +1709,7 @@ impl Display {
         if held || !grid_fits {
             shared.write_title_change(&output)?;
         } else {
-            write_frame(&shared.screen.redraw_in_viewport_update())?;
+            write_frame(&shared.screen.redraw_visible_rows())?;
         }
         self.set_mouse(mouse)
     }

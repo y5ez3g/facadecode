@@ -604,7 +604,7 @@ mod tests {
             screen.redraw(false, true),
             screen.redraw_for_attach(false, true),
             screen.redraw_in_viewport(false, true),
-            screen.redraw_in_viewport_update(),
+            screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(native));
         }
@@ -644,7 +644,7 @@ mod tests {
             screen.redraw(false, false),
             screen.redraw_for_attach(false, false),
             screen.redraw_in_viewport(false, false),
-            screen.redraw_in_viewport_update(),
+            screen.redraw_visible_rows(),
             screen.redraw_with_all_scrollback(),
         ] {
             assert!(!redraw.windows(4).any(|bytes| bytes == b"\x1b]2;"));
@@ -702,7 +702,7 @@ mod tests {
             screen.redraw_for_attach(false, true),
             screen.redraw_for_attach(true, true),
             screen.redraw_in_viewport(false, true),
-            screen.redraw_in_viewport_update(),
+            screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(plain));
         }

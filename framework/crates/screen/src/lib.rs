@@ -35,7 +35,7 @@ mod units;
 mod view;
 
 pub use program_status::{BlockKind, ReportedState, StatusEvent, StatusReport};
-pub use read::Reading;
+pub use read::LastLines;
 pub use selection::SelectionView;
 pub use store::SCROLLBACK_BUDGET;
 pub use view::{ScreenView, VisibleCell};
@@ -97,7 +97,7 @@ pub enum CursorRowWrites {
 }
 
 /// A report or complete frame in the order the terminal produced it.
-pub enum InputEvent<'a> {
+pub enum FeedEvent<'a> {
     /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
     Status {
         event: &'a StatusEvent,
@@ -108,7 +108,7 @@ pub enum InputEvent<'a> {
     Frame(&'a Screen, CursorRowWrites),
 }
 
-type InputObserver<'a> = dyn FnMut(InputEvent<'_>) + 'a;
+type FeedObserver<'a> = dyn FnMut(FeedEvent<'_>) + 'a;
 
 fn frame_writes(written: bool, earlier: bool) -> CursorRowWrites {
     match (written, earlier) {
@@ -268,7 +268,7 @@ impl Screen {
     pub fn feed_observing(
         &mut self,
         bytes: &[u8],
-        mut observe: Option<&mut InputObserver<'_>>,
+        mut observe: Option<&mut FeedObserver<'_>>,
     ) -> ParsedOutput {
         self.terminal.reset_damage();
         if observe.is_none() {
@@ -369,7 +369,7 @@ impl Screen {
                     self.tab_stops = TabStops::new(self.size().cols);
                     if let Some(observe) = observe.as_deref_mut() {
                         self.terminal.mark_input_boundary();
-                        observe(InputEvent::Status {
+                        observe(FeedEvent::Status {
                             event: &StatusEvent::Reset,
                             start,
                             sync_open: self.synchronized_update_deadline().is_some(),
@@ -386,7 +386,7 @@ impl Screen {
                         self.terminal.reply(program_status::STATUS_REPLY);
                     }
                     if let Some(observe) = observe.as_deref_mut() {
-                        observe(InputEvent::Status {
+                        observe(FeedEvent::Status {
                             event: &event,
                             start,
                             sync_open: self.synchronized_update_deadline().is_some(),
@@ -431,7 +431,7 @@ impl Screen {
     }
 
     /// The pending frame's bytes precede the input whose response the caller is observing.
-    pub fn mark_pending_frame_earlier(&mut self) {
+    pub fn mark_input_boundary(&mut self) {
         self.discard_timed_out_update();
         self.discard_cursor_restore();
         self.earlier_frame = self.is_drawing() || self.has_unfinished_unit();
@@ -475,9 +475,9 @@ impl Screen {
         )
     }
 
-    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool) -> bool {
+    fn observe_frame(&self, observe: &mut FeedObserver<'_>, earlier: bool) -> bool {
         let writes = self.cursor_row_writes(earlier);
-        observe(InputEvent::Frame(self, writes));
+        observe(FeedEvent::Frame(self, writes));
         writes == CursorRowWrites::Current
     }
 
@@ -495,7 +495,7 @@ impl Screen {
         mut start: usize,
         end: usize,
         earlier_through: &mut Option<usize>,
-        observe: &mut Option<&mut InputObserver<'_>>,
+        observe: &mut Option<&mut FeedObserver<'_>>,
     ) {
         if let Some(boundary) = earlier_through.take_if(|boundary| *boundary <= end) {
             self.terminal.parse(&bytes[start..boundary]);
@@ -514,7 +514,7 @@ impl Screen {
 
     fn take_input_drawing(&mut self) -> bool {
         if self.earlier_frame {
-            self.mark_pending_frame_earlier();
+            self.mark_input_boundary();
             return false;
         }
         self.terminal.cursor_row_cells_written()
@@ -709,14 +709,14 @@ mod tests {
         screen.feed(b"cd");
         assert!((0..4).all(|column| screen.frame_printed_cell(0, column)));
 
-        screen.mark_pending_frame_earlier();
+        screen.mark_input_boundary();
         screen.feed(b"ef");
         assert!((0..4).all(|column| !screen.frame_printed_cell(0, column)));
         let mut frames = Vec::new();
         screen.feed_observing(
             b"gh\x1b[?2026hij\x1b[?2026lkl",
             Some(&mut |event| {
-                if let InputEvent::Frame(screen, _) = event {
+                if let FeedEvent::Frame(screen, _) = event {
                     frames.push(
                         (0..12)
                             .filter(|&column| screen.frame_printed_cell(0, column))
@@ -732,12 +732,12 @@ mod tests {
     fn input_frames_and_reports_keep_their_output_order() {
         let mut screen = Screen::new(40, 5, 0);
         let mut observed = Vec::new();
-        let mut observe = |event: InputEvent<'_>| match event {
-            InputEvent::Status { .. } => observed.push(String::from("status")),
-            InputEvent::Frame(screen, CursorRowWrites::Current) => {
+        let mut observe = |event: FeedEvent<'_>| match event {
+            FeedEvent::Status { .. } => observed.push(String::from("status")),
+            FeedEvent::Frame(screen, CursorRowWrites::Current) => {
                 observed.push(screen.text(1).join("\n"))
             }
-            InputEvent::Frame(_, _) => {}
+            FeedEvent::Frame(_, _) => {}
         };
         let parsed = screen.feed_observing(
             b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
@@ -752,12 +752,12 @@ mod tests {
     fn only_completed_frames_can_follow_a_report() {
         let mut screen = Screen::new(40, 5, 0);
         let mut observed = Vec::new();
-        let mut observe = |event: InputEvent<'_>| match event {
-            InputEvent::Status { .. } => observed.push(String::from("status")),
-            InputEvent::Frame(screen, CursorRowWrites::Current) => {
+        let mut observe = |event: FeedEvent<'_>| match event {
+            FeedEvent::Status { .. } => observed.push(String::from("status")),
+            FeedEvent::Frame(screen, CursorRowWrites::Current) => {
                 observed.push(screen.text(1).join("\n"))
             }
-            InputEvent::Frame(_, _) => {}
+            FeedEvent::Frame(_, _) => {}
         };
         let parsed =
             screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
@@ -784,7 +784,7 @@ mod tests {
                 let parsed = screen.feed_observing(
                     chunk,
                     Some(&mut |event| {
-                        if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
+                        if let FeedEvent::Frame(screen, CursorRowWrites::Current) = event
                             && screen.view().cursor_visible
                         {
                             assert_eq!(screen.cursor(), (6, 1));
@@ -810,8 +810,8 @@ mod tests {
             (b"".as_slice(), true),
         ] {
             let mut screen = Screen::new(20, 5, 0);
-            let mut observe = |event: InputEvent<'_>| {
-                if let InputEvent::Frame(screen, _) = event
+            let mut observe = |event: FeedEvent<'_>| {
+                if let FeedEvent::Frame(screen, _) = event
                     && screen.cursor() == (6, 1)
                 {
                     assert!(!screen.frame_printed_cell(1, 0));
@@ -819,7 +819,7 @@ mod tests {
             };
             screen.feed_observing(frame, Some(&mut observe));
             if input {
-                screen.mark_pending_frame_earlier();
+                screen.mark_input_boundary();
             }
             screen.feed_observing(&[between, restore].concat(), Some(&mut observe));
             assert!(screen.view().cursor_visible);
@@ -830,8 +830,8 @@ mod tests {
     fn rows_of_a_timed_out_update_never_count_as_a_frame() {
         for boundary in ["none", "new frame", "input", "reset", "resize"] {
             let mut screen = Screen::new(20, 5, 0);
-            let mut observe = |event: InputEvent<'_>| {
-                if let InputEvent::Frame(_, writes) = event {
+            let mut observe = |event: FeedEvent<'_>| {
+                if let FeedEvent::Frame(_, writes) = event {
                     assert!(writes != CursorRowWrites::Current, "{boundary}");
                 }
             };
@@ -845,7 +845,7 @@ mod tests {
                 "new frame" => {
                     screen.feed_observing(b"\x1b[?2026h", Some(&mut observe));
                 }
-                "input" => screen.mark_pending_frame_earlier(),
+                "input" => screen.mark_input_boundary(),
                 "reset" => {
                     screen.feed_observing(b"\x1bc", Some(&mut observe));
                 }
@@ -986,7 +986,7 @@ mod tests {
             for fresh in [false, true] {
                 let mut screen = Screen::new(8, 4, 0);
                 screen.feed(b"\x1b[3;3Hx");
-                screen.mark_pending_frame_earlier();
+                screen.mark_input_boundary();
                 if fresh {
                     screen.feed(b"\x1b[3;3Hx");
                 }

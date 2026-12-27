@@ -262,7 +262,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   redraw can still receive them.
 - `cursor_row_cells_written` reports cell writes and erasures on the cursor's current row from
   output applied in this call. Cursor moves affect the repaint and leave this evidence clear.
-- `mark_pending_frame_earlier()` carries the older origin of an unfinished unit or synchronized
+- `mark_input_boundary()` carries the older origin of an unfinished unit or synchronized
   update. A later feed applies it and starts counting cell writes at its completion boundary,
   including a new frame that follows the boundary within the same read.
 - `observe_paint(bool)` starts or stops tracking cells explicitly set by the CLI after a write
@@ -285,7 +285,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   update do not count toward a new frame. The observer can receive frames again when the CLI closes
   the update or starts another one. An input boundary, screen switch, reset or resize can also end
   the wait (TERM-57).
-- `read(lines) -> Reading { text, lines, alternate, older, trimmed }` is what `ReadScreen` gets.
+- `read(lines) -> LastLines { text, lines, alternate, older, trimmed }` is what `ReadScreen` gets.
 - `bracketed_paste()` and `application_cursor_keys()` decide how typed input is encoded.
   `paste_suspended()` distinguishes a mode this run turned off from one it never enabled (MSG-33).
   A checkpoint replays both changes for a suspended mode. A run restart clears this history.
@@ -307,7 +307,7 @@ is set.
   selected. It keeps host scrollback. `redraw_in_viewport(keep_scrollback, include_scrollback)`
   uses the ordinary redraw's buffer handling and scrollback options. Viewport draws place the
   grid at the top left of a terminal with at least as many rows and columns.
-- `redraw_in_viewport_update()` overwrites visible rows in the selected buffer of a larger
+- `redraw_visible_rows()` overwrites visible rows in the selected buffer of a larger
   console, erases stale row tails, and restores the cursor, nonblank title and modes. Shell feeds later
   output to its screen of the shared size before drawing.
 - `redraw_scrollback_view(offset)` draws one viewport in the selected host buffer, starting
