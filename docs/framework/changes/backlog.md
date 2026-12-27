@@ -23,6 +23,8 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | FW-355 | `bugfix` | Messages | End the messages behind a paste whose write stalls at their deadlines | Proposed |
 | FW-356 | `refactor` | Machines | Keep the daemon's SSH removal with its network code | Proposed |
 | FW-359 | `bugfix` | macOS | Stop logging a refused SIGKILL for a CLI that has just ended | Proposed |
+| FW-420 | `bugfix` | MCP | Keep the agent list accurate when Guests join | Proposed |
+| FW-421 | `refactor` | Messages | Read truncation markers only from CLI rule files | Proposed |
 
 ## Records
 
@@ -293,16 +295,22 @@ them as `timeout`; no test or run covers this case, and nobody has met it.
 
 ### FW-356 · Keep the daemon's SSH removal with its network code
 
-**Problem.** The daemon asks the other machine's side of a removal through `OtherMachine`, which the `facade` program
-implements and which is set after the daemon is built. A daemon built without it cannot make a removal with a scope.
+**Problem.** The daemon controls the order of operations when removing a machine. When `facade` starts the daemon,
+it supplies the function that contacts the remote machine over SSH (FW-406). A contributor tracing a single removal
+has to read both crates. The SSH code remains in `facade` because `machine add` uses the same code to log in and
+exchange requests and replies with the remote machine.
 
-**Change.** Move the SSH removal into the daemon's `network` module and pass what it needs to `Daemon::new`.
+**Change.** Move the code that requests removal over SSH into the daemon's `network` module. Move the shared code
+for SSH login and the exchange of requests and replies into the base crate so both `machine add` and the daemon can
+use it. The daemon will no longer need a function from `facade` at startup. Behavior stays the same.
 
 **Source.** The 0.1.0 review (Architecture and quality, then its second round), 2026-12-08, read from the code.
 
 **History.**
 
 - 2026-12-08 Proposed; the TPM left it out of 0.1.0 (relayed by the TPM).
+- 2026-12-27 Updated Problem and Change to reflect FW-406. The daemon now receives a function at construction in
+  place of the `OtherMachine` trait implementation. Only the move of the SSH code remains.
 
 ### FW-359 · Stop logging a refused SIGKILL for a CLI that has just ended
 
@@ -319,3 +327,101 @@ signal. At that instant the group did not yet read as empty.
 
 - 2026-12-08 Proposed. The owner: not fixed in 0.1.0, as it is one more log line (relayed by the TPM).
 
+### FW-420 · Keep the agent list accurate when Guests join
+
+**Problem.** The agent list can show a disconnected Guest or a Guest's old name. This can happen when a client
+joins as a Guest on its first MCP tool call. The outcome depends on the timing of the disconnect or rename.
+
+- **Disconnect before registration.** If the daemon looks for the Guest before it records which relay the Guest
+  belongs to, it can miss the Guest during cleanup. The Guest then stays on the daemon's list until the daemon
+  restarts. A person cannot stop or remove the Guest. Messages to it fail at their deadlines. As long as the Guest
+  is listed, the daemon cannot exit for inactivity (LIFE-39).
+- **Disconnect after registration.** If the relay disconnects after registration but before the daemon announces
+  the Guest, the daemon removes the Guest from its list. Clients watching the list can still show the Guest until
+  they reconnect.
+- **Rename before the announcement.** If someone renames the Guest after the daemon lists it but before it
+  announces the addition, the daemon records the new name. Clients watching the list can show the old name until
+  the Guest's record changes again.
+
+**Cause.** In `relays.rs`, `join_relay_guest()` adds the Guest to the agent list, calls `register_join()` to
+associate the Guest's ID with the relay process and then announces the addition. Once `next_id().await` returns
+the Guest's number, the task runs without another `await`, so a cancellation request cannot interrupt it.
+
+When the connection closes, `serve()` in `server/relay.rs` requests cancellation of the relay's calls without
+waiting for them to stop. If the relay disconnects without answering `closing`, `RelayConnection::ended()` looks
+up the Guest by relay process to remove it (SEC-26).
+
+- Before registration, the lookup finds no Guest. The join can still finish.
+- After registration, the daemon can announce the removal before the addition. In `topics.rs`,
+  `watch_agent_records()` skips the removal if the watch has not yet seen the Guest. It then forwards the late
+  addition to the client.
+
+The rename problem arises because `join_relay_guest()` announces a copy of the record it made before listing the
+Guest. If the client has already received the new name, this update overwrites it with the old name.
+
+**Change.** In `serve()`, `calls.shutdown().await` replaces `calls.abort_all()`. The daemon requests cancellation
+and waits for the relay's calls to stop before looking up the Guest. If the relay disconnects without answering
+`closing`, the daemon removes any Guest that joined on that connection (SEC-26). It announces the addition before
+the removal (DAPI-19).
+
+When a Guest joins, the daemon publishes the Guest's current record, including any name change made during the join.
+The method in `daemon/records` that publishes the earlier copy is removed. The rules and all messages stay the same.
+
+**Files.** The paths are those after FW-412.
+
+- `crates/daemon/src/`: `access/server/relay.rs`, `control/guests/` and `records/`
+- `tests/tests/`: `guests.rs` and `watches.rs`
+- `docs/framework/spec/security.md`: the tests listed for SEC-26
+
+**Verification.** CI: new scenario tests use a test gate to pause the daemon while a Guest joins. Write the tests
+first and confirm that each fails for the expected reason before changing the daemon.
+
+- In `tests/tests/guests.rs`, pause the join just before registration in one case and just after it in the other.
+  In each case, disconnect the relay before the daemon announces the Guest, then let the join finish. Check that
+  the Guest is absent from both the daemon's list and the list displayed by a client watching it.
+- In `tests/tests/watches.rs`, rename the Guest after the daemon adds it to the list but before it announces the
+  addition. Check that the client still shows the new name after the join finishes.
+
+**Source.** On 2026-12-27, a review of `f8d10281a` during the design of FW-410 through FW-412 identified these
+three possible outcomes. No one has observed or reproduced any of them.
+
+**Visible.** Yes. A Guest that disconnects while joining disappears from the agent list. If someone renames a Guest
+while it joins, the list shows the new name. No text changes.
+
+**History.**
+
+- 2026-12-27 Proposed. Screen-Mac left the fix out of 0.1.2 because no one has reproduced the problem and the
+  disconnect or rename would have to occur within a few milliseconds.
+
+### FW-421 · Read truncation markers only from CLI rule files
+
+**Problem.** When Antigravity shortens a long argument, it replaces the beginning with `[Earlier output truncated]`.
+Facade Framework rejects messages, start prompts and input to `type_text` that begin with this marker. The checks
+use two separate definitions of the marker.
+
+- The `type_text` tool checks the truncation markers in all CLI rule files. Antigravity's rule file, `agy.json`,
+  defines its marker in `mcp.truncation_mark`.
+- The checks for messages and start prompts use only the constant `CUT_MARK` in the base crate. It repeats the
+  marker from `agy.json`.
+
+If Antigravity changes its marker or another CLI starts using one, updating the rule files changes only the check in
+`type_text`. The constant also puts CLI-specific behavior in shared code. The drivers own that behavior (ARCH-6).
+
+**Change.** Remove `CUT_MARK` and have callers pass the truncation markers to `check_message_text` in the base
+crate. The daemon and the `facade` program get the markers from `Catalog::truncation_marks` in the kernel, which
+reads them from the CLI rule files. The order of the checks and the error messages stay the same.
+
+**Files.**
+
+- `crates/base/src/model/`: `message.rs` and `terminal.rs`
+- `crates/daemon/src/`, `crates/facade/src/cli.rs` and `crates/kernel/src/runtime/agent/actor/tests/startup.rs`
+
+**Verification.** In CI, a test in `crates/base/src/model/message.rs` passes a marker to `check_message_text` and
+checks that it rejects text beginning with that marker. A new test checks that Facade Framework rejects a message
+beginning with the marker from `agy.json`.
+
+**Visible.** No.
+
+**History.**
+
+- 2026-12-27 Proposed. A review of FW-407 found the duplicate. The change is not part of 0.1.2.
