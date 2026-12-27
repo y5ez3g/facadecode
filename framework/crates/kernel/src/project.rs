@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::config::toml_string;
-use crate::environment::own_session_variable;
+use crate::environment::{RUN_FOLDER, own_session_variable};
 use crate::mcp::{RUN_TOKEN, SERVER, launcher};
 use crate::session::HookHost;
 
@@ -444,11 +444,12 @@ impl Withdrawal {
         }
     }
 
-    /// Takes the run's credential out of `env` (SEC-42) and, for a CLI that selects the entry's
-    /// profile, the selection out of `args` (START-36). Returns whether that CLI now starts without
-    /// its profile, so that it reports no session and its shown command changes.
+    /// Takes the run's credential and folder out of `env` (SEC-42) and, for a CLI that selects the
+    /// entry's profile, the selection out of `args` (START-36). Returns whether that CLI now starts
+    /// without its profile, so that it reports no session and its shown command changes.
     pub fn apply(&self, args: &mut Vec<String>, env: &mut Env) -> bool {
         remove_env_var(env, RUN_TOKEN);
+        remove_env_var(env, RUN_FOLDER);
         let Some(selection) = &self.args else {
             return false;
         };
@@ -1109,7 +1110,7 @@ mod tests {
             ),
         ] {
             let mut args = words.to_vec();
-            let mut env = Env::from([(RUN_TOKEN.into(), "token".into())]);
+            let mut env = Env::from([RUN_TOKEN, RUN_FOLDER].map(|name| (name.into(), "x".into())));
             assert_eq!(Withdrawal::of(&entry).apply(&mut args, &mut env), changed);
             assert_eq!(args, left);
             assert!(env.is_empty());

@@ -309,7 +309,9 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 `hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>]`, `session-prompt <file> <cli>`
 and `title <file> [command] [--cli <cli>]` write the session report only to the current run's private session file.
-`session-start` uses `FACADE_AGENT` when called without a file, as the shared hooks do.
+Kiro's shared hook calls `session-start` without a session file. It uses `FACADE_RUN` to locate the run folder
+(START-36). When Grok Build's shared hook or a hook from an earlier version calls `session-start` without a file, it
+uses `FACADE_AGENT` to find the agent's current run.
 The `session-start` and `session-prompt` hooks look for the run's folder before reading their input or any CLI rules.
 If they cannot find the folder, they exit. If the command names a CLI, the hook reads only that CLI's rule file. For
 compatibility with earlier versions, the hook reads all built-in rule files if the command omits the CLI (START-17).
@@ -320,8 +322,9 @@ For Grok Build, the shared hook's `--cli grok` without a session file additional
 hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
-configured title command. `instructions <cli>` uses
-the local run hint to read only the managed instructions file. `approve <cli>` uses the rule for approval of
+configured title command.
+`instructions <cli> [<file>]` reads the specified `instructions.md` file only after verifying the run folder (START-27). If the command omits the
+file, Shell uses `FACADE_AGENT` to locate the run folder. `approve <cli>` uses the rule for approval of
 Facade Framework tools. Drivers owns the CLI-specific input and output.
 
 Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts.

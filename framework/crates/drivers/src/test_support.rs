@@ -487,12 +487,10 @@ pub fn reports_its_session(cli: &str, reports: impl Fn(&CommandLine) -> bool) {
 }
 
 /// The command by which a hook of `cli` runs `facade hook <event>`, which names the CLI after the
-/// run's file.
+/// run's file, where it names one.
 pub fn reporting(name: &str, event: &str, args: &[&str], variables: &[(&str, &str)]) -> String {
     let mut args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
-    if !args.is_empty() {
-        args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
-    }
+    args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
     let variables = variables.iter().copied();
     hook_command(built_in(name).profile(), HOST, event, &args, variables)
 }

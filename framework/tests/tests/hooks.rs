@@ -674,6 +674,82 @@ fn start_67_a_hook_works_only_in_the_home_its_command_names() {
     assert!(!home.path.join("framework/logs/hook.log").exists());
 }
 
+/// START-36: Kiro's shared hook names no run. It records only in the run whose folder `FACADE_RUN`
+/// names, and never goes by the agent alone: that could be a later run of the agent's.
+#[test]
+fn start_36_kiro_s_shared_hook_reports_only_for_the_run_its_folder_names() {
+    let home = TestHome::new("kirorun");
+    let ada = home.start_fake("ada");
+    let file = hook_session_file(&home, &ada.id);
+    let run = file.parent().unwrap();
+    let earlier = run.with_file_name("0123456789abcdef");
+    let here = home.path.to_str().unwrap();
+    let id = format!("sess_{SESSION}");
+    let start = input("SessionStart", &id, json!({}));
+    let line = ["session-start", "--cli", "kiro-cli", "--home", here];
+    let agent = ("FACADE_AGENT", ada.id.as_str());
+    let before = std::fs::read(&file).unwrap();
+    for env in [
+        &[agent][..],
+        &[agent, ("FACADE_RUN", "")],
+        &[agent, ("FACADE_RUN", earlier.to_str().unwrap())],
+        &[
+            agent,
+            ("FACADE_RUN", run.parent().unwrap().to_str().unwrap()),
+        ],
+    ] {
+        let output = hook(&home, &line, env, &start);
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before, "{env:?}");
+    }
+    let output = hook(
+        &home,
+        &line,
+        &[("FACADE_RUN", run.to_str().unwrap())],
+        &start,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{id}\n"));
+}
+
+/// START-27: Antigravity's instructions hook names the run's file and gives the model that text
+/// alone: none of a run that is gone, of another home, or of the agent in its environment.
+#[test]
+fn start_27_antigravity_s_instructions_come_only_from_its_own_run() {
+    let home = TestHome::new("agyrun");
+    let other = TestHome::new("agyotherhome");
+    let ada = home.start_fake("ada");
+    let run = hook_session_file(&home, &ada.id).with_file_name("instructions.md");
+    std::fs::write(&run, "of this run").unwrap();
+    let earlier = run
+        .parent()
+        .unwrap()
+        .with_file_name("0123456789abcdef")
+        .join("instructions.md");
+    let answer = |home: &TestHome, file: &std::path::Path| {
+        let named = home.path.to_str().unwrap();
+        let line = [
+            "instructions",
+            "agy",
+            file.to_str().unwrap(),
+            "--home",
+            named,
+        ];
+        let output = hook(home, &line, &[("FACADE_AGENT", ada.id.as_str())], "{}");
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(answer(&home, &run).contains("of this run"));
+    assert_eq!(answer(&home, &earlier).trim(), "{}");
+    assert_eq!(answer(&other, &run).trim(), "{}");
+}
+
 /// Qoder's prompt hook records the run's own session from a prompt's input, which names the
 /// session and its transcript.
 #[test]

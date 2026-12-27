@@ -51,7 +51,13 @@ impl Launch for Driver {
         }
         if let Some(relay) = tools {
             let naming = naming(run.cwd);
-            let files = plugin_files(run.profile(), naming.name, relay.program, run.hook_host());
+            let files = plugin_files(
+                run.profile(),
+                naming.name,
+                relay.program,
+                run.hook_host(),
+                run.folder,
+            );
             place_plugin(plan, &naming, files, run.folder);
         }
         Ok(())
@@ -82,16 +88,18 @@ fn plugin_description(version: &str) -> String {
     )
 }
 
-/// The files of Antigravity's plugin called `name`, each its name in the plugin's folder and its text: its
-/// manifest, which names this version; the MCP configuration of Facade Framework's server, `program`; a
-/// `PreInvocation` hook of `host` that gives the model the instructions. The server and the hook
-/// name its Facade home (START-67). The launcher takes the current run's relay
-/// credential from the CLI's environment, so the files hold no run's identity.
+/// The files of Antigravity's plugin called `name`, each its name in the plugin's folder and its
+/// text: its manifest, which names this version; the MCP configuration of Facade Framework's
+/// server, `program`; a `PreInvocation` hook of `host` that gives the model the instructions in
+/// `run`, the run's folder. The server and the hook name its Facade home (START-67). The launcher
+/// takes the current run's relay credential from the CLI's environment, so the files hold no
+/// credential.
 fn plugin_files(
     profile: &Profile,
     name: &str,
     program: &str,
     host: HookHost<'_>,
+    run: &Path,
 ) -> Vec<(String, String)> {
     let (launcher, args) = launcher(program, false);
     let entry = ServerEntry {
@@ -103,8 +111,10 @@ fn plugin_files(
             .into_iter()
             .collect(),
     };
-    let cli = [HookArg::Word(&profile.catalog.cli)];
-    let instructions = hook_command(profile, host, "instructions", &cli, []);
+    let file = run.join(INSTRUCTIONS_FILE);
+    let file = file.to_string_lossy();
+    let args = [HookArg::Word(&profile.catalog.cli), HookArg::Literal(&file)];
+    let instructions = hook_command(profile, host, "instructions", &args, []);
     let manifest =
         json!({ "name": name, "description": plugin_description(&facade_base::version()) });
     let servers = json!({ "mcpServers": { SERVER: command_entry(&entry) } });
@@ -390,7 +400,13 @@ mod tests {
     #[test]
     fn the_plugin_s_manifest_names_facade_framework_and_its_version() {
         let cli = crate::catalog().get("agy").unwrap().unwrap();
-        let files = plugin_files(cli.profile(), SERVER, "/opt/facade-mcp", HOST);
+        let files = plugin_files(
+            cli.profile(),
+            SERVER,
+            "/opt/facade-mcp",
+            HOST,
+            Path::new("/run"),
+        );
         let manifest: Value = serde_json::from_str(&files[0].1).unwrap();
         let description = manifest["description"].as_str().unwrap();
         assert!(
@@ -465,15 +481,11 @@ mod tests {
                 std::fs::write(project_plugin.join("plugin.json"), r#"{"name":"facade"}"#).unwrap();
             }
             let launch = compose();
-            let plugin = plugin_files(
-                cli.profile(),
-                name,
-                "my/bin/facade-mcp",
-                HookHost {
-                    facade: "my/bin/facade",
-                    ..HOST
-                },
-            );
+            let host = HookHost {
+                facade: "my/bin/facade",
+                ..HOST
+            };
+            let plugin = plugin_files(cli.profile(), name, "my/bin/facade-mcp", host, run);
             let names: Vec<_> = plugin.iter().map(|(name, _)| name.as_str()).collect();
             assert_eq!(names, ["plugin.json", "mcp_config.json", "hooks.json"]);
             assert!(launch.command.ends_with(&[
@@ -675,8 +687,8 @@ mod tests {
             "the plugin contains no run credential"
         );
         let command = by_system(
-            "'/opt/facade' hook instructions agy --home '/home/.facade'",
-            r#"@"/opt/facade" hook instructions agy --home "/home/.facade""#,
+            "'/opt/facade' hook instructions agy '/home/.facade/framework/runs/a3/1f/instructions.md' --home '/home/.facade'",
+            r#"@"/opt/facade" hook instructions agy "/home/.facade/framework/runs/a3/1f/instructions.md" --home "/home/.facade""#,
         );
         let hook = json!({ "type": "command", "command": command });
         assert_eq!(

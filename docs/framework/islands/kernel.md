@@ -716,8 +716,8 @@ marketplace updates for unattended launches, and disables the `facade` server im
 Oh My Pi selects its input layout from its settings.
 Kiro starts as `kiro-cli chat --v3`. Managed runs select `--agent facade` and share
 `.kiro/agents/facade.json` in the starting folder. The relay's MCP instructions reach the model,
-and `facade hook session-start` reports the session using `FACADE_AGENT`. A saved `facade` or
-legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
+and `facade hook session-start --cli kiro-cli` reports the session of the run whose folder `FACADE_RUN`
+names. A saved `facade` or legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
 chosen by the person keeps its own configuration and tools.
 
 The kernel's `mcp.rs` supplies the common server entries. A server entry with no run identity gets its

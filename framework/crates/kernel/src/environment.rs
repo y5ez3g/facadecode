@@ -26,13 +26,17 @@ pub const ENTRY_ENV: &str = "FACADE_ENTRY_ENV";
 /// The file in a run's folder that keeps the value its wiring replaced.
 pub const WIRING_INPUT: &str = "wiring-input.json";
 
+/// START-36: the variable that names the run's folder to a session hook that the runs in a project
+/// share, where its driver sets it.
+pub const RUN_FOLDER: &str = "FACADE_RUN";
+
 /// A run never inherits these variables because they identify an enclosing run or describe the
 /// terminal or program that started Facade Framework.
 const FACADE_VARIABLES: &[&str] = &[
     "FACADE_AGENT",
     "FACADE_CODE_SESSION_FILE",
     "FACADE_CODE_TITLE_COMMAND",
-    "FACADE_RUN",
+    RUN_FOLDER,
     "FACADE_RUN_TOKEN",
     "FACADE_PTYD",
     facade_base::start::LAUNCH_CONTEXT,

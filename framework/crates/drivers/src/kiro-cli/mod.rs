@@ -18,7 +18,7 @@ use facade_kernel::history::{Folder, directory_entries, read_metadata};
 use facade_kernel::mcp::SERVER;
 use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
 use facade_kernel::reading::Reading;
-use facade_kernel::session::{HookHost, SessionRule, hook_command};
+use facade_kernel::session::{HookArg, HookHost, SessionRule, hook_command};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -81,7 +81,10 @@ fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
 /// reads the run's credential from its environment. Kiro gives the model the relay's instructions.
 fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> ProjectEntry {
     shared(program, home, |server, home| {
-        let hook = hook_command(cli, HookHost { facade, home }, "session-start", &[], []);
+        // Earlier versions named neither the CLI nor the home, and the hook found the run's agent.
+        let named = home.map(|_| [HookArg::Word("--cli"), HookArg::Word(&cli.catalog.cli)]);
+        let args = named.as_ref().map_or(&[][..], |args| args);
+        let hook = hook_command(cli, HookHost { facade, home }, "session-start", args, []);
         whole(
             PROJECT_ENTRY_FILE,
             json!({

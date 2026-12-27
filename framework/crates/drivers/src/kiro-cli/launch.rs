@@ -8,6 +8,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::arguments::ArgsGrammar;
 use facade_kernel::config::parse_jsonc;
+use facade_kernel::environment::RUN_FOLDER;
 use facade_kernel::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::mcp::RUN_TOKEN;
 use facade_kernel::project::checked_in;
@@ -40,6 +41,9 @@ impl Launch for Driver {
             plan.env
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
+            // The shared hook tells the run by its folder, as the entry names none.
+            let folder = run.folder.to_string_lossy().into_owned();
+            plan.env.own.insert(RUN_FOLDER.into(), folder);
             plan.entries.tools = Some(entry);
             plan.captures = true;
         }
@@ -177,13 +181,20 @@ mod tests {
         };
         let first = prepared("a81", "/runs/a81/first", "first-run-token");
         let second = prepared("a82", "/runs/a82/second", "second-run-token");
-        for (plan, token) in [(&first, "first-run-token"), (&second, "second-run-token")] {
+        for (plan, token, folder) in [
+            (&first, "first-run-token", "/runs/a81/first"),
+            (&second, "second-run-token", "/runs/a82/second"),
+        ] {
             assert_eq!(plan.args.tools, ["--agent", PROFILE]);
             let mut env = plan.env.own.clone();
-            assert_eq!(env, BTreeMap::from([(RUN_TOKEN.into(), token.into())]));
+            let own = [(RUN_TOKEN, token), (RUN_FOLDER, folder)];
+            assert_eq!(
+                env,
+                own.map(|(name, value)| (name.into(), value.into())).into()
+            );
             assert!(plan.captures && plan.files.is_empty());
             facade_kernel::environment::remove_run_environment(cli, &mut env);
-            assert!(!env.contains_key(RUN_TOKEN));
+            assert!(env.is_empty(), "{env:?}");
         }
         let entry = first.entries.tools.unwrap();
         assert_eq!(second.entries.tools, Some(entry.clone()));
@@ -209,10 +220,8 @@ mod tests {
         } else {
             facade_kernel::session::shell_words(hook)
         };
-        assert_eq!(
-            words.unwrap(),
-            [facade, "hook", "session-start", "--home", home]
-        );
+        let event = ["hook", "session-start", "--cli", "kiro-cli", "--home"];
+        assert_eq!(words.unwrap(), [&[facade][..], &event, &[home]].concat());
     }
 
     /// START-60: a resume reads the saved profile only where the person chose none.
@@ -272,7 +281,7 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("kiro-cli", |launch| {
             // The runs in a project share the agent, so its hook finds the session file by the
-            // run's agent.
+            // run's folder in FACADE_RUN.
             let hook = launch
                 .entries
                 .tools
