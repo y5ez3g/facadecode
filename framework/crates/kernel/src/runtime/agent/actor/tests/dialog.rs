@@ -1065,6 +1065,26 @@ async fn msg_30_a_wait_gone_within_one_read_stops_the_rest_of_a_paste() {
     }
 }
 
+/// MSG-38. The actor reads the output available when it first tries to write the next part of a
+/// paste and checks the input box again. If the box still accepts the write, another redraw must
+/// not delay it.
+#[tokio::test]
+async fn msg_38_a_cli_that_keeps_drawing_does_not_hold_the_rest_of_a_message() {
+    let home = facade_base::test_support::TestFolder::new("drawing-tail");
+    let (messages, _) = messages();
+    let (mut actor, mut cli, _settled) = partly_pasted_to_qoder(&home, &messages).await;
+    let written = actor.terminal.written();
+    let frame = blocked_screen_s_composer("📨");
+    for wrote in [false, true] {
+        cli.write_output(frame.as_bytes()).unwrap();
+        actor.terminal.wait_for_queued_output(frame.len()).await;
+        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
+        assert_eq!(matches!(event, TerminalEvent::Wrote), wrote);
+        actor.take_terminal(event);
+    }
+    assert!(actor.terminal.written() > written);
+}
+
 /// MSG-37, MSG-42. The daemon hands over with part of a paste written, under a question or not. The
 /// rest of the text never goes. The marker that closes the paste goes at once, before the person's
 /// keys, whether they came before the handover or during it: the next daemon has neither.

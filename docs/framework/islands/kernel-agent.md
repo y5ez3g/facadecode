@@ -64,12 +64,12 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     frame after withdrawal reopens delivery. If the last complete frame preceded withdrawal,
     an ordinary frame releases the person's keys immediately. Automatic
     delivery allows 200 ms without a new wait (MSG-30).
-  - Before writing the symbol, sending Backspace to take it back, starting the body or pressing
-    Enter, the actor reads the output available on its first attempt at that write. It checks the
-    latest input against the same conditions it used to prepare the write. A pending keystroke, a
-    draft, an incomplete frame or a startup keystroke can block the write. Even after the display
-    timeout, a synchronized update stays incomplete for delivery until the CLI closes it or the
-    daemon closes it on recovery (MSG-43).
+  - Before each automatic write, the actor reads all CLI output that was available on its first attempt
+    at that write. This applies to the symbol, the Backspace that takes it back, each part of the body,
+    the closing paste marker and Enter. It checks the latest input against the same conditions it used
+    to prepare the write. A pending keystroke, a draft, an incomplete frame or a startup keystroke can
+    block the write. Even after the display timeout, a synchronized update stays incomplete for delivery
+    until the CLI closes it or the daemon closes it on recovery (MSG-43).
   - The actor passes complete frames and native reports to the typist in order. The first
     symbol, the body and the submission each need separate evidence (MSG-33 to MSG-35).
     A native report of work after Enter confirms delivery only if the CLI was not reporting work when
@@ -197,7 +197,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 - **Keeps:** Input is written in order, at most 64 KiB at a time; a read takes at most 64 KiB. The count of bytes written never resets, across runs too: the typist finds its own bytes by it. Letting go of the terminal, as a read that finds the end of its output does, drops the queued input and the last output. `ready` can be cancelled safely. A write under way is given the same head of the queue until it returns; clearing the queue keeps those bytes. `stop_reading` leaves no read under way.
 - An automatic intent can reach the system after earlier accepted input drains. Before the first
   write attempt, the terminal advances through the ready output prefix and returns it to the actor
-  for revalidation. The actor owns the unissued intent and its original deadline. `DeliveryIssued`
+  for revalidation. For a paste over 4 KiB, the terminal buffers the remaining text. Before each later
+  part and the closing marker, it passes the output available on the first attempt at that write to the
+  actor for revalidation. The actor owns the unissued intent and its original deadline. `DeliveryIssued`
   registers the system's delivery range. `ToolWriteIssued` gives the actual offset of a startup
   stroke at system handoff, and `ToolWriteExpired` identifies an unissued stroke that reached
   its deadline. `Wrote` confirms
@@ -332,10 +334,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     terminal's current bracketed paste mode, as do direct text calls. A symbol that does not show is never written
     again. Only the body uses the delivery encoding in the CLI rule (MSG-33). `framework/crates/kernel/src/typing.rs`
     encodes every write.
-  - The actor checks the input again before the terminal accepts each write. For the symbol, the
-    Backspace that takes it back, the start of the body and Enter, the actor waits only for output
-    available on its first attempt at that write. For messages over 4 KiB, it reads all pending
-    output before each subsequent part (MSG-33).
+  - For each write, the actor reads the output available on the first attempt and checks the input again
+    before the terminal accepts the write. If the input still permits the write, the actor proceeds
+    without waiting for later output (MSG-33, MSG-38).
     `input_gate` handles reports and dialogs (MSG-30, MSG-33).
     Before starting a message, `posting` waits until at least 2.5 seconds have passed since the
     person's last key and the watched rows have been still for 200 ms. If the stored box reads

@@ -169,6 +169,8 @@ pub(crate) struct Terminal {
     /// MSG-37. Unissued paste bytes have priority over later keys but need a fresh check.
     tail: VecDeque<u8>,
     permit: Option<Instant>,
+    /// MSG-38. End of the output available on the first attempt to write this part of the paste.
+    tail_read_through: Option<u64>,
     input: VecDeque<u8>,
     /// The bytes at the head of `input` that a write under way was given: the terminal may still
     /// take them, so they stay at the head until a write returns.
@@ -196,6 +198,7 @@ impl Terminal {
             master: None,
             tail: VecDeque::new(),
             permit: None,
+            tail_read_through: None,
             input: VecDeque::new(),
             writing: 0,
             sent: 0,
@@ -243,6 +246,7 @@ impl Terminal {
         self.master = None;
         self.writing = 0;
         self.tail.clear();
+        self.tail_read_through = None;
         self.input = VecDeque::new();
         self.buffer = Vec::new();
         self.received = 0;
@@ -393,6 +397,8 @@ impl Terminal {
 
     fn note_written(&mut self, n: usize) {
         self.sent += n as u64;
+        // The next part gets its own output boundary on its first write attempt.
+        self.tail_read_through = None;
         #[cfg(test)]
         {
             self.written += n as u64;
@@ -433,6 +439,9 @@ impl Terminal {
     pub(super) fn permit_tail(&mut self, allowed: bool, deadline: Option<Instant>, closer: &[u8]) {
         if deadline.is_none() {
             self.cut_tail(closer);
+        }
+        if !allowed {
+            self.tail_read_through = None;
         }
         self.permit =
             allowed.then(|| deadline.unwrap_or_else(|| Instant::now() + super::typist::QUIET));
@@ -499,7 +508,10 @@ impl Terminal {
                         return master.write(head, watch.then_some(&started)).await;
                     }
                     let check = WriteCheck {
-                        defer_for_output: true,
+                        // MSG-38. Later output alone must not delay this part of the paste.
+                        defer_for_output: self
+                            .tail_read_through
+                            .is_none_or(|through| through > self.output_read),
                         deadline: self.permit.map(Instant::into_std),
                         issued: &started,
                     };
@@ -574,7 +586,17 @@ impl Terminal {
                     self.note_written(n);
                     return TerminalEvent::Wrote;
                 }
-                IoReady::Read(result) => return self.take_read(result),
+                IoReady::Read(result) => {
+                    if part
+                        && !head.is_empty()
+                        && self.tail_read_through.is_none()
+                        && let Ok(n) = result.as_ref()
+                        && let Ok(ready) = master.queued_output_bytes()
+                    {
+                        self.tail_read_through = Some(self.output_read + (*n + ready) as u64);
+                    }
+                    return self.take_read(result);
+                }
             }
         }
     }
@@ -606,6 +628,7 @@ impl Terminal {
         self.output_boundaries()
             .filter_map(|boundary| boundary.before)
             .chain(delivery_end)
+            .chain(self.tail_read_through)
             .filter(|before| *before > self.output_read)
             .map(|before| (before - self.output_read).min(MAX_READ_BYTES as u64) as usize)
             .min()
@@ -799,6 +822,7 @@ impl Terminal {
     /// Drops the queued input, but for what a write under way was given.
     pub(crate) fn clear(&mut self) {
         self.tail.clear();
+        self.tail_read_through = None;
         self.input.truncate(self.writing);
         self.delivery_output = None;
         self.paste = None;
@@ -1244,6 +1268,69 @@ mod tests {
             "{:?}",
             String::from_utf8_lossy(&bytes[n - 20..])
         );
+    }
+
+    /// MSG-38. Each part waits for all output available on the first attempt to write it. Further
+    /// redraws alone must not delay the write.
+    #[tokio::test]
+    async fn msg_38_each_part_of_a_message_waits_only_for_the_output_ready_at_first() {
+        let (mut terminal, mut cli) = opened();
+        let end = b"\x1b[201~";
+        let text = [&[b'x'; 5_000][..], end].concat();
+        terminal.tail.extend(&text);
+        let mut taken = Vec::new();
+        let mut parts = 0;
+        while terminal.has_tail() {
+            for wrote in [false, true] {
+                cli.write_output(b"a frame").unwrap();
+                terminal.wait_for_queued_output(b"a frame".len()).await;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                terminal.permit_tail(true, Some(deadline), end);
+                let event = next(&mut terminal).await;
+                assert_eq!(matches!(event, TerminalEvent::Wrote), wrote, "part {parts}");
+            }
+            // Read this part to make room for the next one in the terminal.
+            let mut room = [0; 4096];
+            while taken.len() < terminal.written() as usize {
+                let read = cli.read_input(&mut room).unwrap();
+                assert_ne!(read, 0);
+                taken.extend_from_slice(&room[..read]);
+            }
+            parts += 1;
+        }
+        assert!(parts > 1);
+        assert_eq!(taken, text);
+    }
+
+    /// MSG-38. Even if the first read stops short, the terminal must read all the output that was
+    /// available when it first tried to write the closing marker. It must leave later output
+    /// queued.
+    #[tokio::test]
+    async fn msg_38_a_later_part_waits_for_all_the_output_ready_at_first() {
+        let (mut terminal, mut cli) = opened();
+        let end = b"\x1b[201~";
+        terminal.tail.extend(end);
+        // An earlier write sets an output boundary after the first four bytes.
+        terminal.paste = Some(OutputBoundary {
+            input: 0,
+            before: Some(b"half".len() as u64),
+        });
+        for (output, read) in [
+            (&b"half a frame"[..], Some(&b"half"[..])),
+            (b"a later frame", Some(b" a frame")),
+            (b"one more", None),
+        ] {
+            let unread = terminal.queued_output_bytes().unwrap();
+            cli.write_output(output).unwrap();
+            terminal.wait_for_queued_output(unread + output.len()).await;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            terminal.permit_tail(true, Some(deadline), end);
+            match (next(&mut terminal).await, read) {
+                (TerminalEvent::Read, Some(read)) => assert_eq!(terminal.output(), read),
+                (TerminalEvent::Wrote, None) => assert!(!terminal.has_tail()),
+                _ => panic!("another event at {:?}", output.escape_ascii().to_string()),
+            }
+        }
     }
 
     #[tokio::test]
