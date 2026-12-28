@@ -14,10 +14,11 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::Daemon;
-use crate::access::calls::{CallProgress, StopNotice, agent_label_of, sender_from};
 use crate::control::startup_slots::StartupSlots;
-use crate::network::directory::{QueriedAgents, require_person};
-use crate::network::lookup::OperationTarget;
+use crate::network::{
+    CallProgress, OperationTarget, QueriedAgents, StopNotice, agent_label_of, require_person,
+    sender_from,
+};
 use crate::records::api::Cancel;
 use crate::records::{AgentHandle, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, api, log};
 
@@ -98,7 +99,7 @@ impl Daemon {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
         })?;
         let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper)) else {
-            let address = self.agent_address(&agent.info().reference())?;
+            let address = self.network.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(
                 Reason::Ended,
                 format!("{address} has already stopped"),
@@ -166,7 +167,7 @@ impl Daemon {
         let stopped = (job.agent.runs()?)
             .stop(job.ticket.run, by)
             .await
-            .map_err(|error| self.with_agent_error(&job.agent, error))?;
+            .map_err(|error| self.network.with_agent_error(&job.agent, error))?;
         if !stopped.already_ended
             && let Some(caller) = &job.caller
         {
@@ -174,14 +175,14 @@ impl Daemon {
                 "info",
                 &format!(
                     "#{} stopped #{}",
-                    crate::access::calls::sender_from(caller, None).from,
+                    crate::network::sender_from(caller, None).from,
                     job.agent.id()
                 ),
             );
         }
         Ok(StoppedRun {
             exit: stopped.exit,
-            label: self.agent_label(&job.agent),
+            label: self.network.agent_label(&job.agent),
         })
     }
 
@@ -189,6 +190,7 @@ impl Daemon {
         let record = job.agent.ended_before(&job.ticket)?;
         let exit = record.exit.clone().expect("the queued run ended");
         let label = self
+            .network
             .agent_address(&record.reference())
             .map(|address| agent_label_of(record, address, job.agent.rule().is_some()));
         Some(StoppedRun { exit, label })
@@ -365,6 +367,7 @@ impl Daemon {
                 let mut seen = BTreeSet::new();
                 for target in targets {
                     match self
+                        .network
                         .addressed_agent(caller, target.clone(), OperationTarget::Stop)
                         .await
                     {
@@ -388,7 +391,10 @@ impl Daemon {
                     mut agents,
                     machines,
                     ..
-                } = self.query_scoped_agents(caller, scope, false, None).await?;
+                } = self
+                    .network
+                    .query_scoped_agents(caller, scope, false, None)
+                    .await?;
                 agents.sort_by(|a, b| {
                     b.info
                         .started_at
@@ -424,9 +430,12 @@ impl Daemon {
         let waits: Vec<_> = targets
             .iter()
             .map(|target| {
-                let agent =
-                    self.local_target(&request.caller, &target.reference, OperationTarget::Stop)?;
-                let address = self.agent_address(&target.reference)?;
+                let agent = self.network.local_target(
+                    &request.caller,
+                    &target.reference,
+                    OperationTarget::Stop,
+                )?;
+                let address = self.network.agent_address(&target.reference)?;
                 let (ticket, accepted) = self
                     .accept_stop(
                         &agent,
@@ -434,7 +443,7 @@ impl Daemon {
                         &request.cancel,
                         request.deadline,
                     )
-                    .map_err(|error| self.with_agent_error(&agent, error))?;
+                    .map_err(|error| self.network.with_agent_error(&agent, error))?;
                 let label = agent_label_of(accepted, address, agent.rule().is_some());
                 Ok::<_, ErrorBody>((label, ticket))
             })
@@ -567,7 +576,7 @@ impl Daemon {
         };
         check_call()?;
         let from_name = if request.explicit {
-            self.ensure_machine_route(machine, &request.caller).await?;
+            self.network.open_route(machine, &request.caller).await?;
             sender_from(&request.caller, self.records.caller_name(&request.caller)).from_name
         } else {
             None
@@ -578,19 +587,12 @@ impl Daemon {
                 .map(|target| wire::AgentTarget::Reference(api::wire_ref(&target.reference)))
                 .collect(),
         };
-        let forward = wire::ForwardParams {
-            route: Vec::new(),
-            caller: request.caller.clone(),
-            request: wire::ForwardRequest::Call(api::call::<wire::AgentStop>(wire::StopArgs {
-                selection,
-            })),
-            time_left_ms: None,
-            from_name,
-            start_result: None,
-        };
+        let call = api::call::<wire::AgentStop>(wire::StopArgs { selection });
+        let forward = api::forward(&request.caller, call, from_name);
         check_call()?;
         let result = self
-            .call_peer_reporting(
+            .network
+            .forward(
                 machine,
                 forward,
                 request.deadline.map(Into::into),
@@ -621,7 +623,7 @@ impl Daemon {
             }
             *reference = target.target.clone();
             if let Some(agent) = label {
-                agent.address = self.agent_address(&target.reference)?;
+                agent.address = self.network.agent_address(&target.reference)?;
             } else {
                 *label = target.agent.clone().map(api::wire_label);
             }

@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use facade_base::api_v1::daemon as wire;
 use facade_base::api_v1::daemon::ConnectedMachine;
 use facade_base::model::agent::{ManagedAgent, ManagedAgentState, ToolsState};
 use facade_base::model::machine::WindowRef;
@@ -19,7 +18,7 @@ use tokio::time::timeout;
 
 use crate::Daemon;
 use crate::control::runs::RecoveryProgress;
-use crate::network::connections::Network;
+use crate::network::Network;
 use crate::records::{AgentHandle, AgentRecord, Records, Store};
 
 pub(crate) const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
@@ -42,19 +41,27 @@ pub(crate) async fn daemon(folder: &Path) -> Arc<Daemon> {
     let held = Arc::new(facade_base::test_support::hold_programs(&program, "fixture").unwrap());
     let framework = folder.join("framework");
     std::fs::create_dir_all(&framework).unwrap();
-    let (daemon, recovery) = Daemon::new(
-        &framework,
-        Records::new(MACHINE.into(), Store::in_memory()),
-        Network::new(machine, None, mpsc::unbounded_channel().0),
-        unconnected(folder, held),
-        |_, _, _, _| unreachable!("no test removes a machine"),
-    );
+    let (records, network) = home_of(machine);
+    let (daemon, recovery) = Daemon::new(&framework, records, network, unconnected(folder, held));
     let progress = RecoveryProgress::start();
     let unreadable = HashSet::new();
     let recovering = daemon.recover(recovery, Vec::new(), &unreadable, &progress);
     let (recovered, _reports) = recovering.await.unwrap();
     assert!(recovered.is_empty());
     Arc::new(daemon)
+}
+
+/// Creates an empty in-memory store and a network with no connections for `machine`.
+fn home_of(machine: ConnectedMachine) -> (Arc<Records>, Network) {
+    let records = Arc::new(Records::new(machine.machine_id.clone(), Store::in_memory()));
+    let network = Network::new(
+        records.clone(),
+        machine,
+        None,
+        mpsc::unbounded_channel().0,
+        |_, _, _, _| unreachable!("no test removes a machine"),
+    );
+    (records, network)
 }
 
 /// Agent #a1 Pixel, a Claude Code at its empty input, saved, listed and followed, with the
@@ -105,17 +112,13 @@ pub(crate) async fn run_over(agent: &AgentHandle) -> DrainedRun<'_> {
 }
 
 pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
-    let network = Network::new(
-        wire::ConnectedMachine {
-            machine_id: MACHINE.into(),
-            boot_id: facade_base::system::random_uuid(),
-            name: "holder".into(),
-            build: facade_base::build::id(),
-            ssh_cleans_processes: None,
-        },
-        None,
-        mpsc::unbounded_channel().0,
-    );
+    let (records, network) = home_of(ConnectedMachine {
+        machine_id: MACHINE.into(),
+        boot_id: facade_base::system::random_uuid(),
+        name: "holder".into(),
+        build: facade_base::build::id(),
+        ssh_cleans_processes: None,
+    });
     // Hold a fixture file for the run registry. No processes or background tasks are started.
     let program = folder.join("bin").join("test-build").join("facade");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
@@ -124,13 +127,7 @@ pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
     let framework = folder.join("framework");
     std::fs::create_dir_all(&framework).unwrap();
     let connected = unconnected(folder, held);
-    let (daemon, _recovery) = Daemon::new(
-        &framework,
-        Records::new(MACHINE.into(), Store::in_memory()),
-        network,
-        connected,
-        |_, _, _, _| unreachable!("no test removes a machine"),
-    );
+    let (daemon, _recovery) = Daemon::new(&framework, records, network, connected);
     let daemon = Arc::new(daemon);
     for number in 1..=count {
         let id = format!("a{number}");

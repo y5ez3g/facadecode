@@ -15,27 +15,13 @@ use facade_base::model::error::Reason;
 use facade_base::model::machine::{MachineResponseState, MachineStateRow};
 use tokio::task::AbortHandle;
 
-use crate::Daemon;
-use crate::network::connections::RequestFailure;
+use crate::network::Network;
 use crate::network::machines::{identities, machine_address_part};
-use crate::records::api;
-use crate::records::api::decode_value;
+use crate::network::session::RequestFailure;
+use crate::records::api::{self, decode_value};
 
 #[derive(Default)]
-pub(crate) struct RemoteAgents(BTreeMap<String, Source>);
-
-impl RemoteAgents {
-    /// Returns the names of running agents in the lists already received from connected machines
-    /// (LIFE-9).
-    pub(crate) fn running_names(&self) -> Vec<String> {
-        self.0
-            .values()
-            .flat_map(|source| source.agents.values())
-            .filter(|agent| agent.process == wire::ProcessState::Running)
-            .map(|agent| agent.name.clone())
-            .collect()
-    }
-}
+pub(super) struct RemoteAgents(BTreeMap<String, Source>);
 
 struct Source {
     route: Option<(String, Vec<String>)>,
@@ -72,11 +58,19 @@ impl Source {
     }
 }
 
-impl Daemon {
+impl Network {
     /// Returns the names of running agents in the lists already received from connected machines
     /// (LIFE-9).
     pub(crate) fn running_names(&self) -> Vec<String> {
-        self.remote_agents.lock().unwrap().running_names()
+        self.remote_agents
+            .lock()
+            .unwrap()
+            .0
+            .values()
+            .flat_map(|source| source.agents.values())
+            .filter(|agent| agent.process == wire::ProcessState::Running)
+            .map(|agent| agent.name.clone())
+            .collect()
     }
 
     pub(crate) fn remote_agent_states(&self) -> Vec<AgentMachineState> {
@@ -90,7 +84,7 @@ impl Daemon {
     }
 
     /// DAPI-19. Updates cached addresses even when the subscription's route stays the same.
-    pub(crate) fn follow_remote_agents(self: &Arc<Self>, machines: &[wire::MachineInfo]) {
+    pub(super) fn follow_remote_agents(self: &Arc<Self>, machines: &[wire::MachineInfo]) {
         let visible = identities(machines);
         let mut view = self.remote_agents.lock().unwrap();
         for (id, source) in view.0.iter_mut() {
@@ -161,12 +155,12 @@ impl Daemon {
             machine: source.view(),
         });
         let generation = source.generation;
-        let daemon = self.clone();
+        let network = self.clone();
         let id = source.row.machine_id.clone();
         source.task = Some(
             tokio::spawn(async move {
                 let (state, received_at, retry) =
-                    match daemon.watch_remote_agents(&id, generation).await {
+                    match network.watch_remote_agents(&id, generation).await {
                         Ok(()) => (MachineResponseState::Unreachable, None, true),
                         Err(failure) => {
                             let (state, received_at) = failure.observation();
@@ -178,7 +172,7 @@ impl Daemon {
                         }
                     };
                 let disconnected_generation = {
-                    let mut view = daemon.remote_agents.lock().unwrap();
+                    let mut view = network.remote_agents.lock().unwrap();
                     let Some(source) = view
                         .0
                         .get_mut(&id)
@@ -188,14 +182,14 @@ impl Daemon {
                     };
                     source.task.take();
                     source.reset(state, received_at);
-                    let _ = daemon.remote_changes.send(AgentsChange::SyncUpdated {
+                    let _ = network.remote_changes.send(AgentsChange::SyncUpdated {
                         machine: source.view(),
                     });
                     source.generation
                 };
                 if retry {
                     tokio::time::sleep(Duration::from_secs(1)).await;
-                    daemon.retry_remote_agent_watch(&id, disconnected_generation);
+                    network.retry_remote_agent_watch(&id, disconnected_generation);
                 }
             })
             .abort_handle(),
@@ -204,7 +198,7 @@ impl Daemon {
 
     /// Only the disconnected generation can reclaim this machine's watch after the delay.
     fn retry_remote_agent_watch(self: &Arc<Self>, id: &str, disconnected_generation: u64) {
-        let machines = self.network.machines();
+        let machines = self.connections.machines();
         let Some(machine) = machines.iter().find(|row| row.machine_id == id) else {
             return;
         };
@@ -246,7 +240,7 @@ impl Daemon {
             start_result: None,
         };
         let mut subscription = self
-            .network
+            .connections
             .watch_with_receipt(machine_id, watch, None)
             .await?;
         facade_base::perf_mark!("c6.agents.snapshot", machine_id);
@@ -368,14 +362,14 @@ mod tests {
         let folder = TestFolder::new("default-names");
         let daemon = holder_with_records(&folder, 1);
         let names = ["Worker 1", "Ada", "Bo"].map(String::from);
-        *daemon.remote_agents.lock().unwrap() = RemoteAgents(BTreeMap::from([
+        *daemon.network.remote_agents.lock().unwrap() = RemoteAgents(BTreeMap::from([
             machine("devbox", Some(&[("ada", "running"), ("Bo", "ended")])),
             machine("just-connected", None),
         ]));
         assert_eq!(
             daemon
                 .records
-                .reserve_name(daemon.running_names(), Some(&names)),
+                .reserve_name(daemon.network.running_names(), Some(&names)),
             "Bo",
             "Worker 1 runs here and Ada on devbox, where Bo has ended"
         );

@@ -110,12 +110,52 @@
 					"does": "Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails."
 				},
 				"network": {
-					"does": "Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it."
+					"does": "Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it.",
+					"never": "Decides how the local daemon handles requests from other machines.",
+					"uses": ["daemon/records", "base"],
+					"islands": {
+						"wire": {
+							"does": "Reads and writes requests and responses in a machine session, starting with the `hello` exchange."
+						},
+						"activity": {
+							"does": "Tracks work in a machine session and sets the deadline for closing an idle connection."
+						},
+						"session": {
+							"does": "Handles requests, responses and watches for the lifetime of one connection between two machines."
+						},
+						"ssh": {
+							"does": "Opens SSH connections to other machines and explains any connection failures."
+						},
+						"connections": {
+							"does": "Manages live connections, chooses a route to each machine, forwards requests and watches, and reopens saved connections."
+						},
+						"machines": {
+							"does": "Admits other machines, assigns each an address and handles requests to list, rename or remove machines."
+						},
+						"directory": {
+							"does": "Finds the local or remote agent named in a request. Asks other machines for their agent lists."
+						},
+						"lookup": {
+							"does": "Matches a name, number or address only against agents within the caller's reach."
+						},
+						"remote_agents": {
+							"does": "Keeps the agent list from each connected machine so clients can watch agents across all machines."
+						}
+					}
 				},
 				"records": {
 					"does": "Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running.",
 					"never": "Decides which agents a caller can reach, starts or stops agents, or sends them messages.",
 					"uses": ["kernel", "base"],
+					"gives": [
+						{
+							"to": ["daemon/network"],
+							"for": "Look up this machine and its agents, read and write stored records, track work in progress, convert values for the Daemon API and write to the daemon's log.",
+							"names": ["records"],
+							"promises": "The store commits each write before returning success. A write to several tables uses one transaction. The daemon announces changes to each agent in order. The last update for a removed managed agent is the removal itself. `Records::list` runs the caller's function while holding the lock on the agent list. The function must not read the list again, call a `Bus` method or acquire any of the calling island's locks. While the caller holds a `WorkGuard`, the daemon does not exit for inactivity.",
+							"on_error": "A failed write leaves the database unchanged and returns the database error. Looking up an unlisted agent returns `None`. Once the daemon decides to exit, it accepts no new work and the caller refuses the request."
+						}
+					],
 					"islands": {
 						"store": {
 							"does": "Keeps agents, messages, machines and Guests in one SQLite database."

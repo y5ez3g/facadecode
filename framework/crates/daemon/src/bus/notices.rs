@@ -32,7 +32,7 @@ use crate::bus::messages::{
     Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled,
 };
 use crate::bus::result_waits::start_key;
-use crate::network::machines::machine_address_part;
+use crate::network::machine_address_part;
 use crate::records::{AgentHandle, Work, api, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
@@ -217,7 +217,7 @@ impl Daemon {
         args: O::Args,
         until: Instant,
     ) -> Result<Value, ErrorBody> {
-        tokio::time::timeout_at(until, self.ensure_machine_route(target, caller))
+        tokio::time::timeout_at(until, self.network.open_route(target, caller))
             .await
             .map_err(|_| {
                 ErrorBody::new(
@@ -226,7 +226,8 @@ impl Daemon {
                 )
             })??;
         let left = until.saturating_duration_since(Instant::now());
-        self.network_call::<O>(target, caller, args, Some(left))
+        self.network
+            .call::<O>(target, caller, args, Some(left))
             .await
     }
 
@@ -267,7 +268,7 @@ impl Daemon {
     ) -> Result<(), ErrorBody> {
         let source = &notice.waiting.machine_id;
         self.check_notice(caller, &notice.recipient, source)?;
-        let address = self.agent_address(&notice.waiting)?;
+        let address = self.network.agent_address(&notice.waiting)?;
         let name = display_name(&notice.name);
         let what = notice.kind.waiting_for().unwrap_or("the person");
         let seconds = WAIT_REPORT_DELAY.as_secs();
@@ -348,7 +349,9 @@ impl Daemon {
                 delivery,
                 withdrawn,
             } => {
-                let target = self.agent_address(&api::agent_ref(target.clone()))?;
+                let target = self
+                    .network
+                    .agent_address(&api::agent_ref(target.clone()))?;
                 let message = self.message_address(&api::message_ref(message.clone()))?;
                 send_failure_text(&message, &target, delivery, *withdrawn)
             }
@@ -356,7 +359,7 @@ impl Daemon {
     }
 
     fn notice_agent(&self, agent: &wire::AgentRef, name: &str) -> Result<String, ErrorBody> {
-        let address = self.agent_address(&api::agent_ref(agent.clone()))?;
+        let address = self.network.agent_address(&api::agent_ref(agent.clone()))?;
         Ok(format!("{} ({address})", display_name(name)))
     }
 

@@ -16,8 +16,7 @@ use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-use crate::network::connections::{MachineGreeting, SessionWork};
+use tokio::time::Instant;
 
 pub(super) const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const CLOSE_GRACE: Duration = Duration::from_millis(250);
@@ -28,6 +27,46 @@ pub(super) const FIRST_REQUEST_ID: u64 = INITIAL_TABLE_ID + 1;
 pub(super) const REQUEST_TIMEOUT: &str = "The request timed out.";
 pub(super) const TIMEOUT_BEFORE_SEND: &str = "The request timed out before it was sent.";
 pub(super) const TIMEOUT_BEFORE_TARGET: &str = "The request timed out before reaching the machine.";
+
+pub(super) type Deadline = Option<Instant>;
+
+#[derive(Clone, Copy)]
+pub(super) enum SessionWork {
+    /// The session itself, while it is open.
+    Open,
+    Call,
+    Viewer,
+    Foreground,
+}
+
+pub(crate) struct MachineGreeting {
+    pub(crate) machine: ConnectedMachine,
+    pub(crate) api_version: ApiVersion,
+    pub(crate) foreground: bool,
+}
+
+pub(super) fn deadline_after(left: Option<Duration>) -> Deadline {
+    left.and_then(|left| Instant::now().checked_add(left))
+}
+
+pub(super) async fn expires(deadline: Deadline) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The protocol uses the lowercase, hyphenated spelling of RFC 9562 version 4 UUIDs.
+pub(crate) fn is_uuid_v4(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 36
+        && bytes[14] == b'4'
+        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+        && bytes.iter().enumerate().all(|(at, &byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'),
+        })
+}
 
 pub(super) fn work(forward: &ForwardParams) -> Option<SessionWork> {
     match &forward.request {

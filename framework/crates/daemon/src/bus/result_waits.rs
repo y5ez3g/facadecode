@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::network::connections::RouteHold;
+use crate::network::RouteHold;
 
 /// The longest a start result is waited for after the start returns: the CLI's tools get as long
 /// to connect as a start may take, and the first message then a send's whole time to arrive. The

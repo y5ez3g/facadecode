@@ -10,17 +10,17 @@ use facade_base::api_v1::{CallParams, EmptyResult, ErrorBody, Operation, decode_
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
 use serde_json::json;
 
-use crate::network::connections::routes::is_uuid_v4;
 use crate::network::connections::topology::{LinkRecheck, Topology};
 use crate::network::session::Reply;
+use crate::network::wire::is_uuid_v4;
 use crate::network::{
-    connections::{Network, QueryRoute, SessionId},
+    connections::{Connections, QueryRoute, SessionId},
     wire,
 };
 
 /// Ordered by how far an attempt may go, so a stronger waiter can retry a weaker failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::network) enum RouteAttempt {
+pub(super) enum RouteAttempt {
     Passive,
     /// Starts the Facade Framework installed on the machine and never installs or upgrades it.
     WakeInstalled,
@@ -31,14 +31,14 @@ pub(in crate::network) enum RouteAttempt {
 
 impl RouteAttempt {
     /// The attempt a forwarded `internal.ensure_route` asks for.
-    pub(in crate::network) fn new(wake: bool) -> Self {
+    pub(super) fn new(wake: bool) -> Self {
         if wake { Self::Wake } else { Self::Passive }
     }
 
     /// The attempt on a machine reached through another, or on a machine on the way to the
     /// target: it may wake that machine but never installs or upgrades it. This is the one place
     /// that keeps installation to the direct connection.
-    pub(in crate::network) fn passing_through(self) -> Self {
+    pub(super) fn passing_through(self) -> Self {
         self.min(Self::WakeInstalled)
     }
 
@@ -58,11 +58,11 @@ impl RouteAttempt {
         }
     }
 }
-impl Network {
+impl Connections {
     /// The replacement can route immediately. Only a response on the earlier stream can put
     /// that stream back in the route table. The earlier session owns the check until it answers,
     /// closes, or is checked again on a subsequent reconnect.
-    pub(in crate::network) fn recheck_earlier_link(
+    pub(super) fn recheck_earlier_link(
         &self,
         state: &mut Topology,
         id: SessionId,
@@ -81,15 +81,15 @@ impl Network {
             self.withdraw_link(state, id, None);
             return;
         };
-        let network = Arc::downgrade(&self.0);
+        let connections = Arc::downgrade(&self.0);
         let task = tokio::spawn(async move {
             if !matches!(pending.answer(None).await, Ok(Reply::Call { .. })) {
                 return;
             }
-            let Some(network) = network.upgrade() else {
+            let Some(connections) = connections.upgrade() else {
                 return;
             };
-            let mut state = network.state.lock().unwrap();
+            let mut state = connections.state.lock().unwrap();
             if let Some(link) = state.links.get_mut(&id)
                 && link
                     .recheck
@@ -97,13 +97,13 @@ impl Network {
                     .is_some_and(|check| check.replacement == replacement)
             {
                 link.recheck = None;
-                state.publish(&network.events, None);
+                state.publish(&connections.events, None);
             }
         });
         link.recheck = Some(LinkRecheck { replacement, task });
     }
 
-    pub(crate) fn remember_route(&self, machine_id: String, route: Vec<String>) {
+    pub(in crate::network) fn remember_route(&self, machine_id: String, route: Vec<String>) {
         let mut state = self.0.state.lock().unwrap();
         let mut seen = BTreeSet::from([state.local.machine_id.as_str()]);
         if route.len() > 1
@@ -116,7 +116,7 @@ impl Network {
         }
     }
 
-    pub(crate) async fn ensure_route(
+    pub(in crate::network) async fn ensure_route(
         &self,
         machine_id: &str,
         caller: &Caller,
@@ -125,7 +125,7 @@ impl Network {
             .await
     }
 
-    pub(crate) async fn probe_route(
+    pub(in crate::network) async fn probe_route(
         &self,
         machine_id: &str,
         caller: &Caller,
@@ -135,7 +135,7 @@ impl Network {
     }
 
     /// Wakes a machine for a query without installing on it.
-    pub(crate) async fn wake_installed_route(
+    pub(in crate::network) async fn wake_installed_route(
         &self,
         machine_id: &str,
         caller: &Caller,
@@ -144,11 +144,11 @@ impl Network {
             .await
     }
 
-    pub(crate) fn query_machines(&self) -> BTreeMap<String, QueryRoute> {
+    pub(in crate::network) fn query_machines(&self) -> BTreeMap<String, QueryRoute> {
         self.0.state.lock().unwrap().query_machines()
     }
 
-    pub(crate) fn remembered_query_retired(&self, machine_id: &str) -> bool {
+    pub(in crate::network) fn remembered_query_retired(&self, machine_id: &str) -> bool {
         let state = self.0.state.lock().unwrap();
         !state.remembered_routes.contains_key(machine_id)
             && state.route(machine_id).is_none()

@@ -501,7 +501,7 @@ impl<S: Service> Connection<S> {
     }
 
     async fn start_call(&mut self, client: Arc<Client>, id: u64, call: DaemonCall) {
-        use crate::access::calls::CallProgress;
+        use crate::network::CallProgress;
         use facade_base::api_v1::daemon::{StartQueuedParams, StopAcceptedParams};
 
         let send_arrived = matches!(call, DaemonCall::AgentSend(_)).then(std::time::Instant::now);

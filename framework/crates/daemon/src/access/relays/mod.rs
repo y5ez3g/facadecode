@@ -31,7 +31,7 @@ use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, W
 use crate::bus::delivery::missing_reply_inbox;
 use crate::bus::messages::{InboxRead, InboxSelection};
 use crate::control::guests::{GuestJoin, RelayProcess};
-use crate::network::machines::agent_caller;
+use crate::network::agent_caller;
 use crate::records::api::Cancel;
 use crate::records::{AgentHandle, RelayLink, api, catalog, log};
 use facade_kernel::runtime::{RunId, RunIdentity, ToolsStage};
@@ -481,7 +481,7 @@ impl Daemon {
             handle,
             info: ManagedAgent { guest, .. },
         } = actor.current(self, &evidence.process)?;
-        let machines = self.machine_identities()?;
+        let machines = self.network.machine_identities()?;
         let project = |page: &facade_base::model::message::MessagesSnapshot, room| {
             let render = if page.messages.iter().any(|message| message.result.is_some()) {
                 let mut render = page.clone();
@@ -562,7 +562,8 @@ impl Daemon {
                         daemon.cli_list(managed_folder, environment).await
                     } else {
                         let value = daemon
-                            .network_call::<wire::CliList>(
+                            .network
+                            .call::<wire::CliList>(
                                 &machine,
                                 &caller,
                                 wire::CliListArgs::default(),
@@ -907,7 +908,7 @@ impl Daemon {
         }
         let id = self.records.next_id().await?;
         let names = crate::control::launch::settings_names();
-        let remote_names = self.running_names();
+        let remote_names = self.network.running_names();
         let name = self.records.reserve_name(remote_names, names.as_deref());
         let (info, record) = join.info(&id, &name);
         let info = self.project_guest(info);

@@ -243,6 +243,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/facade/src/daemon_client.rs` | Startup and installation errors |
 | `framework/crates/daemon/src/access/calls.rs` | Errors the daemon gives a person, such as a removal's |
 | `framework/crates/daemon/src/network/machines.rs` | Machine errors |
+| `framework/crates/daemon/src/network/directory.rs` | Agent lookup errors and errors from calls to other machines |
 | `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |
 | `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
 | `framework/crates/daemon/src/bus/delivery/mod.rs` | Errors of a send, and how a message is shown to its reader |
@@ -251,6 +252,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/kernel/src/interface/environment.rs` | Launch notes in an agent's status |
 | `framework/crates/kernel/src/runtime/agent/typist/` | Text typed into a CLI, including the message header |
 | `framework/crates/daemon/src/network/ssh.rs` | Connection and SSH errors |
+| `framework/crates/daemon/src/network/session.rs` | Machine connection errors, including reasons for SSH failures |
 | `extension/l10n/` | Editor texts, and the command and setting texts of the manifest |
 
 ### Checks to build

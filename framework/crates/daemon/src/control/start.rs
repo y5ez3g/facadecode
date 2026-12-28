@@ -473,7 +473,7 @@ impl Daemon {
         let name = match given {
             Some(name) => name.to_string(),
             None => {
-                let remote_names = self.running_names();
+                let remote_names = self.network.running_names();
                 (self.records).reserve_name(remote_names, settings.names.as_deref())
             }
         };
@@ -859,7 +859,7 @@ impl Daemon {
                     agent_id: owner.to_owned(),
                     machine_id: self.records.machine_id().to_owned(),
                 };
-                let address = self.agent_address(&reference).unwrap_or_else(|_| {
+                let address = self.network.agent_address(&reference).unwrap_or_else(|_| {
                     facade_base::address::format_agent_address(
                         &reference.agent_id,
                         &facade_base::address::full_machine_id(&reference.machine_id),
@@ -873,7 +873,7 @@ impl Daemon {
             };
             let error = ErrorBody::refused(message);
             if show_owner && let Some(agent) = self.records.agent(owner) {
-                self.with_agent_error(&agent, error)
+                self.network.with_agent_error(&agent, error)
             } else {
                 error
             }
@@ -1085,9 +1085,9 @@ impl Daemon {
             agent_id: id.to_owned(),
         };
         let machine = self.network.local_hello().name;
-        let address = self.agent_address(&reference)?;
+        let address = self.network.agent_address(&reference)?;
         let creator_address = creator
-            .map(|creator| self.agent_address(creator))
+            .map(|creator| self.network.agent_address(creator))
             .transpose()?;
         let creator = match source {
             Some(CreationSource::Agent) => {
@@ -1121,7 +1121,7 @@ impl Daemon {
         let reserved = name.is_empty();
         let name = match name {
             "" => {
-                let remote_names = self.running_names();
+                let remote_names = self.network.running_names();
                 (self.records).reserve_name(remote_names, launch::settings_names().as_deref())
             }
             name => name.to_string(),

@@ -8,6 +8,7 @@ use std::{
 use facade_base::model::error::{ErrorBody, Reason};
 use tokio::sync::Semaphore;
 
+use crate::network::StartupNotice;
 use crate::records::Lifecycle;
 use crate::records::api::Cancel;
 
@@ -16,8 +17,6 @@ use crate::records::api::Cancel;
 const STARTS_PER_CORE: u32 = 2;
 const START_LIMIT: u32 = 32;
 const STOP_LIMIT: u32 = 32;
-
-pub(crate) type StartupNotice = Box<dyn FnOnce(u32) + Send>;
 
 #[derive(Default)]
 pub(crate) struct StartupWait {

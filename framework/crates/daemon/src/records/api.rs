@@ -317,6 +317,23 @@ pub(crate) fn call<O: Operation>(args: O::Args) -> api_v1::CallParams {
     }
 }
 
+/// Builds a request to forward `call` from `caller` to another machine. `from_name` is the calling
+/// agent's name, if supplied.
+pub(crate) fn forward(
+    caller: &wire::Caller,
+    call: api_v1::CallParams,
+    from_name: Option<String>,
+) -> wire::ForwardParams {
+    wire::ForwardParams {
+        route: Vec::new(),
+        caller: caller.clone(),
+        request: wire::ForwardRequest::Call(call),
+        time_left_ms: None,
+        from_name,
+        start_result: None,
+    }
+}
+
 /// Refuses a request ID that is not 1 to 200 characters.
 pub(crate) fn check_request_id(request_id: &str) -> Result<(), ErrorBody> {
     let count = request_id.chars().count();

@@ -2,20 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The protocol uses the lowercase, hyphenated spelling of RFC 9562 version 4 UUIDs.
-pub(crate) fn is_uuid_v4(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    bytes.len() == 36
-        && bytes[14] == b'4'
-        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
-        && bytes.iter().enumerate().all(|(at, &byte)| match at {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'),
-        })
-}
-
 /// Converts a peer's advertised path into a local path. `None` means we are already on it.
-pub(in crate::network) fn through(
+pub(super) fn through(
     local: &str,
     peer: &str,
     destination: &str,
@@ -41,22 +29,22 @@ pub(in crate::network) fn through(
 }
 
 /// Shortest first, then the lexicographic order of first-hop machine IDs.
-pub(in crate::network) fn preferred(candidate: &[String], current: &[String]) -> bool {
+pub(super) fn preferred(candidate: &[String], current: &[String]) -> bool {
     (candidate.len(), candidate.first()) < (current.len(), current.first())
 }
 
 #[derive(Debug)]
-pub(in crate::network) struct Conflict {
-    pub(in crate::network) machine_id: String,
-    pub(in crate::network) paths: [String; 2],
+pub(super) struct Conflict {
+    pub(super) machine_id: String,
+    pub(super) paths: [String; 2],
 }
 
 /// Compares all live routes, including those that were passed over in route selection.
 #[derive(Default)]
-pub(in crate::network) struct LiveIdentities(BTreeMap<String, (String, String)>);
+pub(super) struct LiveIdentities(BTreeMap<String, (String, String)>);
 
 impl LiveIdentities {
-    pub(in crate::network) fn observe(
+    pub(super) fn observe(
         &mut self,
         machine_id: &str,
         boot_id: &str,

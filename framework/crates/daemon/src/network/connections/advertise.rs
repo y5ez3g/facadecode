@@ -11,7 +11,7 @@ pub(in crate::network) fn encode(mut machines: Vec<MachineInfo>) -> AdvertisePar
     AdvertiseParams { machines }
 }
 
-pub(in crate::network) fn normalize_incoming(row: &mut MachineInfo) {
+pub(super) fn normalize_incoming(row: &mut MachineInfo) {
     strip_ssh(row);
     row.short_id = short_machine_id(&row.machine_id);
     row.selector = full_machine_id(&row.machine_id);

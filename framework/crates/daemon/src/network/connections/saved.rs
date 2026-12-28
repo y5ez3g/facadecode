@@ -18,12 +18,12 @@ use crate::network::connections::wake::RouteAttempt;
 use crate::network::ssh::{FailedAttempt, Pipes};
 use crate::network::wire::Reader;
 use crate::network::{
-    connections::{Event, Network, SessionId, advertise, expected},
+    connections::{Connections, Event, SessionId, advertise, expected},
     wire,
 };
 use crate::records::{SavedReader, SavedSsh};
 
-pub(in crate::network) struct Waiter {
+pub(super) struct Waiter {
     reply: oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,
     disclose_ssh: bool,
 }
@@ -39,14 +39,14 @@ impl Waiter {
     }
 }
 
-impl Network {
-    pub(crate) fn restore_saved_ssh(&self, ssh: SavedSsh, name: Option<String>) {
+impl Connections {
+    pub(in crate::network) fn restore_saved_ssh(&self, ssh: SavedSsh, name: Option<String>) {
         let mut state = self.0.state.lock().unwrap();
         self.install_saved(&mut state, ssh).name = name;
         state.publish(&self.0.events, None);
     }
 
-    pub(crate) fn saved_ssh_reader(
+    pub(in crate::network) fn saved_ssh_reader(
         &self,
         machine_id: &str,
         generation: u64,
@@ -82,7 +82,7 @@ impl Network {
             .into_mut()
     }
 
-    pub(in crate::network) fn adopt_saved(
+    pub(super) fn adopt_saved(
         &self,
         state: &mut Topology,
         ssh: SavedSsh,
@@ -115,7 +115,7 @@ impl Network {
         }
     }
 
-    pub(in crate::network) async fn open_saved_hop(
+    pub(super) async fn open_saved_hop(
         &self,
         machine_id: &str,
         attempt: RouteAttempt,
@@ -179,7 +179,7 @@ impl Network {
         }
     }
 
-    pub(in crate::network) fn start_attempt(&self, saved: &mut Saved, attempt: RouteAttempt) {
+    pub(super) fn start_attempt(&self, saved: &mut Saved, attempt: RouteAttempt) {
         saved.connecting = true;
         saved.installing = attempt == RouteAttempt::Wake;
         let ssh = SavedSsh {
@@ -189,21 +189,21 @@ impl Network {
         };
         let generation = saved.generation;
         let mut stopped = saved.stop.subscribe();
-        let network = self.clone();
+        let connections = self.clone();
         tokio::spawn(async move {
             tokio::select! {
                 biased;
                 _ = stopped.wait_for(|stopped| *stopped) => {}
-                result = network.saved_attempt(&ssh, generation, attempt) => {
+                result = connections.saved_attempt(&ssh, generation, attempt) => {
                     if let Err(failure) = result {
-                        network.saved_failed(&ssh, generation, attempt, failure);
+                        connections.saved_failed(&ssh, generation, attempt, failure);
                     }
                 }
             }
         });
     }
 
-    pub(crate) fn remove_saved(&self, machine_id: &str) -> bool {
+    pub(in crate::network) fn remove_saved(&self, machine_id: &str) -> bool {
         let mut state = self.0.state.lock().unwrap();
         let Some(saved) = state.saved.remove(machine_id) else {
             return false;
@@ -475,7 +475,7 @@ impl Saved {
         }
     }
 
-    pub(in crate::network) fn offline(&self, connection: MachineConnection) -> MachineInfo {
+    pub(super) fn offline(&self, connection: MachineConnection) -> MachineInfo {
         let state = if self.connecting {
             MachineState::Connecting
         } else if self.interaction().is_some() {

@@ -77,7 +77,7 @@ pub(crate) enum WhenFull {
 #[derive(Default)]
 pub(crate) struct CallStatus {
     pub(crate) send_arrived: Option<std::time::Instant>,
-    pub(crate) progress: Option<crate::access::calls::CallProgress>,
+    pub(crate) progress: Option<crate::network::CallProgress>,
 }
 
 /// What the server asks of the daemon. The daemon's own layer implements it.

@@ -1,6 +1,5 @@
 //! Daemon operations after the server has authenticated the caller.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,62 +35,23 @@ use facade_kernel::interface::launch::LaunchOrigin;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::BufReader;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::Daemon;
-use crate::access::server::{self, CallStatus, Client, WhenFull};
+use crate::access::server::{self, CallStatus, Client, Watch, WatchChange, WhenFull};
 use crate::bus::delivery::SendControl;
 use crate::control::start::StartOrigin;
-use crate::control::startup_slots::{StartupNotice, StartupWait};
-use crate::network::directory::{
-    LIST_DEADLINE, Query, machine_query_result, machine_selector, require_person,
+use crate::control::startup_slots::StartupWait;
+use crate::network::{
+    CallProgress, Forwarded, LIST_DEADLINE, MachineStream, OperationTarget, Query, StopNotice,
+    TargetReply, TargetRequest, machine_query_result, machine_selector, require_person,
+    sender_from,
 };
-use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
-use crate::network::machines::{AgentAddresses, MachineStream};
 use crate::records::api::{Cancel, decode_value};
-use crate::records::{AgentHandle, CreationSource, LaunchDetails, Work, WorkGuard, api};
+use crate::records::{AgentHandle, Work, WorkGuard, api};
 use facade_kernel::runtime::{InputWait, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The committed launch details and machine selectors for one projection (DAPI-11, DAPI-17).
-pub(crate) struct AgentProjection<'a> {
-    daemon: &'a Daemon,
-    launches: HashMap<String, LaunchDetails>,
-    addresses: &'a mut AgentAddresses,
-}
-
-impl AgentProjection<'_> {
-    pub(crate) fn take_launch(&mut self, info: &ManagedAgent) -> LaunchDetails {
-        if info.machine_id == self.daemon.records.machine_id() {
-            self.launches.remove(&info.agent_id).unwrap_or_default()
-        } else {
-            LaunchDetails::default()
-        }
-    }
-
-    pub(crate) fn agent(&mut self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
-        let fields = self.take_launch(&info);
-        self.agent_with_launch(info, fields)
-    }
-
-    pub(crate) fn agent_with_launch(
-        &mut self,
-        info: ManagedAgent,
-        fields: LaunchDetails,
-    ) -> Result<wire::AgentInfo, ErrorBody> {
-        let address = self.addresses.address(&info.machine_id, &info.agent_id)?;
-        Ok(self.daemon.agent_view(info, fields, address))
-    }
-}
-
-pub(crate) struct Forwarded {
-    pub(crate) from_name: Option<String>,
-    pub(crate) start_result: Option<wire::MessageRef>,
-    pub(crate) remaining: Option<Duration>,
-    pub(crate) arrived: tokio::time::Instant,
-    pub(crate) deadline: Option<tokio::time::Instant>,
-}
 
 struct CallRoute {
     incoming: Option<Forwarded>,
@@ -102,29 +62,6 @@ struct CallRoute {
 struct CallControl {
     send: SendControl,
     progress: Option<CallProgress>,
-}
-
-pub(crate) type StopNotice = Box<dyn FnOnce(wire::BatchStopAccepted) + Send>;
-
-pub(crate) enum CallProgress {
-    StartupQueued(StartupNotice),
-    StopAccepted(StopNotice),
-}
-
-impl CallProgress {
-    pub(crate) fn startup(self) -> Option<StartupNotice> {
-        match self {
-            Self::StartupQueued(notice) => Some(notice),
-            Self::StopAccepted(_) => None,
-        }
-    }
-
-    pub(crate) fn stop(self) -> Option<StopNotice> {
-        match self {
-            Self::StopAccepted(notice) => Some(notice),
-            Self::StartupQueued(_) => None,
-        }
-    }
 }
 
 /// Results shared by the ordinary API and the MCP tools. Other operations already produce their
@@ -207,7 +144,7 @@ impl server::Service for Daemon {
         api_version: ApiVersion,
         _peer_pid: Option<u32>,
     ) -> Result<(wire::HelloResult, Self::Machine), api_v1::ErrorBody> {
-        self.machine_hello_plan(hello, api_version)
+        self.network.machine_hello_plan(hello, api_version)
     }
 
     async fn machine_connect(
@@ -215,7 +152,13 @@ impl server::Service for Daemon {
         client: &Client,
         args: wire::MachineConnectArgs,
     ) -> Result<(wire::MachineConnectResult, Self::Machine), api_v1::ErrorBody> {
-        self.machine_connect_plan(client, args)
+        if client.kind != wire::ClientKind::Terminal {
+            return Err(api::error(
+                "refused",
+                "Only a terminal client can open an SSH connection",
+            ));
+        }
+        self.network.machine_connect_plan(args)
     }
 
     async fn serve_machine(
@@ -224,7 +167,9 @@ impl server::Service for Daemon {
         read: BufReader<ServerReader>,
         write: ServerWriter,
     ) -> anyhow::Result<()> {
-        self.serve_machine_stream(machine, read, write).await
+        self.network
+            .serve_machine_stream(machine, read, write)
+            .await
     }
 
     async fn hello(
@@ -446,12 +391,14 @@ impl Daemon {
                 // SEC-36, SEC-37: with a scope the result says what became of each side.
                 if let Some(scope) = args.scope {
                     return self
+                        .network
                         .remove_machine_with_scope(args, scope)
                         .await
                         .map(CallResult::serialized)
                         .map_err(api::project_error);
                 }
                 let (removed, authorization) = self
+                    .network
                     .remove_machine(args, false)
                     .await
                     .map_err(api::project_error)?;
@@ -515,7 +462,10 @@ impl Daemon {
                 let scope = args.scope.unwrap_or(wire::Scope::Reachable);
                 // A caller with a deadline, such as list_agents, gets what answered by then.
                 let until = deadline.map(tokio::time::Instant::from_std);
-                let result = self.list_scoped_agents(caller, scope, until).await?;
+                let result = self
+                    .network
+                    .list_scoped_agents(caller, scope, until)
+                    .await?;
                 Ok(CallResult::Listed(result))
             }
             AgentStop(args) => {
@@ -639,6 +589,7 @@ impl Daemon {
                 let disclose = matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. })
                     && caller.machine_id() == self.records.machine_id();
                 let machines: Vec<_> = self
+                    .network
                     .machine_roster(disclose)?
                     .into_iter()
                     .map(|machine| api::project_machine(machine, disclose))
@@ -648,23 +599,20 @@ impl Daemon {
             MachineRename(args) => {
                 require_person(caller)?;
                 if !forwarded {
-                    let target = self.select_machine(machine_selector(&args.machine)?)?;
+                    let target = self
+                        .network
+                        .select_machine(machine_selector(&args.machine)?)?;
                     if target.machine_id != self.records.machine_id() {
-                        self.ensure_machine_route(&target.machine_id, caller)
-                            .await?;
+                        self.network.open_route(&target.machine_id, caller).await?;
                         return self
-                            .network_call::<wire::MachineRename>(
-                                &target.machine_id,
-                                caller,
-                                args,
-                                None,
-                            )
+                            .network
+                            .call::<wire::MachineRename>(&target.machine_id, caller, args, None)
                             .await
                             .map(CallResult::Wire);
                     }
                 }
                 Ok(CallResult::serialized(
-                    self.rename_local_machine(args.name).await?,
+                    self.network.rename_local_machine(args.name).await?,
                 ))
             }
             DaemonLog(args) => {
@@ -675,7 +623,7 @@ impl Daemon {
                 }))
             }
             InternalAgentRecords(args) if forwarded => Ok(CallResult::serialized(
-                self.local_agent_records(caller, args.active)?,
+                self.network.local_agent_records(caller, args.active)?,
             )),
             InternalResumeRecords(_) if forwarded => {
                 require_person(caller)?;
@@ -763,7 +711,7 @@ impl Daemon {
                 _ => None,
             });
         if incoming.is_none()
-            && let Some(machine) = self.machine_for(machine.as_deref())?
+            && let Some(machine) = self.network.machine_for(machine.as_deref())?
             && machine != self.records.machine_id()
         {
             args.env = Some(launch_environment(colors.as_ref(), unattended).unwrap_or_default());
@@ -771,7 +719,7 @@ impl Daemon {
                 args.folder = None;
             }
             if api::effect_time_left(deadline).is_ok() {
-                self.ensure_route_to_run(&machine, caller).await?;
+                self.network.open_route_to_run(&machine, caller).await?;
             }
             let has_key = args.request_id.is_some();
             let start_result =
@@ -788,14 +736,10 @@ impl Daemon {
             let result = match api::effect_time_left(deadline) {
                 Ok(_) => {
                     let request = wire::ForwardParams {
-                        route: Vec::new(),
-                        caller: caller.clone(),
-                        request: wire::ForwardRequest::Call(call),
-                        time_left_ms: None,
-                        from_name: name,
                         start_result,
+                        ..api::forward(caller, call, name)
                     };
-                    let forwarding = self.call_peer_reporting(
+                    let forwarding = self.network.forward(
                         &machine,
                         request,
                         deadline.map(tokio::time::Instant::from_std),
@@ -809,7 +753,11 @@ impl Daemon {
                         result = forwarding => result?,
                     }
                 }
-                Err(_) if has_key => self.forward_start_receipt(&machine, caller, call).await?,
+                Err(_) if has_key => {
+                    self.network
+                        .forward_start_receipt(&machine, caller, call)
+                        .await?
+                }
                 Err(error) => return Err(error),
             };
             let mut result: wire::StartResult = decode_value(result)?;
@@ -823,8 +771,9 @@ impl Daemon {
                     crate::bus::result_waits::START_RESULT_WAIT,
                 );
             }
-            result.agent.address =
-                self.agent_address(&api::agent_ref(result.agent.reference.clone()))?;
+            result.agent.address = self
+                .network
+                .agent_address(&api::agent_ref(result.agent.reference.clone()))?;
             return Ok(result);
         }
         let start_result = incoming.as_ref().and_then(|call| call.start_result.clone());
@@ -930,10 +879,13 @@ impl Daemon {
                 }
             }
         } else {
-            self.addressed_agent(caller, target, capability).await?
+            self.network
+                .addressed_agent(caller, target, capability)
+                .await?
         };
         if reference.machine_id != self.records.machine_id() {
-            self.ensure_machine_route(&reference.machine_id, caller)
+            self.network
+                .open_route(&reference.machine_id, caller)
                 .await?;
             let deadline = match &action {
                 AgentAction::Type(_, deadline) => *deadline,
@@ -942,13 +894,12 @@ impl Daemon {
             api::effect_time_left(deadline)?;
             let name = sender_from(caller, self.records.caller_name(caller)).from_name;
             let result = self
-                .forward_call(
+                .network
+                .forward(
                     &reference.machine_id,
-                    caller,
-                    action.call(&reference),
-                    name,
-                    None,
+                    api::forward(caller, action.call(&reference), name),
                     deadline.map(tokio::time::Instant::from_std),
+                    None,
                 )
                 .await
                 .map_err(|mut error| {
@@ -964,8 +915,8 @@ impl Daemon {
                 .project_remote_response(operation, &reference, result)
                 .map(CallResult::Wire);
         }
-        let agent = self.local_target(caller, &reference, capability)?;
-        let address = self.agent_address(&reference)?;
+        let agent = self.network.local_target(caller, &reference, capability)?;
+        let address = self.network.agent_address(&reference)?;
         let result: Result<CallResult, ErrorBody> = async {
             let result = match action {
                 AgentAction::Inspect => self.inspect(&agent, caller).await?,
@@ -983,7 +934,7 @@ impl Daemon {
                     let label = if matches!(input, wire::TerminalInput::Raw { .. }) {
                         None
                     } else {
-                        Some(self.agent_label(&agent)?)
+                        Some(self.network.agent_label(&agent)?)
                     };
                     let from_name = incoming
                         .and_then(|call| call.from_name)
@@ -1004,7 +955,7 @@ impl Daemon {
                 AgentAction::Rename(name) => {
                     let (renamed, previous_name) = self.rename(&agent, &name).await?;
                     CallResult::serialized(wire::RenameResult {
-                        agent: self.public_agent(renamed)?,
+                        agent: self.network.public_agent(renamed)?,
                         previous_name: Some(previous_name),
                     })
                 }
@@ -1016,47 +967,8 @@ impl Daemon {
             if error.data.reason == Reason::PartialInput && !sequence {
                 return error;
             }
-            self.with_agent_error(&agent, error)
+            self.network.with_agent_error(&agent, error)
         })
-    }
-
-    pub(crate) fn local_target(
-        &self,
-        caller: &Caller,
-        reference: &AgentRef,
-        operation: OperationTarget,
-    ) -> Result<AgentHandle, ErrorBody> {
-        let Some(agent) = self.records.agent(&reference.agent_id) else {
-            let address = self.agent_address(reference)?;
-            let mut error =
-                ErrorBody::new(Reason::NotFound, format!("No agent matches {address:?}"));
-            if !matches!(caller, Caller::Agent { .. }) {
-                error.data.record_removal =
-                    blocking_in_place(|| self.records.store().removal_cause(&reference.agent_id))
-                        .map_err(ErrorBody::internal)?
-                        .map(|cause| match cause {
-                            crate::records::RemovalCause::Expired => {
-                                facade_base::model::error::AgentRemoval::Expired
-                            }
-                            crate::records::RemovalCause::Removed => {
-                                facade_base::model::error::AgentRemoval::Removed
-                            }
-                        });
-            }
-            return Err(error);
-        };
-        let info = agent.info();
-        let reach = Reach::from(caller);
-        if !reach.reaches(&info) {
-            return Err(Reach::refusal(&reference.agent_id));
-        }
-        lookup::lookup(
-            facade_base::address::AgentKey::Number(&reference.agent_id),
-            &reach,
-            operation,
-            &[self.lookup_candidate(&agent)?],
-        )?;
-        Ok(agent)
     }
 
     fn project_remote_response(
@@ -1070,23 +982,23 @@ impl Daemon {
             if api::agent_ref(screen.reference.clone()) != *reference {
                 return Err(ErrorBody::refused("The machine reported a different agent"));
             }
-            screen.address = self.agent_address(reference)?;
+            screen.address = self.network.agent_address(reference)?;
             return Ok(api::value_of(screen));
         }
         if operation == wire::AgentRemove::NAME {
-            response["address"] = api::value_of(self.agent_address(reference)?);
+            response["address"] = api::value_of(self.network.agent_address(reference)?);
         }
         if matches!(
             operation,
             wire::AgentInspect::NAME | wire::AgentRename::NAME
         ) {
-            response["agent"]["address"] = api::value_of(self.agent_address(reference)?);
+            response["agent"]["address"] = api::value_of(self.network.agent_address(reference)?);
         }
         if operation == wire::AgentInspect::NAME && response["started_by"]["kind"] == "agent" {
             let info: wire::AgentInfo = decode_value(response["agent"].clone())?;
             if let Some(creator) = info.creator {
                 response["started_by"]["address"] =
-                    api::value_of(self.agent_address(&api::agent_ref(creator))?);
+                    api::value_of(self.network.agent_address(&api::agent_ref(creator))?);
             }
         }
         // LIFE-15: the stopping agent's address in this machine's view, as for its creator.
@@ -1097,7 +1009,8 @@ impl Daemon {
                 .and_then(|detail| detail.stopped_by)
                 .and_then(|stopper| stopper.agent_ref())
             {
-                response["stopped_by"]["address"] = api::value_of(self.agent_address(&stopper)?);
+                response["stopped_by"]["address"] =
+                    api::value_of(self.network.agent_address(&stopper)?);
             }
         }
         if operation == wire::AgentType::NAME
@@ -1118,193 +1031,8 @@ impl Daemon {
         if label.reference != *reference {
             return Err(ErrorBody::refused("The machine reported a different agent"));
         }
-        label.address = self.agent_address(reference)?;
+        label.address = self.network.agent_address(reference)?;
         Ok(())
-    }
-
-    pub(crate) fn project_remote_error(&self, mut error: ErrorBody) -> ErrorBody {
-        let data = &mut *error.data;
-        let mut projected = std::collections::BTreeMap::new();
-        for label in &mut data.agents {
-            if let Ok(address) = self.agent_address(&label.reference) {
-                let original = std::mem::replace(&mut label.address, address);
-                projected.insert(original, &label.address);
-            }
-        }
-        for candidate in &mut data.candidates {
-            if let Some(&address) = projected.get(candidate) {
-                candidate.clone_from(address);
-            }
-        }
-        if !data.machines.is_empty()
-            && let Ok(visible) = self.machine_identities()
-        {
-            for row in &mut data.machines {
-                crate::network::machines::project_machine_query(row, &visible);
-            }
-        }
-        error
-    }
-
-    pub(crate) fn agent_label(&self, agent: &AgentHandle) -> Result<AgentLabel, ErrorBody> {
-        let info = agent.info();
-        let address = self.agent_address(&info.reference())?;
-        Ok(agent_label_of(info, address, agent.rule().is_some()))
-    }
-
-    /// Adds evidence about an agent which the caller was already authorized to operate on.
-    pub(crate) fn with_agent_error(&self, agent: &AgentHandle, mut error: ErrorBody) -> ErrorBody {
-        if error.data.agents.is_empty()
-            && let Ok(label) = self.agent_label(agent)
-        {
-            error.data.agents.push(label);
-        }
-        error
-    }
-
-    pub(crate) fn lookup_candidate(
-        &self,
-        agent: &AgentHandle,
-    ) -> Result<LookupCandidate, ErrorBody> {
-        let (info, stop_pending) = agent.stop_projection();
-        Ok(LookupCandidate {
-            info: self.public_agent(info)?,
-            has_rule: agent.rule().is_some(),
-            renews: crate::records::renews_unsaved_session(agent.rule()),
-            stop_pending,
-        })
-    }
-
-    pub(crate) fn lookup_candidates<'a>(
-        &self,
-        agents: impl IntoIterator<Item = &'a AgentHandle>,
-        reach: &Reach,
-        active: bool,
-        addresses: &mut AgentAddresses,
-    ) -> Result<Vec<LookupCandidate>, ErrorBody> {
-        let agents: Vec<_> = agents
-            .into_iter()
-            .filter_map(|agent| {
-                let (info, stop_pending) = agent.stop_projection();
-                (reach.reaches(&info) && (!active || info.process == ProcessState::Running)).then(
-                    || {
-                        let renews = crate::records::renews_unsaved_session(agent.rule());
-                        (info, agent.rule().is_some(), renews, stop_pending)
-                    },
-                )
-            })
-            .collect();
-        let mut projection =
-            self.agent_projection(agents.iter().map(|(info, ..)| info), addresses)?;
-        agents
-            .into_iter()
-            .map(|(info, has_rule, renews, stop_pending)| {
-                Ok(LookupCandidate {
-                    info: projection.agent(info)?,
-                    has_rule,
-                    renews,
-                    stop_pending,
-                })
-            })
-            .collect()
-    }
-
-    pub(crate) fn agent_projection<'a, 'info>(
-        &'a self,
-        agents: impl IntoIterator<Item = &'info ManagedAgent>,
-        addresses: &'a mut AgentAddresses,
-    ) -> Result<AgentProjection<'a>, ErrorBody> {
-        let ids: Vec<_> = agents
-            .into_iter()
-            .filter(|info| info.machine_id == self.records.machine_id())
-            .map(|info| info.agent_id.as_str())
-            .collect();
-        let launches = blocking_in_place(|| self.records.store().launch_details_for(&ids))
-            .map_err(ErrorBody::internal)?;
-        Ok(AgentProjection {
-            daemon: self,
-            launches,
-            addresses,
-        })
-    }
-
-    pub(crate) fn public_agent(&self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
-        let fields = if info.machine_id == self.records.machine_id() {
-            blocking_in_place(|| self.records.store().launch_details(&info.agent_id))
-                .map_err(ErrorBody::internal)?
-        } else {
-            LaunchDetails::default()
-        };
-        let address = self.agent_address(&info.reference())?;
-        Ok(self.agent_view(info, fields, address))
-    }
-
-    fn agent_view(
-        &self,
-        info: ManagedAgent,
-        fields: LaunchDetails,
-        address: String,
-    ) -> wire::AgentInfo {
-        let options = fields.options.unwrap_or_default();
-        let title = (info.machine_id == self.records.machine_id())
-            .then(|| self.records.agent(&info.agent_id))
-            .flatten()
-            .and_then(|agent| agent.title());
-        let (kind, state) = if info.guest {
-            (AgentKind::Guest, AgentState::Online)
-        } else {
-            (AgentKind::Managed, public_state(info.state))
-        };
-        let creator_kind = fields
-            .source
-            .or_else(|| info.creator.as_ref().map(|_| CreationSource::Agent))
-            .map(|source| match source {
-                CreationSource::Agent => CreatorKind::Agent,
-                CreationSource::CommandLine => CreatorKind::CommandLine,
-                CreationSource::VsCode => CreatorKind::VsCode,
-            });
-        wire::AgentInfo {
-            reference: api::wire_ref(&info.reference()),
-            address,
-            kind,
-            state,
-            creator_kind,
-            title,
-            args: options.args,
-            model: options.model,
-            effort: options.effort,
-            started_at: fields.started_at.unwrap_or_else(|| info.created_at.clone()),
-            label: None,
-            unreachable: false,
-            name: info.name,
-            cli: info.cli,
-            cwd: info.cwd,
-            pid: info.pid,
-            process: info.process.into(),
-            size: info
-                .cols
-                .zip(info.rows)
-                .map(|(cols, rows)| api_v1::Size { cols, rows }),
-            created_at: info.created_at,
-            creator: info.creator.map(|agent_id| wire::AgentRef {
-                machine_id: info
-                    .creator_machine_id
-                    .unwrap_or_else(|| info.machine_id.clone()),
-                agent_id,
-            }),
-            root: wire::AgentRef {
-                machine_id: info.root_machine_id.unwrap_or(info.machine_id),
-                agent_id: info.root,
-            },
-            yolo: info.yolo,
-            exit: info.exit,
-            session: info.session,
-            state_detail: info.state_detail,
-            said: info.said,
-            tools_state: info.tools_state,
-            tools_reason: info.tools_reason,
-            session_name: fields.session_name,
-        }
     }
 
     pub(crate) fn public_message(&self, message: Message) -> Result<wire::Message, ErrorBody> {
@@ -1312,15 +1040,17 @@ impl Daemon {
             .map(str::to_owned)
             .or(message.from_name);
         let text = match &message.result {
-            Some(result) => {
-                crate::bus::notices::render_start_result(result, &self.machine_identities()?)?
-            }
+            Some(result) => crate::bus::notices::render_start_result(
+                result,
+                &self.network.machine_identities()?,
+            )?,
             None => message.text,
         };
         let result = message
             .result
             .map(|result| {
-                self.public_agent(result.agent)
+                self.network
+                    .public_agent(result.agent)
                     .map(|agent| wire::StartOutcome {
                         agent,
                         prompt: result.prompt,
@@ -1353,7 +1083,7 @@ impl Daemon {
         started: crate::control::start::Started,
     ) -> Result<wire::StartResult, ErrorBody> {
         Ok(wire::StartResult {
-            agent: self.public_agent(started.agent)?,
+            agent: self.network.public_agent(started.agent)?,
             prompt: started
                 .prompt
                 .map(|prompt| self.public_message(prompt))
@@ -1371,7 +1101,8 @@ impl Daemon {
                 .creator
                 .as_ref()
                 .map(|creator| {
-                    self.agent_address(&api::agent_ref(creator.clone()))
+                    self.network
+                        .agent_address(&api::agent_ref(creator.clone()))
                         .map(|address| AgentCreator::Agent { address })
                 })
                 .transpose()?,
@@ -1393,7 +1124,7 @@ impl Daemon {
                 machine_id,
                 agent_id,
             }) => Some(AgentStopper::Agent {
-                address: self.agent_address(&AgentRef {
+                address: self.network.agent_address(&AgentRef {
                     machine_id: machine_id.clone(),
                     agent_id: agent_id.clone(),
                 })?,
@@ -1411,7 +1142,7 @@ impl Daemon {
     ) -> Result<CallResult, ErrorBody> {
         if agent.is_guest() {
             let result = wire::InspectResult {
-                agent: self.public_agent(agent.info())?,
+                agent: self.network.public_agent(agent.info())?,
                 started_by: None,
                 stopped_by: None,
                 rule: None,
@@ -1453,7 +1184,7 @@ impl Daemon {
             agent.published()
         };
         // DAPI-17: the name the agent's record holds, for every caller.
-        let mut info = self.public_agent(record)?;
+        let mut info = self.network.public_agent(record)?;
         let session_name = info.session_name.clone();
         info.title = facts.status.title;
         let result = wire::InspectResult {
@@ -1552,17 +1283,20 @@ impl Daemon {
         forwarded: bool,
     ) -> Result<Value, ErrorBody> {
         if !forwarded
-            && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
+            && let Some(id) = self
+                .network
+                .machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.records.machine_id()
         {
-            self.ensure_machine_route(&id, caller).await?;
+            self.network.open_route(&id, caller).await?;
             args.env = None;
             // Once the route is open, a person's listing waits LIST_DEADLINE, as a query waits
             // for each machine's records. A peer that went silent leaves its session open until
             // the transport gives up, which can take minutes on the end that did not dial.
             let wait = Query::Clis.wakes(caller).then_some(LIST_DEADLINE);
             return self
-                .network_call::<wire::CliList>(&id, caller, args, wait)
+                .network
+                .call::<wire::CliList>(&id, caller, args, wait)
                 .await;
         }
         Ok(api::value_of(
@@ -1578,12 +1312,15 @@ impl Daemon {
         forwarded: bool,
     ) -> Result<Value, ErrorBody> {
         if !forwarded
-            && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
+            && let Some(id) = self
+                .network
+                .machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.records.machine_id()
         {
-            self.ensure_machine_route(&id, caller).await?;
+            self.network.open_route(&id, caller).await?;
             return self
-                .network_call::<wire::LocationList>(&id, caller, args, None)
+                .network
+                .call::<wire::LocationList>(&id, caller, args, None)
                 .await;
         }
         let recent = args.folders.is_empty();
@@ -1631,12 +1368,15 @@ impl Daemon {
     ) -> Result<Value, ErrorBody> {
         require_person(caller)?;
         if !forwarded
-            && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
+            && let Some(id) = self
+                .network
+                .machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.records.machine_id()
         {
-            self.ensure_machine_route(&id, caller).await?;
+            self.network.open_route(&id, caller).await?;
             return self
-                .network_call::<wire::DaemonStatus>(&id, caller, wire::StatusArgs::default(), None)
+                .network
+                .call::<wire::DaemonStatus>(&id, caller, wire::StatusArgs::default(), None)
                 .await;
         }
         Ok(api::value_of(wire::StatusResult {
@@ -1656,7 +1396,8 @@ impl Daemon {
             agent_count: self.records.active_count() as u64,
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
                 // Lists what each machine can start, and names the ones that could not be reached.
-                self.probe_machine_queries(None, caller, Query::Status.wakes(caller), None)
+                self.network
+                    .probe_machine_queries(None, caller, Query::Status.wakes(caller), None)
                     .await?
                     .into_iter()
                     .map(|mut machine| {
@@ -1667,7 +1408,8 @@ impl Daemon {
                     })
                     .collect()
             } else {
-                self.public_machines()?
+                self.network
+                    .public_machines()?
                     .into_iter()
                     .filter(|machine| machine.state == wire::MachineState::Online)
                     .map(|machine| {
@@ -1679,6 +1421,110 @@ impl Daemon {
                     .collect()
             },
         }))
+    }
+
+    pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {
+        let TargetRequest {
+            forward,
+            arrived,
+            deadline,
+            cancelled,
+            progress,
+            reply,
+        } = request;
+        let mut cancel = Cancel::of(cancelled);
+        let caller = forward.caller;
+        match forward.request {
+            wire::ForwardRequest::Watch(params) => {
+                let watch = match wire::decode_watch(params, wire::ClientKind::Machine) {
+                    Ok(watch) => watch,
+                    Err(error) => {
+                        let _ = reply.send(TargetReply::Call(Err(error)));
+                        return;
+                    }
+                };
+                let viewer = server::next_viewer();
+                let Watch {
+                    snapshot,
+                    mut changes,
+                } = match self.start_watch(&caller, watch, viewer, true).await {
+                    Ok(watch) => watch,
+                    Err(error) => {
+                        let _ = reply.send(TargetReply::Call(Err(api::project_error(error))));
+                        return;
+                    }
+                };
+                let view = self.attach_binding(viewer);
+                let (send, receive) = mpsc::channel(64);
+                if reply
+                    .send(TargetReply::Watch {
+                        snapshot,
+                        changes: receive,
+                        view,
+                    })
+                    .is_ok()
+                {
+                    let copy = async {
+                        while let Some(change) = changes.recv().await {
+                            let change = match change {
+                                WatchChange::Change(value) => Ok(value),
+                                WatchChange::Ended(error) => Err(error),
+                                WatchChange::Disconnect => {
+                                    Err(api::error("unavailable", "The subscription fell behind"))
+                                }
+                            };
+                            let ended = change.is_err();
+                            if send.send(change).await.is_err() || ended {
+                                break;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        () = copy => {},
+                        () = cancel.requested() => {},
+                        () = send.closed() => {},
+                    }
+                }
+                self.end_viewer(viewer).await;
+            }
+            wire::ForwardRequest::Call(params) => {
+                let outcome = match wire::decode_call(params, wire::ClientKind::Machine) {
+                    Ok(call) => {
+                        self.run_api_call(
+                            &caller,
+                            call,
+                            WhenFull::Refuse,
+                            cancel,
+                            Some(Forwarded {
+                                from_name: forward.from_name,
+                                start_result: forward.start_result,
+                                remaining: forward.time_left_ms.map(Duration::from_millis),
+                                arrived,
+                                deadline,
+                            }),
+                            CallStatus {
+                                send_arrived: None,
+                                progress,
+                            },
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                };
+                let _ = reply.send(TargetReply::Call(outcome));
+            }
+        }
+    }
+
+    /// Derives the caller from the local connection's accepted identity.
+    pub(crate) fn local_caller(&self, client: &Client) -> Result<wire::Caller, ErrorBody> {
+        use wire::Caller;
+        let machine_id = self.records.machine_id().to_owned();
+        match client.kind {
+            wire::ClientKind::Terminal => Ok(Caller::Terminal { machine_id }),
+            wire::ClientKind::Ide => Ok(Caller::Ide { machine_id }),
+            _ => Err(ErrorBody::refused("This connection has no verified caller")),
+        }
     }
 }
 
@@ -1799,48 +1645,6 @@ pub(crate) fn terminal_colors(
         }
         Some(_) => Err(ErrorBody::refused("Only an editor sets terminal colors")),
         None => Ok(None),
-    }
-}
-
-pub(crate) fn agent_label_of(info: ManagedAgent, address: String, has_rule: bool) -> AgentLabel {
-    AgentLabel {
-        reference: info.reference(),
-        address,
-        name: info.name,
-        cli: info.cli,
-        state: if info.guest {
-            AgentState::Online
-        } else {
-            public_state(info.state)
-        },
-        resumable: has_rule && info.session.is_some(),
-    }
-}
-
-fn public_state(state: ManagedAgentState) -> AgentState {
-    match state {
-        ManagedAgentState::Starting => AgentState::Starting,
-        ManagedAgentState::Working => AgentState::Working,
-        ManagedAgentState::WaitingForYou => AgentState::WaitingForYou,
-        ManagedAgentState::JustDone => AgentState::JustDone,
-        ManagedAgentState::Idle => AgentState::Idle,
-        ManagedAgentState::Error => AgentState::Error,
-        ManagedAgentState::Ended => AgentState::Ended,
-        ManagedAgentState::Unknown => AgentState::Unknown,
-        _ => AgentState::Unrecognized,
-    }
-}
-
-pub(crate) fn sender_from(caller: &Caller, from_name: Option<String>) -> Sender {
-    match caller {
-        Caller::Agent { agent, .. } => Sender {
-            from: agent.agent_id.clone(),
-            from_name,
-        },
-        _ => Sender {
-            from: "command_line".into(),
-            from_name: None,
-        },
     }
 }
 

@@ -51,7 +51,7 @@ pub(crate) type ActorCall = Box<
             wire::DaemonCall,
             SendControl,
             Cancel,
-            Option<crate::access::calls::StopNotice>,
+            Option<crate::network::StopNotice>,
         ) -> ActorFuture<'a, Result<CallResult, api_v1::ErrorBody>>
         + Send
         + Sync,

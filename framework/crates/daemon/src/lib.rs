@@ -48,7 +48,6 @@ use facade_base::process::ProcessState;
 use facade_base::service::{self as base_service, Locked, StartupChannel};
 use facade_base::startup::DaemonProgress;
 use facade_base::system::random_uuid;
-use facade_base::task::blocking_in_place;
 use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_kernel::runtime::{BegunPastes, Busy, Connected, Recovery, Runtime};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -58,10 +57,8 @@ use crate::control::guests::Guests;
 use crate::control::locations::Windows;
 use crate::control::resume::SessionNameRead;
 use crate::control::start::{SessionKey, StartAnswer};
-use crate::network::connections::Network;
-use crate::records::{
-    LifecycleActivity, MAX_QUEUED_AGENT_CHANGES, Records, StartKey, Store, Work, log, time_limits,
-};
+use crate::network::{Network, RemoveOverSsh};
+use crate::records::{LifecycleActivity, Records, StartKey, Store, log, time_limits};
 
 pub use crate::records::saved;
 
@@ -74,12 +71,8 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The shared state of the daemon and its modules.
 pub(crate) struct Daemon {
-    records: Records,
-    network: Network,
-    machine_changes: tokio::sync::Mutex<()>,
-    machine_views: broadcast::Sender<()>,
-    remote_agents: Mutex<crate::network::remote_agents::RemoteAgents>,
-    remote_changes: broadcast::Sender<facade_base::api_v1::daemon::AgentsChange>,
+    records: Arc<Records>,
+    network: Arc<Network>,
     /// The starts under way with a request ID: a second call with the same ID waits for the
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
@@ -103,7 +96,6 @@ pub(crate) struct Daemon {
     /// Why this daemon runs on Windows in a login without a desktop, read as it starts; each start
     /// and resume result carries it (START-65).
     outside_desktop: Option<OutsideDesktop>,
-    remove_over_ssh: RemoveOverSsh,
 }
 
 impl LifecycleActivity for Daemon {
@@ -141,14 +133,13 @@ impl LifecycleActivity for Daemon {
                     return None;
                 }
                 let reference = info.reference();
-                let address = self.agent_address(&reference).unwrap_or_else(|_| {
+                let address = self.network.agent_address(&reference).unwrap_or_else(|_| {
                     facade_base::address::format_agent_address(
                         &reference.agent_id,
                         &reference.machine_id,
                     )
                 });
-                let label =
-                    crate::access::calls::agent_label_of(info, address, agent.rule().is_some());
+                let label = crate::network::agent_label_of(info, address, agent.rule().is_some());
                 Some(wire::AgentLabel {
                     reference: crate::records::api::wire_ref(&label.reference),
                     address: label.address,
@@ -182,15 +173,6 @@ impl LifecycleActivity for Daemon {
         self.runtime.quiesce(deadline).await
     }
 }
-
-/// The callback for the remote part of a machine removal. See [`serve`] for its arguments and
-/// behavior.
-pub(crate) type RemoveOverSsh = fn(
-    saved: &wire::SshTransport,
-    machine_id: &str,
-    local_id: &str,
-    scope: wire::RemovalScope,
-) -> wire::RemovalThere;
 
 /// Runs the daemon for this Facade home (`facade daemon`). The keeper starts the daemon in the
 /// background. The daemon can also run in the foreground. This function returns immediately if
@@ -330,20 +312,23 @@ async fn start_and_serve(
         .map(|record| record.agent_id.clone())
         .collect();
     let (network_events, network_events_rx) = mpsc::unbounded_channel();
+    let machine = wire::ConnectedMachine {
+        machine_id: opened.machine_id.clone(),
+        boot_id: random_uuid(),
+        name: opened.machine_name,
+        build: facade_base::build::id(),
+        ssh_cleans_processes: facade_base::system::ssh_cleans_processes(Duration::from_secs(1))
+            .await,
+    };
+    let records = Arc::new(Records::new(opened.machine_id, opened.store));
     let network = Network::new(
-        wire::ConnectedMachine {
-            machine_id: opened.machine_id.clone(),
-            boot_id: random_uuid(),
-            name: opened.machine_name,
-            build: facade_base::build::id(),
-            ssh_cleans_processes: facade_base::system::ssh_cleans_processes(Duration::from_secs(1))
-                .await,
-        },
+        records.clone(),
+        machine,
         Some(home),
         network_events,
+        remove_over_ssh,
     );
-    let records = Records::new(opened.machine_id, opened.store);
-    let (daemon, recovery) = Daemon::new(&framework, records, network, connected, remove_over_ssh);
+    let (daemon, recovery) = Daemon::new(&framework, records, network, connected);
     let daemon = Arc::new(daemon);
     if daemon.outside_desktop == Some(OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
@@ -419,38 +404,14 @@ async fn start_and_serve(
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = crate::access::server::bind()?;
     facade_base::perf_mark!("c6.daemon.listening", "");
-    let lifecycle = daemon.records.lifecycle().clone();
-    daemon.network.set_session_work(move |work| {
-        let work = match work {
-            crate::network::connections::SessionWork::Call => Work::Call,
-            crate::network::connections::SessionWork::Open
-            | crate::network::connections::SessionWork::Viewer
-            | crate::network::connections::SessionWork::Foreground => Work::MachineSession,
-        };
-        lifecycle
-            .begin(work)
-            .map(|guard| Box::new(guard) as crate::network::connections::SessionHold)
-    });
     let weak_daemon = Arc::downgrade(&daemon);
-    daemon.network.set_target(move |request| {
+    daemon.network.start(network_events_rx, move |request| {
         let Some(daemon) = weak_daemon.upgrade() else {
             return false;
         };
         tokio::spawn(async move { daemon.serve_target(request).await });
         true
-    });
-    // The names machines were last seen with, for errors about one that is not in the live table.
-    let store = daemon.records.store().clone();
-    daemon.network.set_machine_names(move |machine_id| {
-        blocking_in_place(|| store.known_machine_names())
-            .ok()?
-            .remove(machine_id)
-    });
-    daemon.restore_machine_connections()?;
-    tokio::spawn(crate::network::machines::follow_network(
-        daemon.clone(),
-        network_events_rx,
-    ));
+    })?;
     let (closing, closed) = watch::channel(false);
     let (paused, observed_paused) = watch::channel(false);
     tokio::spawn(daemon.records.lifecycle().clone().exit_when_idle(
@@ -514,10 +475,9 @@ impl Daemon {
     /// The daemon, and what brings back the agents of the one before.
     fn new(
         framework: &Path,
-        records: Records,
+        records: Arc<Records>,
         network: Network,
         connected: Connected,
-        remove_over_ssh: RemoveOverSsh,
     ) -> (Self, Recovery) {
         let store = records.store().clone();
         let machine_id = records.machine_id().to_owned();
@@ -536,18 +496,13 @@ impl Daemon {
             results: crate::access::mcp::results_folder(framework),
             watch_ends: Mutex::default(),
             outside_desktop: facade_base::service::outside_desktop(framework),
-            remove_over_ssh,
             messages,
             send_store: tokio::sync::Mutex::default(),
             command_replies: crate::bus::command_replies::CommandReplies::default(),
             result_waits: crate::bus::result_waits::ResultWaits::default(),
             runtime,
             records,
-            network,
-            machine_changes: tokio::sync::Mutex::new(()),
-            machine_views: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
-            remote_agents: Mutex::default(),
-            remote_changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
+            network: Arc::new(network),
         };
         (daemon, recovery)
     }

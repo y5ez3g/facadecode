@@ -232,9 +232,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   machine's result. A person's reachable resume and `status`, and a model's `list_agents`, wake each
   machine in parallel instead; the editor's queries still probe. `Query::wakes` states which queries
   wake, in one place. A query that names a machine, `list --machine` or `resume --machine`, wakes it the
-  same way. `ensure_machine_route` only wakes a machine with the build it has, for queries, operations
+  same way. `Network::open_route` only wakes a machine with the build it has, for queries, operations
   on its agents and machine rename alike; only a start on a machine and a resume onto it take
-  `ensure_route_to_run`, which installs or upgrades over the direct connection, even where the
+  `Network::open_route_to_run`, which installs or upgrades over the direct connection, even where the
   machine is already connected with an older build. A start whose deadline has passed only reads
   its receipt there and only wakes the machine (`forward_start_receipt`). An omitted resume
   scope selects the local machine. Remote stops in those scopes use exact references on live routes. The
@@ -350,7 +350,7 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/records
 [result reservation](../../../framework/crates/daemon/src/records/store/messages.rs) (`MessageTable::reserve_result_number`) ·
 [Message settlement](../../../framework/crates/daemon/src/records/store/messages.rs) (`MessageTable::settle_messages`) ·
 [Managed removal](../../../framework/crates/daemon/src/control/start.rs) (`Daemon::remove`) ·
-[Saved SSH admission](../../../framework/crates/daemon/src/network/machines.rs) (`Daemon::serve_machine_stream`)
+[Saved SSH admission](../../../framework/crates/daemon/src/network/machines.rs) (`Network::serve_machine_stream`)
 
 #### Opening and upgrading a store
 

@@ -179,7 +179,7 @@ whatever wake the forwarded request asks for: `RouteAttempt::passing_through` ke
 the direct connection. A machine that cannot be reached because this one has no saved connection to it,
 or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
 says which, for the command line's advice. A machine that is not in the live table is named as it
-was last seen; `Network::kept_name` is the one place that gives that name for a machine ID, in
+was last seen; `Connections::kept_name` is the one place that gives that name for a machine ID, in
 errors, offline rows and restored saved connections. Only matching a machine selector against every
 machine seen before reads all the kept names at once. A waiter that asked
 for more than a failed attempt retries with the strongest attempt still waiting.
@@ -187,7 +187,7 @@ for more than a failed attempt retries with the strongest attempt still waiting.
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and
 transport failures have distinct states. The SSH reader classifies native diagnostics into fixed causes. Saved
-attempts give each waiter the cause. `Network::saved_failed` prepares the local person's diagnostic for the waiter
+attempts give each waiter the cause. `Connections::saved_failed` prepares the local person's diagnostic for the waiter
 and machine list. It uses the saved machine name and SSH address and adds the cause, deadline and repair guidance
 that apply to the failed login or missing Facade Framework reply. A forwarded failure also identifies the saved hop
 (NET-4, NET-15, SEC-13).

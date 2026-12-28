@@ -70,7 +70,7 @@ impl Reach {
 }
 
 /// The complete reference of an agent record's tree root.
-pub(crate) fn root_of(info: &ManagedAgent) -> AgentRef {
+pub(super) fn root_of(info: &ManagedAgent) -> AgentRef {
     AgentRef {
         machine_id: root_machine(info).to_string(),
         agent_id: info.root.clone(),
@@ -105,9 +105,9 @@ pub(crate) enum OperationTarget {
 /// A record with the running machine's rule information for internal lookups.
 pub(crate) struct LookupCandidate {
     pub(crate) info: wire::AgentInfo,
-    pub(crate) has_rule: bool,
+    pub(super) has_rule: bool,
     /// Its CLI starts a new session at a resume where it saved none (LIFE-24).
-    pub(crate) renews: bool,
+    pub(super) renews: bool,
     pub(crate) stop_pending: bool,
 }
 
@@ -306,7 +306,7 @@ pub(crate) fn lookup_matches<'a>(
 
 /// The shared Shell, MCP and Go to Agent row for a record with its canonical address filled in.
 /// Projects the record with the session name supplied by its holder.
-pub(crate) fn list_row_with_session(
+pub(super) fn list_row_with_session(
     info: wire::AgentInfo,
     session_name: Option<String>,
 ) -> wire::AgentListEntry {

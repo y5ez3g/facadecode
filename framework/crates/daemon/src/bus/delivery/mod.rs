@@ -36,14 +36,13 @@ use tokio::sync::{OwnedRwLockReadGuard, watch};
 use tokio::time::Instant;
 
 use crate::Daemon;
-use crate::access::calls::{Forwarded, sender_from};
 use crate::bus::command_replies::{Answer, CommandWait};
 use crate::bus::messages::{
     self, Due, Earlier, OwedResult, Posted, PromptWatch, Recipient, Settled, TakeUp,
 };
 use crate::bus::notices::render_start_result;
 use crate::bus::result_waits::reply_key;
-use crate::network::lookup::{OperationTarget, Reach};
+use crate::network::{Forwarded, OperationTarget, Reach, sender_from};
 use crate::records::api::{Cancel, decode_value};
 use crate::records::{
     AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, api, log, time_limits,
@@ -266,7 +265,8 @@ impl Daemon {
     pub(crate) fn message_text(&self, message: &Message) -> String {
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
-                self.machine_identities()
+                self.network
+                    .machine_identities()
                     .and_then(|visible| render_start_result(result, &visible))
                     .ok()
             });
@@ -276,6 +276,7 @@ impl Daemon {
         let sender = if matches!(message.from.as_str(), "human" | "command_line") {
             if message.command_line_reply && message.from == "command_line" {
                 let machine = self
+                    .network
                     .machine_address_part(self.records.machine_id())
                     .unwrap_or_else(|_| self.records.machine_id().to_owned());
                 let address =
@@ -292,7 +293,7 @@ impl Daemon {
                     .clone()
                     .unwrap_or_else(|| self.records.machine_id().to_owned()),
             };
-            let address = self.agent_address(&from).unwrap_or_else(|_| {
+            let address = self.network.agent_address(&from).unwrap_or_else(|_| {
                 addresses::format_agent_address(&from.agent_id, &from.machine_id)
             });
             message.from_name.as_ref().map_or_else(
@@ -483,7 +484,7 @@ impl Daemon {
                     if control.relay.is_some() {
                         gate_for_test("mcp-send-before-resolve");
                     }
-                    let resolving = self.addressed_agent(
+                    let resolving = self.network.addressed_agent(
                         caller,
                         args.to.clone(),
                         OperationTarget::Send {
@@ -574,7 +575,7 @@ impl Daemon {
             // The peer answers after delivery. Keep this connection's order until that answer.
             let _order = control.admission;
             let target = &recipient.machine_id;
-            let route = self.ensure_machine_route(target, caller);
+            let route = self.network.open_route(target, caller);
             let routed = tokio::select! {
                 biased;
                 () = cancel.requested() => {
@@ -605,7 +606,9 @@ impl Daemon {
                     time_left_ms: forward_delivery.then_some(left.as_millis() as u64),
                     ..args.clone()
                 });
-                self.forward_call(target, caller, call, from_name, None, Some(forward_until))
+                let request = api::forward(caller, call, from_name);
+                self.network
+                    .forward(target, request, Some(forward_until), None)
             };
             let delivering = async {
                 let left = send_time_left(until)
@@ -619,7 +622,7 @@ impl Daemon {
                     })
                     && let Ok(Ok(())) = tokio::time::timeout_at(
                         due.instant,
-                        self.ensure_machine_route(target, caller),
+                        self.network.open_route(target, caller),
                     )
                     .await
                     && let Ok(left) = send_time_left(until)
@@ -662,7 +665,7 @@ impl Daemon {
                 if label.reference != api::wire_ref(&recipient) {
                     return Err(ErrorBody::refused("The machine reported a different agent"));
                 }
-                label.address = self.agent_address(&recipient)?;
+                label.address = self.network.agent_address(&recipient)?;
                 label.kind = if label.state == AgentState::Online {
                     AgentKind::Guest
                 } else {
@@ -775,7 +778,11 @@ impl Daemon {
             .map_err(ErrorBody::invalid_argument)?;
         let addressed_machine = address
             .machine
-            .map(|selector| self.select_machine(selector).map(|row| row.machine_id))
+            .map(|selector| {
+                self.network
+                    .select_machine(selector)
+                    .map(|row| row.machine_id)
+            })
             .transpose()?;
         if original.machine_id != self.records.machine_id()
             || addressed_machine
@@ -916,7 +923,7 @@ impl Daemon {
         };
         let mut message = self.public_message(message)?;
         if let Some(original) = message.reply_to.as_deref() {
-            let machine = self.machine_address_part(
+            let machine = self.network.machine_address_part(
                 message
                     .reply_to_machine_id
                     .as_deref()
@@ -936,7 +943,7 @@ impl Daemon {
     }
 
     pub(crate) fn message_address(&self, message: &MessageRef) -> Result<String, ErrorBody> {
-        let machine = self.machine_address_part(&message.machine_id)?;
+        let machine = self.network.machine_address_part(&message.machine_id)?;
         Ok(addresses::format_message_address(
             &message.message_id,
             &machine,
@@ -1004,7 +1011,7 @@ impl Daemon {
         let parsed = addresses::parse_message_address(input)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let machine_id = if let Some(machine) = exact_machine {
-            if parsed.machine.is_some() || !crate::network::connections::is_uuid_v4(machine) {
+            if parsed.machine.is_some() || !crate::network::is_uuid_v4(machine) {
                 return Err(ErrorBody::invalid_argument(
                     "reply_to requires a full machine ID",
                 ));
@@ -1013,7 +1020,11 @@ impl Daemon {
         } else {
             parsed
                 .machine
-                .map(|selector| self.select_machine(selector).map(|row| row.machine_id))
+                .map(|selector| {
+                    self.network
+                        .select_machine(selector)
+                        .map(|row| row.machine_id)
+                })
                 .transpose()?
                 .unwrap_or_else(|| self.records.machine_id().to_owned())
         };
@@ -1091,7 +1102,7 @@ impl Daemon {
                     .records
                     .agent(&recipient.agent_id)
                     .filter(|agent| Reach::from(caller).reaches(&agent.info()))
-                    .map(|agent| self.agent_label(&agent))
+                    .map(|agent| self.network.agent_label(&agent))
                     .transpose()?;
                 let request_id = request_id.to_owned();
                 return Ok(Box::pin(async move {
@@ -1102,7 +1113,7 @@ impl Daemon {
                 }));
             }
         }
-        let to = self.local_target(
+        let to = self.network.local_target(
             caller,
             recipient,
             OperationTarget::Send {
@@ -1128,10 +1139,10 @@ impl Daemon {
                 Reason::Ended,
                 format!(
                     "{} has ended and cannot receive messages",
-                    self.agent_address(recipient)?
+                    self.network.agent_address(recipient)?
                 ),
             );
-            return Err(self.with_agent_error(&to, error).into());
+            return Err(self.network.with_agent_error(&to, error).into());
         }
         if !args.allow_unsupported_receipt && !to.is_guest() && to.rule().is_none() {
             let error = ErrorBody::new(
@@ -1141,7 +1152,7 @@ impl Daemon {
                     to.info().name
                 ),
             );
-            return Err(self.with_agent_error(&to, error).into());
+            return Err(self.network.with_agent_error(&to, error).into());
         }
         let turn = match (binding.is_none(), relay.as_deref()) {
             (true, Some(relay)) => Some(
@@ -1208,7 +1219,7 @@ impl Daemon {
                     let (sent, reply) = self
                         .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
                         .await?;
-                    Ok((sent, reply, Some(self.agent_label(&to)?)))
+                    Ok((sent, reply, Some(self.network.agent_label(&to)?)))
                 }));
             }
         };
@@ -1274,7 +1285,7 @@ impl Daemon {
                     window_delivery: None,
                 },
                 None,
-                Some(self.agent_label(&to)?),
+                Some(self.network.agent_label(&to)?),
             );
             return Ok(Box::pin(async move { Ok(receipt) }));
         }
@@ -1315,7 +1326,8 @@ impl Daemon {
             let answer = settled.borrow().clone();
             let (message, withdrawn, expected_reply_to) =
                 settled_answer(answer, to.id(), &message.message_id).map_err(|error| {
-                    self.with_agent_error(&to, self.admitted_send_error(error, &message, wait_for))
+                    self.network
+                        .with_agent_error(&to, self.admitted_send_error(error, &message, wait_for))
                 })?;
             Ok((
                 SendOutcome {
@@ -1325,7 +1337,7 @@ impl Daemon {
                     window_delivery: None,
                 },
                 expected_reply_to,
-                Some(self.agent_label(&to)?),
+                Some(self.network.agent_label(&to)?),
             ))
         }))
     }

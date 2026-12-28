@@ -1,33 +1,40 @@
 //! Resolves targets in the caller's machine view and forwards only exact references.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime};
 
-use facade_base::address::{AgentAddress, AgentKey, parse_agent_address, parse_machine_selector};
+use facade_base::address::{AgentAddress, AgentKey, parse_agent_address};
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{self, Operation, daemon as wire};
+use facade_base::model::agent::{
+    AgentKind, AgentLabel, AgentState, CreatorKind, ManagedAgent, ManagedAgentState,
+};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineState;
+use facade_base::model::message::Sender;
+use facade_base::process::ProcessState;
+use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::AgentRef,
     model::machine::{ExecutionOutcome, MachineIdentity, MachineQueryStatus, Unavailable},
 };
 use serde_json::Value;
-use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::Daemon;
-use crate::access::server::{Watch, WatchChange, WhenFull};
-use crate::network::connections::{
-    QueryRoute, RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest,
-};
+use crate::network::Network;
+use crate::network::connections::QueryRoute;
 use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
-use crate::network::machines::{offline_machine, project_machine_query};
-use crate::records::api;
-use crate::records::api::{Cancel, decode_value};
+use crate::network::machines::{
+    AgentAddresses, machine_query_failure, machine_query_result, machine_selector, offline_machine,
+    project_machine_query,
+};
+use crate::network::session::{
+    CallProgress, RequestFailure, START_RECEIPT_WAIT, Subscription, WatchObserver,
+};
+use crate::records::api::decode_value;
+use crate::records::{AgentHandle, CreationSource, LaunchDetails, api};
 
 /// How long a query waits for what an awake machine answers: its agent records and session labels,
 /// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
@@ -52,9 +59,9 @@ pub(crate) enum Query {
 impl Query {
     /// Whether `caller`'s query wakes each sleeping machine it asks. Such a wake starts the
     /// Facade Framework installed there and never installs or upgrades it
-    /// ([`crate::network::connections::Network::wake_installed_route`]): a query never installs. Only what
+    /// ([`crate::network::connections::Connections::wake_installed_route`]): a query never installs. Only what
     /// makes an agent run on a machine, a start there or a resume onto it over the direct
-    /// connection, may install ([`Daemon::ensure_route_to_run`]). A person's
+    /// connection, may install ([`Network::open_route_to_run`]). A person's
     /// status, CLI listing and resume wake the machines, and so does a model's list of every
     /// machine's agents, which also shows what each can start. A person's or an editor's list of
     /// running agents leaves sleeping machines asleep, since they run none, as do the editor's
@@ -103,9 +110,40 @@ impl QueriedAgents {
     }
 }
 
-impl Daemon {
+/// The committed launch details and machine selectors for one projection (DAPI-11, DAPI-17).
+pub(crate) struct AgentProjection<'a> {
+    network: &'a Network,
+    launches: HashMap<String, LaunchDetails>,
+    addresses: &'a mut AgentAddresses,
+}
+
+impl AgentProjection<'_> {
+    pub(crate) fn take_launch(&mut self, info: &ManagedAgent) -> LaunchDetails {
+        if info.machine_id == self.network.records.machine_id() {
+            self.launches.remove(&info.agent_id).unwrap_or_default()
+        } else {
+            LaunchDetails::default()
+        }
+    }
+
+    pub(crate) fn agent(&mut self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
+        let fields = self.take_launch(&info);
+        self.agent_with_launch(info, fields)
+    }
+
+    pub(crate) fn agent_with_launch(
+        &mut self,
+        info: ManagedAgent,
+        fields: LaunchDetails,
+    ) -> Result<wire::AgentInfo, ErrorBody> {
+        let address = self.addresses.address(&info.machine_id, &info.agent_id)?;
+        Ok(self.network.agent_view(info, fields, address))
+    }
+}
+
+impl Network {
     pub(crate) async fn addressed_agent(
-        self: &Arc<Self>,
+        &self,
         caller: &Caller,
         target: wire::AgentTarget,
         operation: OperationTarget,
@@ -203,10 +241,7 @@ impl Daemon {
         }
     }
 
-    async fn reachable_lookup_records(
-        self: &Arc<Self>,
-        caller: &Caller,
-    ) -> Result<QueriedAgents, ErrorBody> {
+    async fn reachable_lookup_records(&self, caller: &Caller) -> Result<QueriedAgents, ErrorBody> {
         let rows = self
             .probe_machine_queries(None, caller, false, None)
             .await?;
@@ -218,7 +253,7 @@ impl Daemon {
     /// is woken first with the build it has; for a resume onto it (`may_install`), as a start
     /// would, which can install there.
     pub(crate) async fn query_agents(
-        self: &Arc<Self>,
+        &self,
         caller: &Caller,
         machine: Option<&str>,
         active: bool,
@@ -228,9 +263,9 @@ impl Daemon {
             && machine != self.records.machine_id()
         {
             if may_install {
-                self.ensure_route_to_run(machine, caller).await?;
+                self.open_route_to_run(machine, caller).await?;
             } else {
-                self.ensure_machine_route(machine, caller).await?;
+                self.open_route(machine, caller).await?;
             }
         }
         let rows: Vec<_> = self
@@ -255,7 +290,7 @@ impl Daemon {
     /// A scope query can wait for saved routes. Only `wake` wakes the sleeping ones. With `until`,
     /// it answers by then with the machines that answered and names the others.
     pub(crate) async fn query_scoped_agents(
-        self: &Arc<Self>,
+        &self,
         caller: &Caller,
         scope: wire::Scope,
         wake: bool,
@@ -293,19 +328,19 @@ impl Daemon {
         until: Option<Instant>,
     ) -> Result<Vec<MachineQueryResult>, ErrorBody> {
         let mut candidates = machine.map_or_else(
-            || self.network.query_machines(),
+            || self.connections.query_machines(),
             |id| BTreeMap::from([(id.to_owned(), QueryRoute::Current)]),
         );
         candidates.remove(self.records.machine_id());
         let mut jobs = JoinSet::new();
         for id in candidates.keys().cloned() {
-            let network = self.network.clone();
+            let connections = self.connections.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
                 let result = if wake {
-                    network.wake_installed_route(&id, &caller).await
+                    connections.wake_installed_route(&id, &caller).await
                 } else {
-                    network.probe_route(&id, &caller).await
+                    connections.probe_route(&id, &caller).await
                 };
                 let result = result.map_err(api::received_error);
                 (id, result)
@@ -329,7 +364,7 @@ impl Daemon {
         // NET-4. A query across machines may discover a broken hop while opening its first session.
         candidates.retain(|id, route| {
             let retired =
-                *route == QueryRoute::Remembered && self.network.remembered_query_retired(id);
+                *route == QueryRoute::Remembered && self.connections.remembered_query_retired(id);
             if retired {
                 probes.remove(id);
             }
@@ -365,7 +400,7 @@ impl Daemon {
         for id in missing {
             rows.push(offline_machine(MachineIdentity {
                 machine_id: id.clone(),
-                name: self.network.kept_name(id).unwrap_or_else(|| id.clone()),
+                name: self.connections.kept_name(id).unwrap_or_else(|| id.clone()),
             }));
         }
         Ok(rows
@@ -393,7 +428,7 @@ impl Daemon {
     }
 
     async fn read_agent_records(
-        self: &Arc<Self>,
+        &self,
         caller: &Caller,
         rows: Vec<MachineQueryResult>,
         active: bool,
@@ -422,21 +457,13 @@ impl Daemon {
                     &mut addresses,
                 )?;
             } else if result.state == MachineState::Online || strict {
-                let daemon = self.clone();
+                let connections = self.connections.clone();
                 let id = result.machine_id.clone();
-                let request = wire::ForwardParams {
-                    route: Vec::new(),
-                    caller: caller.clone(),
-                    request: wire::ForwardRequest::Call(api::call::<wire::InternalAgentRecords>(
-                        wire::InternalAgentRecordsArgs { active },
-                    )),
-                    time_left_ms: None,
-                    from_name: None,
-                    start_result: None,
-                };
+                let args = wire::InternalAgentRecordsArgs { active };
+                let request =
+                    api::forward(caller, api::call::<wire::InternalAgentRecords>(args), None);
                 jobs.spawn(async move {
-                    let result = daemon
-                        .network
+                    let result = connections
                         .call_with_receipt(&id, request, Some(deadline))
                         .await;
                     (id, result)
@@ -506,7 +533,7 @@ impl Daemon {
     }
 
     pub(crate) async fn list_scoped_agents(
-        self: &Arc<Self>,
+        &self,
         caller: &Caller,
         scope: wire::Scope,
         until: Option<Instant>,
@@ -535,42 +562,53 @@ impl Daemon {
             .transpose()
     }
 
-    pub(crate) async fn network_call<O: Operation>(
+    /// Calls `O` on `target` on behalf of `caller`. Returns the successful reply as a JSON value,
+    /// preserving fields this build does not recognize.
+    pub(crate) async fn call<O: Operation>(
         &self,
         target: &str,
         caller: &Caller,
         args: O::Args,
         time_left: Option<Duration>,
     ) -> Result<Value, ErrorBody> {
-        self.forward_call(
-            target,
-            caller,
-            api::call::<O>(args),
-            None,
-            None,
-            time_left.map(|left| Instant::now() + left),
-        )
-        .await
+        let request = api::forward(caller, api::call::<O>(args), None);
+        let deadline = time_left.map(|left| Instant::now() + left);
+        self.forward(target, request, deadline, None).await
     }
 
-    pub(crate) async fn forward_call(
+    /// Forwards `request` to `target` and returns the reply. If supplied, `progress` reports when a
+    /// start is queued for a slot or which stops were accepted.
+    pub(crate) async fn forward(
         &self,
         target: &str,
-        caller: &Caller,
-        call: api_v1::CallParams,
-        from_name: Option<String>,
-        start_result: Option<wire::MessageRef>,
+        request: wire::ForwardParams,
         deadline: Option<Instant>,
+        progress: Option<CallProgress>,
     ) -> Result<Value, ErrorBody> {
-        let request = wire::ForwardParams {
-            route: Vec::new(),
-            caller: caller.clone(),
-            request: wire::ForwardRequest::Call(call),
-            time_left_ms: None,
-            from_name,
-            start_result,
-        };
-        self.call_peer(target, request, deadline).await
+        facade_base::perf_mark!("c6.request.sent", target);
+        let answer = self
+            .connections
+            .call_reporting(target, request, deadline, progress)
+            .await;
+        facade_base::perf_mark!("c6.request.answer", target);
+        answer
+            .map(|(value, _)| value)
+            .map_err(|failure| self.remote_error(target, failure.into()))
+    }
+
+    /// Watches the topic specified by `request` on `target`. If supplied, `observe` sees each
+    /// change before it reaches the subscription.
+    pub(crate) async fn watch(
+        &self,
+        target: &str,
+        request: wire::ForwardParams,
+        deadline: Option<Instant>,
+        observe: Option<WatchObserver>,
+    ) -> Result<Subscription, ErrorBody> {
+        self.connections
+            .watch_with_observer(target, request, deadline, observe)
+            .await
+            .map_err(|failure| self.remote_error(target, failure.into()))
     }
 
     pub(crate) async fn forward_start_receipt(
@@ -582,20 +620,12 @@ impl Daemon {
         let deadline = Instant::now() + START_RECEIPT_WAIT;
         let receipt = async {
             // An expired start only reads its receipt there and starts nothing, so it only wakes.
-            self.ensure_machine_route(target, caller).await?;
-            self.call_peer(
-                target,
-                wire::ForwardParams {
-                    route: Vec::new(),
-                    caller: caller.clone(),
-                    request: wire::ForwardRequest::Call(call),
-                    time_left_ms: Some(0),
-                    from_name: None,
-                    start_result: None,
-                },
-                Some(deadline),
-            )
-            .await
+            self.open_route(target, caller).await?;
+            let request = wire::ForwardParams {
+                time_left_ms: Some(0),
+                ..api::forward(caller, call, None)
+            };
+            self.forward(target, request, Some(deadline), None).await
         };
         // A v1 peer that rejects the expired forward could still have the original receipt.
         match tokio::time::timeout_at(deadline, receipt).await {
@@ -617,130 +647,236 @@ impl Daemon {
         Err(self.machine_failure(target, error))
     }
 
-    pub(crate) async fn call_peer(
+    pub(crate) fn local_target(
         &self,
-        target: &str,
-        request: wire::ForwardParams,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<Value, ErrorBody> {
-        self.call_peer_reporting(target, request, deadline, None)
-            .await
+        caller: &Caller,
+        reference: &AgentRef,
+        operation: OperationTarget,
+    ) -> Result<AgentHandle, ErrorBody> {
+        let Some(agent) = self.records.agent(&reference.agent_id) else {
+            let address = self.agent_address(reference)?;
+            let mut error =
+                ErrorBody::new(Reason::NotFound, format!("No agent matches {address:?}"));
+            if !matches!(caller, Caller::Agent { .. }) {
+                error.data.record_removal =
+                    blocking_in_place(|| self.records.store().removal_cause(&reference.agent_id))
+                        .map_err(ErrorBody::internal)?
+                        .map(|cause| match cause {
+                            crate::records::RemovalCause::Expired => {
+                                facade_base::model::error::AgentRemoval::Expired
+                            }
+                            crate::records::RemovalCause::Removed => {
+                                facade_base::model::error::AgentRemoval::Removed
+                            }
+                        });
+            }
+            return Err(error);
+        };
+        let info = agent.info();
+        let reach = Reach::from(caller);
+        if !reach.reaches(&info) {
+            return Err(Reach::refusal(&reference.agent_id));
+        }
+        lookup::lookup(
+            facade_base::address::AgentKey::Number(&reference.agent_id),
+            &reach,
+            operation,
+            &[self.lookup_candidate(&agent)?],
+        )?;
+        Ok(agent)
     }
 
-    pub(crate) async fn call_peer_reporting(
-        &self,
-        target: &str,
-        request: wire::ForwardParams,
-        deadline: Option<tokio::time::Instant>,
-        progress: Option<crate::access::calls::CallProgress>,
-    ) -> Result<Value, ErrorBody> {
-        facade_base::perf_mark!("c6.request.sent", target);
-        let answer = self
-            .network
-            .call_reporting(target, request, deadline, progress)
-            .await;
-        facade_base::perf_mark!("c6.request.answer", target);
-        answer.map(|(value, _)| value).map_err(|failure| {
-            let error = self.project_remote_error(api::received_error(failure.into()));
-            if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
-                self.machine_failure(target, error)
-            } else {
-                error
-            }
+    fn lookup_candidate(&self, agent: &AgentHandle) -> Result<LookupCandidate, ErrorBody> {
+        let (info, stop_pending) = agent.stop_projection();
+        Ok(LookupCandidate {
+            info: self.public_agent(info)?,
+            has_rule: agent.rule().is_some(),
+            renews: crate::records::renews_unsaved_session(agent.rule()),
+            stop_pending,
         })
     }
 
-    pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {
-        let TargetRequest {
-            forward,
-            arrived,
-            deadline,
-            cancelled,
-            progress,
-            reply,
-        } = request;
-        let mut cancel = Cancel::of(cancelled);
-        let caller = forward.caller;
-        match forward.request {
-            wire::ForwardRequest::Watch(params) => {
-                let watch = match wire::decode_watch(params, wire::ClientKind::Machine) {
-                    Ok(watch) => watch,
-                    Err(error) => {
-                        let _ = reply.send(TargetReply::Call(Err(error)));
-                        return;
-                    }
-                };
-                let viewer = crate::access::server::next_viewer();
-                let Watch {
-                    snapshot,
-                    mut changes,
-                } = match self.start_watch(&caller, watch, viewer, true).await {
-                    Ok(watch) => watch,
-                    Err(error) => {
-                        let _ = reply.send(TargetReply::Call(Err(api::project_error(error))));
-                        return;
-                    }
-                };
-                let view = self.attach_binding(viewer);
-                let (send, receive) = mpsc::channel(64);
-                if reply
-                    .send(TargetReply::Watch {
-                        snapshot,
-                        changes: receive,
-                        view,
-                    })
-                    .is_ok()
-                {
-                    let copy = async {
-                        while let Some(change) = changes.recv().await {
-                            let change = match change {
-                                WatchChange::Change(value) => Ok(value),
-                                WatchChange::Ended(error) => Err(error),
-                                WatchChange::Disconnect => {
-                                    Err(api::error("unavailable", "The subscription fell behind"))
-                                }
-                            };
-                            let ended = change.is_err();
-                            if send.send(change).await.is_err() || ended {
-                                break;
-                            }
-                        }
-                    };
-                    tokio::select! {
-                        () = copy => {},
-                        () = cancel.requested() => {},
-                        () = send.closed() => {},
-                    }
-                }
-                self.end_viewer(viewer).await;
-            }
-            wire::ForwardRequest::Call(params) => {
-                let outcome = match wire::decode_call(params, wire::ClientKind::Machine) {
-                    Ok(call) => {
-                        self.run_api_call(
-                            &caller,
-                            call,
-                            WhenFull::Refuse,
-                            cancel,
-                            Some(crate::access::calls::Forwarded {
-                                from_name: forward.from_name,
-                                start_result: forward.start_result,
-                                remaining: forward.time_left_ms.map(Duration::from_millis),
-                                arrived,
-                                deadline,
-                            }),
-                            crate::access::server::CallStatus {
-                                send_arrived: None,
-                                progress,
-                            },
-                        )
-                        .await
-                    }
-                    Err(error) => Err(error),
-                };
-                let _ = reply.send(TargetReply::Call(outcome));
+    pub(crate) fn lookup_candidates<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a AgentHandle>,
+        reach: &Reach,
+        active: bool,
+        addresses: &mut AgentAddresses,
+    ) -> Result<Vec<LookupCandidate>, ErrorBody> {
+        let agents: Vec<_> = agents
+            .into_iter()
+            .filter_map(|agent| {
+                let (info, stop_pending) = agent.stop_projection();
+                (reach.reaches(&info) && (!active || info.process == ProcessState::Running)).then(
+                    || {
+                        let renews = crate::records::renews_unsaved_session(agent.rule());
+                        (info, agent.rule().is_some(), renews, stop_pending)
+                    },
+                )
+            })
+            .collect();
+        let mut projection =
+            self.agent_projection(agents.iter().map(|(info, ..)| info), addresses)?;
+        agents
+            .into_iter()
+            .map(|(info, has_rule, renews, stop_pending)| {
+                Ok(LookupCandidate {
+                    info: projection.agent(info)?,
+                    has_rule,
+                    renews,
+                    stop_pending,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn agent_projection<'a, 'info>(
+        &'a self,
+        agents: impl IntoIterator<Item = &'info ManagedAgent>,
+        addresses: &'a mut AgentAddresses,
+    ) -> Result<AgentProjection<'a>, ErrorBody> {
+        let ids: Vec<_> = agents
+            .into_iter()
+            .filter(|info| info.machine_id == self.records.machine_id())
+            .map(|info| info.agent_id.as_str())
+            .collect();
+        let launches = blocking_in_place(|| self.records.store().launch_details_for(&ids))
+            .map_err(ErrorBody::internal)?;
+        Ok(AgentProjection {
+            network: self,
+            launches,
+            addresses,
+        })
+    }
+
+    pub(crate) fn public_agent(&self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
+        let fields = if info.machine_id == self.records.machine_id() {
+            blocking_in_place(|| self.records.store().launch_details(&info.agent_id))
+                .map_err(ErrorBody::internal)?
+        } else {
+            LaunchDetails::default()
+        };
+        let address = self.agent_address(&info.reference())?;
+        Ok(self.agent_view(info, fields, address))
+    }
+
+    fn agent_view(
+        &self,
+        info: ManagedAgent,
+        fields: LaunchDetails,
+        address: String,
+    ) -> wire::AgentInfo {
+        let options = fields.options.unwrap_or_default();
+        let title = (info.machine_id == self.records.machine_id())
+            .then(|| self.records.agent(&info.agent_id))
+            .flatten()
+            .and_then(|agent| agent.title());
+        let (kind, state) = if info.guest {
+            (AgentKind::Guest, AgentState::Online)
+        } else {
+            (AgentKind::Managed, public_state(info.state))
+        };
+        let creator_kind = fields
+            .source
+            .or_else(|| info.creator.as_ref().map(|_| CreationSource::Agent))
+            .map(|source| match source {
+                CreationSource::Agent => CreatorKind::Agent,
+                CreationSource::CommandLine => CreatorKind::CommandLine,
+                CreationSource::VsCode => CreatorKind::VsCode,
+            });
+        wire::AgentInfo {
+            reference: api::wire_ref(&info.reference()),
+            address,
+            kind,
+            state,
+            creator_kind,
+            title,
+            args: options.args,
+            model: options.model,
+            effort: options.effort,
+            started_at: fields.started_at.unwrap_or_else(|| info.created_at.clone()),
+            label: None,
+            unreachable: false,
+            name: info.name,
+            cli: info.cli,
+            cwd: info.cwd,
+            pid: info.pid,
+            process: info.process.into(),
+            size: info
+                .cols
+                .zip(info.rows)
+                .map(|(cols, rows)| api_v1::Size { cols, rows }),
+            created_at: info.created_at,
+            creator: info.creator.map(|agent_id| wire::AgentRef {
+                machine_id: info
+                    .creator_machine_id
+                    .unwrap_or_else(|| info.machine_id.clone()),
+                agent_id,
+            }),
+            root: wire::AgentRef {
+                machine_id: info.root_machine_id.unwrap_or(info.machine_id),
+                agent_id: info.root,
+            },
+            yolo: info.yolo,
+            exit: info.exit,
+            session: info.session,
+            state_detail: info.state_detail,
+            said: info.said,
+            tools_state: info.tools_state,
+            tools_reason: info.tools_reason,
+            session_name: fields.session_name,
+        }
+    }
+
+    pub(crate) fn agent_label(&self, agent: &AgentHandle) -> Result<AgentLabel, ErrorBody> {
+        let info = agent.info();
+        let address = self.agent_address(&info.reference())?;
+        Ok(agent_label_of(info, address, agent.rule().is_some()))
+    }
+
+    /// Adds evidence about an agent which the caller was already authorized to operate on.
+    pub(crate) fn with_agent_error(&self, agent: &AgentHandle, mut error: ErrorBody) -> ErrorBody {
+        if error.data.agents.is_empty()
+            && let Ok(label) = self.agent_label(agent)
+        {
+            error.data.agents.push(label);
+        }
+        error
+    }
+
+    /// Converts addresses in `error` to their local forms. Uses `machine_id` to identify the
+    /// affected machine if it was unreachable or SSH required user input.
+    pub(crate) fn remote_error(&self, machine_id: &str, error: api_v1::ErrorBody) -> ErrorBody {
+        let error = self.project_remote_error(api::received_error(error));
+        if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
+            self.machine_failure(machine_id, error)
+        } else {
+            error
+        }
+    }
+
+    fn project_remote_error(&self, mut error: ErrorBody) -> ErrorBody {
+        let data = &mut *error.data;
+        let mut projected = std::collections::BTreeMap::new();
+        for label in &mut data.agents {
+            if let Ok(address) = self.agent_address(&label.reference) {
+                let original = std::mem::replace(&mut label.address, address);
+                projected.insert(original, &label.address);
             }
         }
+        for candidate in &mut data.candidates {
+            if let Some(&address) = projected.get(candidate) {
+                candidate.clone_from(address);
+            }
+        }
+        if !data.machines.is_empty()
+            && let Ok(visible) = self.machine_identities()
+        {
+            for row in &mut data.machines {
+                project_machine_query(row, &visible);
+            }
+        }
+        error
     }
 }
 
@@ -885,46 +1021,6 @@ fn observe_agent_reply(
     records
 }
 
-pub(crate) fn machine_selector(
-    text: &str,
-) -> Result<facade_base::address::MachineSelector<'_>, ErrorBody> {
-    parse_machine_selector(text).map_err(|error| ErrorBody::invalid_argument(error.to_string()))
-}
-
-pub(crate) fn machine_query_result(
-    machine: wire::MachineInfo,
-    status: MachineQueryStatus,
-) -> MachineQueryResult {
-    MachineQueryResult {
-        short_id: machine.short_id,
-        machine_id: machine.machine_id,
-        name: machine.name,
-        selector: machine.selector,
-        build: machine.build,
-        state: match machine.state {
-            wire::MachineState::Online => MachineState::Online,
-            wire::MachineState::Connecting => MachineState::Connecting,
-            wire::MachineState::Disconnected => MachineState::Disconnected,
-            wire::MachineState::Sleeping => MachineState::Sleeping,
-            wire::MachineState::Unreachable | wire::MachineState::Unknown => {
-                MachineState::Unreachable
-            }
-            wire::MachineState::SshInteractionRequired => MachineState::SshInteractionRequired,
-        },
-        status,
-        last_seen: machine.last_seen,
-        ssh_error: machine.ssh_error,
-        error: None,
-    }
-}
-
-pub(crate) fn machine_query_failure(error: &ErrorBody) -> MachineQueryStatus {
-    match error.data.reason {
-        Reason::Unavailable => MachineQueryStatus::Unavailable,
-        _ => MachineQueryStatus::Error,
-    }
-}
-
 pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
     if matches!(caller, Caller::Agent { .. }) {
         Err(ErrorBody::refused(
@@ -932,6 +1028,48 @@ pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
         ))
     } else {
         Ok(())
+    }
+}
+
+pub(crate) fn agent_label_of(info: ManagedAgent, address: String, has_rule: bool) -> AgentLabel {
+    AgentLabel {
+        reference: info.reference(),
+        address,
+        name: info.name,
+        cli: info.cli,
+        state: if info.guest {
+            AgentState::Online
+        } else {
+            public_state(info.state)
+        },
+        resumable: has_rule && info.session.is_some(),
+    }
+}
+
+fn public_state(state: ManagedAgentState) -> AgentState {
+    match state {
+        ManagedAgentState::Starting => AgentState::Starting,
+        ManagedAgentState::Working => AgentState::Working,
+        ManagedAgentState::WaitingForYou => AgentState::WaitingForYou,
+        ManagedAgentState::JustDone => AgentState::JustDone,
+        ManagedAgentState::Idle => AgentState::Idle,
+        ManagedAgentState::Error => AgentState::Error,
+        ManagedAgentState::Ended => AgentState::Ended,
+        ManagedAgentState::Unknown => AgentState::Unknown,
+        _ => AgentState::Unrecognized,
+    }
+}
+
+pub(crate) fn sender_from(caller: &Caller, from_name: Option<String>) -> Sender {
+    match caller {
+        Caller::Agent { agent, .. } => Sender {
+            from: agent.agent_id.clone(),
+            from_name,
+        },
+        _ => Sender {
+            from: "command_line".into(),
+            from_name: None,
+        },
     }
 }
 
@@ -983,6 +1121,7 @@ mod tests {
 
             let before = reads();
             let roster = daemon
+                .network
                 .read_agent_records(&person, local_scope(), true, false, None)
                 .await
                 .unwrap();
@@ -1003,6 +1142,7 @@ mod tests {
 
             let before = reads();
             let lookup = daemon
+                .network
                 .read_agent_records(&person, local_scope(), false, false, None)
                 .await
                 .unwrap();
@@ -1031,12 +1171,14 @@ mod tests {
                     yolo: false,
                 };
                 let filtered = daemon
+                    .network
                     .read_agent_records(&caller, local_scope(), true, false, None)
                     .await
                     .unwrap();
                 assert_eq!(filtered.agents.len(), 1);
                 assert_eq!(filtered.agents[0].info.reference.agent_id, "a1");
                 let for_lookup = daemon
+                    .network
                     .read_agent_records(&caller, local_scope(), false, false, None)
                     .await
                     .unwrap();
@@ -1051,7 +1193,7 @@ mod tests {
             }
 
             let before = reads();
-            let peer = daemon.local_agent_records(&person, true).unwrap();
+            let peer = daemon.network.local_agent_records(&person, true).unwrap();
             assert_reads("peer roster", before);
             assert_eq!(peer.len(), count);
             for record in peer {
@@ -1092,7 +1234,7 @@ mod tests {
         let caller = Caller::Terminal {
             machine_id: MACHINE.into(),
         };
-        let records = daemon.local_agent_records(&caller, true).unwrap();
+        let records = daemon.network.local_agent_records(&caller, true).unwrap();
         let mut reply = serde_json::to_value(records).unwrap();
         let record = &mut reply[0];
         assert_eq!(record["session_name"], "Conversation 1");

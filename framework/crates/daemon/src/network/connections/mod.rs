@@ -1,107 +1,55 @@
 //! Machine connections and routing. The daemon supplies trusted streams, saved connection
 //! settings, and the handler for requests that reach this machine.
 
-pub(in crate::network) mod advertise;
-pub(in crate::network) mod routes;
-pub(in crate::network) mod saved;
-pub(in crate::network) mod topology;
-pub(in crate::network) mod wake;
+mod advertise;
+mod routes;
+mod saved;
+mod topology;
+mod wake;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use facade_base::api_v1::daemon::{
-    self, AdvertiseParams, AgentRef, AgentTarget, AttachBinding, Caller, ClientKind,
-    ConnectFailedParams, ConnectedMachine, ConnectedParams, ConnectionKind, DaemonCall,
-    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams, MachineState,
-    MachineTransport, ResumeTarget, StopSelection, methods,
+    self, AdvertiseParams, AgentRef, AgentTarget, Caller, ClientKind, ConnectFailedParams,
+    ConnectedMachine, ConnectedParams, ConnectionKind, DaemonCall, DaemonWatch, ForwardParams,
+    ForwardRequest, MachineInfo, MachineSleepingParams, MachineState, MachineTransport,
+    ResumeTarget, StopSelection, methods,
 };
 use facade_base::api_v1::{
     ApiVersion, EmptyResult, ErrorBody, Notification, Topic, decode_arguments,
 };
-use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, MachineResponseState};
+use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::topology::{Link, Origin, Topology};
+use crate::network::activity::{BeginSessionWork, SessionActivity, SessionHold};
 use crate::network::session::{
-    Deadline, Delivery, Output, Peer, Reply, SessionHandler, WatchObserver, remaining,
+    self, CallProgress, Delivery, Output, Peer, Reply, RequestFailure, SessionHandler,
+    Subscription, TargetReply, TargetRequest, WatchObserver, remaining,
 };
-use crate::network::wire::Reader;
+use crate::network::ssh;
+use crate::network::wire::{self, Deadline, MachineGreeting, Reader, SessionWork, is_uuid_v4};
 use crate::records::{SavedConnection, SavedSsh};
 
-pub(crate) use self::routes::is_uuid_v4;
-pub(crate) use crate::network::session::{Subscription, WatchRoute};
-
-/// The transport budget for reading an expired start's existing receipt.
-pub(crate) const START_RECEIPT_WAIT: Duration = Duration::from_secs(3);
-
-#[derive(Debug)]
-pub(crate) enum RequestFailure {
-    Unreachable(ErrorBody),
-    TimedOut(ErrorBody),
-    Failed(ErrorBody, Option<SystemTime>),
-}
-
-impl RequestFailure {
-    pub(in crate::network) fn from_reply(error: ErrorBody, received_at: SystemTime) -> Self {
-        // A relay can report that its route to the target ended.
-        if error.data.reason != "unavailable"
-            || !error.data.details.as_ref().is_some_and(|details| {
-                details.contains_key("execution") && details.contains_key("machine")
-            })
-        {
-            return Self::Failed(error, Some(received_at));
-        }
-        if crate::network::wire::reports_timeout(&error) {
-            return Self::TimedOut(error);
-        }
-        Self::Unreachable(error)
-    }
-
-    pub(crate) fn observation(&self) -> (MachineResponseState, Option<SystemTime>) {
-        match self {
-            Self::Unreachable(_) => (MachineResponseState::Unreachable, None),
-            Self::TimedOut(_) => (MachineResponseState::TimedOut, None),
-            Self::Failed(_, at) => (MachineResponseState::Failed, *at),
-        }
-    }
-}
-
-impl From<RequestFailure> for ErrorBody {
-    fn from(failure: RequestFailure) -> Self {
-        match failure {
-            RequestFailure::Unreachable(error)
-            | RequestFailure::TimedOut(error)
-            | RequestFailure::Failed(error, _) => error,
-        }
-    }
-}
-
 #[derive(Clone)]
-pub(crate) struct Network(Arc<Inner>);
-
-pub(crate) type SessionHold = Box<dyn Send>;
+pub(super) struct Connections(Arc<Inner>);
 
 /// Keeps the session that reaches a machine open while a result is still owed over it.
-pub(crate) struct RouteHold(#[allow(dead_code)] crate::network::activity::SessionActivity);
+pub(crate) struct RouteHold(
+    #[allow(
+        dead_code,
+        reason = "This guard keeps the local idle timer from starting"
+    )]
+    SessionActivity,
+);
 
-#[derive(Clone, Copy)]
-pub(crate) enum SessionWork {
-    /// The session itself, while it is open.
-    Open,
-    Call,
-    Viewer,
-    Foreground,
-}
-
-pub(in crate::network) type BeginSessionWork =
-    dyn Fn(SessionWork) -> Option<SessionHold> + Send + Sync;
 type DispatchTarget = dyn Fn(TargetRequest) -> bool + Send + Sync;
 type MachineNames = dyn Fn(&str) -> Option<String> + Send + Sync;
 
@@ -122,12 +70,6 @@ pub(crate) struct FrontConnection {
     pub(crate) transport: MachineTransport,
     pub(crate) expected_machine_id: Option<String>,
     pub(crate) kind: ConnectionKind,
-}
-
-pub(crate) struct MachineGreeting {
-    pub(crate) machine: ConnectedMachine,
-    pub(crate) api_version: ApiVersion,
-    pub(crate) foreground: bool,
 }
 
 pub(crate) enum Event {
@@ -156,33 +98,15 @@ pub(crate) enum Event {
 
 /// Whether a query across machines selected this one solely from a remembered path.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum QueryRoute {
+pub(super) enum QueryRoute {
     Current,
     Remembered,
 }
 
-pub(crate) struct TargetRequest {
-    pub(crate) forward: ForwardParams,
-    pub(crate) arrived: Instant,
-    pub(crate) deadline: Deadline,
-    pub(crate) cancelled: watch::Receiver<bool>,
-    pub(crate) progress: Option<crate::access::calls::CallProgress>,
-    pub(crate) reply: oneshot::Sender<TargetReply>,
-}
-
-pub(crate) enum TargetReply {
-    Call(Result<Value, ErrorBody>),
-    Watch {
-        snapshot: Value,
-        changes: mpsc::Receiver<Result<Value, ErrorBody>>,
-        view: Option<AttachBinding>,
-    },
-}
-
-impl Network {
+impl Connections {
     /// Holds the session that currently reaches `machine_id`, if there is one. While held, this
     /// side does not close it for being idle.
-    pub(crate) fn hold_route(&self, machine_id: &str) -> Option<RouteHold> {
+    pub(super) fn hold_route(&self, machine_id: &str) -> Option<RouteHold> {
         let peer = {
             let state = self.0.state.lock().unwrap();
             state.route(machine_id)?.0.clone()
@@ -190,7 +114,7 @@ impl Network {
         peer.hold_open().map(RouteHold)
     }
 
-    pub(crate) fn new(
+    pub(super) fn new(
         local: ConnectedMachine,
         home: Option<PathBuf>,
         events: mpsc::UnboundedSender<Event>,
@@ -218,14 +142,14 @@ impl Network {
         })
     }
 
-    pub(crate) fn set_session_work(
+    pub(super) fn set_session_work(
         &self,
         begin: impl Fn(SessionWork) -> Option<SessionHold> + Send + Sync + 'static,
     ) {
         assert!(self.0.session_work.set(Arc::new(begin)).is_ok());
     }
 
-    pub(crate) fn set_target(
+    pub(super) fn set_target(
         &self,
         dispatch: impl Fn(TargetRequest) -> bool + Send + Sync + 'static,
     ) {
@@ -234,7 +158,7 @@ impl Network {
 
     /// Gives the names kept for machines this one has seen, for errors about a machine that is
     /// not in the live table.
-    pub(crate) fn set_machine_names(
+    pub(super) fn set_machine_names(
         &self,
         names: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     ) {
@@ -244,8 +168,8 @@ impl Network {
     /// The name kept for `machine_id` from when this machine last saw it, for a machine that is
     /// not in the live table: the one place that names one machine by its ID. Matching a machine
     /// selector against every machine seen before reads the whole table instead
-    /// (`Daemon::select_machine`).
-    pub(crate) fn kept_name(&self, machine_id: &str) -> Option<String> {
+    /// (`Network::select_machine`).
+    pub(super) fn kept_name(&self, machine_id: &str) -> Option<String> {
         self.0
             .machine_names
             .get()
@@ -262,12 +186,12 @@ impl Network {
         machine
     }
 
-    pub(crate) fn local_hello(&self) -> ConnectedMachine {
+    pub(super) fn local_hello(&self) -> ConnectedMachine {
         self.0.state.lock().unwrap().local.clone()
     }
 
     /// Checks an inbound introduction before the server sends a successful hello response.
-    pub(crate) fn check_peer(&self, remote: &MachineGreeting) -> Result<(), ErrorBody> {
+    pub(super) fn check_peer(&self, remote: &MachineGreeting) -> Result<(), ErrorBody> {
         self.0
             .state
             .lock()
@@ -276,12 +200,12 @@ impl Network {
     }
 
     /// The live table with local SSH details for caller-specific filtering.
-    pub(crate) fn machines(&self) -> Vec<MachineInfo> {
+    pub(super) fn machines(&self) -> Vec<MachineInfo> {
         self.0.state.lock().unwrap().machines()
     }
 
     /// SEC-13. The local person's roster includes saved destinations and repair guidance.
-    pub(crate) fn machines_for_person(&self) -> Vec<MachineInfo> {
+    pub(super) fn machines_for_person(&self) -> Vec<MachineInfo> {
         let state = self.0.state.lock().unwrap();
         let mut machines = state.machines();
         for row in &mut machines {
@@ -292,7 +216,7 @@ impl Network {
                 .saved
                 .get(&row.machine_id)
                 .and_then(|saved| saved.failure.as_ref())
-                .and_then(crate::network::ssh::FailedAttempt::person_diagnostic)
+                .and_then(ssh::FailedAttempt::person_diagnostic)
             {
                 row.ssh_error = Some(message);
             }
@@ -300,13 +224,13 @@ impl Network {
         machines
     }
 
-    pub(crate) fn rename_local(&self, name: String) {
+    pub(super) fn rename_local(&self, name: String) {
         let mut state = self.0.state.lock().unwrap();
         state.local.name = name;
         state.publish(&self.0.events, None);
     }
 
-    pub(crate) async fn accept_with_work<R, W>(
+    pub(super) async fn accept_with_work<R, W>(
         &self,
         remote: MachineGreeting,
         read: R,
@@ -329,7 +253,7 @@ impl Network {
     }
 
     /// Registers the existing session after the parent commits its saved connection.
-    pub(crate) async fn connect_with_saved<R, W, F, C, G>(
+    pub(super) async fn connect_with_saved<R, W, F, C, G>(
         &self,
         connection: FrontConnection,
         read: R,
@@ -355,7 +279,7 @@ impl Network {
             }
             let foreground = connection.kind == ConnectionKind::Temporary
                 && matches!(connection.transport, MachineTransport::Ssh(_));
-            let remote = crate::network::wire::introduce(
+            let remote = wire::introduce(
                 &mut read,
                 &mut write,
                 &self.local_hello(),
@@ -384,7 +308,7 @@ impl Network {
                         error: error.clone(),
                     },
                 );
-                let _ = crate::network::wire::send(&mut write, &notification).await;
+                let _ = wire::send(&mut write, &notification).await;
                 return Err(error);
             }
         };
@@ -395,14 +319,14 @@ impl Network {
                 first_connection,
             },
         );
-        crate::network::wire::send(&mut write, &notification).await?;
+        wire::send(&mut write, &notification).await?;
         drop(initial_work);
         let result = registered.run(read, write, output).await;
         registered.finish(result.as_ref().err().cloned().map(Into::into));
         result
     }
 
-    pub(crate) async fn call_with_receipt(
+    pub(super) async fn call_with_receipt(
         &self,
         target: &str,
         forward: ForwardParams,
@@ -411,12 +335,12 @@ impl Network {
         self.call_reporting(target, forward, deadline, None).await
     }
 
-    pub(crate) async fn call_reporting(
+    pub(super) async fn call_reporting(
         &self,
         target: &str,
         mut forward: ForwardParams,
         deadline: Deadline,
-        progress: Option<crate::access::calls::CallProgress>,
+        progress: Option<CallProgress>,
     ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
             return Err(RequestFailure::Failed(
@@ -446,7 +370,7 @@ impl Network {
         }
     }
 
-    pub(crate) async fn watch_with_receipt(
+    pub(super) async fn watch_with_receipt(
         &self,
         target: &str,
         forward: ForwardParams,
@@ -458,18 +382,7 @@ impl Network {
 
     /// Observes changes for an admitted subscription before they enter its receive queue.
     /// The callback runs under the peer state lock and must only send a notification.
-    pub(crate) async fn watch_observed(
-        &self,
-        target: &str,
-        forward: ForwardParams,
-        deadline: Option<Instant>,
-        observe: impl FnMut(Instant, &Value) + Send + 'static,
-    ) -> Result<Subscription, RequestFailure> {
-        self.watch_with_observer(target, forward, deadline, Some(Box::new(observe)))
-            .await
-    }
-
-    async fn watch_with_observer(
+    pub(super) async fn watch_with_observer(
         &self,
         target: &str,
         mut forward: ForwardParams,
@@ -520,7 +433,7 @@ impl Network {
         let state = self.0.state.lock().unwrap();
         let identity = state.identity(target);
         let Some((peer, machine)) = state.route(target) else {
-            return Err(crate::network::wire::unavailable(
+            return Err(wire::unavailable(
                 identity,
                 ExecutionOutcome::NotExecuted,
                 "There is no route to this machine.",
@@ -538,13 +451,14 @@ impl Network {
         arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        route: crate::network::session::RequestRoute<'_>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         let identity = {
             let state = self.0.state.lock().unwrap();
-            let link = state.links.get(&source).ok_or_else(|| {
-                crate::network::wire::error("cancelled", "The machine session closed.")
-            })?;
+            let link = state
+                .links
+                .get(&source)
+                .ok_or_else(|| wire::error("cancelled", "The machine session closed."))?;
             if link.api_version != ApiVersion::MIN {
                 return Err(ErrorBody::invalid_argument(
                     "Unexpected machine API version.",
@@ -558,7 +472,7 @@ impl Network {
                         .get(origin)
                         .is_some_and(|row| row.route.is_some()))
             {
-                return Err(crate::network::wire::error(
+                return Err(wire::error(
                     "refused",
                     "The forwarding caller does not match a route from the authenticated machine.",
                 ));
@@ -583,8 +497,8 @@ impl Network {
         let route_attempt = validate_request(&forward, &identity.machine_id)?;
 
         let (resize_route, progress) = match route {
-            crate::network::session::RequestRoute::Ordinary(queued) => (None, queued),
-            crate::network::session::RequestRoute::Resize(route) => (route, None),
+            session::RequestRoute::Ordinary(queued) => (None, queued),
+            session::RequestRoute::Resize(route) => (route, None),
         };
         if forward.route.len() > 1 {
             forward.route.remove(0);
@@ -595,8 +509,8 @@ impl Network {
             if let Some(attempt) = route_attempt {
                 tokio::select! {
                     result = self.open_saved_hop(next, attempt.passing_through(), &forward.caller) => result?,
-                    () = crate::network::session::expires(deadline) => return Err(crate::network::wire::unavailable(
-                        identity, ExecutionOutcome::NotExecuted, crate::network::wire::TIMEOUT_BEFORE_TARGET,
+                    () = wire::expires(deadline) => return Err(wire::unavailable(
+                        identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),
                 }
             }
@@ -606,7 +520,7 @@ impl Network {
                     .direct_link(next)
                     .map(|link| link.peer.clone())
                     .ok_or_else(|| {
-                        crate::network::wire::unavailable(
+                        wire::unavailable(
                             identity.clone(),
                             ExecutionOutcome::NotExecuted,
                             &format!("The next machine on the route, {next}, is unavailable."),
@@ -618,13 +532,13 @@ impl Network {
             return Ok(Delivery::Relayed(pending, response));
         }
 
-        if !crate::network::wire::start_receipt_only(&forward) {
+        if !wire::start_receipt_only(&forward) {
             forward.time_left_ms = remaining(deadline);
             if forward.time_left_ms == Some(0) {
-                return Err(crate::network::wire::unavailable(
+                return Err(wire::unavailable(
                     identity,
                     ExecutionOutcome::NotExecuted,
-                    crate::network::wire::TIMEOUT_BEFORE_TARGET,
+                    wire::TIMEOUT_BEFORE_TARGET,
                 ));
             }
         }
@@ -645,7 +559,7 @@ impl Network {
             })
         });
         if !dispatched {
-            return Err(crate::network::wire::unavailable(
+            return Err(wire::unavailable(
                 identity.clone(),
                 ExecutionOutcome::NotExecuted,
                 "The machine is shutting down.",
@@ -655,11 +569,11 @@ impl Network {
             biased;
             answer = result => {
                 answer.map(Delivery::Local).map_err(|_| {
-                    crate::network::wire::unavailable(identity, ExecutionOutcome::OutcomeUnknown, "The machine stopped processing the request.")
+                    wire::unavailable(identity, ExecutionOutcome::OutcomeUnknown, "The machine stopped processing the request.")
                 })
             },
-            () = crate::network::session::expires(deadline) => {
-                Err(crate::network::wire::unavailable(identity, ExecutionOutcome::OutcomeUnknown, crate::network::wire::REQUEST_TIMEOUT))
+            () = wire::expires(deadline) => {
+                Err(wire::unavailable(identity, ExecutionOutcome::OutcomeUnknown, wire::REQUEST_TIMEOUT))
             },
         }
     }
@@ -680,11 +594,10 @@ impl Network {
             state.check_peer(&remote, &origin)?;
             (!initial_sent).then(|| advertise::encode(state.machines()))
         };
-        let (registered, output) =
-            crate::network::wire::exchange_tables(read, write, table, |table| {
-                self.reserve(remote, origin, table)
-            })
-            .await?;
+        let (registered, output) = wire::exchange_tables(read, write, table, |table| {
+            self.reserve(remote, origin, table)
+        })
+        .await?;
         if foreground {
             registered.peer.begin_foreground()?;
         }
@@ -717,7 +630,7 @@ impl Network {
         );
         Ok((
             Registered {
-                network: self.clone(),
+                connections: self.clone(),
                 id,
                 peer,
             },
@@ -728,10 +641,7 @@ impl Network {
     fn replace_table(&self, session: SessionId, table: Value) -> Result<(), ErrorBody> {
         let mut state = self.0.state.lock().unwrap();
         let Some(link) = state.links.get(&session) else {
-            return Err(crate::network::wire::error(
-                "cancelled",
-                "The machine session closed.",
-            ));
+            return Err(wire::error("cancelled", "The machine session closed."));
         };
         let table = state.validate_table(
             Some(session),
@@ -748,7 +658,7 @@ impl Network {
         &self,
         state: &mut Topology,
         id: SessionId,
-        failure: Option<crate::network::ssh::FailedAttempt>,
+        failure: Option<ssh::FailedAttempt>,
     ) -> bool {
         if let Some(link) = state.links.remove(&id) {
             link.peer.stop();
@@ -779,7 +689,7 @@ impl Network {
         false
     }
 
-    pub(crate) async fn announce_sleeping(&self) {
+    pub(super) async fn announce_sleeping(&self) {
         let peers: Vec<_> = self
             .0
             .state
@@ -798,7 +708,7 @@ impl Network {
                 ))
             })
             .collect();
-        let _ = tokio::time::timeout(crate::network::wire::CLOSE_GRACE, async {
+        let _ = tokio::time::timeout(wire::CLOSE_GRACE, async {
             for receipt in receipts {
                 let _ = receipt.await;
             }
@@ -808,24 +718,24 @@ impl Network {
 }
 
 struct Registered {
-    network: Network,
+    connections: Connections,
     id: SessionId,
     peer: Arc<Peer>,
 }
 
 #[derive(Clone)]
 struct SessionHandle {
-    network: Network,
+    connections: Connections,
     source: SessionId,
 }
 
 impl SessionHandler for SessionHandle {
     fn replace_table(&self, table: Value) -> Result<(), ErrorBody> {
-        self.network.replace_table(self.source, table)
+        self.connections.replace_table(self.source, table)
     }
 
     fn sleeping(&self) {
-        self.network
+        self.connections
             .0
             .state
             .lock()
@@ -834,7 +744,12 @@ impl SessionHandler for SessionHandle {
     }
 
     fn identity(&self, machine_id: &str) -> MachineIdentity {
-        self.network.0.state.lock().unwrap().identity(machine_id)
+        self.connections
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .identity(machine_id)
     }
 
     async fn receive(
@@ -843,9 +758,9 @@ impl SessionHandler for SessionHandle {
         arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        route: crate::network::session::RequestRoute<'_>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
-        self.network
+        self.connections
             .receive(self.source, forward, arrived, deadline, cancelled, route)
             .await
     }
@@ -858,12 +773,12 @@ impl Registered {
     }
 
     fn activate_with_saved(&self, saved: Option<SavedSsh>) -> Result<(), ErrorBody> {
-        let mut state = self.network.0.state.lock().unwrap();
+        let mut state = self.connections.0.state.lock().unwrap();
         let local = state.local.build.clone();
         let mut link = state.pending_links.remove(&self.id).expect("reserved link");
         if let Some(saved) = saved {
             link.origin = self
-                .network
+                .connections
                 .adopt_saved(&mut state, saved, self.id, &link.remote);
         } else if let Origin::Saved {
             machine_id,
@@ -876,20 +791,19 @@ impl Registered {
                 .saved
                 .get_mut(machine_id)
                 .filter(|saved| saved.generation == *generation)
-                .ok_or_else(|| {
-                    crate::network::wire::error("cancelled", "The saved connection was replaced.")
-                })?;
+                .ok_or_else(|| wire::error("cancelled", "The saved connection was replaced."))?;
             if let Some(reader) = reader
                 && saved.reader != Some(*reader)
             {
                 saved.reader = Some(*reader);
-                let _ = self.network.0.events.send(Event::SavedSshReader {
+                let _ = self.connections.0.events.send(Event::SavedSshReader {
                     machine_id: machine_id.clone(),
                     generation: *generation,
                 });
             }
             if saved.opened(self.id, &link.remote, &local) {
-                self.network.start_attempt(saved, wake::RouteAttempt::Wake);
+                self.connections
+                    .start_attempt(saved, wake::RouteAttempt::Wake);
             }
         } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id)
             && saved.seen(&link.remote, &local, None)
@@ -897,13 +811,15 @@ impl Registered {
         {
             // Another connection to an older machine serves what waited, but a start or resume
             // there still upgrades it through its saved connection.
-            self.network.start_attempt(saved, wake::RouteAttempt::Wake);
+            self.connections
+                .start_attempt(saved, wake::RouteAttempt::Wake);
         }
         for id in state.equivalent_earlier_links(&link) {
-            self.network.recheck_earlier_link(&mut state, id, self.id);
+            self.connections
+                .recheck_earlier_link(&mut state, id, self.id);
         }
         state.clear_sleeping(&link.remote.machine_id);
-        let events = &self.network.0.events;
+        let events = &self.connections.0.events;
         self.peer.open();
         let _ = events.send(Event::SessionOpened {
             session: self.id,
@@ -921,7 +837,7 @@ impl Registered {
         output: mpsc::UnboundedReceiver<Output>,
     ) -> Result<(), ErrorBody> {
         let handler = SessionHandle {
-            network: self.network.clone(),
+            connections: self.connections.clone(),
             source: self.id,
         };
         let result = self.peer.run(handler, read, write, output).await;
@@ -929,11 +845,11 @@ impl Registered {
         result
     }
 
-    fn finish(&self, failure: Option<crate::network::ssh::FailedAttempt>) {
-        let mut state = self.network.0.state.lock().unwrap();
+    fn finish(&self, failure: Option<ssh::FailedAttempt>) {
+        let mut state = self.connections.0.state.lock().unwrap();
         state.pending_links.remove(&self.id);
-        if self.network.withdraw_link(&mut state, self.id, failure) {
-            state.publish(&self.network.0.events, None);
+        if self.connections.withdraw_link(&mut state, self.id, failure) {
+            state.publish(&self.connections.0.events, None);
         }
     }
 }
@@ -949,15 +865,15 @@ fn expected(remote: &ConnectedMachine, expected: Option<&str>) -> Result<(), Err
     if let Some(expected) = expected
         && remote.machine_id != expected
     {
-        let mut error = crate::network::wire::error(
+        let mut error = wire::error(
             "machine_id_mismatch",
             format!(
                 "The saved connection expects machine ID {expected}, but {} reported {}.",
                 remote.name, remote.machine_id
             ),
         );
-        crate::network::wire::detail(&mut error, "expected_machine_id", Value::from(expected));
-        crate::network::wire::detail(
+        wire::detail(&mut error, "expected_machine_id", Value::from(expected));
+        wire::detail(
             &mut error,
             "machine_id",
             Value::from(remote.machine_id.as_str()),
@@ -1043,15 +959,17 @@ fn validate_request(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use facade_base::api_v1::daemon::SshTransport;
     use facade_base::api_v1::{MachineMessage, Response};
     use tokio::io::{BufReader, duplex, split};
 
     use super::*;
 
-    fn machine(name: &str, id: u32) -> (Network, mpsc::UnboundedReceiver<Event>) {
+    fn machine(name: &str, id: u32) -> (Connections, mpsc::UnboundedReceiver<Event>) {
         let (events, receiver) = mpsc::unbounded_channel();
-        let network = Network::new(
+        let connections = Connections::new(
             ConnectedMachine {
                 machine_id: format!("{id:08x}-0000-4000-8000-000000000000"),
                 boot_id: format!("{id:08x}-0000-4000-8000-000000000001"),
@@ -1062,7 +980,7 @@ mod tests {
             None,
             events,
         );
-        (network, receiver)
+        (connections, receiver)
     }
 
     fn foreground(destination: &str) -> Origin {
@@ -1078,8 +996,8 @@ mod tests {
     }
 
     fn activate(
-        local: &Network,
-        remote: &Network,
+        local: &Connections,
+        remote: &Connections,
         origin: Origin,
     ) -> (Registered, mpsc::UnboundedReceiver<Output>) {
         let greeting = MachineGreeting {
@@ -1094,8 +1012,8 @@ mod tests {
         (link, output)
     }
 
-    fn mirror(link: &Registered, remote: &Network) {
-        link.network
+    fn mirror(link: &Registered, remote: &Connections) {
+        link.connections
             .replace_table(
                 link.id,
                 serde_json::to_value(advertise::encode(remote.machines())).unwrap(),
@@ -1103,7 +1021,7 @@ mod tests {
             .unwrap();
     }
 
-    fn direct(local: &Network, remote: &Network) -> Option<Arc<Peer>> {
+    fn direct(local: &Connections, remote: &Connections) -> Option<Arc<Peer>> {
         let remote_id = remote.local_hello().machine_id;
         local.0.state.lock().unwrap().direct(&remote_id).cloned()
     }
@@ -1296,7 +1214,7 @@ mod tests {
                     .is_err(),
                 "the agents watch must wait while the send is delivering"
             );
-            crate::network::wire::send(
+            wire::send(
                 &mut tester_write,
                 &Response::ok(request.id.unwrap(), EmptyResult {}),
             )
@@ -1313,7 +1231,7 @@ mod tests {
             assert_eq!(request.method, methods::FORWARD);
             assert_eq!(request.params["params"]["topic"], "agents");
             let id = request.id.unwrap();
-            crate::network::wire::send(
+            wire::send(
                 &mut tester_write,
                 &Response::ok(
                     id,
@@ -1435,7 +1353,7 @@ mod tests {
                     break id;
                 }
             };
-            crate::network::wire::send(&mut tester_write, &Response::ok(id, EmptyResult {}))
+            wire::send(&mut tester_write, &Response::ok(id, EmptyResult {}))
                 .await
                 .unwrap();
             drop(parallel);

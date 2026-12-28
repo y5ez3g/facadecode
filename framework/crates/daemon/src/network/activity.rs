@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::network::{connections::SessionHold, session};
+use crate::network::wire::{self, SessionWork};
 
 /// How long a machine session stays open once its last work ends, on each end: ten minutes, so a
 /// reply from the other machine still comes back over a connection only this one can open. The
@@ -30,6 +30,10 @@ pub(super) fn idle_delay() -> Duration {
     IDLE_DELAY
 }
 
+pub(super) type SessionHold = Box<dyn Send>;
+
+pub(super) type BeginSessionWork = dyn Fn(SessionWork) -> Option<SessionHold> + Send + Sync;
+
 #[derive(Default)]
 pub(super) struct Activity {
     head: Mutex<Head>,
@@ -39,7 +43,7 @@ pub(super) struct Activity {
 #[derive(Default)]
 struct Head {
     count: usize,
-    deadline: session::Deadline,
+    deadline: wire::Deadline,
     reaped: bool,
 }
 
@@ -87,7 +91,7 @@ impl Activity {
             };
             tokio::select! {
                 () = self.changed.notified() => {}
-                () = session::expires(deadline) => {}
+                () = wire::expires(deadline) => {}
             }
         }
     }

@@ -20,9 +20,7 @@ use tokio::time::Instant;
 use crate::Daemon;
 use crate::access::calls::{check_size, terminal_colors};
 use crate::access::server::{ShellWatch, Watch, WatchChange};
-use crate::network::connections::WatchRoute;
-use crate::network::lookup::{OperationTarget, Reach};
-use crate::network::machines::AgentAddresses;
+use crate::network::{AgentAddresses, OperationTarget, Reach, WatchRoute};
 use crate::records::api::decode_value;
 use crate::records::{AgentHandle, RemovalCause, api};
 use facade_kernel::runtime::{ResizeError, Seat, View, Viewer, ViewerChange};
@@ -105,7 +103,7 @@ impl Daemon {
         forwarded: bool,
         shell: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
-        crate::network::directory::require_person(caller)?;
+        crate::network::require_person(caller)?;
         if args.allow_ended && !matches!(args.target, wire::AgentTarget::Reference(_)) {
             return Err(ErrorBody::invalid_argument(
                 "An ended screen needs an exact agent reference",
@@ -129,7 +127,8 @@ impl Daemon {
                 allow_ended: args.allow_ended,
                 shell: matches!(caller, Caller::Terminal { .. }),
             };
-            self.addressed_agent(caller, args.target.clone(), operation)
+            self.network
+                .addressed_agent(caller, args.target.clone(), operation)
                 .await?
         };
         if reference.machine_id != self.records.machine_id() {
@@ -206,9 +205,7 @@ impl Daemon {
                         SCREEN_SNAPSHOT_TIMEOUT,
                     )
                     .await
-                    .map_err(|error| {
-                        self.remote_screen_error(&reference, api::received_error(error))
-                    });
+                    .map_err(|error| self.network.remote_error(&reference.machine_id, error));
                 if let Err(error) = &result
                     && matches!(error.data.reason, Reason::Unavailable | Reason::NotFound)
                 {
@@ -244,7 +241,8 @@ impl Daemon {
         size: Size,
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), ErrorBody> {
-        self.local_target(caller, &agent.info().reference(), OperationTarget::Resize)
+        self.network
+            .local_target(caller, &agent.info().reference(), OperationTarget::Resize)
             .map_err(|error| match error.data.reason {
                 Reason::Ended | Reason::NotFound => viewer_ended(),
                 _ => error,
@@ -271,10 +269,10 @@ impl Daemon {
             // A dedicated Shell Attach uses the ordinary topic at its remote holder.
             shell: matches!(caller, Caller::Terminal { .. }),
         };
-        let agent = self.local_target(caller, reference, operation)?;
+        let agent = self.network.local_target(caller, reference, operation)?;
         self.watch_agent_screen(&agent, caller, args, viewer, shell)
             .await
-            .map_err(|error| self.with_agent_error(&agent, error))
+            .map_err(|error| self.network.with_agent_error(&agent, error))
     }
 
     async fn watch_agent_screen(
@@ -289,7 +287,7 @@ impl Daemon {
             check_size(size.cols, size.rows)?;
         }
         let reference = agent.info().reference();
-        let address = self.agent_address(&reference)?;
+        let address = self.network.agent_address(&reference)?;
         let kind = match caller {
             Caller::Terminal { .. } => Some(AttachmentKind::Shell),
             Caller::Ide { .. } => Some(AttachmentKind::VsCode),
@@ -393,9 +391,10 @@ impl Daemon {
         viewer: u64,
         shell: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
-        self.ensure_machine_route(&reference.machine_id, &caller)
+        self.network
+            .open_route(&reference.machine_id, &caller)
             .await?;
-        let address = self.agent_address(&reference)?;
+        let address = self.network.agent_address(&reference)?;
         let request = wire::ForwardParams {
             route: Vec::new(),
             caller: caller.clone(),
@@ -428,19 +427,22 @@ impl Daemon {
             };
             let subscription = self
                 .network
-                .watch_observed(&reference.machine_id, request, deadline, observe)
+                .watch(
+                    &reference.machine_id,
+                    request,
+                    deadline,
+                    Some(Box::new(observe)),
+                )
                 .await;
             (subscription, Some(exit))
         } else {
             let subscription = self
                 .network
-                .watch_with_receipt(&reference.machine_id, request, deadline)
+                .watch(&reference.machine_id, request, deadline, None)
                 .await;
             (subscription, None)
         };
-        let mut subscription = subscription.map_err(|error| {
-            self.remote_screen_error(&reference, api::received_error(error.into()))
-        })?;
+        let mut subscription = subscription?;
         let mut snapshot: wire::ScreenSnapshot =
             decode_value(std::mem::take(&mut subscription.snapshot))?;
         if snapshot.reference.machine_id != reference.machine_id
@@ -491,8 +493,7 @@ impl Daemon {
                             }
                         }
                         Err(error) => {
-                            let error =
-                                daemon.remote_screen_error(&reference, api::received_error(error));
+                            let error = daemon.network.remote_error(&reference.machine_id, error);
                             let _ = changes
                                 .send(WatchChange::Ended(api::project_error(error)))
                                 .await;
@@ -507,15 +508,6 @@ impl Daemon {
         });
         Ok((watch, exit))
     }
-    fn remote_screen_error(&self, reference: &AgentRef, error: ErrorBody) -> ErrorBody {
-        let error = self.project_remote_error(error);
-        if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
-            self.machine_failure(&reference.machine_id, error)
-        } else {
-            error
-        }
-    }
-
     fn watch_agent_records(
         self: &Arc<Self>,
         caller: &Caller,
@@ -523,10 +515,10 @@ impl Daemon {
     ) -> Result<Watch, ErrorBody> {
         let mut local = self.records.subscribe();
         let mut remote = (include_remote && !matches!(caller, Caller::Agent { yolo: false, .. }))
-            .then(|| self.remote_changes.subscribe());
-        let mut machine_changes = include_remote.then(|| self.machine_views.subscribe());
+            .then(|| self.network.subscribe_agents());
+        let mut machine_changes = include_remote.then(|| self.network.subscribe_machines());
         let reach = Reach::from(caller);
-        let mut addresses = self.agent_addresses()?;
+        let mut addresses = self.network.agent_addresses()?;
         let mut local_selector = addresses.selector(self.records.machine_id())?;
         let agents = self.watched_local_agents(&reach, &mut addresses)?;
         let mut listed = agents
@@ -534,7 +526,7 @@ impl Daemon {
             .map(|agent| agent.reference.agent_id.clone())
             .collect::<HashSet<_>>();
         let machines = if remote.is_some() {
-            self.remote_agent_states()
+            self.network.remote_agent_states()
         } else {
             Vec::new()
         };
@@ -547,7 +539,7 @@ impl Daemon {
                     update = local.recv() => {
                         let update = match update {
                             Ok(AgentsUpdate::Updated { agent }) if reach.reaches(&agent) => {
-                                let Ok(agent) = daemon.public_agent(*agent) else {
+                                let Ok(agent) = daemon.network.public_agent(*agent) else {
                                     let _ = changes.send(WatchChange::Disconnect).await;
                                     return;
                                 };
@@ -590,7 +582,7 @@ impl Daemon {
                         if matches!(update, Err(RecvError::Closed)) { return; }
                         // LIFE-2, DAPI-19. A peer's addition or rename can change the local selector too.
                         let refreshed = (|| {
-                            let mut addresses = daemon.agent_addresses()?;
+                            let mut addresses = daemon.network.agent_addresses()?;
                             let selector = addresses.selector(daemon.records.machine_id())?;
                             if selector == local_selector { return Ok(Vec::new()); }
                             local_selector = selector;
@@ -629,7 +621,7 @@ impl Daemon {
             .map(AgentHandle::published)
             .filter(|agent| reach.reaches(agent))
             .collect();
-        let mut projection = self.agent_projection(&agents, addresses)?;
+        let mut projection = self.network.agent_projection(&agents, addresses)?;
         agents
             .into_iter()
             .map(|agent| projection.agent(agent))
@@ -637,8 +629,8 @@ impl Daemon {
     }
 
     fn watch_machines(self: &Arc<Self>, disclose_ssh: bool) -> Result<Watch, ErrorBody> {
-        let mut following = self.machine_views.subscribe();
-        let snapshot = self.machine_roster(disclose_ssh)?;
+        let mut following = self.network.subscribe_machines();
+        let snapshot = self.network.machine_roster(disclose_ssh)?;
         let mut known: BTreeMap<_, _> = snapshot
             .iter()
             .map(|row| (row.machine_id.clone(), row.clone()))
@@ -654,7 +646,7 @@ impl Daemon {
                 if matches!(next, Err(RecvError::Closed)) {
                     return;
                 }
-                let Ok(rows) = daemon.machine_roster(disclose_ssh) else {
+                let Ok(rows) = daemon.network.machine_roster(disclose_ssh) else {
                     let _ = changes.send(WatchChange::Disconnect).await;
                     return;
                 };

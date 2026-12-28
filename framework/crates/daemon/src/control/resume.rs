@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use facade_base::address::{AgentAddress, AgentKey, parse_agent_address};
 use facade_base::api_v1::{
-    self, NoArgs, Operation, Size,
+    NoArgs, Size,
     daemon::{self as wire, Caller},
 };
 use facade_base::model::agent::{HowEnded, ManagedAgent, is_session_id};
@@ -28,12 +28,13 @@ use crate::records::{AgentHandle, api, catalog};
 use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 
-use crate::access::calls::{
-    check_size, launch_environment, sender_from, shell_launch_colors, shell_unattended,
-};
+use crate::access::calls::{check_size, launch_environment, shell_launch_colors, shell_unattended};
 use crate::control::start::{RestartRequest, StartOrigin, StartRequest};
-use crate::network::directory::{LIST_DEADLINE, Query, machine_query_result, require_person};
-use crate::network::lookup::{self, OperationTarget, Reach};
+use crate::network::{
+    LIST_DEADLINE, OperationTarget, Query, Reach, is_uuid_v4, lookup, lookup_matches,
+    machine_query_failure, machine_query_result, project_machine_query, require_person,
+    sender_from,
+};
 use crate::{Daemon, control::launch};
 
 #[derive(Default)]
@@ -181,7 +182,7 @@ impl Daemon {
         let selected = if forwarded {
             None
         } else {
-            self.machine_for(machine.as_deref())?
+            self.network.machine_for(machine.as_deref())?
         };
         // Once a machine's route is open, a person's resume list waits LIST_DEADLINE for that
         // machine's sessions, as a query does. A peer that went silent leaves its session open
@@ -192,13 +193,15 @@ impl Daemon {
             .as_ref()
             .filter(|id| *id != self.records.machine_id())
         {
-            self.ensure_machine_route(id, caller).await?;
+            self.network.open_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
                 let reply = self
-                    .network_call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, wait)
+                    .network
+                    .call::<wire::InternalResumeRecords>(id, caller, NoArgs {}, wait)
                     .await?;
                 let items = received_candidates(reply)?;
                 let machines = self
+                    .network
                     .public_machines()?
                     .into_iter()
                     .filter(|row| row.machine_id == *id)
@@ -207,17 +210,18 @@ impl Daemon {
                 (items, machines)
             } else {
                 let reply: ResumeListReply = decode_value(
-                    self.network_call::<wire::AgentResumeList>(
-                        id,
-                        caller,
-                        wire::ResumeListArgs {
-                            scope: None,
-                            folder: args.folder,
-                            folder_scope: args.all.then_some(wire::FolderScope::All),
-                        },
-                        wait,
-                    )
-                    .await?,
+                    self.network
+                        .call::<wire::AgentResumeList>(
+                            id,
+                            caller,
+                            wire::ResumeListArgs {
+                                scope: None,
+                                folder: args.folder,
+                                folder_scope: args.all.then_some(wire::FolderScope::All),
+                            },
+                            wait,
+                        )
+                        .await?,
                 )?;
                 let items = reply
                     .items
@@ -229,9 +233,9 @@ impl Daemon {
             for item in &mut items {
                 self.project_resume_candidate(item, true)?;
             }
-            let visible = self.machine_identities()?;
+            let visible = self.network.machine_identities()?;
             for row in &mut machines {
-                crate::network::machines::project_machine_query(row, &visible);
+                project_machine_query(row, &visible);
             }
             return Ok(wire::ResumeListResult {
                 items: items.into_iter().map(ResumeCandidate::into_wire).collect(),
@@ -241,9 +245,12 @@ impl Daemon {
 
         let rows = if reachable {
             let wake = Query::Resume.wakes(caller);
-            self.probe_machine_queries(None, caller, wake, None).await?
+            self.network
+                .probe_machine_queries(None, caller, wake, None)
+                .await?
         } else {
-            self.public_machines()?
+            self.network
+                .public_machines()?
                 .into_iter()
                 .map(|row| machine_query_result(row, MachineQueryStatus::Unavailable))
                 .collect()
@@ -272,7 +279,8 @@ impl Daemon {
                 let (daemon, caller) = (self.clone(), caller.clone());
                 jobs.spawn(async move {
                     let reply = daemon
-                        .network_call::<wire::InternalResumeRecords>(
+                        .network
+                        .call::<wire::InternalResumeRecords>(
                             &row.machine_id,
                             &caller,
                             NoArgs {},
@@ -298,7 +306,7 @@ impl Daemon {
                     }
                 }
                 Err(error) => {
-                    query.status = crate::network::directory::machine_query_failure(&error);
+                    query.status = machine_query_failure(&error);
                     query.error = Some(error.message);
                 }
             }
@@ -365,9 +373,10 @@ impl Daemon {
             candidates.push((agent, info, session, cli, stop_pending));
         }
 
-        let mut addresses = self.agent_addresses()?;
-        let mut projection =
-            self.agent_projection(candidates.iter().map(|(_, info, ..)| info), &mut addresses)?;
+        let mut addresses = self.network.agent_addresses()?;
+        let mut projection = self
+            .network
+            .agent_projection(candidates.iter().map(|(_, info, ..)| info), &mut addresses)?;
         for (agent, info, session, cli, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
             if cli.requires_saved_session()
@@ -557,7 +566,7 @@ impl Daemon {
                     "A forwarded resume needs this machine",
                 ));
             }
-            if !crate::network::connections::is_uuid_v4(id) {
+            if !is_uuid_v4(id) {
                 return Err(ErrorBody::invalid_argument(
                     "resume requires a full machine ID",
                 ));
@@ -661,7 +670,7 @@ impl Daemon {
         };
         let selected = match args.machine_id.as_ref() {
             Some(id) => Some(id.clone()),
-            None => self.machine_for(args.target.machine.as_deref())?,
+            None => self.network.machine_for(args.target.machine.as_deref())?,
         };
         if let Some(id) = selected
             .as_ref()
@@ -704,21 +713,22 @@ impl Daemon {
                 }
                 _ if selected.is_some() || forwarded => {
                     let key = self.resume_key(syntax, self.records.machine_id())?;
-                    let cards = self.lookup_candidates(
+                    let cards = self.network.lookup_candidates(
                         self.records.agents().iter(),
                         &Reach::All,
                         false,
-                        &mut self.agent_addresses()?,
+                        &mut self.network.agent_addresses()?,
                     )?;
-                    lookup::lookup(key, &Reach::from(caller), OperationTarget::Resume, &cards)
+                    lookup(key, &Reach::from(caller), OperationTarget::Resume, &cards)
                 }
                 _ => {
-                    self.addressed_agent(
-                        caller,
-                        wire::AgentTarget::Selector(input.to_owned()),
-                        OperationTarget::Resume,
-                    )
-                    .await
+                    self.network
+                        .addressed_agent(
+                            caller,
+                            wire::AgentTarget::Selector(input.to_owned()),
+                            OperationTarget::Resume,
+                        )
+                        .await
                 }
             }
         } else {
@@ -743,18 +753,18 @@ impl Daemon {
                             && cli.is_none_or(|cli| cli == agent.info().cli)
                     })
                     .map(|(.., agent)| agent);
-                let holders = self.lookup_candidates(
+                let holders = self.network.lookup_candidates(
                     holders,
                     &Reach::All,
                     false,
-                    &mut self.agent_addresses()?,
+                    &mut self.network.agent_addresses()?,
                 )?;
                 if holders.is_empty() {
                     Err(error)
                 } else {
                     let reach = Reach::from(caller);
                     let key = AgentKey::Name(input);
-                    lookup::lookup_matches(key, &reach, OperationTarget::Resume, holders.iter())
+                    lookup_matches(key, &reach, OperationTarget::Resume, holders.iter())
                 }
             }
             (agent, _) => agent,
@@ -809,7 +819,7 @@ impl Daemon {
                     format!("{input} matches both an agent and a saved session"),
                 );
                 error.data.sessions.push(session_match(&session));
-                error.data.candidates = vec![self.agent_address(&agent)?, session.address];
+                error.data.candidates = vec![self.network.agent_address(&agent)?, session.address];
                 return Err(error);
             }
             (Ok(agent), None) => agent,
@@ -849,7 +859,7 @@ impl Daemon {
                     )
                     .await?;
                 return Ok(wire::ResumeResult {
-                    agent: self.public_agent(started.agent)?,
+                    agent: self.network.public_agent(started.agent)?,
                     from_saved_session: Some(true),
                     outside_desktop: self.outside_desktop,
                 });
@@ -880,7 +890,9 @@ impl Daemon {
                 .await;
         }
 
-        let handle = self.local_target(caller, &agent, OperationTarget::Resume)?;
+        let handle = self
+            .network
+            .local_target(caller, &agent, OperationTarget::Resume)?;
         let (given, from_login_shell) = resume_environment(forwarded, &args.env);
         let (env, _) = self.launch_context(Some(handle.info().cwd), given).await?;
         let resumed = self
@@ -897,9 +909,9 @@ impl Daemon {
                 },
             )
             .await
-            .map_err(|error| self.with_agent_error(&handle, error))?;
+            .map_err(|error| self.network.with_agent_error(&handle, error))?;
         Ok(wire::ResumeResult {
-            agent: self.public_agent(resumed)?,
+            agent: self.network.public_agent(resumed)?,
             from_saved_session: None,
             outside_desktop: self.outside_desktop,
         })
@@ -913,7 +925,7 @@ impl Daemon {
         match address {
             AgentAddress::Local(key) => Ok(key),
             AgentAddress::Qualified { agent, machine, .. }
-                if self.select_machine(machine)?.machine_id == machine_id =>
+                if self.network.select_machine(machine)?.machine_id == machine_id =>
             {
                 Ok(agent)
             }
@@ -941,10 +953,11 @@ impl Daemon {
             }),
             key => {
                 let records = self
+                    .network
                     .query_agents(caller, Some(id), false, true)
                     .await?
                     .agents;
-                lookup::lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
+                lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
             }
         };
         if let Err(error) = &agent
@@ -970,17 +983,18 @@ impl Daemon {
             });
         }
         let reply: ResumeListReply = decode_value(
-            self.network_call::<wire::AgentResumeList>(
-                id,
-                caller,
-                wire::ResumeListArgs {
-                    scope: None,
-                    folder: selector.folder.clone(),
-                    folder_scope: None,
-                },
-                None,
-            )
-            .await?,
+            self.network
+                .call::<wire::AgentResumeList>(
+                    id,
+                    caller,
+                    wire::ResumeListArgs {
+                        scope: None,
+                        folder: selector.folder.clone(),
+                        folder_scope: None,
+                    },
+                    None,
+                )
+                .await?,
         )?;
         let items = reply
             .items
@@ -1002,7 +1016,10 @@ impl Daemon {
                 format!("{input} matches multiple resume targets"),
             );
             if let Ok(agent) = agent {
-                error.data.candidates.push(self.agent_address(&agent)?);
+                error
+                    .data
+                    .candidates
+                    .push(self.network.agent_address(&agent)?);
             }
             for session in sessions {
                 error.data.sessions.push(session_match(&session));
@@ -1043,29 +1060,20 @@ impl Daemon {
         env: Option<wire::Environment>,
         mut wait: crate::control::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
-        self.ensure_route_to_run(id, caller).await?;
+        self.network.open_route_to_run(id, caller).await?;
         let expected_agent = match &target {
             wire::ResumeTarget::Agent { reference } => Some(reference.agent_id.clone()),
             _ => None,
         };
-        let request = wire::ForwardParams {
-            route: Vec::new(),
-            caller: caller.clone(),
-            request: wire::ForwardRequest::Call(api_v1::CallParams {
-                op: wire::AgentResume::NAME.into(),
-                args: api::value_of(wire::ResumeArgs { target, size, env }),
-            }),
-            time_left_ms: None,
-            from_name: None,
-            start_result: None,
-        };
-        let forwarding = self.call_peer_reporting(
+        let args = wire::ResumeArgs { target, size, env };
+        let request = api::forward(caller, api::call::<wire::AgentResume>(args), None);
+        let forwarding = self.network.forward(
             id,
             request,
             None,
             wait.queued
                 .take()
-                .map(crate::access::calls::CallProgress::StartupQueued),
+                .map(crate::network::CallProgress::StartupQueued),
         );
         let reply = tokio::select! {
             biased;
@@ -1082,8 +1090,9 @@ impl Daemon {
                 "The machine returned a different resume target",
             ));
         }
-        result.agent.address =
-            self.agent_address(&api::agent_ref(result.agent.reference.clone()))?;
+        result.agent.address = self
+            .network
+            .agent_address(&api::agent_ref(result.agent.reference.clone()))?;
         result.from_saved_session = result.from_saved_session.filter(|saved| *saved);
         Ok(result)
     }
@@ -1094,9 +1103,9 @@ impl Daemon {
         remote: bool,
     ) -> Result<(), ErrorBody> {
         if let Some(agent) = &item.agent {
-            item.address = self.agent_address(agent)?;
+            item.address = self.network.agent_address(agent)?;
         } else if remote {
-            self.machine_address_part(&item.machine_id)?;
+            self.network.machine_address_part(&item.machine_id)?;
         }
         Ok(())
     }

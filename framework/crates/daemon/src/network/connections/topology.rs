@@ -14,23 +14,22 @@ use facade_base::model::machine::MachineIdentity;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::network::connections::routes::{self, Conflict, LiveIdentities, is_uuid_v4};
+use crate::network::connections::routes::{self, Conflict, LiveIdentities};
 use crate::network::connections::saved::Waiter;
+use crate::network::connections::{Event, FrontConnection, SessionId, advertise};
 use crate::network::session::Peer;
 use crate::network::ssh::FailedAttempt;
-use crate::network::{
-    connections::{Event, FrontConnection, MachineGreeting, SessionId, advertise},
-    wire,
-};
+use crate::network::wire;
+use crate::network::wire::{MachineGreeting, is_uuid_v4};
 use crate::records::{SavedConnection, SavedReader};
 
-pub(in crate::network) struct Topology {
-    pub(in crate::network) local: ConnectedMachine,
-    pub(in crate::network) links: BTreeMap<SessionId, Link>,
+pub(super) struct Topology {
+    pub(super) local: ConnectedMachine,
+    pub(super) links: BTreeMap<SessionId, Link>,
     /// The identities already accepted during a handshake, held until it succeeds or closes.
-    pub(in crate::network) pending_links: BTreeMap<SessionId, Link>,
-    pub(in crate::network) saved: BTreeMap<String, Saved>,
-    pub(in crate::network) remembered_routes: BTreeMap<String, Vec<String>>,
+    pub(super) pending_links: BTreeMap<SessionId, Link>,
+    pub(super) saved: BTreeMap<String, Saved>,
+    pub(super) remembered_routes: BTreeMap<String, Vec<String>>,
     sleeping: BTreeMap<String, MachineInfo>,
     next: u64,
     selected: BTreeMap<String, Selected>,
@@ -42,30 +41,29 @@ pub(in crate::network) struct Saved {
     pub(in crate::network) reader: Option<SavedReader>,
     pub(in crate::network) generation: u64,
     pub(in crate::network) stop: watch::Sender<bool>,
-    pub(in crate::network) passive_waiters: Vec<Waiter>,
-    pub(in crate::network) wake_waiters:
-        Vec<(crate::network::connections::wake::RouteAttempt, Waiter)>,
-    pub(in crate::network) connecting: bool,
+    pub(super) passive_waiters: Vec<Waiter>,
+    pub(super) wake_waiters: Vec<(crate::network::connections::wake::RouteAttempt, Waiter)>,
+    pub(super) connecting: bool,
     /// The attempt under way can install or upgrade, for a start or resume that needs it.
-    pub(in crate::network) installing: bool,
+    pub(super) installing: bool,
     pub(in crate::network) name: Option<String>,
     pub(in crate::network) last_seen: Option<SystemTime>,
     pub(in crate::network) failure: Option<FailedAttempt>,
     pub(in crate::network) active: Option<SessionId>,
 }
 
-pub(in crate::network) struct Link {
-    pub(in crate::network) remote: ConnectedMachine,
-    pub(in crate::network) api_version: ApiVersion,
-    pub(in crate::network) origin: Origin,
-    pub(in crate::network) peer: Arc<Peer>,
-    pub(in crate::network) table: BTreeMap<String, MachineInfo>,
-    pub(in crate::network) recheck: Option<LinkRecheck>,
+pub(super) struct Link {
+    pub(super) remote: ConnectedMachine,
+    pub(super) api_version: ApiVersion,
+    pub(super) origin: Origin,
+    pub(super) peer: Arc<Peer>,
+    pub(super) table: BTreeMap<String, MachineInfo>,
+    pub(super) recheck: Option<LinkRecheck>,
 }
 
-pub(in crate::network) struct LinkRecheck {
-    pub(in crate::network) replacement: SessionId,
-    pub(in crate::network) task: JoinHandle<()>,
+pub(super) struct LinkRecheck {
+    pub(super) replacement: SessionId,
+    pub(super) task: JoinHandle<()>,
 }
 
 impl Drop for LinkRecheck {
@@ -87,7 +85,7 @@ impl Link {
     }
 }
 
-pub(in crate::network) enum Origin {
+pub(super) enum Origin {
     Incoming,
     Front(FrontConnection),
     Saved {
@@ -118,7 +116,7 @@ impl Origin {
     }
 }
 
-pub(in crate::network) fn ssh_source(destination: &str, home: Option<&str>) -> String {
+pub(super) fn ssh_source(destination: &str, home: Option<&str>) -> String {
     match home {
         Some(home) => format!("SSH {destination} --home {home:?}"),
         None => format!("SSH {destination}"),
@@ -131,7 +129,7 @@ struct Selected {
 }
 
 impl Topology {
-    pub(in crate::network) fn new(local: ConnectedMachine) -> Self {
+    pub(super) fn new(local: ConnectedMachine) -> Self {
         let mut state = Self {
             local,
             links: BTreeMap::new(),
@@ -146,13 +144,13 @@ impl Topology {
         state
     }
 
-    pub(in crate::network) fn number(&mut self) -> u64 {
+    pub(super) fn number(&mut self) -> u64 {
         let next = self.next;
         self.next += 1;
         next
     }
 
-    pub(in crate::network) fn machines(&self) -> Vec<MachineInfo> {
+    pub(super) fn machines(&self) -> Vec<MachineInfo> {
         self.selected.values().map(|row| row.row.clone()).collect()
     }
 
@@ -161,7 +159,7 @@ impl Topology {
     /// own stream before it can supply a route again. A foreground SSH link copies the earlier
     /// links over its transport. An incoming session copies the earlier incoming sessions from
     /// the same boot of that machine, whose streams can die without closing on this side.
-    pub(in crate::network) fn equivalent_earlier_links(&self, link: &Link) -> Vec<SessionId> {
+    pub(super) fn equivalent_earlier_links(&self, link: &Link) -> Vec<SessionId> {
         if let Some(transport) = link.foreground_ssh() {
             return self.earlier_links(link, |old| old.foreground_ssh() == Some(transport));
         }
@@ -183,19 +181,19 @@ impl Topology {
             .collect()
     }
 
-    pub(in crate::network) fn route(&self, machine: &str) -> Option<(&Arc<Peer>, &MachineInfo)> {
+    pub(super) fn route(&self, machine: &str) -> Option<(&Arc<Peer>, &MachineInfo)> {
         let selected = self.selected.get(machine)?;
         let link = self.links.get(&selected.via?)?;
         Some((&link.peer, &selected.row))
     }
 
-    pub(in crate::network) fn direct(&self, machine: &str) -> Option<&Arc<Peer>> {
+    pub(super) fn direct(&self, machine: &str) -> Option<&Arc<Peer>> {
         self.direct_link(machine).map(|link| &link.peer)
     }
 
     /// Whether `machine` is connected directly over its saved connection and runs a build that
     /// ranks lower than this one's: a start or a resume onto it upgrades it.
-    pub(in crate::network) fn runs_older(&self, machine: &str) -> bool {
+    pub(super) fn runs_older(&self, machine: &str) -> bool {
         self.saved.contains_key(machine)
             && self.direct_link(machine).is_some_and(|link| {
                 facade_base::build::compare(&link.remote.build, &self.local.build)
@@ -203,7 +201,7 @@ impl Topology {
             })
     }
 
-    pub(in crate::network) fn direct_link(&self, machine: &str) -> Option<&Link> {
+    pub(super) fn direct_link(&self, machine: &str) -> Option<&Link> {
         let selected = self.selected.get(machine)?;
         if selected.row.route.as_ref()?.len() != 1 {
             return None;
@@ -211,7 +209,7 @@ impl Topology {
         self.links.get(&selected.via?)
     }
 
-    pub(in crate::network) fn query_machines(
+    pub(super) fn query_machines(
         &self,
     ) -> BTreeMap<String, crate::network::connections::QueryRoute> {
         use crate::network::connections::QueryRoute;
@@ -233,7 +231,7 @@ impl Topology {
         ids
     }
 
-    pub(in crate::network) fn observe_sleeping(&mut self, session: SessionId) {
+    pub(super) fn observe_sleeping(&mut self, session: SessionId) {
         let Some(link) = self.links.get(&session) else {
             return;
         };
@@ -252,12 +250,12 @@ impl Topology {
         }
     }
 
-    pub(in crate::network) fn clear_sleeping(&mut self, machine_id: &str) {
+    pub(super) fn clear_sleeping(&mut self, machine_id: &str) {
         self.sleeping.remove(machine_id);
     }
 
     /// A local saved connection or a saved destination announced by an online machine.
-    pub(in crate::network) fn advertised_wake_path(&self, machine: &str) -> Option<Vec<String>> {
+    pub(super) fn advertised_wake_path(&self, machine: &str) -> Option<Vec<String>> {
         if self.saved.contains_key(machine) {
             return Some(vec![machine.to_owned()]);
         }
@@ -275,7 +273,7 @@ impl Topology {
             .min_by(|a, b| (a.len(), a).cmp(&(b.len(), b)))
     }
 
-    pub(in crate::network) fn wake_path(&self, machine: &str) -> Option<Vec<String>> {
+    pub(super) fn wake_path(&self, machine: &str) -> Option<Vec<String>> {
         self.advertised_wake_path(machine).or_else(|| {
             self.remembered_routes
                 .get(machine)
@@ -318,7 +316,7 @@ impl Topology {
         })
     }
 
-    pub(in crate::network) fn identity(&self, machine_id: &str) -> MachineIdentity {
+    pub(super) fn identity(&self, machine_id: &str) -> MachineIdentity {
         let name = self
             .selected
             .get(machine_id)
@@ -329,7 +327,7 @@ impl Topology {
         }
     }
 
-    pub(in crate::network) fn check_peer(
+    pub(super) fn check_peer(
         &self,
         greeting: &MachineGreeting,
         origin: &Origin,
@@ -363,7 +361,7 @@ impl Topology {
     }
 
     /// The previous table of this same link is replaced, so it cannot conflict with the new one.
-    pub(in crate::network) fn validate_table(
+    pub(super) fn validate_table(
         &self,
         session: Option<SessionId>,
         remote: &ConnectedMachine,
@@ -487,7 +485,7 @@ impl Topology {
         Ok(identities)
     }
 
-    pub(in crate::network) fn publish(
+    pub(super) fn publish(
         &mut self,
         events: &mpsc::UnboundedSender<Event>,
         joined: Option<SessionId>,
