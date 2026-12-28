@@ -7,7 +7,6 @@
 use crate::kept_modes::{ActiveCharset, KeptModes, KeyboardChange, ModifyOtherKeys};
 use crate::program_status::{self, StatusEvent};
 use crate::units::{Piece, Splitter};
-use crate::{title_has_text, write_title_body};
 
 /// A restart clears title negotiation through the same output stream that set it.
 pub(crate) const TITLE_NEGOTIATION_RESET: &[u8] = b"\x1b]7501;facade-title-reset\x1b\\";
@@ -128,7 +127,10 @@ pub(crate) struct Filtered {
 /// Splits `bytes` into what viewers get and where the screen must look, and follows the modes in
 /// `modes`. Adds the glyph to eligible titles and omits a blank title over no title.
 /// `rows` bounds the scrolling region.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The filter borrows `Screen` fields separately"
+)]
 pub(crate) fn filter(
     splitter: &mut Splitter,
     modes: &mut KeptModes,
@@ -451,6 +453,24 @@ fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
         _ => false,
     };
     (if query { &[] } else { string }, mark)
+}
+
+pub(crate) fn title_has_text(title: &str) -> bool {
+    title
+        .chars()
+        .any(|ch| !ch.is_control() && !ch.is_whitespace())
+}
+
+pub(crate) fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Option<&str>) {
+    if let Some(glyph) = status_glyph
+        && !title
+            .strip_prefix(glyph.as_bytes())
+            .is_some_and(|rest| rest.starts_with(b" "))
+    {
+        out.extend_from_slice(glyph.as_bytes());
+        out.push(b' ');
+    }
+    out.extend_from_slice(title);
 }
 
 #[cfg(test)]

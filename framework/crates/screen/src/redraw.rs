@@ -12,8 +12,8 @@ use alacritty_terminal::vte::ansi::{CharsetIndex, Color, NamedColor, StandardCha
 use crate::kept_modes::{ActiveCharset, ModifyOtherKeys};
 use crate::program_status::STATUS_QUERY;
 use crate::read::{AllRows, cell_text, is_blank, is_spacer};
-use crate::sequences::TitleNegotiation;
-use crate::{REDRAW_SCROLLBACK_ROWS, Screen, title_has_text, write_title_body};
+use crate::sequences::{TitleNegotiation, title_has_text, write_title_body};
+use crate::{REDRAW_SCROLLBACK_ROWS, Screen};
 
 /// Plain pen, ASCII in G0 and G1 with G0 in use, whole-screen scrolling region, origin mode off,
 /// wrap on, insert and newline modes off, and the initial modifyOtherKeys setting.

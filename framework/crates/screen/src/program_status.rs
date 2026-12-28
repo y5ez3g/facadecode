@@ -40,20 +40,26 @@ const TITLE: Base64Limits = Base64Limits {
 /// The state a CLI says it is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportedState {
+    /// The CLI is idle.
     Idle,
+    /// The CLI is working.
     Working,
     /// Its turn is over.
     Done,
     /// It needs the person.
     Blocked,
+    /// The CLI reported an error.
     Error,
 }
 
 /// What a blocked CLI needs from the person, named as the protocol names it (`kind=`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
+    /// The CLI needs permission to proceed.
     Permission,
+    /// The CLI needs an answer to its question.
     Question,
+    /// The CLI needs the person to sign in.
     Auth,
 }
 
@@ -73,6 +79,7 @@ pub struct StatusReport {
 pub enum StatusEvent {
     /// `OSC 7501 ; ?`: it asked whether the terminal takes reports, and got a yes.
     Asked,
+    /// The CLI reported its state or cleared a previous report with `OSC 7501 ; state=…`.
     Report(StatusReport),
     /// `ESC c`: everything reported so far, and the screen, is gone.
     Reset,

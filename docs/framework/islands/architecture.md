@@ -290,6 +290,24 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/reading`: Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits.
   - `kernel/interface/config`: Locates and reads CLI settings files, merges settings and quotes shell arguments.
   - `kernel/interface/rule_text`: Locates keys in a rule file for error messages.
+
+The [screen](screen.md) crate has these child islands:
+
+- `screen/terminal`: Manages alacritty's grid, terminal modes and parser. Collects the replies alacritty generates for the CLI.
+- `screen/units`: Splits CLI output into complete characters, escape sequences and control strings.
+- `screen/sequences`: Determines how each part of the CLI's output affects the screen and whether to send it to viewers.
+- `screen/program_status`: Reads the status that a CLI reports with OSC 7501.
+- `screen/kept_modes`: Tracks terminal modes that alacritty keeps private so a redraw can restore them.
+- `screen/mouse`: Tracks the CLI's mouse modes and encodes wheel events in the format they require.
+- `screen/view`: Gives readers access to the visible cells, their styles and the cursor.
+- `screen/read`: Reads text from the screen and scrollback. Joins wrapped rows into a single line.
+- `screen/redraw`: Generates terminal output that reproduces the agent's screen in a viewer's terminal.
+- `screen/selection`: Retains the visible rows and their styles so the person can select and copy text with the mouse.
+- `screen/resize`: Resizes the screen and reflows stored scrollback rows the same way alacritty reflows its own.
+- `screen/restart`: Prepares the terminal for the CLI to restart.
+- `screen/scrollback`: Keeps the newest scrollback rows in alacritty and moves older ones to the store.
+- `screen/store`: Stores older scrollback rows within a fixed memory budget.
+- `screen/compact`: Compresses blocks of rows to a few bytes per cell and reconstructs each row exactly.
 <!-- end generated: islands -->
 
 ### Rules

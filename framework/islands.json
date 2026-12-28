@@ -487,7 +487,54 @@
 					"promises": "`ReportedState` names the states a CLI can report. `BlockKind` describes what the CLI is waiting for.",
 					"on_error": "Using these enum values cannot fail."
 				}
-			]
+			],
+			"islands": {
+				"terminal": {
+					"does": "Manages alacritty's grid, terminal modes and parser. Collects the replies alacritty generates for the CLI."
+				},
+				"units": {
+					"does": "Splits CLI output into complete characters, escape sequences and control strings."
+				},
+				"sequences": {
+					"does": "Determines how each part of the CLI's output affects the screen and whether to send it to viewers."
+				},
+				"program_status": {
+					"does": "Reads the status that a CLI reports with OSC 7501."
+				},
+				"kept_modes": {
+					"does": "Tracks terminal modes that alacritty keeps private so a redraw can restore them."
+				},
+				"mouse": {
+					"does": "Tracks the CLI's mouse modes and encodes wheel events in the format they require."
+				},
+				"view": {
+					"does": "Gives readers access to the visible cells, their styles and the cursor."
+				},
+				"read": {
+					"does": "Reads text from the screen and scrollback. Joins wrapped rows into a single line."
+				},
+				"redraw": {
+					"does": "Generates terminal output that reproduces the agent's screen in a viewer's terminal."
+				},
+				"selection": {
+					"does": "Retains the visible rows and their styles so the person can select and copy text with the mouse."
+				},
+				"resize": {
+					"does": "Resizes the screen and reflows stored scrollback rows the same way alacritty reflows its own."
+				},
+				"restart": {
+					"does": "Prepares the terminal for the CLI to restart."
+				},
+				"scrollback": {
+					"does": "Keeps the newest scrollback rows in alacritty and moves older ones to the store."
+				},
+				"store": {
+					"does": "Stores older scrollback rows within a fixed memory budget."
+				},
+				"compact": {
+					"does": "Compresses blocks of rows to a few bytes per cell and reconstructs each row exactly."
+				}
+			}
 		},
 		"relay": {
 			"does": "Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending.",

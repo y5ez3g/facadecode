@@ -19,6 +19,8 @@
 //! form using the rest of the 2 MiB scrollback budget. Readers see the same content wherever a row
 //! is stored.
 
+#![warn(missing_docs, unreachable_pub)]
+
 mod compact;
 mod kept_modes;
 mod mouse;
@@ -46,7 +48,7 @@ use alacritty_terminal::term::TermMode;
 
 use kept_modes::{KeptModes, TabStops};
 use scrollback::Scrollback;
-use sequences::{CursorRestore, Mark, TitleNegotiation};
+use sequences::{CursorRestore, Mark, TitleNegotiation, title_has_text};
 use terminal::{Size, Terminal};
 use units::Splitter;
 
@@ -59,8 +61,11 @@ const SHORT_HISTORY: usize = 100;
 /// Colors supplied for replies to OSC 4, 10, 11 and 12 queries. An omitted color gets no reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QueryColors {
+    /// The default text color queried by OSC 10.
     pub foreground: Option<[u8; 3]>,
+    /// The default background color queried by OSC 11.
     pub background: Option<[u8; 3]>,
+    /// The cursor color queried by OSC 12.
     pub cursor: Option<[u8; 3]>,
     /// The first 16 indexed colors.
     pub ansi: [Option<[u8; 3]>; 16],
@@ -90,22 +95,28 @@ pub struct ParsedOutput {
 /// What a complete frame wrote on the cursor's row or another requested row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CursorRowWrites {
+    /// The frame wrote no cells on the tracked row.
     None,
     /// The input was drawn in a frame that began before the marked boundary.
     Earlier,
+    /// The frame began after the marked input boundary and wrote to the tracked row.
     Current,
 }
 
 /// A status report or a complete frame. [`Screen::feed_observing`] sends these events to the
 /// observer in output order.
 pub enum FeedEvent<'a> {
-    /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
+    /// A status event in the CLI's output.
     Status {
+        /// The event, such as a status report or a terminal reset.
         event: &'a StatusEvent,
+        /// The byte offset of the sequence relative to the start of this feed. A negative offset means the sequence
+        /// began in an earlier feed. A full terminal reset has no offset (`None`).
         start: Option<i64>,
         /// The report arrived inside an open synchronized update.
         sync_open: bool,
     },
+    /// The screen after a complete frame and the [`CursorRowWrites`] value for that frame.
     Frame(&'a Screen, CursorRowWrites),
 }
 
@@ -631,24 +642,6 @@ impl Screen {
         let row = point.line.0.max(0);
         (point.column.0 as u16, row as u16)
     }
-}
-
-fn title_has_text(title: &str) -> bool {
-    title
-        .chars()
-        .any(|ch| !ch.is_control() && !ch.is_whitespace())
-}
-
-fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Option<&str>) {
-    if let Some(glyph) = status_glyph
-        && !title
-            .strip_prefix(glyph.as_bytes())
-            .is_some_and(|rest| rest.starts_with(b" "))
-    {
-        out.extend_from_slice(glyph.as_bytes());
-        out.push(b' ');
-    }
-    out.extend_from_slice(title);
 }
 
 #[cfg(test)]

@@ -70,7 +70,9 @@ impl Screen {
                 return None;
             }
             let mut report = String::from("\x1b[M");
-            report.extend(fields.map(|field| char::from_u32(u32::from(field) + 32).unwrap()));
+            report.extend(fields.map(|field| {
+                char::from_u32(u32::from(field) + 32).expect("the field plus 32 is at most 0x7ff")
+            }));
             Some(report.as_bytes().repeat(repetitions))
         } else {
             if col > 223 || row > 223 {

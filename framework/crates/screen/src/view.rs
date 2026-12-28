@@ -15,8 +15,11 @@ pub struct VisibleCell {
     text: CellText,
     /// The cell's first column.
     pub column: usize,
+    /// The text is bold.
     pub bold: bool,
+    /// The text is dim.
     pub dim: bool,
+    /// The foreground and background colors are reversed.
     pub inverse: bool,
     /// The foreground is not the default one.
     pub colored: bool,
