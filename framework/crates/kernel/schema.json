@@ -76,18 +76,6 @@
           "description": "Options that take no value: the next argument is never theirs.",
           "default": []
         },
-        "standalone": {
-          "$ref": "#/$defs/Standalone",
-          "description": "Options only a standalone launch takes."
-        },
-        "exits": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Options the CLI looks for before its others, wherever they stand, to print and exit.",
-          "default": []
-        },
         "attached": {
           "type": "array",
           "items": {
@@ -777,14 +765,6 @@
           "description": "The options that choose a session at start, in every spelling (START-64).",
           "default": []
         },
-        "subcommands": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The subcommands that choose a session at start (START-64).",
-          "default": []
-        },
         "prompt": {
           "type": "array",
           "items": {
@@ -843,28 +823,6 @@
         }
       },
       "description": "The CLI options that select a model or reasoning effort directly. The driver recognizes choices\nembedded in option values, such as `-c model=…`."
-    },
-    "Standalone": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "options": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The options."
-        },
-        "needs": {
-          "type": "string",
-          "description": "What the managed run needs that they turn off."
-        }
-      },
-      "required": [
-        "options",
-        "needs"
-      ],
-      "description": "Options that only a standalone launch takes, as a managed run needs what they turn off."
     },
     "StartupRule": {
       "type": "object",

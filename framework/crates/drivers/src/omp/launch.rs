@@ -6,7 +6,7 @@ use std::path::Path;
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::launch::{
-    FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
+    FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer, Setting,
 };
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Map, Value, json};
@@ -54,6 +54,15 @@ impl Launch for Driver {
             overlay(run, &additions, plan);
         }
         Ok(())
+    }
+
+    fn setting(&self, option: &str, _value: Option<&str>) -> Option<Setting> {
+        (option == "--trusted-extension").then(|| {
+            Setting::Refused(format!(
+                "{option} is for a standalone launch. A managed Oh My Pi run requires its session \
+                 extension. Run omp directly with this option."
+            ))
+        })
     }
 }
 
@@ -387,15 +396,15 @@ mod tests {
         assert_eq!(
             argument_problems("omp", &["--trusted-extension=./mine.mjs"]),
             [
-                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch. A \
-                 managed run requires its session extension. Remove this argument"
+                "clis.omp.args[0]: --trusted-extension is for a standalone launch. A managed Oh My \
+                 Pi run requires its session extension. Run omp directly with this option"
             ]
         );
     }
 
-    /// An option of the rule's `standalone` list is refused among a start's words or the words a
-    /// resume replays, with what the managed run needs; the same text as another option's value
-    /// or after the end of the options is not that option.
+    /// On start and resume, the driver rejects `--trusted-extension` and explains why a managed run
+    /// needs its session extension. The same text as another option's value or after `--` does not
+    /// count as an option.
     #[test]
     fn managed_options_refuse_what_only_a_standalone_launch_takes() {
         assert_eq!(

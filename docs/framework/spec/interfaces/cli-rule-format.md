@@ -38,10 +38,6 @@ How the CLI starts.
 | `launch.arguments` | object | required | How the CLI reads its arguments (SET-11). |
 | `launch.arguments.reserved` | list of strings | required | The options Facade Framework sets or decides itself, in all their spellings. |
 | `launch.arguments.flags` | list of strings | `[]` | Options that take no value: the next argument is never theirs. |
-| `launch.arguments.standalone` | object | none | Options only a standalone launch takes. |
-| `launch.arguments.standalone.options` | list of strings | required | The options. |
-| `launch.arguments.standalone.needs` | string | required | What the managed run needs that they turn off. |
-| `launch.arguments.exits` | list of strings | `[]` | Options the CLI looks for before its others, wherever they stand, to print and exit. |
 | `launch.arguments.attached` | list of strings | `[]` | Reserved short options that take a value glued on. |
 | `launch.arguments.variadic` | list of strings | `[]` | Options that take values up to the next option. |
 | `launch.arguments.single_dash` | boolean | `false` | Whether one dash starts a long option, as in Go; there are no short-option runs. |
@@ -104,7 +100,6 @@ How the CLI's session is reported and resumed.
 | `session.resume` | list of strings | none | The arguments that resume a session, with one `${session_id}`, before the CLI's other arguments. |
 | `session.new` | list of strings | none | The arguments for starting a session with a UUID chosen by Facade Framework. They must contain exactly one `${session_id}` placeholder and require `session.resume`. |
 | `session.options` | list of strings | `[]` | The options that choose a session at start, in every spelling (START-64). |
-| `session.subcommands` | list of strings | `[]` | The subcommands that choose a session at start (START-64). |
 | `session.prompt` | list of strings | none | The options that take the start prompt as their value. Include the leading dashes in each option name. An entry of `--` means that everything after `--` is the prompt. The arguments saved for a resume omit the prompt (START-64). If this field is absent, all positional arguments form the prompt. |
 | `session.report` | object | `{}` | How the launch notes describe the argument that sets up the session hook. |
 | `session.report.hook_settings` | boolean | `false` | Whether the hook's launch argument counts as merged settings in the launch notes. |

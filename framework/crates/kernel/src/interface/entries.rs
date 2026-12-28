@@ -403,29 +403,10 @@ impl Entry {
         words.extend_from_slice(&self.args);
         words.extend_from_slice(args);
         let cli = self.cli();
-        if let Some(cli) = cli
-            && let Some((_, option)) = cli.profile().arguments().exits_at(&words).next()
-        {
-            let cli = cli.display_name();
-            return Err(self.error(
-                Reason::InvalidArgument,
-                format!(
-                    "{cli}'s {option} exits before a managed agent can start. Run {cli} directly \
-                     for this output."
-                ),
-            ));
-        }
         if let Some(why) = cli.and_then(|cli| cli.refused_option(&words)) {
             return Err(self.error(Reason::InvalidArgument, why));
         }
-        let [model, effort] = match cli {
-            Some(cli) => {
-                cli.check_managed_options(&words)
-                    .map_err(ErrorBody::invalid_argument)?;
-                cli.values_in(&words)
-            }
-            None => [None, None],
-        };
+        let [model, effort] = cli.map_or([None, None], |cli| cli.values_in(&words));
         Ok(LaunchOptions {
             args: words,
             model,
@@ -888,15 +869,6 @@ impl Reader<'_> {
             let path = format!("{}.args", self.setting);
             for (index, problem) in cli.problems_at(&args, &path) {
                 self.say(Some(items[index].at), problem);
-            }
-            for (index, option) in cli.profile().arguments().exits_at(&args) {
-                self.say(
-                    Some(items[index].at),
-                    format!(
-                        "{path}[{index}] uses {option}, which exits before a managed session can \
-                         start"
-                    ),
-                );
             }
         }
         args

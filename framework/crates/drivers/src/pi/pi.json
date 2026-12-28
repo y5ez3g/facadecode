@@ -36,10 +36,6 @@
 				"-nt"
 			],
 			"flags": ["--continue", "-c", "--resume", "-r"],
-			"standalone": {
-				"options": ["--no-extensions", "-ne"],
-				"needs": "its built-in MCP extension"
-			},
 			"required": [
 				"--provider",
 				"--model",

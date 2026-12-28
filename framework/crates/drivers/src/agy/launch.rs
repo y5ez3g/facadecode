@@ -393,7 +393,6 @@ struct Merged {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::error::Reason;
     use facade_base::model::message::MAX_MESSAGE_LINES;
     use facade_kernel::interface::launch::{CommandLine, LaunchOrigin, plan};
 
@@ -401,11 +400,11 @@ mod tests {
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
-        adds_to_environment, after, built_in, by_system, choice_args, chosen, describes, entry,
-        entry_problems, facade_server, given_file, given_tools, home_environment,
-        hooks_name_the_registered_cli, in_run, json_of, launch, launch_in, launcher_text,
-        noted_values, passed_settings, problem_at, refused, report, reporting, reports_its_session,
-        resume, scratch, servers, start, test_server, words, write, yolo_adds,
+        adds_to_environment, after, built_in, by_system, choice_args, chosen, describes,
+        facade_server, given_file, given_tools, home_environment, hooks_name_the_registered_cli,
+        in_run, json_of, launch, launch_in, launcher_text, noted_values, passed_settings, refused,
+        report, reporting, reports_its_session, resume, scratch, servers, start, test_server,
+        words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -657,46 +656,6 @@ mod tests {
             refused("agy", &["-resume", "--mode", "-r", "--conversation"]),
             ["0:--resume", "2:-r"]
         );
-    }
-
-    /// Antigravity prints its help or version and exits before a managed session can start. Its
-    /// rule's `exits` options are refused wherever they stand among a start's words and in an
-    /// entry's `args`. `--version=false` gives the flag a value, and the session starts.
-    #[test]
-    fn antigravity_s_help_and_version_are_refused_before_a_managed_session() {
-        let agy = entry("agy", r#"{"agy": {}}"#);
-        for (words, option) in [
-            (&["--help"][..], "--help"),
-            (&["--project", "--help"], "--help"),
-            (&["--help=mcp"], "--help"),
-            (&["-h"], "-h"),
-            (&["-version"], "-version"),
-            (&["--", "--version"], "--version"),
-        ] {
-            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-            let refusal = agy.launch_options(None, None, &words).unwrap_err();
-            assert_eq!(refusal.data.reason, Reason::InvalidArgument, "{words:?}");
-            assert_eq!(
-                refusal.message,
-                format!(
-                    "Antigravity's {option} exits before a managed agent can start. Run Antigravity \
-                     directly for this output."
-                )
-            );
-        }
-        assert!(
-            agy.launch_options(None, None, &["--version=false".into()])
-                .is_ok()
-        );
-        assert_eq!(
-            entry_problems("agy", r#"{"args": ["--version"]}"#),
-            [problem_at(
-                28,
-                "clis.agy.args[0] uses --version, which exits before a managed session can start"
-            )]
-        );
-        let codex = entry("codex", r#"{"codex": {}}"#);
-        assert!(codex.launch_options(None, None, &["--help".into()]).is_ok());
     }
 
     #[test]

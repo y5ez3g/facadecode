@@ -44,7 +44,6 @@
 				"--cwd"
 			],
 			"flags": ["--continue", "-c", "--from-claude", "--from-codex"],
-			"standalone": { "options": ["--trusted-extension"], "needs": "its session extension" },
 			"required": [
 				"--profile",
 				"--session-dir",

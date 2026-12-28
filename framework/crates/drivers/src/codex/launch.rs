@@ -916,9 +916,10 @@ mod tests {
         assert_eq!(model(&["-c", config]).as_deref(), Some("gpt-config"));
     }
 
-    /// A configuration override is refused where its key is one Facade Framework sets, the parent
-    /// of one or below one - in either option and either spelling, its key quoted or not; another
-    /// key is the person's.
+    /// In an entry's `args`, Facade Framework rejects overrides of keys it manages, their parent
+    /// keys and any keys nested under them. This applies to all forms of `-c` and `--config`,
+    /// including `-c` grouped with another short option, whether or not the key is quoted.
+    /// Unrelated keys are allowed.
     #[test]
     fn a_configuration_override_of_a_key_facade_sets_is_refused() {
         assert_eq!(refused("codex", &["-c", r#"model="gpt-5""#]), ["0:model"]);
@@ -930,6 +931,8 @@ mod tests {
             refused("codex", &["-csandbox_mode=read-only"]),
             ["0:sandbox_mode"]
         );
+        assert_eq!(refused("codex", &["-xc", "model=x"]), ["0:model"]);
+        assert_eq!(refused("codex", &["-xcmodel=x"]), ["0:model"]);
         assert_eq!(
             refused(
                 "codex",
@@ -1017,6 +1020,11 @@ mod tests {
         assert_eq!(chosen("codex", &["-mgpt-b"]), (true, false));
         assert_eq!(chosen("codex", &["-xm", "gpt-b"]), (true, false));
         assert_eq!(chosen("codex", &["-c", r#"model="gpt-b""#]), (true, false));
+        assert_eq!(chosen("codex", &["-xc", "model=gpt-b"]), (true, false));
+        assert_eq!(
+            chosen("codex", &["-xcmodel_reasoning_effort=high"]),
+            (false, true)
+        );
         assert_eq!(
             chosen("codex", &["-cmodel_reasoning_effort=high"]),
             (false, true)

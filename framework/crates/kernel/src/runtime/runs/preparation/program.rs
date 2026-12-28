@@ -80,8 +80,11 @@ impl ProgramRequest<'_> {
         } = self.options;
         let mut words = Vec::new();
         if let Some(cli) = entry.cli() {
-            cli.check_managed_options(&args)
-                .map_err(ErrorBody::invalid_argument)?;
+            // Check only the saved arguments that the resume replays. These exclude the original
+            // session choice (START-64).
+            if let Some(why) = cli.refused_option(&cli.replayable(&args)) {
+                return Err(ErrorBody::invalid_argument(why));
+            }
             words = cli.replay_choices(model.as_deref(), effort.as_deref(), &args);
         }
         words.extend(args);

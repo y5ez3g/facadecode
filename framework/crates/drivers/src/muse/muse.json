@@ -82,8 +82,7 @@
 	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"resume": ["resume", "${session_id}"],
-		"options": ["--last", "--continue"],
-		"subcommands": ["resume"]
+		"options": ["--last", "--continue"]
 	},
 	"typing": {
 		"enter_ms": 120,

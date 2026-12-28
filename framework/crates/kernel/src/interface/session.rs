@@ -62,9 +62,6 @@ pub struct SessionRule {
     /// The options that choose a session at start, in every spelling (START-64).
     #[serde(default)]
     pub(crate) options: Vec<String>,
-    /// The subcommands that choose a session at start (START-64).
-    #[serde(default)]
-    pub(crate) subcommands: Vec<String>,
     /// The options that take the start prompt as their value. Include the leading dashes in each
     /// option name. An entry of `--` means that everything after `--` is the prompt. The arguments
     /// saved for a resume omit the prompt (START-64). If this field is absent, all positional

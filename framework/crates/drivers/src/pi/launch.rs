@@ -9,7 +9,9 @@ use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::program_name;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
+use facade_kernel::interface::launch::{
+    FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer, Setting,
+};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
@@ -36,6 +38,15 @@ impl Launch for Driver {
             plan.captures = true;
         }
         Ok(())
+    }
+
+    fn setting(&self, option: &str, _value: Option<&str>) -> Option<Setting> {
+        matches!(option, "--no-extensions" | "-ne").then(|| {
+            Setting::Refused(format!(
+                "{option} is for a standalone launch. A managed Pi run requires its built-in MCP \
+                 extension. Run pi directly with this option."
+            ))
+        })
     }
 }
 
@@ -489,8 +500,8 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
             argument_problems("pi", &["--model", "m", "--no-extensions"]),
             [
                 "clis.pi.args[0] is --model, which Facade Framework manages. Remove this argument",
-                "clis.pi.args[2] is --no-extensions, which is for a standalone launch. A managed \
-                 run requires its built-in MCP extension. Remove this argument"
+                "clis.pi.args[2]: --no-extensions is for a standalone launch. A managed Pi run \
+                 requires its built-in MCP extension. Run pi directly with this option"
             ]
         );
     }
@@ -515,9 +526,9 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
         assert_eq!(chosen("pi", &["--model=x"]), (false, false));
     }
 
-    /// An option of the rule's `standalone` list is refused among a start's words or the words a
-    /// resume replays, with what the managed run needs; the same text as another option's value
-    /// or after the end of the options is not that option.
+    /// On start and resume, the driver rejects `--no-extensions` and `-ne` and explains why a
+    /// managed run needs its built-in MCP extension. The same text as another option's value or
+    /// after `--` does not count as an option.
     #[test]
     fn managed_options_refuse_what_only_a_standalone_launch_takes() {
         let pi = "is for a standalone launch. A managed Pi run requires its built-in MCP extension. \

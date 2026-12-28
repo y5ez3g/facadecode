@@ -259,7 +259,8 @@ mod tests {
             &[
                 (&["resume", ID], &[]),
                 (&["--search", "resume", ID], &["--search"]),
-                (&["--a-later-flag", "resume", ID], &["--a-later-flag"]),
+                (&["--yolo", "resume", ID], &["--yolo"]),
+                (&["--not-so-yolo", "fork", ID], &["--not-so-yolo"]),
                 (
                     &["--search", "fork", "--last", "-m", "gpt-5"],
                     &["--search", "-m", "gpt-5"],
@@ -285,6 +286,8 @@ mod tests {
             &[
                 (&["-m", "gpt-5", "Fix the bug"], &["-m", "gpt-5"]),
                 (&["--search", "Fix the bug"], &["--search"]),
+                (&["--yolo", "Fix the bug"], &["--yolo"]),
+                (&["--not-so-yolo", "Fix the bug"], &["--not-so-yolo"]),
                 (&["--", "Fix the bug"], &[]),
             ],
         );

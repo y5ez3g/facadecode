@@ -1149,8 +1149,9 @@ mod tests {
         assert_eq!(refused("muse", &["-wc"]), ["0:-w"]);
     }
 
-    /// A configuration override is refused where its key is one Facade Framework sets, or below
-    /// one; another key is the person's.
+    /// In an entry's `args`, Facade Framework rejects overrides of managed keys and keys nested
+    /// under them. This applies to all forms of `-c` and `--config`, including `-c` grouped with
+    /// another short option. Unrelated keys are allowed.
     #[test]
     fn a_configuration_override_of_a_key_facade_sets_is_refused() {
         assert_eq!(
@@ -1167,6 +1168,8 @@ mod tests {
             ),
             ["0:mcpServers.facade", "2:model"]
         );
+        assert_eq!(refused("muse", &["-xc", r#"model="x""#]), ["0:model"]);
+        assert_eq!(refused("muse", &[r#"-xcmodel="x""#]), ["0:model"]);
     }
 
     /// The CLI takes a model and an effort in its own spelling (SET-12). Muse Code's native
@@ -1195,6 +1198,7 @@ mod tests {
             chosen("muse", &["--effort=high", "-c", r#"model="m""#]),
             (true, true)
         );
+        assert_eq!(chosen("muse", &["-xc", r#"model="m""#]), (true, false));
     }
 
     /// What a launch added to its CLI's environment comes out again, and what the person set

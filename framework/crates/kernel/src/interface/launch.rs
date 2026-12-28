@@ -17,7 +17,7 @@ use facade_base::system::env_var;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::interface::arguments::{Added, ArgsGrammar, Choices, Found, Written, chooses_session};
+use crate::interface::arguments::{Added, ArgsGrammar, Choices, Found, chooses_session};
 use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::interface::mcp::{Relay, SERVER};
 use crate::interface::rule_text::{Wrong, given, is_literal};
@@ -237,22 +237,30 @@ impl Cli {
     /// omits the value because it may contain a secret.
     pub fn problems_at(&self, args: &[String], setting: &str) -> Vec<(usize, String)> {
         let grammar = self.profile().arguments();
-        let mut problems = grammar.problems(args);
-        let managed = |option: Found| {
-            let key = self.managed_key(&option.name, option.value.as_deref()?)?;
-            let problem =
-                format!("sets {key}, which Facade Framework manages. Remove this argument");
-            Some((option.index, problem))
-        };
-        let options = grammar.options(args);
-        problems.extend(
-            options
-                .filter(|option| option.written != Written::Run)
-                .filter_map(managed),
-        );
+        let found = grammar.problems(args).into_iter();
+        let mut problems: Vec<_> = found
+            .map(|(index, problem)| (index, format!("{setting}[{index}] {problem}")))
+            .collect();
+        for option in grammar.options(args) {
+            let index = option.index;
+            if problems.iter().any(|(other, _)| *other == index) {
+                continue;
+            }
+            let value = option.value.as_deref();
+            let key = value.and_then(|value| self.managed_key(&option.name, value));
+            if let Some(why) = self.refusal(&option) {
+                let why = why.trim_end_matches('.');
+                problems.push((index, format!("{setting}[{index}]: {why}")));
+            } else if let Some(key) = key {
+                let problem = format!(
+                    "{setting}[{index}] sets {key}, which Facade Framework manages. Remove this \
+                     argument"
+                );
+                problems.push((index, problem));
+            }
+        }
         problems.sort_by_key(|(index, _)| *index);
-        let at = |(index, problem)| (index, format!("{setting}[{index}] {problem}"));
-        problems.into_iter().map(at).collect()
+        problems
     }
 
     /// Returns the key that `option` sets through `value` if Facade Framework manages that key.
@@ -268,36 +276,19 @@ impl Cli {
         }
     }
 
-    /// Refuses an option of the rule's `launch.arguments.standalone` among the words of a start,
-    /// its entry's and its own, or the saved words a resume replays: a managed run needs what the
-    /// option turns off, such as the extension that gives it Facade Framework's tools or reports
-    /// its session.
-    pub fn check_managed_options(&self, args: &[String]) -> Result<(), String> {
-        let grammar = self.profile().arguments();
-        let Some(standalone) = &grammar.standalone else {
-            return Ok(());
-        };
-        let mut options = standalone.options.iter();
-        match options.find(|option| !grammar.found(args, option).is_empty()) {
-            Some(option) => Err(format!(
-                "{option} is for a standalone launch. A managed {} run requires {}. Run {} \
-                 directly with this option.",
-                self.display_name(),
-                standalone.needs,
-                self.profile().program.name
-            )),
-            None => Ok(()),
-        }
-    }
-
     /// Returns the driver's reason for rejecting the first option in `words` that a managed run
     /// cannot use.
-    pub(crate) fn refused_option(&self, words: &[String]) -> Option<String> {
-        let options = self.profile().arguments().options(words);
-        (options.filter(Found::stands_alone)).find_map(|option| match self.setting(&option) {
-            Some(Setting::Refused(why)) => Some(why),
+    pub fn refused_option(&self, words: &[String]) -> Option<String> {
+        let mut options = self.profile().arguments().options(words);
+        options.find_map(|option| self.refusal(&option))
+    }
+
+    /// Returns the driver's reason for rejecting `option` if a managed run cannot use it.
+    fn refusal(&self, option: &Found) -> Option<String> {
+        match self.setting(option) {
+            Some(Setting::Refused(why)) if option.stands_alone() => Some(why),
             _ => None,
-        })
+        }
     }
 
     /// Whether `words` select a model and whether they select a reasoning effort (SET-12). Each
@@ -352,12 +343,8 @@ impl Cli {
         [model.or(set_model), effort.or(set_effort)]
     }
 
-    /// Returns the driver's interpretation of `option`. Skips the driver for a group of short
-    /// options.
+    /// Returns the driver's interpretation of `option`.
     fn setting(&self, option: &Found) -> Option<Setting> {
-        if option.written == Written::Run {
-            return None;
-        }
         self.driver().setting(&option.name, option.value.as_deref())
     }
 }
@@ -1305,7 +1292,7 @@ mod tests {
         const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
         let more = json!({ "session": {
             "new": ["--id=${session_id}"], "resume": ["-r", "${session_id}"],
-            "options": ["-r", "--continue"], "subcommands": ["fork"],
+            "options": ["-r", "--continue"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
         let plain = rule_only("sample", json);
@@ -1325,7 +1312,7 @@ mod tests {
         let id = launch.new_session.expect("a picked session");
         assert_eq!(launch.command, ["sample", &format!("--id={id}"), "go"]);
         assert!(launch.captures);
-        for words in [&["-r", ID][..], &["--continue"], &["fork", ID]] {
+        for words in [&["-r", ID][..], &["--continue"]] {
             let launch = started(words, None);
             assert_eq!(launch.new_session, None, "{words:?}");
             assert_eq!(launch.command[1..], *words);

@@ -39,7 +39,9 @@
 				"--cloud",
 				"--oss",
 				"--approve-for-me",
+				"--not-so-yolo",
 				"--dangerously-bypass-approvals-and-sandbox",
+				"--yolo",
 				"--dangerously-bypass-hook-trust",
 				"--worktree",
 				"--search",
@@ -80,8 +82,7 @@
 	"tools": {},
 	"session": {
 		"resume": ["resume", "${session_id}"],
-		"options": ["--last", "--all", "--include-non-interactive"],
-		"subcommands": ["resume", "fork"]
+		"options": ["--last", "--all", "--include-non-interactive"]
 	},
 	"typing": {
 		"windows": {

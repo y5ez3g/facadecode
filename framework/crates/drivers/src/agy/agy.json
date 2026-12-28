@@ -30,7 +30,6 @@
 				"--effort"
 			],
 			"flags": ["--continue", "-c"],
-			"exits": ["--help", "--help=", "-help", "-h", "--version", "-version"],
 			"single_dash": true,
 			"required": [
 				"--add-dir",

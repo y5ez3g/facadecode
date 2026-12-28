@@ -704,6 +704,33 @@ mod tests {
         }
     }
 
+    /// START-64. On resume, the kernel omits the original session choice before checking the saved
+    /// arguments. An earlier version may have saved a Grok Build session title, even though a new
+    /// start requires an ID to select that session. The kernel still rejects options that a managed
+    /// run cannot use.
+    #[test]
+    fn a_resume_is_not_refused_for_the_session_its_saved_words_chose() {
+        let home = facade_base::test_support::TestFolder::new("preparation-saved-words");
+        let env = [("PATH", home.to_str().unwrap())];
+        let resolve = |cli: &str, saved: &[&str]| {
+            program(&home, cli);
+            resolving(catalog::catalog(), "{}", cli, &home, &env, |mut request| {
+                request.options.args = saved.iter().map(|word| word.to_string()).collect();
+                let command = request.command()?;
+                request
+                    .resolve(command, &home, None)
+                    .map(|found| found.words)
+            })
+        };
+        let saved = ["--resume", "my-title", "--model", "grok-4"];
+        assert_eq!(resolve("grok", &saved).unwrap(), saved);
+        let refused = resolve("pi", &["--no-extensions"]).unwrap_err().message;
+        assert!(
+            refused.starts_with("--no-extensions is for a standalone launch."),
+            "{refused}"
+        );
+    }
+
     /// Composing a run writes nothing, so a launch that is refused or finds no keeper leaves no
     /// files, and a resume's leaves those of the run before. Written, the new files take their place.
     #[test]

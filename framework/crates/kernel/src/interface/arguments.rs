@@ -1,9 +1,9 @@
-//! Parses options, values and positional arguments according to the CLI's `launch.arguments`
-//! rules. [`launch`](crate::interface::launch) asks the CLI's driver what an option sets.
+//! Parses options, values and positional arguments according to the CLI's `launch.arguments` rules.
+//! [`launch`](crate::interface::launch) asks the CLI's driver what an option sets.
 //!
-//! For built-in CLIs, Facade Framework rejects reserved options and configuration keys, options
-//! that require a standalone launch or cause an early exit, positional arguments and `--` in an
-//! entry's `args` (SET-11). It passes a `custom` entry's arguments through unchanged.
+//! For built-in CLIs, Facade Framework rejects reserved options, overrides of managed configuration
+//! keys, options the driver refuses, positional arguments and `--` in an entry's `args` (SET-11).
+//! It passes a `custom` entry's arguments through unchanged.
 //!
 //! The `launch.choices` rules describe how to pass the model and effort to the CLI and how to
 //! recognize choices already present in its arguments (SET-12).
@@ -28,17 +28,6 @@ pub struct ArgsGrammar {
     /// Options that take no value: the next argument is never theirs.
     #[serde(default)]
     pub(crate) flags: Vec<String>,
-    /// Options only a standalone launch takes.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "Standalone")]
-    pub(crate) standalone: Option<Standalone>,
-    /// Options the CLI looks for before its others, wherever they stand, to print and exit.
-    #[serde(default)]
-    pub(crate) exits: Vec<String>,
     /// Reserved short options that take a value glued on.
     #[serde(default)]
     pub(crate) attached: Vec<String>,
@@ -62,16 +51,6 @@ pub struct ArgsGrammar {
     /// Whether `--name=value` gives `--name` a value.
     #[serde(default = "yes")]
     pub(crate) equals_value: bool,
-}
-
-/// Options that only a standalone launch takes, as a managed run needs what they turn off.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Standalone {
-    /// The options.
-    pub(crate) options: Vec<String>,
-    /// What the managed run needs that they turn off.
-    pub(crate) needs: String,
 }
 
 /// The arguments that give the CLI a model and an effort (SET-12).
@@ -163,24 +142,13 @@ impl ArgsGrammar {
             format!("is {option}, which Facade Framework manages. Remove this argument")
         };
         let problem = |Piece { index, kind, .. }: Piece| {
-            let option = match kind {
-                Kind::End => return Some((index, managed("--"))),
-                Kind::Positional => {
-                    let problem = "is not an option. Facade Framework supplies the task and \
-                                   working folder; args accepts only options and their values";
-                    return Some((index, problem.to_owned()));
-                }
-                Kind::Option { .. } => &args[index],
+            let problem = match kind {
+                Kind::End => managed("--"),
+                Kind::Positional => "is not an option. Facade Framework supplies the task and \
+                                     working folder; args accepts only options and their values"
+                    .to_owned(),
+                Kind::Option { .. } => managed(&self.named_in(&args[index], &self.reserved)?),
             };
-            if let Some(option) = self.named_in(option, &self.reserved) {
-                return Some((index, managed(&option)));
-            }
-            let Standalone { options, needs } = self.standalone.as_ref()?;
-            let option = self.named_in(option, options)?;
-            let problem = format!(
-                "is {option}, which is for a standalone launch. A managed run requires {needs}. \
-                 Remove this argument"
-            );
             Some((index, problem))
         };
         self.read(args).filter_map(problem).collect()
@@ -213,82 +181,32 @@ impl ArgsGrammar {
             .collect()
     }
 
-    /// Each option of `exits` in `args`, with its index. The CLI looks for them before it reads its
-    /// other arguments, so each argument counts as written, in an option's value or after `--` too.
-    /// An option listed with a final `=` also counts with any value after it.
-    pub(crate) fn exits_at<'a>(
-        &'a self,
-        args: &'a [String],
-    ) -> impl Iterator<Item = (usize, &'a str)> {
-        args.iter().enumerate().filter_map(move |(index, arg)| {
-            let option = self
-                .exits
-                .iter()
-                .find_map(|option| match option.strip_suffix('=') {
-                    Some(name) => arg.starts_with(option.as_str()).then_some(name),
-                    None => (arg == option).then_some(option.as_str()),
-                })?;
-            Some((index, option))
-        })
-    }
-
     /// `args` without the CLI's own choice of a session and without its start prompt, read as the
     /// CLI reads them (START-64). Removes each option listed in `options` or `prompt` along with
     /// its value, in any form the CLI accepts. If a group of short options includes one of them, it
-    /// removes the whole group. Where the first argument that is no option's is one of
-    /// `subcommands`, it goes too, with the next argument that is no option's. An option this
-    /// grammar does not describe reads the next argument as its value; where that argument is one
-    /// of `subcommands`, the CLI reads the option alone and the argument as the subcommand, so the
-    /// option stays and the subcommand goes.
+    /// removes the whole group.
     ///
     /// If `prompt` is absent, it also removes all positional arguments, `--` and everything after
-    /// it. If `prompt` is present, it keeps the remaining positional arguments. It removes `--` and
-    /// everything after it only if `prompt` lists `--`.
+    /// it. Positional arguments include subcommands that select a session and the session IDs that
+    /// follow them. If `prompt` is present, it keeps the remaining positional arguments. It removes
+    /// `--` and everything after it only if `prompt` lists `--`.
     fn without(
         &self,
         args: &[String],
         options: &[String],
-        subcommands: &[String],
         prompt: Option<&[String]>,
     ) -> Vec<String> {
         let prompt_options = prompt.unwrap_or_default();
         let options: Vec<String> = options.iter().chain(prompt_options).cloned().collect();
         let options = options.as_slice();
         let mut taken = Vec::new();
-        let mut first = true;
-        let mut names_session = false;
         for Piece { index, span, kind } in self.read(args) {
             let left_out = match kind {
                 Kind::Option {
                     written: Written::Run,
                     ..
                 } => self.named_in_run(&args[index], options).is_some(),
-                Kind::Option { name, .. } if self.is_one_of(&name, options) => true,
-                Kind::Option {
-                    name,
-                    written: Written::Apart,
-                    values,
-                } if first
-                    && !self.describes(&name)
-                    && values
-                        .first()
-                        .is_some_and(|value| subcommands.contains(value)) =>
-                {
-                    taken.push((index + 1, span - 1));
-                    first = false;
-                    names_session = true;
-                    false
-                }
-                Kind::Option { .. } => false,
-                Kind::Positional if names_session => {
-                    names_session = false;
-                    true
-                }
-                Kind::Positional if first => {
-                    first = false;
-                    names_session = subcommands.contains(&args[index]);
-                    names_session || prompt.is_none()
-                }
+                Kind::Option { name, .. } => self.is_one_of(&name, options),
                 Kind::Positional => prompt.is_none(),
                 Kind::End => {
                     if prompt.is_none() || prompt_options.iter().any(|option| option == "--") {
@@ -525,14 +443,6 @@ impl ArgsGrammar {
     pub(crate) fn is_one_of(&self, written: &str, options: &[String]) -> bool {
         options.iter().any(|option| self.is_option(written, option))
     }
-
-    /// Whether this grammar says how `option` takes a value: none, the next argument whatever it
-    /// is, several, or one glued on.
-    fn describes(&self, option: &str) -> bool {
-        [&self.flags, &self.required, &self.variadic, &self.attached]
-            .iter()
-            .any(|options| self.is_one_of(option, options))
-    }
 }
 
 impl Found {
@@ -593,21 +503,15 @@ impl Cli {
     pub fn replayable(&self, words: &[String]) -> Vec<String> {
         let profile = self.profile();
         let session = &profile.session;
-        profile.arguments().without(
-            words,
-            &session.options,
-            &session.subcommands,
-            session.prompt.as_deref(),
-        )
+        (profile.arguments()).without(words, &session.options, session.prompt.as_deref())
     }
 }
 
-/// Whether `words` choose the CLI's session with one of `session.options` or
-/// `session.subcommands`, whether or not they name it.
+/// Whether `words` include an option listed in `session.options`, even if the option does not name
+/// a specific session.
 pub(crate) fn chooses_session(profile: &Profile, words: &[String]) -> bool {
-    let session = &profile.session;
-    let grammar = profile.arguments();
-    grammar.without(words, &session.options, &session.subcommands, Some(&[])) != words
+    let options = &profile.session.options;
+    profile.arguments().without(words, options, Some(&[])) != words
 }
 
 /// One piece of a CLI's arguments as its parser reads it: where it starts, how many arguments it

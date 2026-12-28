@@ -375,10 +375,6 @@ const SHARED: &[(&str, &str)] = &[
         "the argument reader takes a value after `=`",
     ),
     (
-        "launch.arguments.exits",
-        "the argument reader finds an option that makes the CLI print and exit",
-    ),
-    (
         "launch.arguments.single_dash",
         "the argument reader takes long options after one dash",
     ),

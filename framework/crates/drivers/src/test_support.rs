@@ -589,12 +589,15 @@ pub fn resume(
 pub fn refused(cli: &str, args: &[&str]) -> Vec<String> {
     let problems = built_in(cli).problems_at(&words(args), "args");
     let named = |(index, problem): (usize, String)| {
-        let said = problem.strip_prefix(&format!("args[{index}] ")).unwrap();
+        let said = problem.strip_prefix(&format!("args[{index}]")).unwrap();
         let (kind, rest) = said.split_once(' ').unwrap();
         let name = match (kind, rest) {
-            (_, rest) if rest.starts_with("not an option") => "positional",
-            ("is" | "sets", rest) => rest.split_once(", which ").unwrap().0,
-            _ => panic!("{problem}"),
+            (":", rest) => rest.split_once(' ').unwrap().0,
+            (_, rest) if rest.starts_with("is not an option") => "positional",
+            (_, rest) => {
+                let named = rest.strip_prefix("is ").or(rest.strip_prefix("sets "));
+                named.unwrap().split_once(", which ").unwrap().0
+            }
         };
         format!("{index}:{name}")
     };
@@ -621,7 +624,7 @@ pub fn argument_problems(cli: &str, args: &[&str]) -> Vec<String> {
 
 /// Whether a managed run of `cli` takes `args`, else why it does not.
 pub fn check_arguments(cli: &str, args: &[&str]) -> Result<(), String> {
-    built_in(cli).check_managed_options(&words(args))
+    (built_in(cli).refused_option(&words(args))).map_or(Ok(()), Err)
 }
 
 /// The arguments that give `cli` a model and an effort (SET-12).

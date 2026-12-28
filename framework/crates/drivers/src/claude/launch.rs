@@ -208,10 +208,10 @@ mod tests {
 
     use crate::test_support::{
         FACADE_MCP, ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER,
-        adds_to_environment, after, built_in as rule, check_arguments, choice_args, chosen,
-        describes, facade_server, given_tools, hook, in_run, json_of, launch,
-        passed_settings as settings, refused, report, reports_its_session, resume,
-        resumes_the_recorded_session, servers, start, starts_with_report, words, write, yolo_adds,
+        adds_to_environment, after, built_in as rule, choice_args, chosen, describes,
+        facade_server, given_tools, hook, in_run, json_of, launch, passed_settings as settings,
+        refused, report, reports_its_session, resume, resumes_the_recorded_session, servers, start,
+        starts_with_report, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -555,15 +555,6 @@ mod tests {
         assert_eq!(
             chosen("claude", &["--verbose", "--", "--model", "x"]),
             (false, false)
-        );
-    }
-
-    /// A rule without a `standalone` list refuses no option of another CLI's.
-    #[test]
-    fn managed_options_refuse_nothing_without_a_standalone_list() {
-        assert_eq!(
-            check_arguments("claude", &["--no-extensions", "--trusted-extension", "x"]),
-            Ok(())
         );
     }
 

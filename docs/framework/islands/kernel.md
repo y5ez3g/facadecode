@@ -163,10 +163,9 @@ delegates CLI-specific operations to methods on `Driver`.
 
 **daemon**
 
-- `Cli::check_managed_options` rejects arguments supplied at startup or replayed on resume if they include an
-  option listed in `launch.arguments.standalone`. `Cli::replayable` returns the arguments to replay on resume,
-  omitting the CLI's session selection and the initial prompt (START-64). `Cli::replay_choices` supplies
-  arguments for the saved model and effort unless the replayed arguments already specify them (SET-12).
+- `Cli::replayable` returns the arguments to replay on resume, omitting the CLI's session selection and the initial
+  prompt (START-64). `Cli::replay_choices` supplies arguments for the saved model and effort unless the replayed
+  arguments already specify them (SET-12).
 - `entries` reads `clis` in `facade.json`. `entries::select` checks the exact entry key. A `program`/`command` conflict
   names the entry's `program` field and asks to remove `command`, keeping `program`. Its existing source location
   precedes the field path when available. `Entry::find_program` uses the entry's effective environment and working
@@ -207,6 +206,8 @@ delegates CLI-specific operations to methods on `Driver`.
   `Run::program` holds the resolved program. The driver can check it and refuse the launch before `runtime` writes any
   launch files or asks the keeper to start the program. Muse Code's driver does this when a batch wrapper cannot pass
   the run's arguments (START-21, START-30).
+- On resume, `Cli::refused_option(&[String]) -> Option<String>` returns the driver's reason for rejecting the first
+  option the run cannot use. `Entry::launch_options` uses the same check on start.
 - `Cli::command(file, env, folder) -> Vec<String>` returns the command the driver chooses to run the program at `file`.
   The default implementation calls `programs::direct_command` in base.
 - `tools::recover(cli, run, program, host) -> RecoveredProject` identifies the shared entries a running agent uses

@@ -377,7 +377,6 @@ mod tests {
                     &["--no-parallel-tool-calls", "resume", ID],
                     &["--no-parallel-tool-calls"],
                 ),
-                (&["--a-later-flag", "resume", ID], &["--a-later-flag"]),
                 (&["--provider", "x", "resume", ID], &["--provider", "x"]),
             ],
         );
