@@ -89,14 +89,8 @@ const MANAGED: [&str; 8] = [
     "model_reasoning_effort",
 ];
 
-/// The replacement for each model Codex retires. Unattended runs with YOLO on accept these
-/// replacements automatically.
-const MIGRATIONS: &str = "notice.model_migrations={ \"gpt-5.6-sol\" = \"gpt-6-sol\", \
-                          \"gpt-5.6-terra\" = \"gpt-6-sol\", \"gpt-5.6-luna\" = \"gpt-6-luna\", \
-                          \"gpt-5.5\" = \"gpt-6-sol\" }";
-
 /// Returns overrides that skip the update check for unattended launches. With YOLO on, they also
-/// mark the folder as trusted and accept model migrations.
+/// mark the folder as trusted.
 fn unattended_overrides(run: &Run) -> Vec<String> {
     let mut overrides = vec!["check_for_update_on_startup=false".to_owned()];
     if run.yolo {
@@ -105,7 +99,6 @@ fn unattended_overrides(run: &Run) -> Vec<String> {
         overrides.push(format!(
             "projects={{ {folder} = {{ trust_level = \"trusted\" }} }}"
         ));
-        overrides.push(MIGRATIONS.to_owned());
     }
     let flagged = overrides.into_iter().flat_map(|text| ["-c".into(), text]);
     flagged.collect()

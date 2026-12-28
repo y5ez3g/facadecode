@@ -36,8 +36,13 @@ flowchart LR
    Facade's tools allowed.
 3. **SEC-3** Startup trust options need YOLO on and an unattended launch: MCP `start_agent`, `facade start -d` or
    `facade resume -d`. A start forwarded to another machine uses that machine's setting, within SEC-9.
-4. **SEC-4** The daemon answers a CLI's folder trust question only for such a launch. It answers only while the
-   question, the trusting answer and its selection are all on screen, and it logs the answer.
+4. **SEC-4** The daemon answers a CLI's startup question only on an unattended launch with YOLO on. The CLI's rule
+   specifies which question to recognize and which answer to give. Depending on the CLI, the daemon trusts the folder,
+   accepts Kiro's warning or keeps Codex's current model. The daemon decides to confirm only when the screen is still
+   and shows a match for each of the rule's three patterns (question, answer and selected answer). It checks the
+   patterns independently, without verifying that the matching rows belong to the same question. Text in a restored
+   conversation can therefore trigger unintended keystrokes. Enter can submit text already in the input box. After
+   confirmation, the daemon logs the outcome it observes on the screen.
 5. **SEC-5** A `clis` entry in `facade.json` cannot set the approval, sandbox, trust or MCP options Facade Framework
    sets itself.
 6. **SEC-6** Facade's own tools are allowed in the run's configuration in both YOLO modes, where the CLI's wiring
@@ -170,10 +175,10 @@ The `launch.yolo` section of `framework/crates/drivers/src/<cli>/<cli>.json` lis
 YOLO settings when YOLO is on. With YOLO off, only the Grok Build and Oh My Pi drivers add arguments to set the approval
 mode. "Every launch" applies to attended and unattended launches alike (SEC-2). "Unattended" also needs YOLO on (SEC-3).
 
-| CLI (rule) | YOLO on, every launch | YOLO on, unattended only | Trust question the daemon answers | YOLO off adds | Facade tools allowed by |
+| CLI (rule) | YOLO on, every launch | YOLO on, unattended only | Startup question the daemon answers | YOLO off adds | Facade tools allowed by |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code (`claude`) | `--dangerously-skip-permissions`; setting `sandbox.enabled: false` | setting `skipDangerousModePermissionPrompt: true` | "Quick safety check": `Yes, I trust this folder` | nothing | `--allowedTools mcp__facade` |
-| Codex (`codex`) | `--dangerously-bypass-approvals-and-sandbox` | `-c projects={<folder> = {trust_level = "trusted"}}` and a model notice setting | none | nothing | `default_tools_approval_mode = "approve"` |
+| Codex (`codex`) | `--dangerously-bypass-approvals-and-sandbox` | `-c projects={<folder> = {trust_level = "trusted"}}` | switching to a newer model: `2. Use existing model`, which Codex saves in the person's settings | nothing | `default_tools_approval_mode = "approve"` |
 | Antigravity (`agy`) | `--mode accept-edits --dangerously-skip-permissions`; setting `enableTerminalSandbox: false` | setting `trustedWorkspaces: [<folder>]` | none | nothing | setting `permissions.allow` |
 | GitHub Copilot CLI (`copilot`) | `--allow-all` | none | "Do you trust the files in this folder?": `1. Yes` | nothing | `--allow-tool=facade` |
 | Devin (`devin`) | `--permission-mode dangerous` | `--respect-workspace-trust=false` | none | nothing | setting `permissions.allow: mcp__facade__*` |
@@ -234,7 +239,7 @@ rollback.
 
 - You leave YOLO on and an agent starts Claude Code with `start_agent`. Facade Framework adds
   `--dangerously-skip-permissions`, turns Claude Code's sandbox off for the run and answers its folder trust question.
-  You see an agent that works without approval prompts. The daemon log says the trust question was answered because
+  You see an agent that works without approval prompts. The daemon log says its startup question was answered because
   YOLO is on.
 - You run `facade start claude` in your own terminal with YOLO on. The work options apply, but the trust question
   waits for you, as with any attended launch.
@@ -304,7 +309,7 @@ rollback.
 - No per-machine or per-agent permissions exist between connected machines. A forwarded caller is not checked beyond
   its route.
 - With YOLO off, Facade Framework approves none of the CLI's own work prompts. They wait for the person. It answers a
-  folder trust question only as SEC-4 allows.
+  startup question only as SEC-4 allows.
 - On Windows, run files get no access list of their own. They inherit the Facade home's.
 - A default `machine remove` does not touch the other machine. No `remove` deletes known_hosts records that a return
   connection added.
@@ -321,7 +326,7 @@ rollback.
 | SEC-1 | WHEN a start or resume is prepared, THE daemon MUST read YOLO from the executing home's `facade.json` (true when the file is missing or holds only spaces and comments), MUST refuse the launch when the file cannot be read, and MUST record the value for the run. | `framework/crates/daemon/src/control/start.rs` `Control::check_local_start`, `Control::start_in`; `framework/crates/daemon/src/control/resume.rs` `Control::resume_agent`; `framework/crates/base/src/settings.rs` `read` | `framework/tests/tests/yolo.rs` `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run`, `a_settings_file_that_cannot_be_read_refuses_every_start`, `a_resume_reads_yolo_from_the_settings_file_as_a_start_does` | implemented |
 | SEC-2 | WHILE YOLO is on for the run, THE kernel MUST add the arguments listed in `launch.yolo.work` to every launch, and THE CLI's driver MUST apply the CLI's YOLO settings to every launch. WHILE YOLO is off, THE kernel MUST NOT add the rule's `work` arguments, and THE CLI's driver MUST NOT apply the CLI's YOLO settings. WHILE YOLO is off, THE drivers for Grok Build and Oh My Pi MUST each set the approval mode explicitly on the command line, and THE other drivers MUST NOT add an option to set it. | `framework/crates/kernel/src/interface/launch.rs` `rule_args`; `framework/crates/drivers/src/claude/launch.rs` `prepare`; `framework/crates/drivers/src/agy/launch.rs` `prepare`; `framework/crates/drivers/src/grok/launch.rs` `prepare`; `framework/crates/drivers/src/omp/launch.rs` `prepare` | `framework/crates/drivers/src/claude/launch.rs` `person_yolo_adds_the_work_arguments_and_settings`, and the same test in the `launch.rs` of agy, codex, muse, opencode and pi; `framework/crates/drivers/src/grok/launch.rs` `grok_keeps_its_normal_approvals_with_yolo_off`; `framework/crates/drivers/src/omp/launch.rs` `start_11_the_approval_mode_follows_yolo`; `framework/tests/tests/yolo/launch.rs` `mcp_starts_apply_updater_policy_in_both_yolo_modes_and_gate_startup` | implemented |
 | SEC-3 | WHEN a launch is unattended (MCP `start_agent`, Shell `start -d` or `resume -d`) AND YOLO is on in the executing home, THE kernel MUST add the arguments listed in `launch.yolo.startup` and THE CLI's driver MUST apply the CLI's startup settings. Otherwise, THE kernel and the CLI's driver MUST NOT make these additions. | `framework/crates/kernel/src/interface/launch.rs` `startup_args`; `framework/crates/drivers/src/codex/launch.rs` `unattended_overrides`; `framework/crates/drivers/src/claude/launch.rs` `prepare`; `framework/crates/drivers/src/agy/launch.rs` `prepare`; `framework/crates/drivers/src/qoder/launch.rs` `prepare`; `framework/crates/daemon/src/control/start.rs` `Control::start` | `framework/tests/tests/yolo/launch.rs` `attended_shell_starts_leave_trust_and_updates_to_the_person`, `a_forwarded_mcp_start_keeps_agent_policy_and_uses_the_destination_yolo` | implemented |
-| SEC-4 | WHEN a run may answer trust (YOLO on and unattended) AND the rule's question, trusting answer and its selection are on a still screen, THE daemon MUST press the rule's keys once and log it; IF the run may not, THEN THE daemon MUST NOT answer. | `framework/crates/kernel/src/runtime/agent/readiness.rs` `Readiness::begin`, `AnswerStart::advance`; `framework/crates/daemon/src/control/start.rs` `Control::start_in` | `framework/crates/kernel/src/runtime/agent/actor/start.rs` `only_an_allowed_run_answers_and_only_the_trust_question_with_its_selection_on_yes`; `framework/tests/tests/yolo.rs` `an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_permits_it` | implemented |
+| SEC-4 | WHILE the daemon is watching for a startup question on an unattended launch with YOLO on, WHEN a still screen shows a match for each of the CLI's three patterns (question, answer and selected answer), THE daemon MUST confirm the answer once. THE daemon MUST NOT confirm after recovering the run, after a person presses a key in an attached terminal or after confirming an answer for that launch. WHEN the question has been absent from the screen for one full second after confirmation, THE daemon MUST log that the question was answered. IF the question is still on screen five seconds after confirmation, THEN THE daemon MUST log that it was not answered. IF the launch is attended or YOLO is off, THEN THE daemon MUST NOT answer. | `framework/crates/kernel/src/runtime/agent/readiness.rs` `Readiness::begin`, `AnswerStart::advance`; `framework/crates/daemon/src/control/start.rs` `Control::start_in` | `framework/crates/kernel/src/runtime/agent/actor/start.rs` `only_an_allowed_run_answers_and_only_the_trust_question_with_its_selection_on_yes`; `framework/tests/tests/yolo.rs` `an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_permits_it`, `an_agent_start_keeps_codex_s_model_when_the_target_home_permits_it` | implemented |
 | SEC-5 | IF `args` in a `clis` entry includes an option reserved by the rule or a `-c` key managed by the CLI's driver, THEN THE settings check MUST report "…, which Facade Framework manages. Remove this argument". | `framework/crates/kernel/src/interface/launch.rs` `Cli::problems_at` | `framework/crates/drivers/src/codex/launch.rs` `an_option_facade_sets_or_decides_is_refused_in_every_spelling_its_cli_takes`, and the same test in the `launch.rs` of agy, claude, muse, opencode and pi | implemented |
 | SEC-6 | WHEN a run gets Facade Framework's tools, THE CLI's driver MUST include any permissions the CLI's wiring specifies for those tools, whether YOLO is on or off. | `framework/crates/drivers/src/claude/launch.rs` `prepare`, `framework/crates/drivers/src/agy/launch.rs` `prepare`; `framework/crates/drivers/src/codex/launch.rs` `server_overrides`, `framework/crates/drivers/src/opencode/launch.rs` `allow`; `framework/crates/drivers/src/muse/tools.rs` `approval`; `framework/crates/drivers/src/grok/launch.rs` `prepare` | `framework/crates/drivers/src/claude/launch.rs` `claude_gets_a_server_file_of_the_run_its_tools_allowed_and_no_project_facade_server`, `framework/crates/drivers/src/codex/launch.rs` `codex_gets_overrides_with_its_tools_approved_and_a_longer_wait_for_the_server` | implemented |
 | SEC-7 | WHEN a relay joins as a Guest, THE daemon MUST commit this machine's YOLO as the Guest's snapshot (false when the settings cannot be read) and MUST keep an existing snapshot for that Guest. | `framework/crates/daemon/src/control/guests/mod.rs` `guest_yolo`, `Guests::keep_member`; `framework/crates/daemon/src/records/store/guests.rs` `GuestTable::keep_guest` | `framework/tests/tests/yolo.rs` `a_guest_takes_yolo_from_the_settings_file_as_it_joins_for_its_reach`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
@@ -373,7 +378,7 @@ rollback.
 2. A relay's hello, with its environment, reaches only a daemon end that runs as the relay's own OS user (SEC-15).
 3. A relay connection acts for one actor at most, and never for another (SEC-25, SEC-27).
 4. Reach is computed from the caller of each call, at the daemon that holds the record (SEC-8, SEC-10).
-5. The daemon answers no trust question unless YOLO is on and the launch is unattended (SEC-4).
+5. The daemon answers no startup question unless YOLO is on and the launch is unattended (SEC-4).
 6. Facade Framework adds to authorized_keys only lines of the form `ssh-ed25519 <key> # facade:<name>:<machine ID>`.
    Revocation and rollback remove nothing else (SEC-32, SEC-38).
 7. Facade Framework is installed on another machine only over a direct connection (SEC-40).

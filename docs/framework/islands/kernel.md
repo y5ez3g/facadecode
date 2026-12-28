@@ -277,6 +277,10 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
   - Claude Code wraps its folder trust question the same way, as 2.1.339 does 40 columns wide, so
     the first line of "Quick safety check: Is this a project you created" counts cut after any of
     its words from `Is` on (START-13).
+  - Codex 0.180.0 asks whether to switch to a newer model on a screen of its own, before it opens the
+    session. The rule selects `2. Use existing model`, which Codex offers only while the current model
+    is available. Codex saves the answer in the person's `config.toml`, or in the selected profile's
+    file, and does not ask about that change again (START-13).
   - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
     `start_agent`, Shell `start -d` and Shell `resume -d`. Muse Code sets
     `MUSE_LAUNCHER_INSTALL=0` together with `MUSE_NO_AUTO_UPDATE=1` for these launches.

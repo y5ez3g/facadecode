@@ -827,7 +827,7 @@ entries and start only their explicit fake aliases. The settings turn off each C
 `WebSearch`, Codex's web search, and OpenCode's `webfetch` and `websearch`; Pi has none. All seats start at once;
 the daemon queues the excess (START-63). A seat is ready once it is idle with Facade's tools available, and a
 seat whose CLI ends before then fails the level. A question or an error on its screen can pass: the daemon answers a
-folder trust question for these unattended starts (SEC-4), a CLI can recover from an error, and `ready_seconds`
+CLI's startup question for these unattended starts (SEC-4), a CLI can recover from an error, and `ready_seconds`
 bounds the wait. The gateway gives each seat its own route: Claude Code uses Anthropic Messages, Codex uses
 Responses, and OpenCode and Pi use Chat Completions. It refuses any other model, records every request, and stops
 the round at the request cap or at the provider's first rate limit or refusal. Each request's outcome says how its

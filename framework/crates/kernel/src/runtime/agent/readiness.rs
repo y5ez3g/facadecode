@@ -633,13 +633,7 @@ impl AnswerStart {
                 let since = *absent_since.get_or_insert(now);
                 if now >= since + SCREEN_STILL {
                     self.phase = AnswerPhase::Done;
-                    facade_base::log::write(
-                        "daemon",
-                        "info",
-                        &format!(
-                            "#{agent_id}: its CLI's question about trusting the launch's folder was answered, as YOLO is on"
-                        ),
-                    );
+                    Self::log(agent_id, "info", "answered because YOLO is on");
                 }
             }
             return;
@@ -674,8 +668,10 @@ impl AnswerStart {
                     }
                 }
             }
-            AnswerPhase::Selection if now >= self.deadline => self.leave(agent_id,
-                "the selection did not show on the answer that trusts it while the screen was still"),
+            AnswerPhase::Selection if now >= self.deadline => self.leave(
+                agent_id,
+                "the expected answer was never shown as selected on a still screen",
+            ),
             _ => {}
         }
     }
@@ -686,13 +682,12 @@ impl AnswerStart {
 
     fn fail(&mut self, agent_id: &str, why: &str) {
         self.phase = AnswerPhase::Done;
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "#{agent_id}: its CLI's question about trusting the launch's folder was not answered: {why}"
-            ),
-        );
+        Self::log(agent_id, "warn", &format!("not answered: {why}"));
+    }
+
+    fn log(agent_id: &str, level: &str, outcome: &str) {
+        let line = format!("#{agent_id}: its CLI's startup question was {outcome}");
+        facade_base::log::write("daemon", level, &line);
     }
 }
 

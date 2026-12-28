@@ -189,7 +189,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 
 YOLO on lets Facade Framework bypass a CLI's permissions and sandbox where supported. With YOLO off, the CLI applies its
 own permissions and sandbox. MCP `start_agent` and Shell `start -d` and `resume -d` are unattended launches. The destination
-Facade home's YOLO setting can authorize Facade Framework to answer their native startup trust questions. For a foreground
+Facade home's YOLO setting can authorize Facade Framework to answer their native startup questions. For a foreground
 Shell launch or a VS Code launch, the person answers those questions. Facade Framework turns off updates where the CLI offers a
 per-run control for an unattended launch, in either YOLO mode. The CLI handles updates in attended launches. Both YOLO
 modes waive Facade Framework tool confirmations for every CLI. Questions a CLI asks the person remain available in both modes.

@@ -133,6 +133,7 @@ impl Footer {
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
+    use facade_kernel::interface::reading::startup;
     use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
@@ -237,6 +238,48 @@ mod tests {
         // Codex wraps the longest hint in a terminal 40 columns wide.
         let wrapped = ["  enter continue · esc use session ·", "  ⌃c quit"];
         assert_eq!(wait_on("codex", 40, &wrapped), Some(WaitKind::Unknown));
+    }
+
+    /// MSG-59. The question about switching models, as Codex 0.180.0's source code draws it. It
+    /// offers the current model only while that model is available. The name of Ctrl+C is the one
+    /// for macOS, Linux or Windows. The hint for scrolling starts with the same keys but asks
+    /// nothing.
+    #[test]
+    fn msg_59_the_question_about_switching_models_is_a_wait() {
+        let question = ["  Meet a newer model", ""];
+        let answers = ["› 1. Try new model", "  2. Use existing model", ""];
+        for quit in ["⌃c", "^c", "ctrl+c"] {
+            for (verb, answers) in [("confirm", &answers[..]), ("continue", &[][..])] {
+                let hint = format!("  enter/esc {verb} · {quit} quit");
+                let rows = [&question[..], answers, &[hint.as_str()]].concat();
+                let wait = wait_on("codex", 80, &rows);
+                assert_eq!(wait, Some(WaitKind::Unknown), "{hint}");
+            }
+        }
+        let scrolled = [
+            "› Ask Codex to do anything",
+            "",
+            "  model · /work",
+            "  enter/esc latest · ? shortcuts",
+        ];
+        assert_eq!(wait_on("codex", 80, &scrolled), None);
+    }
+
+    /// START-13. The rule finds the answer that keeps the current model, and takes it for selected
+    /// only with the marker in front of it. Codex offers no such answer once the model is no longer
+    /// available, so nothing is pressed then.
+    #[test]
+    fn start_13_codex_keeps_its_model_when_it_asks_about_a_newer_one() {
+        let question = startup(built_in("codex")).question.as_ref().unwrap();
+        let found = |rows: &[&str]| {
+            [&question.shown, &question.answer, &question.selected]
+                .map(|pattern| rows.iter().any(|row| pattern.is_match(row)))
+        };
+        let opened = ["› 1. Try new model", "  2. Use existing model"];
+        assert_eq!(found(&opened), [true, true, false]);
+        let moved = ["  1. Try new model", "› 2. Use existing model"];
+        assert_eq!(found(&moved), [true, true, true]);
+        assert_eq!(found(&["  enter/esc continue · ⌃c quit"]), [false; 3]);
     }
 
     #[test]

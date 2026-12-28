@@ -61,7 +61,7 @@
 	// - YOLO: Facade Framework translates this single switch into each CLI's native approval and sandbox options.
 	// - Unattended launches: MCP start_agent and Shell start -d and resume -d use the CLI's per-run
 	//   update control where available. With YOLO on, Facade Framework also handles supported native startup
-	//   trust questions for those launches.
+	//   questions for those launches.
 	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade Framework data folder. On macOS and
 	//   Linux, only your account can read them.
 	// - Run configuration: Facade Framework stores most generated files in the run's folder. Some
@@ -187,9 +187,12 @@
 		// - For an unattended launch, Facade Framework passes -c check_for_update_on_startup=false.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --dangerously-bypass-approvals-and-sandbox. For an unattended
-		//   launch, Facade Framework also passes -c projects=... to trust the workspace for this run only,
-		//   and acknowledges model migration notices in that run's options.
+		// - When YOLO is on, Facade Framework passes --dangerously-bypass-approvals-and-sandbox. For an
+		//   unattended launch with YOLO on, Facade Framework also passes -c projects=... to trust the workspace
+		//   for this run only. If Codex asks during that launch whether to switch to a newer model, Facade
+		//   Framework selects "Use existing model" only if Codex offers that option. Codex saves this choice in
+		//   your own Codex settings. It does not ask about that change again, even when you start Codex
+		//   yourself.
 		// - When YOLO is off, Facade Framework adds no options, and Codex keeps its own approval rules and
 		//   sandbox.
 		//
