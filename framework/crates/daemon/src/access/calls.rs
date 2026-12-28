@@ -789,18 +789,28 @@ impl Access {
         agent.runs()?.type_in(typing, wait).await
     }
 
+    /// The machine to pass a call on to, taken out of its `scope`. None if this machine answers it,
+    /// as it does every call another machine forwarded.
+    fn other_machine(
+        &self,
+        scope: &mut Option<wire::SingleMachineScope>,
+        forwarded: bool,
+    ) -> Result<Option<String>, ErrorBody> {
+        if forwarded {
+            return Ok(None);
+        }
+        let machine = api::single_machine(scope.take());
+        let id = self.network.machine_for(machine.as_deref())?;
+        Ok(id.filter(|id| id != self.records.machine_id()))
+    }
+
     async fn cli_list_request(
         &self,
         caller: &Caller,
         mut args: wire::CliListArgs,
         forwarded: bool,
     ) -> Result<Value, ErrorBody> {
-        if !forwarded
-            && let Some(id) = self
-                .network
-                .machine_for(api::single_machine(args.scope.take()).as_deref())?
-            && id != self.records.machine_id()
-        {
+        if let Some(id) = self.other_machine(&mut args.scope, forwarded)? {
             self.network
                 .open_route(&id, caller, RemoteStart::WakeOnly)
                 .await?;
@@ -827,12 +837,7 @@ impl Access {
         mut args: wire::LocationListArgs,
         forwarded: bool,
     ) -> Result<Value, ErrorBody> {
-        if !forwarded
-            && let Some(id) = self
-                .network
-                .machine_for(api::single_machine(args.scope.take()).as_deref())?
-            && id != self.records.machine_id()
-        {
+        if let Some(id) = self.other_machine(&mut args.scope, forwarded)? {
             self.network
                 .open_route(&id, caller, RemoteStart::WakeOnly)
                 .await?;
@@ -852,12 +857,7 @@ impl Access {
         forwarded: bool,
     ) -> Result<Value, ErrorBody> {
         require_person(caller)?;
-        if !forwarded
-            && let Some(id) = self
-                .network
-                .machine_for(api::single_machine(args.scope.take()).as_deref())?
-            && id != self.records.machine_id()
-        {
+        if let Some(id) = self.other_machine(&mut args.scope, forwarded)? {
             self.network
                 .open_route(&id, caller, RemoteStart::WakeOnly)
                 .await?;

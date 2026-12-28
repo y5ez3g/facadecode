@@ -167,8 +167,7 @@ async fn start(
 ) -> Value {
     let (cols, rows) = DEFAULT_TERMINAL_SIZE;
     let mut size = Size { cols, rows };
-    let mut folder = optional(arguments, "folder");
-    let mut folder_is_default = false;
+    let folder = optional(arguments, "folder");
     let mut env = None;
     if actor.kind == AgentKind::Managed {
         let inspect = DaemonCall::AgentInspect(AgentTargetArgs {
@@ -181,10 +180,6 @@ async fn start(
             Ok(CallResult::Inspected(inspected, colors)) => {
                 size = inspected.agent.size.unwrap_or(size);
                 env = launch_environment(Some(&colors), false);
-                if folder.is_none() {
-                    folder = Some(inspected.agent.cwd);
-                    folder_is_default = true;
-                }
             }
             Ok(_) => {
                 return envelope::failure(
@@ -199,7 +194,8 @@ async fn start(
         cli: text(arguments, "cli"),
         size,
         args: Vec::new(),
-        folder_is_default,
+        // Without a folder, the start takes the caller's here and the home folder elsewhere.
+        folder_is_default: folder.is_none() && actor.kind == AgentKind::Managed,
         folder,
         scope: optional(arguments, "machine")
             .map(|machine| SingleMachineScope::Machine { machine }),
