@@ -1,39 +1,27 @@
-//! The listed agents, and what their runs report.
+//! Maintains the list of local agents and manages their numbers and names.
 //!
 //! The daemon keeps an agent's record; what runs the agent keeps its status. [`AgentHandle`] joins
 //! the two each time it is asked, and publishes them under the record's lock, so that publications
 //! follow the state of an accepted stop (DAPI-19).
-//!
-//! Each installed run has one task that takes its events in order. What an event asks to be saved
-//! is saved in a task of its own, so that changes go out meanwhile. The run waits for it: no resume
-//! and no removal begins before the exit is saved.
 
-use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::{
     AgentLabel, AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper,
 };
-use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
-use facade_base::task::blocking_in_place;
-use facade_base::test_points::{gate_for_test, pause_for_test};
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::process::{ProcessExit, ProcessState};
 use facade_kernel::runtime::{
-    Agent, Event, Events, Incident, Receipt, Refusal, RunEnd, RunId, Status, ToolsConnection,
-    ToolsStage,
+    Agent, Incident, Refusal, RunId, Status, ToolsConnection, ToolsStage,
 };
 use tokio::sync::{broadcast, watch};
 
-use crate::Daemon;
-use crate::bus::messages::Due;
-use crate::control::resume::SessionNameRead;
-use crate::records::lifecycle::{Work, WorkGuard};
-use crate::records::{api, log};
+use crate::records::{Records, api};
 
-/// The wait before an exit that could not be saved is saved again, doubled each time up to the
-/// longest.
-const EXIT_RETRY: Duration = Duration::from_millis(500);
-const LONGEST_EXIT_RETRY: Duration = Duration::from_secs(30);
+/// The queued agent changes allowed before a client must get a complete list instead.
+pub(crate) const MAX_QUEUED_AGENT_CHANGES: usize = 1024;
 
 /// One listed agent. A copy is the same agent.
 #[derive(Clone)]
@@ -52,8 +40,10 @@ struct Listed {
     record: Mutex<Record>,
     /// What the runs need someone for.
     incident: watch::Sender<Incident>,
-    /// Serializes adoption, stop, removal and resume.
+    /// The lock that serializes adoption, stop, removal and resume. Only `control` acquires it.
     run_change: Arc<tokio::sync::Mutex<()>>,
+    /// Changes for clients following the `agents` topic.
+    changes: broadcast::Sender<AgentsUpdate>,
 }
 
 struct Record {
@@ -166,34 +156,12 @@ impl StopTicket {
 }
 
 impl AgentHandle {
-    /// An agent that `runs` runs, started by the CLI rule named `rule` and, where its installed run
-    /// was started with a prompt, with message `start_prompt`.
-    pub(crate) fn new(
-        runs: Agent,
-        agent: ManagedAgent,
-        rule: Option<String>,
-        start_prompt: Option<u64>,
-    ) -> AgentHandle {
-        let start_prompt = start_prompt.map(|number| (runs.input_run(), number));
-        Self::of(Some(runs), agent, rule, start_prompt)
-    }
-
-    /// A guest. Nothing of Facade Framework's runs it: what is asked of its terminal is refused.
-    pub(crate) fn guest(agent: ManagedAgent) -> AgentHandle {
-        Self::of(None, agent, None, None)
-    }
-
-    /// Records used by tests that project agent state without starting actors or CLIs.
-    #[cfg(test)]
-    pub(crate) fn for_record(agent: ManagedAgent, rule: String) -> AgentHandle {
-        Self::of(None, agent, Some(rule), None)
-    }
-
-    fn of(
+    fn new(
         runs: Option<Agent>,
         agent: ManagedAgent,
         rule: Option<String>,
         start_prompt: Option<(RunId, u64)>,
+        changes: broadcast::Sender<AgentsUpdate>,
     ) -> AgentHandle {
         let incident = runs
             .as_ref()
@@ -210,6 +178,7 @@ impl AgentHandle {
             }),
             incident: watch::channel(incident).0,
             run_change: Arc::default(),
+            changes,
         }))
     }
 
@@ -336,11 +305,11 @@ impl AgentHandle {
 
     /// Tells the `agents` topic the record as it gives it now (DAPI-13, DAPI-19), and whoever
     /// follows the agent's incidents.
-    pub(crate) fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
-        self.publish_record(&self.0.record.lock().unwrap(), changes);
+    pub(crate) fn publish(&self) {
+        self.publish_record(&self.0.record.lock().unwrap());
     }
 
-    fn publish_record(&self, record: &Record, changes: &broadcast::Sender<AgentsUpdate>) {
+    fn publish_record(&self, record: &Record) {
         if record.removed {
             return;
         }
@@ -350,31 +319,27 @@ impl AgentHandle {
                 std::mem::replace(incident, status.incident) != status.incident
             });
         }
-        let _ = changes.send(AgentsUpdate::Updated {
+        let _ = self.0.changes.send(AgentsUpdate::Updated {
             agent: Box::new(record.published(status.as_ref())),
         });
     }
 
     /// The agent is off the list and its record deleted: tells the `agents` topic, which hears
     /// nothing of it after this.
-    pub(crate) fn removed(&self, changes: &broadcast::Sender<AgentsUpdate>) {
+    pub(crate) fn removed(&self) {
         let mut record = self.0.record.lock().unwrap();
         record.removed = true;
-        let _ = changes.send(AgentsUpdate::Removed {
+        let _ = self.0.changes.send(AgentsUpdate::Removed {
             agent_id: self.0.id.clone(),
             machine_id: record.agent.machine_id.clone(),
         });
     }
 
     /// Records a committed name and tells the `agents` topic.
-    pub(crate) fn rename(
-        &self,
-        name: String,
-        changes: &broadcast::Sender<AgentsUpdate>,
-    ) -> ManagedAgent {
+    pub(crate) fn rename(&self, name: String) -> ManagedAgent {
         let mut record = self.0.record.lock().unwrap();
         record.agent.name = name;
-        self.publish_record(&record, changes);
+        self.publish_record(&record);
         let status = self.0.runs.as_ref().map(Agent::status);
         record.info(status.as_ref())
     }
@@ -394,7 +359,6 @@ impl AgentHandle {
     pub(crate) fn accept_stop(
         &self,
         stopper: Option<Stopper>,
-        changes: &broadcast::Sender<AgentsUpdate>,
     ) -> Option<(Arc<StopTicket>, ManagedAgent, bool)> {
         let runs = self.0.runs.as_ref()?;
         let mut record = self.0.record.lock().unwrap();
@@ -418,23 +382,19 @@ impl AgentHandle {
             reply: watch::channel(None).0,
         });
         record.stop = Some(stop.clone());
-        self.publish_record(&record, changes);
+        self.publish_record(&record);
         Some((stop, info, true))
     }
 
     /// LIFE-12: Clears the settled stop. A run that it did not end shows as running again.
-    pub(crate) fn finish_stop(
-        &self,
-        stop: &Arc<StopTicket>,
-        changes: &broadcast::Sender<AgentsUpdate>,
-    ) {
+    pub(crate) fn finish_stop(&self, stop: &Arc<StopTicket>) {
         let mut record = self.0.record.lock().unwrap();
         let current = record.stop.as_ref();
         if current.is_some_and(|current| Arc::ptr_eq(current, stop)) {
             record.stop = None;
             let runs = self.0.runs.as_ref();
             if runs.is_some_and(|runs| runs.status().process == ProcessState::Running) {
-                self.publish_record(&record, changes);
+                self.publish_record(&record);
             }
         }
     }
@@ -450,7 +410,7 @@ impl AgentHandle {
 
     /// DAPI-21: A queued stop of run `run`, which ended, keeps the run's final record through a
     /// subsequent resume.
-    fn keep_end(&self, run: RunId) {
+    pub(crate) fn keep_end(&self, run: RunId) {
         self.read(|record, status| {
             if let (Some(stop), Some(status)) = (&record.stop, status)
                 && stop.run == run
@@ -463,313 +423,321 @@ impl AgentHandle {
     }
 }
 
-impl Daemon {
-    /// Takes what the run that `agent` has installed now reports, until nothing reports of it any
-    /// more. `draining` says that its exit is saved, and its last output is still to be read.
-    pub(crate) fn follow_run(self: &Arc<Self>, agent: AgentHandle, events: Events, draining: bool) {
-        let ending = draining
-            .then(|| self.lifecycle.begin(Work::ExitCommit))
-            .flatten();
-        tokio::spawn(take_events(Arc::downgrade(self), agent, events, ending));
+impl Records {
+    /// The listed agents, in number order.
+    pub(crate) fn agents(&self) -> Vec<AgentHandle> {
+        let mut agents: Vec<AgentHandle> = self.agents.lock().unwrap().values().cloned().collect();
+        agents.sort_by_key(|agent| api::agent_number(agent.id()));
+        agents
     }
 
-    /// Saves the session that the CLI reports in `agent`'s run `run`, then learns its name.
-    async fn save_session(
-        self: Arc<Self>,
-        agent: AgentHandle,
-        run: RunId,
-        session: Option<String>,
-        receipt: Receipt,
-    ) {
-        gate_for_test("before-session-commit");
-        let (store, id, saving) = (self.store.clone(), agent.id().to_owned(), session.clone());
-        if let Err(error) =
-            api::blocking(move || store.record_session(&id, saving.as_deref())).await
+    /// The listed agents' records, in number order.
+    pub(crate) fn agent_infos(&self) -> Vec<ManagedAgent> {
+        self.agents().iter().map(AgentHandle::info).collect()
+    }
+
+    /// The agent with ID `id`, if it is listed.
+    pub(crate) fn agent(&self, id: &str) -> Option<AgentHandle> {
+        self.agents.lock().unwrap().get(id).cloned()
+    }
+
+    /// Adds `agents` to the list, releases any reservation for `held_name` and runs `work` before
+    /// unlocking the list. `work` must not read the list again, call a `Bus` method or acquire any
+    /// of the calling module's locks (ARCH-5).
+    pub(crate) fn list<T>(
+        &self,
+        agents: impl IntoIterator<Item = AgentHandle>,
+        held_name: Option<&str>,
+        work: impl FnOnce() -> T,
+    ) -> T {
+        let mut listed = self.agents.lock().unwrap();
+        listed.extend(
+            agents
+                .into_iter()
+                .map(|agent| (agent.id().to_owned(), agent)),
+        );
+        if let Some(name) = held_name {
+            self.release_name(name);
+        }
+        work()
+    }
+
+    /// Removes agent `id` from the list. The caller announces the removal.
+    pub(crate) fn unlist(&self, id: &str) -> Option<AgentHandle> {
+        self.agents.lock().unwrap().remove(id)
+    }
+
+    /// Saves and announces the new name of Guest `id`. Returns the updated record and the previous
+    /// name.
+    pub(crate) fn rename_guest(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<(ManagedAgent, String), ErrorBody> {
+        let agents = self.agents.lock().unwrap();
+        let gone = || ErrorBody::new(Reason::NotFound, "The guest is no longer connected");
+        let guest = agents.get(id).ok_or_else(gone)?;
+        let previous = guest.info().name;
+        if !self
+            .store
+            .guest_table()
+            .rename_guest(id, name)
+            .map_err(ErrorBody::internal)?
         {
-            log(
-                "warn",
-                &format!(
-                    "could not save the session of {}: {}",
-                    agent.id(),
-                    error.message
-                ),
-            );
-            return;
+            return Err(gone());
         }
-        receipt.sign();
-        if let Some(session) = session {
-            let read = SessionNameRead::Captured(session);
-            self.learn_name_in_run(agent, run, read).await;
-        }
+        Ok((guest.rename(name.to_owned()), previous))
     }
 
-    /// Learns the name of the session, unless another run than `run` is installed by now.
-    async fn learn_name_in_run(
-        self: Arc<Self>,
-        agent: AgentHandle,
-        run: RunId,
-        read: SessionNameRead,
-    ) {
-        if agent.run() == Some(run) {
-            self.learn_session_name(&agent, read).await;
-        }
+    /// An agent that `runs` runs, started by the CLI rule named `rule` and, where its installed run
+    /// was started with a prompt, with message `start_prompt`.
+    pub(crate) fn managed(
+        &self,
+        runs: Agent,
+        agent: ManagedAgent,
+        rule: Option<String>,
+        start_prompt: Option<u64>,
+    ) -> AgentHandle {
+        let start_prompt = start_prompt.map(|number| (runs.input_run(), number));
+        AgentHandle::new(Some(runs), agent, rule, start_prompt, self.changes.clone())
     }
 
-    /// An older Keeper acknowledges its stop on the link only: that evidence is saved, before the
-    /// run's exit can be.
-    fn save_creator_stop(&self, id: &str, process: &ProcessIdentity) {
-        if let Err(error) = blocking_in_place(|| self.store.record_creator_stop(id, process)) {
-            log("warn", &format!("{error:#}"));
-        }
+    /// A guest. Nothing of Facade Framework's runs it: what is asked of its terminal is refused.
+    pub(crate) fn guest(&self, agent: ManagedAgent) -> AgentHandle {
+        AgentHandle::new(None, agent, None, None, self.changes.clone())
     }
 
-    /// Saves how `agent`'s run ended, with the notice its creator gets, retrying until the store
-    /// takes it. The run is held until then.
-    async fn save_exit(self: Arc<Self>, agent: AgentHandle, end: RunEnd, receipt: Receipt) {
-        pause_for_test("before-exit-commit");
-        let notice = self.creator_end_notice(&agent, &end);
-        let first_prompt = agent.start_prompt();
-        let mut delay = EXIT_RETRY;
-        let saved = loop {
-            let due = Due::now();
-            let local = notice
-                .as_ref()
-                .filter(|(creator, _)| creator.machine_id == self.machine_id)
-                .map(|(creator, notice)| self.local_notice(creator, notice, &due));
-            let result = match local.transpose() {
-                Ok(local) => {
-                    let (daemon, id, exit) =
-                        (self.clone(), agent.id().to_owned(), end.exit.clone());
-                    api::blocking(move || {
-                        let (messages, store) = (&daemon.messages, &daemon.store);
-                        messages.record_exit(store, &id, &exit, first_prompt, local, &due)
-                    })
-                    .await
-                }
-                Err(error) => Err(error),
-            };
-            match result {
-                Ok(saved) => break saved,
-                Err(error) => {
-                    self.lifecycle.delay_exit(&format!(
-                        "could not save the exit of {}: {}",
-                        agent.id(),
-                        error.message
-                    ));
-                    tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(LONGEST_EXIT_RETRY);
-                }
-            }
+    /// Records used by tests that project agent state without starting actors or CLIs.
+    #[cfg(test)]
+    pub(crate) fn for_record(&self, agent: ManagedAgent, rule: String) -> AgentHandle {
+        AgentHandle::new(None, agent, Some(rule), None, self.changes.clone())
+    }
+
+    /// Subscribes to changes to the local agent list.
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<AgentsUpdate> {
+        self.changes.subscribe()
+    }
+
+    /// Notifies clients watching the `agents` topic when a Guest joins or leaves.
+    pub(crate) fn announce(&self, update: AgentsUpdate) {
+        let _ = self.changes.send(update);
+    }
+
+    pub(crate) fn active_count(&self) -> usize {
+        self.agents()
+            .iter()
+            .filter(|agent| {
+                let info = agent.info();
+                !info.guest && info.process == ProcessState::Running
+            })
+            .count()
+    }
+
+    pub(crate) fn caller_name(&self, caller: &Caller) -> Option<String> {
+        let Caller::Agent { agent, .. } = caller else {
+            return None;
         };
-        if saved
-            && let Some((creator, notice)) = notice
-            && creator.machine_id != self.machine_id
-        {
-            self.route_notice(creator, notice);
-        }
-        self.lifecycle.clear_exit_delay();
-        receipt.sign();
+        (agent.machine_id == self.machine_id)
+            .then(|| self.agent(&agent.agent_id))
+            .flatten()
+            .map(|handle| handle.info().name)
     }
 
-    /// Gives unused database storage back once every run is let go.
-    async fn release_store_cache(&self) {
-        if self.runtime.busy().is_none() {
-            let store = self.store.clone();
-            if let Err(error) = api::blocking(move || store.release_cache()).await {
-                log("warn", &error.message);
+    /// The ID of a new agent, such as `a7`: commits the next number on a blocking worker. A start
+    /// that fails later still uses its number up, so no ID is ever given twice.
+    pub(crate) async fn next_id(&self) -> Result<String, ErrorBody> {
+        let numbers = self.store.number_table();
+        let number = tokio::task::spawn_blocking(move || numbers.allocate_number())
+            .await
+            .map_err(|err| ErrorBody::new(Reason::Internal, err.to_string()))?
+            .map_err(|err| ErrorBody::new(Reason::Internal, format!("{err:#}")))?;
+        Ok(format!("a{number}"))
+    }
+
+    /// Reserves a default name (LIFE-9). Checks local reservations, the names of running local
+    /// agents and `remote_names`. Holds the agent list lock from the start of the check until the
+    /// name is reserved. Reuses a name only when all names are taken.
+    pub(crate) fn reserve_name(
+        &self,
+        remote_names: Vec<String>,
+        names: Option<&[String]>,
+    ) -> String {
+        let agents = self.agents.lock().unwrap();
+        let mut taken = remote_names;
+        taken.extend(agents.values().filter_map(|agent| {
+            let info = agent.info();
+            (info.process == ProcessState::Running).then_some(info.name)
+        }));
+        let mut reserved = self.reserved.lock().unwrap();
+        let name = default_name(
+            taken.iter().chain(reserved.keys()).map(String::as_str),
+            names,
+        );
+        *reserved.entry(name.clone()).or_default() += 1;
+        name
+    }
+
+    /// Releases one reservation after its agent is listed or the operation fails.
+    pub(crate) fn release_name(&self, name: &str) {
+        let mut reserved = self.reserved.lock().unwrap();
+        if let Some(count) = reserved.get_mut(name) {
+            *count -= 1;
+            if *count == 0 {
+                reserved.remove(name);
             }
         }
+    }
+
+    /// Remembers agents whose records this version cannot read, so their runs are left alone.
+    pub(crate) fn keep_unreadable(&self, ids: HashSet<String>) {
+        self.unreadable.lock().unwrap().extend(ids);
+    }
+
+    /// Whether agent `id` has a record this version cannot read.
+    pub(crate) fn is_unreadable(&self, id: &str) -> bool {
+        self.unreadable.lock().unwrap().contains(id)
     }
 }
 
-/// Takes the events of a run of `agent` in order. The daemon stays while `ending`, from the run's
-/// exit until its last output was read.
-async fn take_events(
-    daemon: Weak<Daemon>,
-    agent: AgentHandle,
-    mut events: Events,
-    mut ending: Option<WorkGuard>,
-) {
-    let run = events.run();
-    let mut ended = false;
-    while let Some(event) = events.recv().await {
-        let Some(daemon) = daemon.upgrade() else {
-            return;
-        };
-        match event {
-            Event::StatusChanged => agent.publish(&daemon.changes),
-            Event::SessionChanged { session, receipt } => {
-                tokio::spawn(daemon.save_session(agent.clone(), run, session, receipt));
-            }
-            Event::SessionConfirmed => {
-                let read = SessionNameRead::Refresh;
-                tokio::spawn(daemon.learn_name_in_run(agent.clone(), run, read));
-            }
-            Event::CreatorStopAccepted(process) => daemon.save_creator_stop(agent.id(), &process),
-            Event::Exited { end, receipt } => {
-                ended = true;
-                ending = daemon.lifecycle.begin(Work::ExitCommit);
-                agent.keep_end(run);
-                tokio::spawn(daemon.save_exit(agent.clone(), end, receipt));
-            }
-            Event::Drained => {
-                if ended {
-                    // DAPI-17: the agent's end is the last moment its session name is read.
-                    let (daemon, agent) = (daemon.clone(), agent.clone());
-                    tokio::spawn(async move {
-                        let last = SessionNameRead::Refresh;
-                        daemon.learn_session_name(&agent, last).await;
-                    });
-                }
-                daemon.release_store_cache().await;
-                ending = None;
-            }
-        }
-    }
-    drop(ending);
+/// Picks a name from the configured pool, or the built-in pool when no names are configured.
+/// Prefer an unused name, comparing without case and surrounding spaces.
+fn default_name<'a>(taken: impl Iterator<Item = &'a str>, names: Option<&[String]>) -> String {
+    let folded = |name: &str| trimmed(name).to_lowercase();
+    let taken: HashSet<String> = taken.map(folded).collect();
+    let configured: Vec<&str> = names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| trimmed(name))
+        .filter(|name| !name.is_empty())
+        .collect();
+    let pool = if configured.is_empty() {
+        DEFAULT_NAMES.as_slice()
+    } else {
+        configured.as_slice()
+    };
+    let free: Vec<&str> = pool
+        .iter()
+        .copied()
+        .filter(|name| !taken.contains(&name.to_lowercase()))
+        .collect();
+    let choices = if free.is_empty() { pool } else { &free };
+    let pick = facade_base::system::random_u64() % choices.len() as u64;
+    choices[pick as usize].to_owned()
 }
+
+/// `name` without the spaces the editor trims.
+pub(crate) fn trimmed(name: &str) -> &str {
+    name.trim_matches(facade_base::texts::is_space)
+}
+
+/// The names agents get when they are started without one: short ASCII machine terms with distinct
+/// three-letter prefixes.
+const DEFAULT_NAMES: [&str; 140] = [
+    "Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
+    "Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
+    "Circuit", "Clamp", "Clutch", "Cobalt", "Cog", "Coil", "Compass", "Copper", "Crank", "Crystal",
+    "Dial", "Diode", "Dipole", "Drill", "Drone", "Dynamo", "Ember", "Engine", "Fiber", "Filament",
+    "Flange", "Flux", "Fuse", "Gadget", "Gauge", "Gear", "Gimbal", "Gizmo", "Glide", "Grommet",
+    "Gyro", "Hammer", "Helix", "Hertz", "Hinge", "Hover", "Ion", "Jack", "Jet", "Jolt", "Joule",
+    "Kelvin", "Kite", "Knob", "Laser", "Latch", "Lens", "Lever", "Lumen", "Lux", "Magneto", "Mech",
+    "Meter", "Modem", "Motor", "Nano", "Neon", "Nibble", "Nickel", "Nova", "Nozzle", "Ohm",
+    "Optic", "Orbit", "Photon", "Pilot", "Piston", "Pivot", "Pixel", "Plasma", "Plug", "Prism",
+    "Probe", "Pulse", "Pump", "Pylon", "Quark", "Radar", "Ratchet", "Rebar", "Relay", "Rivet",
+    "Rocket", "Rotor", "Rover", "Rudder", "Scout", "Sensor", "Servo", "Shaft", "Shuttle", "Solder",
+    "Sonar", "Spark", "Spindle", "Spoke", "Spring", "Stator", "Strut", "Stylus", "Throttle",
+    "Torque", "Tractor", "Turbo", "Valve", "Vapor", "Visor", "Volt", "Vortex", "Watt", "Wedge",
+    "Weld", "Widget", "Winch", "Wrench", "Yoke", "Zap", "Zener", "Zinc",
+];
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::message::{DeliveryFailure, DeliveryStatus, FACADE, Message};
-    use facade_base::terminal::TestCli;
-    use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::test_support::{lose_actor, report_exit};
-    use tokio::sync::oneshot;
-    use tokio::time::{Instant, timeout};
 
     use super::*;
-    use crate::bus::messages::Change;
-    use crate::test_support::{FIVE_SECONDS, daemon, exit_with, message, pixel, run_over};
 
-    /// Whether the store holds an exit of `agent`: it takes only the first one.
-    fn exit_is_saved(daemon: &Daemon, agent: &AgentHandle) -> bool {
-        let another = daemon.store.record_exit(agent.id(), &exit_with(99), None);
-        !another.unwrap().0
-    }
-
-    /// Waits until the CLI has read `wanted`, on a thread, as the read blocks.
-    async fn cli_reads(cli: &TestCli, wanted: &'static [u8]) {
-        let mut side = cli.try_clone().unwrap();
-        let (told, read) = oneshot::channel();
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            while !bytes.ends_with(wanted) {
-                let mut byte = [0];
-                match side.read_input(&mut byte) {
-                    Ok(1..) => bytes.push(byte[0]),
-                    _ => return,
-                }
-            }
-            let _ = told.send(());
-        });
-        timeout(FIVE_SECONDS, read)
-            .await
-            .expect("the CLI reads the input in time")
-            .expect("the terminal stays open");
-    }
-
-    /// An exit the store refuses holds the run until the store takes it. It is then saved once,
-    /// with one notice to the creator.
-    #[tokio::test]
-    async fn a_run_is_held_until_the_store_takes_its_exit() {
-        let folder = TestFolder::new("exit-refused-by-store");
-        let daemon = daemon(&folder).await;
-        let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
-
-        daemon.store.set_read_only(true);
-        report_exit(&daemon.runtime, "a1", exit_with(23));
-        // Longer than the output drains and than the first wait before another try.
-        let refused = EXIT_RETRY * 5 / 2;
-        let over = timeout(refused, agent.runs().unwrap().wait_drained()).await;
-        assert!(over.is_err(), "the run was let go of with its exit unsaved");
-        assert_eq!(agent.exit(), Some(exit_with(23)));
-        assert!(daemon.messages.inbox("a2").is_empty());
-
-        daemon.store.set_read_only(false);
-        let drained = run_over(&agent).await;
-        assert!(exit_is_saved(&daemon, &agent));
-        let notices = daemon.messages.inbox("a2");
-        let [notice] = notices.as_slice() else {
-            panic!("the exit is saved with one notice: {notices:?}");
-        };
-        assert_eq!(notice.from, FACADE);
-        assert!(notice.text.contains("with exit code 23"), "{}", notice.text);
-        drained.remove().await;
-    }
-
-    /// A message whose paste has begun, and which nothing confirmed, gets its result before the
-    /// exit that cut it off is saved.
-    #[tokio::test]
-    async fn a_message_cut_off_by_an_exit_is_settled_before_the_exit_is_saved() {
-        let folder = TestFolder::new("exit-after-settlement");
-        let daemon = daemon(&folder).await;
-        let (agent, mut cli) = pixel(&daemon, Some("a2"), false).await;
-        // The CLI reports that it has started: a message no longer waits for that (MSG-28).
-        cli.write_output(b"\x1b]7501;state=idle\x07").unwrap();
-        let sent = Message {
-            from: "a2".into(),
-            ..message(0, "a1")
-        };
-        let (sent, _settled) = daemon.messages.post_new(sent);
-        let due = Instant::now() + Duration::from_secs(30);
-        assert!(daemon.hand_to_typist(&agent, &sent, due, false).await);
-        cli_reads(&cli, "\x1b[200~📨\x1b[201~".as_bytes()).await;
-        let pending = daemon.store.message_table().pending_messages().unwrap();
-        let [pasted] = pending.as_slice() else {
-            panic!("one message is pending");
-        };
-        assert_eq!(pasted.message.message_id, sent.message_id);
-        assert!(pasted.paste.is_some(), "the paste is recorded");
-
-        // The notice to the creator is committed with the exit.
-        let mut changes = daemon.messages.subscribe();
-        report_exit(&daemon.runtime, "a1", exit_with(0));
-        let mut result = None;
-        let notice = timeout(FIVE_SECONDS, async {
-            loop {
-                match changes.recv().await.unwrap() {
-                    Change::Updated(message) if message.to == "a2" => break message,
-                    Change::Updated(message) => result = Some(message.delivery),
-                    Change::Removed { .. } => {}
-                }
-            }
-        })
-        .await
-        .expect("the exit is saved");
-        assert_eq!(notice.from, FACADE);
-        let result = result.expect("the message has its result before the exit is saved");
+    /// A name is one no agent has while one is left, ignoring case and surrounding spaces.
+    /// A full pool can repeat a name, and an empty configured pool uses the built-in names.
+    #[test]
+    fn a_name_is_one_no_agent_has_while_one_is_left() {
+        let mut taken: Vec<String> = DEFAULT_NAMES[1..]
+            .iter()
+            .map(|name| format!(" {} ", name.to_uppercase()))
+            .collect();
         assert_eq!(
-            (result.status, result.reason),
-            (DeliveryStatus::Failure, Some(DeliveryFailure::Ended))
+            default_name(taken.iter().map(String::as_str), None),
+            DEFAULT_NAMES[0],
+            "the unused name, ignoring case and spaces"
         );
-        let drained = run_over(&agent).await;
-        assert!(exit_is_saved(&daemon, &agent));
-        drained.remove().await;
+        taken.push(DEFAULT_NAMES[0].to_string());
+        let repeated = default_name(taken.iter().map(String::as_str), None);
+        assert!(
+            DEFAULT_NAMES.contains(&repeated.as_str()),
+            "every one taken"
+        );
+        let names = ["Ada".to_string(), "Bo".to_string()];
+        assert_eq!(default_name(["ADA"].into_iter(), Some(&names)), "Bo");
+        assert_eq!(
+            default_name(["Ada", "Bo"].into_iter(), Some(&names[1..])),
+            "Bo",
+            "a full configured pool repeats a configured name"
+        );
+        assert_eq!(
+            default_name(
+                taken[0..taken.len() - 1].iter().map(String::as_str),
+                Some(&[])
+            ),
+            DEFAULT_NAMES[0],
+            "an empty configured pool uses the built-in pool"
+        );
+        // Spaces as the editor has them: a byte order mark is one
+        assert_eq!(
+            default_name(["\u{feff}Ada "].into_iter(), Some(&names)),
+            "Bo",
+            "taken, ignoring the editor's spaces"
+        );
     }
 
-    /// What runs an agent can stop by itself while the CLI runs on. The exit that follows is
-    /// saved all the same, with the notice the creator gets of it.
-    #[tokio::test]
-    async fn msg_25_life_31_an_exit_after_the_actor_stopped_by_itself_reaches_the_creator() {
-        let folder = TestFolder::new("exit-without-actor");
-        let daemon = daemon(&folder).await;
-        let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
-        lose_actor(agent.runs().unwrap()).await;
-        assert_eq!(agent.info().process, ProcessState::Running);
-
-        report_exit(&daemon.runtime, "a1", exit_with(0));
-        let drained = run_over(&agent).await;
-        assert!(exit_is_saved(&daemon, &agent));
-        let notices = daemon.messages.inbox("a2");
-        let [notice] = notices.as_slice() else {
-            panic!("the exit is saved with one notice: {notices:?}");
-        };
-        assert!(
-            notice.text.contains("ended with exit code 0"),
-            "{}",
-            notice.text
+    #[test]
+    fn the_settings_template_holds_the_defaults_and_lists_built_ins_in_order() {
+        let template = facade_base::settings::TEMPLATE;
+        let settings = facade_base::settings::parse(template, "facade.json").expect("it reads");
+        assert!(settings.yolo);
+        let names: Vec<&str> = settings
+            .names
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            names, DEFAULT_NAMES,
+            "the template lists the built-in names in order"
         );
-        drained.remove().await;
+        let built_ins =
+            facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
+        let mut remaining = built_ins.iter();
+        for member in &settings.clis {
+            assert!(
+                remaining.any(|id| id == &member.key),
+                "the template must list built-ins in rule order: {}",
+                member.key
+            );
+        }
+        let entries =
+            facade_kernel::interface::entries::read(crate::records::catalog::catalog(), &settings);
+        let all: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            all,
+            facade_drivers::test_support::names(|_| true),
+            "omitted entries keep their defaults"
+        );
+        for entry in entries.iter().take(built_ins.len()) {
+            assert!(entry.built_in && entry.enabled, "{}", entry.name);
+            assert_eq!(entry.problems, Vec::<String>::new(), "{}", entry.name);
+            assert_eq!(entry.icon, entry.name, "{} shows its own icon", entry.name);
+            assert!((entry.args.is_empty(), entry.env.is_empty()) == (true, true));
+            assert_eq!(
+                (&entry.program, &entry.model, &entry.effort),
+                (&None, &None, &None)
+            );
+        }
     }
 }

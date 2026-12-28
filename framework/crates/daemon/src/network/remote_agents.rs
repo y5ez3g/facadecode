@@ -73,6 +73,12 @@ impl Source {
 }
 
 impl Daemon {
+    /// Returns the names of running agents in the lists already received from connected machines
+    /// (LIFE-9).
+    pub(crate) fn running_names(&self) -> Vec<String> {
+        self.remote_agents.lock().unwrap().running_names()
+    }
+
     pub(crate) fn remote_agent_states(&self) -> Vec<AgentMachineState> {
         self.remote_agents
             .lock()
@@ -101,7 +107,7 @@ impl Daemon {
         }
         for row in machines
             .iter()
-            .filter(|row| row.machine_id != self.machine_id)
+            .filter(|row| row.machine_id != self.records.machine_id())
         {
             let id = &row.machine_id;
             let route = row.boot_id.clone().zip(row.route.clone());
@@ -229,7 +235,7 @@ impl Daemon {
         let watch = wire::ForwardParams {
             route: Vec::new(),
             caller: wire::Caller::Terminal {
-                machine_id: self.machine_id.clone(),
+                machine_id: self.records.machine_id().to_owned(),
             },
             request: wire::ForwardRequest::Watch(wire::WatchParams {
                 topic: wire::AgentsTopic::NAME.to_string(),
@@ -367,7 +373,9 @@ mod tests {
             machine("just-connected", None),
         ]));
         assert_eq!(
-            daemon.reserve_name(Some(&names)),
+            daemon
+                .records
+                .reserve_name(daemon.running_names(), Some(&names)),
             "Bo",
             "Worker 1 runs here and Ada on devbox, where Bo has ended"
         );

@@ -25,8 +25,7 @@ use tokio::io::BufReader;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::records::api::{self, Cancel};
-use crate::records::lifecycle::RelayLink;
-use crate::records::log;
+use crate::records::{RelayLink, log};
 
 pub(crate) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 
@@ -275,7 +274,7 @@ pub(crate) async fn serve_connection<S: Service>(service: Arc<S>, socket: Server
 async fn exit_on_signal() {
     facade_base::service::termination_requested().await;
     log("info", "shutdown requested; removing the daemon socket");
-    crate::remove_endpoints_and_exit()
+    crate::records::remove_endpoints_and_exit()
 }
 
 #[cfg(test)]

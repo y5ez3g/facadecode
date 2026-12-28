@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::records::store::GuestRecord;
+use crate::records::GuestRecord;
 
 /// A CLI and one of its sessions.
 pub(super) type SessionKey = (String, String);

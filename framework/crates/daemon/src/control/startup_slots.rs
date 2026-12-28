@@ -8,8 +8,8 @@ use std::{
 use facade_base::model::error::{ErrorBody, Reason};
 use tokio::sync::Semaphore;
 
+use crate::records::Lifecycle;
 use crate::records::api::Cancel;
-use crate::records::lifecycle::Lifecycle;
 
 /// START-63: each core starts up to two CLIs at once, so that a CLI among many still finishes
 /// starting within its 30 seconds (START-44), and a machine starts at most 32.

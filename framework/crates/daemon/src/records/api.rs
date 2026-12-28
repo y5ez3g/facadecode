@@ -9,13 +9,10 @@ use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineQueryStatus;
 use facade_base::model::machine::MachineState;
 use facade_base::model::message::{DeliveredVia, Message};
-use facade_base::model::terminal::TerminalColors;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
-
-use crate::control::start::StartRequest;
 
 pub(crate) fn error(reason: &str, message: impl Into<String>) -> api_v1::ErrorBody {
     api_v1::ErrorBody {
@@ -189,7 +186,7 @@ pub(crate) fn wire_ref(reference: &AgentRef) -> wire::AgentRef {
 }
 
 /// The number of agent ID `id`, such as 3 for `a3`, to sort by; the largest for anything else.
-pub(crate) fn agent_number(id: &str) -> u64 {
+pub(super) fn agent_number(id: &str) -> u64 {
     let digits = id.strip_prefix('a').unwrap_or("");
     digits.parse().unwrap_or(u64::MAX)
 }
@@ -214,7 +211,7 @@ pub(crate) fn rename(fields: &mut Map<String, Value>, old: &str, new: &str) {
     }
 }
 
-pub(crate) fn project_label(label: &mut Value) {
+fn project_label(label: &mut Value) {
     if let Some(fields) = label.as_object_mut() {
         let kind = if fields.get("state").and_then(Value::as_str) == Some("online") {
             "guest"
@@ -236,32 +233,6 @@ pub(crate) fn project_machine(
         }
     }
     machine
-}
-
-pub(crate) fn start_args(
-    args: wire::StartArgs,
-    result: Option<wire::MessageRef>,
-    colors: TerminalColors,
-) -> StartRequest {
-    StartRequest {
-        cli: args.cli,
-        args: args.args,
-        folder: args.folder,
-        worktree: args.worktree,
-        model: args.model,
-        effort: args.effort,
-        name: args.name,
-        prompt: args.prompt,
-        env: args.env.unwrap_or_default(),
-        from_login_shell: false,
-        cols: args.size.cols,
-        rows: args.size.rows,
-        colors,
-        call_id: args.call_id,
-        request_id: args.request_id,
-        result_message_id: result.as_ref().map(|result| result.message_id.clone()),
-        result_message_machine_id: result.map(|result| result.machine_id),
-    }
 }
 
 pub(crate) fn wire_label(label: AgentLabel) -> wire::AgentLabel {

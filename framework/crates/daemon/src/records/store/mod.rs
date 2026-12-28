@@ -39,7 +39,7 @@ use facade_kernel::interface::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
 
-use crate::records::{log, time_limits};
+use crate::records::{api, log, time_limits};
 
 pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use machines::{MachineObservation, SavedConnection, SavedReader, SavedSsh};
@@ -50,8 +50,6 @@ pub(crate) use messages::{
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
 use windows::WindowTable;
-
-use crate::records::api;
 
 /// The schema version written to SQLite's `user_version` after migration.
 pub const SCHEMA_VERSION: i64 = 10;
@@ -914,7 +912,7 @@ impl Store {
     }
 
     /// The handles of the tables the daemon's parts own.
-    pub(crate) fn number_table(self: &Arc<Self>) -> NumberTable {
+    pub(super) fn number_table(self: &Arc<Self>) -> NumberTable {
         NumberTable(self.clone())
     }
 
@@ -931,7 +929,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub(crate) fn window_table(self: &Arc<Self>) -> WindowTable {
+    fn window_table(self: &Arc<Self>) -> WindowTable {
         WindowTable::new(self.clone())
     }
 
@@ -991,12 +989,12 @@ impl Store {
 
 /// The handle of the agent number counter: records alone hands numbers out.
 #[derive(Clone)]
-pub(crate) struct NumberTable(Arc<Store>);
+pub(super) struct NumberTable(Arc<Store>);
 
 impl NumberTable {
     /// Takes the next agent number and commits the counter. A start that fails still uses its
     /// number up. Blocks.
-    pub(crate) fn allocate_number(&self) -> anyhow::Result<u64> {
+    pub(super) fn allocate_number(&self) -> anyhow::Result<u64> {
         let number: i64 = self.0.with(
             || "allocate an agent number".to_string(),
             |connection| {

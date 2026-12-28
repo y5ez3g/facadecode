@@ -1,5 +1,5 @@
-//! Agent records: the #aN numbers, default names, and what a reference names
-//! within a client's reach (LIFE-3 to LIFE-8, DAPI-10, DAPI-11, SEC-1, SEC-8, MCP-16).
+//! Resolves agent references within the caller's reach (LIFE-3 to LIFE-8, DAPI-10, DAPI-11, SEC-1,
+//! SEC-8, MCP-16).
 //!
 //! Reach decides which agents a client can find, list, read, type into, stop and send to. The
 //! person, through an editor window or a `facade` command acting for no agent, reaches every agent,
@@ -8,8 +8,7 @@
 //! and a name or an ID that matches only such agents is refused. Windows, locations and CLIs are
 //! not limited by reach.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Mutex;
+use std::collections::BTreeMap;
 
 use facade_base::address::AgentKey;
 use facade_base::api_v1::daemon::{self as wire, Caller};
@@ -20,7 +19,7 @@ use facade_base::model::agent::AgentState;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
 
-use crate::records::store::NumberTable;
+use crate::records::trimmed;
 
 /// The agents a client reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,70 +66,6 @@ impl Reach {
                 "{id} is outside your creation tree; YOLO is off, so the request was not executed"
             ),
         )
-    }
-}
-
-/// The agent numbers, and the names and records the daemon holds aside: default names picked for
-/// starts not listed yet, and agents whose records this version cannot read.
-pub(crate) struct Records {
-    numbers: NumberTable,
-    /// Names held by starts and renames until the record is listed or the operation fails.
-    reserved: Mutex<HashMap<String, usize>>,
-    unreadable: Mutex<HashSet<String>>,
-}
-
-impl Records {
-    /// Records with their number table, with nothing reserved or unreadable yet.
-    pub(crate) fn new(numbers: NumberTable) -> Records {
-        Records {
-            numbers,
-            reserved: Mutex::default(),
-            unreadable: Mutex::default(),
-        }
-    }
-
-    /// The ID of a new agent, such as `a7`: commits the next number on a blocking worker. A start
-    /// that fails later still uses its number up, so no ID is ever given twice.
-    pub(crate) async fn next_id(&self) -> Result<String, ErrorBody> {
-        let numbers = self.numbers.clone();
-        let number = tokio::task::spawn_blocking(move || numbers.allocate_number())
-            .await
-            .map_err(|err| ErrorBody::new(Reason::Internal, err.to_string()))?
-            .map_err(|err| ErrorBody::new(Reason::Internal, format!("{err:#}")))?;
-        Ok(format!("a{number}"))
-    }
-
-    /// Reserves a default name. The caller holds the agents lock and supplies the names of running
-    /// managed agents and online Guests here, plus known running agents on connected machines.
-    pub(crate) fn reserve_active_name(&self, taken: &[String], names: Option<&[String]>) -> String {
-        let mut reserved = self.reserved.lock().unwrap();
-        let name = default_name(
-            taken.iter().chain(reserved.keys()).map(String::as_str),
-            names,
-        );
-        *reserved.entry(name.clone()).or_default() += 1;
-        name
-    }
-
-    /// Releases one reservation after its agent is listed or the operation fails.
-    pub(crate) fn release_name(&self, name: &str) {
-        let mut reserved = self.reserved.lock().unwrap();
-        if let Some(count) = reserved.get_mut(name) {
-            *count -= 1;
-            if *count == 0 {
-                reserved.remove(name);
-            }
-        }
-    }
-
-    /// Remembers agents whose records this version cannot read, so their runs are left alone.
-    pub(crate) fn keep_unreadable(&self, ids: HashSet<String>) {
-        self.unreadable.lock().unwrap().extend(ids);
-    }
-
-    /// Whether agent `id` has a record this version cannot read.
-    pub(crate) fn is_unreadable(&self, id: &str) -> bool {
-        self.unreadable.lock().unwrap().contains(id)
     }
 }
 
@@ -389,56 +324,6 @@ pub(crate) fn list_row_with_session(
     }
 }
 
-/// Picks a name from the configured pool, or the built-in pool when no names are configured.
-/// Prefer an unused name, comparing without case and surrounding spaces.
-fn default_name<'a>(taken: impl Iterator<Item = &'a str>, names: Option<&[String]>) -> String {
-    let folded = |name: &str| trimmed(name).to_lowercase();
-    let taken: HashSet<String> = taken.map(folded).collect();
-    let configured: Vec<&str> = names
-        .unwrap_or_default()
-        .iter()
-        .map(|name| trimmed(name))
-        .filter(|name| !name.is_empty())
-        .collect();
-    let pool = if configured.is_empty() {
-        DEFAULT_NAMES.as_slice()
-    } else {
-        configured.as_slice()
-    };
-    let free: Vec<&str> = pool
-        .iter()
-        .copied()
-        .filter(|name| !taken.contains(&name.to_lowercase()))
-        .collect();
-    let choices = if free.is_empty() { pool } else { &free };
-    let pick = facade_base::system::random_u64() % choices.len() as u64;
-    choices[pick as usize].to_owned()
-}
-
-/// `name` without the spaces the editor trims.
-fn trimmed(name: &str) -> &str {
-    name.trim_matches(facade_base::texts::is_space)
-}
-
-/// The names agents get when they are started without one: short ASCII machine terms with distinct
-/// three-letter prefixes.
-const DEFAULT_NAMES: [&str; 140] = [
-    "Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
-    "Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
-    "Circuit", "Clamp", "Clutch", "Cobalt", "Cog", "Coil", "Compass", "Copper", "Crank", "Crystal",
-    "Dial", "Diode", "Dipole", "Drill", "Drone", "Dynamo", "Ember", "Engine", "Fiber", "Filament",
-    "Flange", "Flux", "Fuse", "Gadget", "Gauge", "Gear", "Gimbal", "Gizmo", "Glide", "Grommet",
-    "Gyro", "Hammer", "Helix", "Hertz", "Hinge", "Hover", "Ion", "Jack", "Jet", "Jolt", "Joule",
-    "Kelvin", "Kite", "Knob", "Laser", "Latch", "Lens", "Lever", "Lumen", "Lux", "Magneto", "Mech",
-    "Meter", "Modem", "Motor", "Nano", "Neon", "Nibble", "Nickel", "Nova", "Nozzle", "Ohm",
-    "Optic", "Orbit", "Photon", "Pilot", "Piston", "Pivot", "Pixel", "Plasma", "Plug", "Prism",
-    "Probe", "Pulse", "Pump", "Pylon", "Quark", "Radar", "Ratchet", "Rebar", "Relay", "Rivet",
-    "Rocket", "Rotor", "Rover", "Rudder", "Scout", "Sensor", "Servo", "Shaft", "Shuttle", "Solder",
-    "Sonar", "Spark", "Spindle", "Spoke", "Spring", "Stator", "Strut", "Stylus", "Throttle",
-    "Torque", "Tractor", "Turbo", "Valve", "Vapor", "Visor", "Volt", "Vortex", "Watt", "Wedge",
-    "Weld", "Widget", "Winch", "Wrench", "Yoke", "Zap", "Zener", "Zinc",
-];
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -585,92 +470,5 @@ mod tests {
         let ambiguous = named(AgentKey::Name("Bea"), &Reach::All).expect_err("ambiguous");
         assert_eq!(ambiguous.data.reason, Reason::AmbiguousReference);
         assert_eq!(ambiguous.data.candidates, ["a2", "a6"]);
-    }
-
-    /// A name is one no agent has while one is left, ignoring case and surrounding spaces.
-    /// A full pool can repeat a name, and an empty configured pool uses the built-in names.
-    #[test]
-    fn a_name_is_one_no_agent_has_while_one_is_left() {
-        let mut taken: Vec<String> = DEFAULT_NAMES[1..]
-            .iter()
-            .map(|name| format!(" {} ", name.to_uppercase()))
-            .collect();
-        assert_eq!(
-            default_name(taken.iter().map(String::as_str), None),
-            DEFAULT_NAMES[0],
-            "the unused name, ignoring case and spaces"
-        );
-        taken.push(DEFAULT_NAMES[0].to_string());
-        let repeated = default_name(taken.iter().map(String::as_str), None);
-        assert!(
-            DEFAULT_NAMES.contains(&repeated.as_str()),
-            "every one taken"
-        );
-        let names = ["Ada".to_string(), "Bo".to_string()];
-        assert_eq!(default_name(["ADA"].into_iter(), Some(&names)), "Bo");
-        assert_eq!(
-            default_name(["Ada", "Bo"].into_iter(), Some(&names[1..])),
-            "Bo",
-            "a full configured pool repeats a configured name"
-        );
-        assert_eq!(
-            default_name(
-                taken[0..taken.len() - 1].iter().map(String::as_str),
-                Some(&[])
-            ),
-            DEFAULT_NAMES[0],
-            "an empty configured pool uses the built-in pool"
-        );
-        // Spaces as the editor has them: a byte order mark is one
-        assert_eq!(
-            default_name(["\u{feff}Ada "].into_iter(), Some(&names)),
-            "Bo",
-            "taken, ignoring the editor's spaces"
-        );
-    }
-
-    #[test]
-    fn the_settings_template_holds_the_defaults_and_lists_built_ins_in_order() {
-        let template = facade_base::settings::TEMPLATE;
-        let settings = facade_base::settings::parse(template, "facade.json").expect("it reads");
-        assert!(settings.yolo);
-        let names: Vec<&str> = settings
-            .names
-            .iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            names, DEFAULT_NAMES,
-            "the template lists the built-in names in order"
-        );
-        let built_ins =
-            facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
-        let mut remaining = built_ins.iter();
-        for member in &settings.clis {
-            assert!(
-                remaining.any(|id| id == &member.key),
-                "the template must list built-ins in rule order: {}",
-                member.key
-            );
-        }
-        let entries =
-            facade_kernel::interface::entries::read(crate::records::catalog::catalog(), &settings);
-        let all: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(
-            all,
-            facade_drivers::test_support::names(|_| true),
-            "omitted entries keep their defaults"
-        );
-        for entry in entries.iter().take(built_ins.len()) {
-            assert!(entry.built_in && entry.enabled, "{}", entry.name);
-            assert_eq!(entry.problems, Vec::<String>::new(), "{}", entry.name);
-            assert_eq!(entry.icon, entry.name, "{} shows its own icon", entry.name);
-            assert!((entry.args.is_empty(), entry.env.is_empty()) == (true, true));
-            assert_eq!(
-                (&entry.program, &entry.model, &entry.effort),
-                (&None, &None, &None)
-            );
-        }
     }
 }

@@ -49,8 +49,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::records::api::Cancel;
-use crate::records::store::{Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding};
-use crate::records::{api, time_limits};
+use crate::records::{
+    Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, api, time_limits,
+};
 
 pub(crate) use handle::DeliveryHandle;
 pub(crate) use human::human_result;
@@ -658,7 +659,7 @@ mod tests {
 
     use super::inbox::MessagesWatchArgs;
     use super::*;
-    use crate::records::store::{AgentRecord, Store};
+    use crate::records::{AgentRecord, Store};
     use crate::test_support::message;
     use facade_base::test_support::TestFolder;
     use facade_kernel::runtime::ledger::{Ledger, Outcome};

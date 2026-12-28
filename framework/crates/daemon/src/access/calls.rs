@@ -48,12 +48,8 @@ use crate::network::directory::{
 };
 use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
 use crate::network::machines::{AgentAddresses, MachineStream};
-use crate::records::agents::AgentHandle;
-use crate::records::api;
-use crate::records::api::Cancel;
-use crate::records::api::decode_value;
-use crate::records::lifecycle::{Work, WorkGuard};
-use crate::records::store::{CreationSource, LaunchDetails};
+use crate::records::api::{Cancel, decode_value};
+use crate::records::{AgentHandle, CreationSource, LaunchDetails, Work, WorkGuard, api};
 use facade_kernel::runtime::{InputWait, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,7 +63,7 @@ pub(crate) struct AgentProjection<'a> {
 
 impl AgentProjection<'_> {
     pub(crate) fn take_launch(&mut self, info: &ManagedAgent) -> LaunchDetails {
-        if info.machine_id == self.daemon.machine_id {
+        if info.machine_id == self.daemon.records.machine_id() {
             self.launches.remove(&info.agent_id).unwrap_or_default()
         } else {
             LaunchDetails::default()
@@ -240,9 +236,9 @@ impl server::Service for Daemon {
         let result = wire::HelloResult {
             api_version,
             build: facade_base::build::id(),
-            machine_id: self.machine_id.clone(),
+            machine_id: self.records.machine_id().to_owned(),
             pid: std::process::id(),
-            agent_count: self.active_count() as u64,
+            agent_count: self.records.active_count() as u64,
             keeper: self.runtime.keeper(),
             machine: None,
             topics: wire::topic_names(hello.kind),
@@ -309,7 +305,7 @@ impl server::Service for Daemon {
         size: api_v1::Size,
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), api_v1::ErrorBody> {
-        let Some(_active) = self.lifecycle.begin(Work::Call) else {
+        let Some(_active) = self.records.lifecycle().begin(Work::Call) else {
             return Err(api::error(
                 "unavailable",
                 "Facade Framework is shutting down",
@@ -332,15 +328,15 @@ impl server::Service for Daemon {
     }
 
     fn closing(&self) -> watch::Receiver<Option<String>> {
-        self.lifecycle.closing()
+        self.records.lifecycle().closing()
     }
 
     fn draining(&self) -> Option<api_v1::ErrorBody> {
-        self.lifecycle.draining()
+        self.records.lifecycle().draining()
     }
 
     fn work(&self) -> Option<WorkGuard> {
-        self.lifecycle.begin(Work::Connection)
+        self.records.lifecycle().begin(Work::Connection)
     }
 
     fn relay_run_ended(&self, work: &mut WorkGuard) {
@@ -412,7 +408,7 @@ impl Daemon {
         let CallControl { send, progress } = control;
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
-                let Some(_active) = self.lifecycle.begin(Work::Send) else {
+                let Some(_active) = self.records.lifecycle().begin(Work::Send) else {
                     return Err(api::error(
                         "unavailable",
                         "Facade Framework is shutting down",
@@ -425,7 +421,7 @@ impl Daemon {
             });
         }
         Box::pin(async move {
-            let Some(_active) = self.lifecycle.begin(Work::Call) else {
+            let Some(_active) = self.records.lifecycle().begin(Work::Call) else {
                 return Err(api::error(
                     "unavailable",
                     "Facade Framework is shutting down",
@@ -439,7 +435,8 @@ impl Daemon {
                     ));
                 }
                 return self
-                    .lifecycle
+                    .records
+                    .lifecycle()
                     .take_over(args, self.clone())
                     .await
                     .map(CallResult::serialized);
@@ -472,7 +469,7 @@ impl Daemon {
                 };
                 let mut error = api::error("unavailable", message);
                 // SEC-36, DAPI-38: only the local person can receive the saved route receipt.
-                if incoming.is_none() && caller.machine_id() == self.machine_id {
+                if incoming.is_none() && caller.machine_id() == self.records.machine_id() {
                     error
                         .data
                         .details
@@ -640,7 +637,7 @@ impl Daemon {
                 .map(CallResult::Wire),
             MachineList(_) => {
                 let disclose = matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. })
-                    && caller.machine_id() == self.machine_id;
+                    && caller.machine_id() == self.records.machine_id();
                 let machines: Vec<_> = self
                     .machine_roster(disclose)?
                     .into_iter()
@@ -652,7 +649,7 @@ impl Daemon {
                 require_person(caller)?;
                 if !forwarded {
                     let target = self.select_machine(machine_selector(&args.machine)?)?;
-                    if target.machine_id != self.machine_id {
+                    if target.machine_id != self.records.machine_id() {
                         self.ensure_machine_route(&target.machine_id, caller)
                             .await?;
                         return self
@@ -672,11 +669,9 @@ impl Daemon {
             }
             DaemonLog(args) => {
                 require_person(caller)?;
-                let lines = args
-                    .lines
-                    .unwrap_or(crate::records::lifecycle::MAX_LOG_LINES);
+                let lines = args.lines.unwrap_or(crate::records::MAX_LOG_LINES);
                 Ok(CallResult::serialized(wire::LogResult {
-                    lines: blocking_in_place(|| crate::records::lifecycle::last_lines(lines))?,
+                    lines: blocking_in_place(|| crate::records::last_lines(lines))?,
                 }))
             }
             InternalAgentRecords(args) if forwarded => Ok(CallResult::serialized(
@@ -760,14 +755,16 @@ impl Daemon {
             .as_ref()
             .and_then(|call| call.from_name.clone())
             .or_else(|| match caller {
-                Caller::Agent { agent, .. } if agent.machine_id == self.machine_id => self
-                    .get_agent(&agent.agent_id)
-                    .map(|agent| agent.info().name),
+                Caller::Agent { agent, .. } if agent.machine_id == self.records.machine_id() => {
+                    self.records
+                        .agent(&agent.agent_id)
+                        .map(|agent| agent.info().name)
+                }
                 _ => None,
             });
         if incoming.is_none()
             && let Some(machine) = self.machine_for(machine.as_deref())?
-            && machine != self.machine_id
+            && machine != self.records.machine_id()
         {
             args.env = Some(launch_environment(colors.as_ref(), unattended).unwrap_or_default());
             if args.folder_is_default {
@@ -781,7 +778,7 @@ impl Daemon {
                 if by_model && args.prompt.is_some() && api::effect_time_left(deadline).is_ok() {
                     Some(wire::MessageRef {
                         message_id: self.messages.reserve_result()?.message_id,
-                        machine_id: self.machine_id.clone(),
+                        machine_id: self.records.machine_id().to_owned(),
                     })
                 } else {
                     None
@@ -852,7 +849,8 @@ impl Daemon {
                 args.folder = None;
             }
         }
-        let mut args = api::start_args(args, start_result, colors.unwrap_or_default());
+        let mut args =
+            crate::control::launch::start_args(args, start_result, colors.unwrap_or_default());
         let origin = StartOrigin {
             caller: caller.clone(),
             sender: sender_from(caller, name),
@@ -872,10 +870,11 @@ impl Daemon {
             return self.public_start(started);
         }
         let caller_folder = if let Caller::Agent { agent, .. } = caller
-            && agent.machine_id == self.machine_id
+            && agent.machine_id == self.records.machine_id()
         {
             let handle = self
-                .get_agent(&agent.agent_id)
+                .records
+                .agent(&agent.agent_id)
                 .ok_or_else(|| not_listed(&agent.agent_id))?;
             args.env = self.environment_of(&agent.agent_id).await?;
             (!handle.is_guest()).then(|| handle.info().cwd)
@@ -920,7 +919,7 @@ impl Daemon {
         let reference = if incoming.is_some() {
             match target {
                 wire::AgentTarget::Reference(reference)
-                    if reference.machine_id == self.machine_id =>
+                    if reference.machine_id == self.records.machine_id() =>
                 {
                     api::agent_ref(reference)
                 }
@@ -933,7 +932,7 @@ impl Daemon {
         } else {
             self.addressed_agent(caller, target, capability).await?
         };
-        if reference.machine_id != self.machine_id {
+        if reference.machine_id != self.records.machine_id() {
             self.ensure_machine_route(&reference.machine_id, caller)
                 .await?;
             let deadline = match &action {
@@ -941,7 +940,7 @@ impl Daemon {
                 _ => None,
             };
             api::effect_time_left(deadline)?;
-            let name = sender_from(caller, self.caller_name(caller)).from_name;
+            let name = sender_from(caller, self.records.caller_name(caller)).from_name;
             let result = self
                 .forward_call(
                     &reference.machine_id,
@@ -988,7 +987,7 @@ impl Daemon {
                     };
                     let from_name = incoming
                         .and_then(|call| call.from_name)
-                        .or_else(|| self.caller_name(caller));
+                        .or_else(|| self.records.caller_name(caller));
                     self.type_into_agent(
                         &agent,
                         input,
@@ -1027,19 +1026,19 @@ impl Daemon {
         reference: &AgentRef,
         operation: OperationTarget,
     ) -> Result<AgentHandle, ErrorBody> {
-        let Some(agent) = self.get_agent(&reference.agent_id) else {
+        let Some(agent) = self.records.agent(&reference.agent_id) else {
             let address = self.agent_address(reference)?;
             let mut error =
                 ErrorBody::new(Reason::NotFound, format!("No agent matches {address:?}"));
             if !matches!(caller, Caller::Agent { .. }) {
                 error.data.record_removal =
-                    blocking_in_place(|| self.store.removal_cause(&reference.agent_id))
+                    blocking_in_place(|| self.records.store().removal_cause(&reference.agent_id))
                         .map_err(ErrorBody::internal)?
                         .map(|cause| match cause {
-                            crate::records::store::RemovalCause::Expired => {
+                            crate::records::RemovalCause::Expired => {
                                 facade_base::model::error::AgentRemoval::Expired
                             }
-                            crate::records::store::RemovalCause::Removed => {
+                            crate::records::RemovalCause::Removed => {
                                 facade_base::model::error::AgentRemoval::Removed
                             }
                         });
@@ -1163,16 +1162,6 @@ impl Daemon {
         error
     }
 
-    pub(crate) fn caller_name(&self, caller: &Caller) -> Option<String> {
-        let Caller::Agent { agent, .. } = caller else {
-            return None;
-        };
-        (agent.machine_id == self.machine_id)
-            .then(|| self.get_agent(&agent.agent_id))
-            .flatten()
-            .map(|handle| handle.info().name)
-    }
-
     pub(crate) fn lookup_candidate(
         &self,
         agent: &AgentHandle,
@@ -1181,7 +1170,7 @@ impl Daemon {
         Ok(LookupCandidate {
             info: self.public_agent(info)?,
             has_rule: agent.rule().is_some(),
-            renews: crate::records::catalog::renews_unsaved_session(agent.rule()),
+            renews: crate::records::renews_unsaved_session(agent.rule()),
             stop_pending,
         })
     }
@@ -1199,7 +1188,7 @@ impl Daemon {
                 let (info, stop_pending) = agent.stop_projection();
                 (reach.reaches(&info) && (!active || info.process == ProcessState::Running)).then(
                     || {
-                        let renews = crate::records::catalog::renews_unsaved_session(agent.rule());
+                        let renews = crate::records::renews_unsaved_session(agent.rule());
                         (info, agent.rule().is_some(), renews, stop_pending)
                     },
                 )
@@ -1227,10 +1216,10 @@ impl Daemon {
     ) -> Result<AgentProjection<'a>, ErrorBody> {
         let ids: Vec<_> = agents
             .into_iter()
-            .filter(|info| info.machine_id == self.machine_id)
+            .filter(|info| info.machine_id == self.records.machine_id())
             .map(|info| info.agent_id.as_str())
             .collect();
-        let launches = blocking_in_place(|| self.store.launch_details_for(&ids))
+        let launches = blocking_in_place(|| self.records.store().launch_details_for(&ids))
             .map_err(ErrorBody::internal)?;
         Ok(AgentProjection {
             daemon: self,
@@ -1240,8 +1229,8 @@ impl Daemon {
     }
 
     pub(crate) fn public_agent(&self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
-        let fields = if info.machine_id == self.machine_id {
-            blocking_in_place(|| self.store.launch_details(&info.agent_id))
+        let fields = if info.machine_id == self.records.machine_id() {
+            blocking_in_place(|| self.records.store().launch_details(&info.agent_id))
                 .map_err(ErrorBody::internal)?
         } else {
             LaunchDetails::default()
@@ -1257,8 +1246,8 @@ impl Daemon {
         address: String,
     ) -> wire::AgentInfo {
         let options = fields.options.unwrap_or_default();
-        let title = (info.machine_id == self.machine_id)
-            .then(|| self.get_agent(&info.agent_id))
+        let title = (info.machine_id == self.records.machine_id())
+            .then(|| self.records.agent(&info.agent_id))
             .flatten()
             .and_then(|agent| agent.title());
         let (kind, state) = if info.guest {
@@ -1564,7 +1553,7 @@ impl Daemon {
     ) -> Result<Value, ErrorBody> {
         if !forwarded
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
-            && id != self.machine_id
+            && id != self.records.machine_id()
         {
             self.ensure_machine_route(&id, caller).await?;
             args.env = None;
@@ -1590,7 +1579,7 @@ impl Daemon {
     ) -> Result<Value, ErrorBody> {
         if !forwarded
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
-            && id != self.machine_id
+            && id != self.records.machine_id()
         {
             self.ensure_machine_route(&id, caller).await?;
             return self
@@ -1600,7 +1589,7 @@ impl Daemon {
         let recent = args.folders.is_empty();
         if recent {
             let (_, home) = self.login_environment().await?;
-            let mut stored = self.agent_infos();
+            let mut stored = self.records.agent_infos();
             stored.sort_by(|a, b| b.created_at.cmp(&a.created_at));
             args.folders.push(home);
             for record in stored {
@@ -1643,7 +1632,7 @@ impl Daemon {
         require_person(caller)?;
         if !forwarded
             && let Some(id) = self.machine_for(api::single_machine(args.scope.take()).as_deref())?
-            && id != self.machine_id
+            && id != self.records.machine_id()
         {
             self.ensure_machine_route(&id, caller).await?;
             return self
@@ -1664,7 +1653,7 @@ impl Daemon {
             build: facade_base::build::id(),
             daemon_pid: std::process::id(),
             keeper_pid: self.runtime.keeper().map(|keeper| keeper.pid),
-            agent_count: self.active_count() as u64,
+            agent_count: self.records.active_count() as u64,
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
                 // Lists what each machine can start, and names the ones that could not be reached.
                 self.probe_machine_queries(None, caller, Query::Status.wakes(caller), None)
@@ -1690,16 +1679,6 @@ impl Daemon {
                     .collect()
             },
         }))
-    }
-
-    pub(crate) fn active_count(&self) -> usize {
-        self.agents()
-            .iter()
-            .filter(|agent| {
-                let info = agent.info();
-                !info.guest && info.process == ProcessState::Running
-            })
-            .count()
     }
 }
 

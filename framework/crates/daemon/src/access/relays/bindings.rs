@@ -7,7 +7,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::{self, ProcessIdentity};
 
 use crate::control::guests::RelayProcess;
-use crate::records::store::NativeRelayTable;
+use crate::records::NativeRelayTable;
 use facade_kernel::runtime::RunIdentity;
 
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl Bindings {
             .table
             .keep(
                 &relay,
-                &crate::records::store::NativeRelayBinding {
+                &crate::records::NativeRelayBinding {
                     agent_id: run.agent_id.clone(),
                     process: run.process.clone(),
                 },
@@ -68,7 +68,7 @@ impl Bindings {
         if !self.predates_migration(process) {
             return;
         }
-        let Some(chain) = crate::records::catalog::cli_if_valid(rule)
+        let Some(chain) = crate::records::cli_if_valid(rule)
             .and_then(facade_kernel::interface::catalog::Cli::native_relay_chain)
         else {
             return;

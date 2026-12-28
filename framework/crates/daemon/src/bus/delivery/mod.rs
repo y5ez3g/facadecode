@@ -44,13 +44,10 @@ use crate::bus::messages::{
 use crate::bus::notices::render_start_result;
 use crate::bus::result_waits::reply_key;
 use crate::network::lookup::{OperationTarget, Reach};
-use crate::records::agents::AgentHandle;
-use crate::records::api::Cancel;
-use crate::records::api::decode_value;
-use crate::records::lifecycle::{RelayLink, Work};
-use crate::records::log;
-use crate::records::store::{KeptMessage, SendRoute, SendRouteBinding};
-use crate::records::{api, time_limits};
+use crate::records::api::{Cancel, decode_value};
+use crate::records::{
+    AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, api, log, time_limits,
+};
 use facade_kernel::runtime::ledger::Outcome;
 use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
 
@@ -279,8 +276,8 @@ impl Daemon {
         let sender = if matches!(message.from.as_str(), "human" | "command_line") {
             if message.command_line_reply && message.from == "command_line" {
                 let machine = self
-                    .machine_address_part(&self.machine_id)
-                    .unwrap_or_else(|_| self.machine_id.clone());
+                    .machine_address_part(self.records.machine_id())
+                    .unwrap_or_else(|_| self.records.machine_id().to_owned());
                 let address =
                     addresses::format_command_reply_address(&message.message_id, &machine);
                 format!("{COMMAND_LINE_LABEL} ({address})")
@@ -293,7 +290,7 @@ impl Daemon {
                 machine_id: message
                     .from_machine_id
                     .clone()
-                    .unwrap_or_else(|| self.machine_id.clone()),
+                    .unwrap_or_else(|| self.records.machine_id().to_owned()),
             };
             let address = self.agent_address(&from).unwrap_or_else(|_| {
                 addresses::format_agent_address(&from.agent_id, &from.machine_id)
@@ -317,9 +314,9 @@ impl Daemon {
                     machine_id: message
                         .reply_to_machine_id
                         .clone()
-                        .unwrap_or_else(|| self.machine_id.clone()),
+                        .unwrap_or_else(|| self.records.machine_id().to_owned()),
                 };
-                let address = if reference.machine_id == self.machine_id {
+                let address = if reference.machine_id == self.records.machine_id() {
                     reference.message_id
                 } else {
                     self.message_address(&reference).unwrap_or_else(|_| {
@@ -423,7 +420,7 @@ impl Daemon {
         let (recipient, sender, replay) = if let Some(call) = incoming {
             let recipient = match &args.to {
                 wire::AgentTarget::Reference(reference)
-                    if reference.machine_id == self.machine_id =>
+                    if reference.machine_id == self.records.machine_id() =>
                 {
                     api::agent_ref(reference.clone())
                 }
@@ -435,7 +432,7 @@ impl Daemon {
             };
             (recipient, sender_from(caller, call.from_name), true)
         } else {
-            let sender = sender_from(caller, self.caller_name(caller));
+            let sender = sender_from(caller, self.records.caller_name(caller));
             let request = args.request_id.as_deref();
             if let Some(id) = request {
                 api::check_request_id(id)?;
@@ -447,7 +444,7 @@ impl Daemon {
                 }
             };
             let target = target.trim_matches(facade_base::texts::is_space);
-            let table = self.store.message_table();
+            let table = self.records.store().message_table();
             let retained = if let Some(request) = request {
                 let _store = self.send_store_turn(control.relay.as_deref()).await;
                 facade_base::task::blocking_in_place(|| {
@@ -515,7 +512,7 @@ impl Daemon {
                         let turn = self
                             .send_save_turn(control.relay.as_deref(), due.instant, &mut cancel)
                             .await?;
-                        if route.recipient.machine_id == self.machine_id {
+                        if route.recipient.machine_id == self.records.machine_id() {
                             // Recheck under the save turn. An earlier attempt with this ID may
                             // have saved while the address was being resolved (MSG-4).
                             let retained = facade_base::task::blocking_in_place(|| {
@@ -572,7 +569,7 @@ impl Daemon {
             None
         };
         let allow_reply_hint = matches!(caller, Caller::Agent { .. }) && args.reply_to.is_none();
-        if recipient.machine_id != self.machine_id {
+        if recipient.machine_id != self.records.machine_id() {
             drop(binding);
             // The peer answers after delivery. Keep this connection's order until that answer.
             let _order = control.admission;
@@ -719,7 +716,7 @@ impl Daemon {
                 self.checked_reply_hint(caller, &recipient, candidate)
             };
             let reference = MessageRef {
-                machine_id: self.machine_id.clone(),
+                machine_id: self.records.machine_id().to_owned(),
                 message_id: sent.message.message_id.clone(),
             };
             let result = wire::SendResult {
@@ -751,7 +748,7 @@ impl Daemon {
         let reply_to = args
             .reply_to
             .as_ref()
-            .filter(|_| agent.machine_id == self.machine_id)
+            .filter(|_| agent.machine_id == self.records.machine_id())
             .ok_or_else(|| {
                 ErrorBody::invalid_argument(
                     "A command-line reply requires the original inbox message ID as reply_to",
@@ -780,7 +777,7 @@ impl Daemon {
             .machine
             .map(|selector| self.select_machine(selector).map(|row| row.machine_id))
             .transpose()?;
-        if original.machine_id != self.machine_id
+        if original.machine_id != self.records.machine_id()
             || addressed_machine
                 .as_ref()
                 .is_some_and(|machine| machine != &original.machine_id)
@@ -794,7 +791,7 @@ impl Daemon {
         let destination = format!("#c{}", address.number);
         if let Some(request_id) = request_id
             && let Some(Earlier::Settled(message)) = self.messages.find_request(
-                &self.machine_id,
+                self.records.machine_id(),
                 &agent.agent_id,
                 &destination,
                 request_id,
@@ -812,7 +809,7 @@ impl Daemon {
         }
         facade_base::perf_mark!("c2.reply.received", original.message_id);
         let reference = self.messages.reserve_result()?;
-        let sender = sender_from(caller, self.caller_name(caller));
+        let sender = sender_from(caller, self.records.caller_name(caller));
         let owed_reply = reply_key(&request.origin_machine, &request.request_id);
         let answer = wire::CommandReplyArgs {
             request_id: request.request_id,
@@ -822,7 +819,7 @@ impl Daemon {
                 text: args.text.clone(),
             },
         };
-        if request.origin_machine == self.machine_id {
+        if request.origin_machine == self.records.machine_id() {
             self.accept_command_reply(caller, answer)?;
         } else {
             send_time_left(until)?;
@@ -914,7 +911,7 @@ impl Daemon {
         repeated: bool,
     ) -> Result<wire::SendResult, ErrorBody> {
         let reference = MessageRef {
-            machine_id: self.machine_id.clone(),
+            machine_id: self.records.machine_id().to_owned(),
             message_id: message.message_id.clone(),
         };
         let mut message = self.public_message(message)?;
@@ -923,7 +920,7 @@ impl Daemon {
                 message
                     .reply_to_machine_id
                     .as_deref()
-                    .unwrap_or(&self.machine_id),
+                    .unwrap_or(self.records.machine_id()),
             )?;
             message.to = addresses::format_command_reply_address(original, &machine);
         }
@@ -948,7 +945,7 @@ impl Daemon {
 
     fn check_message_sender(&self, caller: &Caller) -> Result<(), ErrorBody> {
         if let Caller::Agent { agent, .. } = caller {
-            let from = self.get_agent(&agent.agent_id).ok_or_else(|| {
+            let from = self.records.agent(&agent.agent_id).ok_or_else(|| {
                 ErrorBody::new(Reason::CallerUnavailable, "The sender is no longer listed")
             })?;
             if !from.is_guest() && from.rule().is_none() {
@@ -1018,7 +1015,7 @@ impl Daemon {
                 .machine
                 .map(|selector| self.select_machine(selector).map(|row| row.machine_id))
                 .transpose()?
-                .unwrap_or_else(|| self.machine_id.clone())
+                .unwrap_or_else(|| self.records.machine_id().to_owned())
         };
         Ok(MessageRef {
             machine_id,
@@ -1032,7 +1029,8 @@ impl Daemon {
         recipient: &AgentRef,
         candidate: Option<MessageRef>,
     ) -> Option<MessageRef> {
-        let candidate = candidate.filter(|reference| reference.machine_id == self.machine_id)?;
+        let candidate =
+            candidate.filter(|reference| reference.machine_id == self.records.machine_id())?;
         let reply = wire::ReplyTo::Address(candidate.message_id.clone());
         let (reference, original_sender) = self.original_reply(caller, Some(&reply)).ok()??;
         (reference == candidate && &original_sender == recipient).then_some(candidate)
@@ -1080,7 +1078,7 @@ impl Daemon {
                 if let Some(binding) = binding {
                     // A receipt from before route retention can still name this exact recipient.
                     facade_base::task::blocking_in_place(|| {
-                        self.store.message_table().keep_send_target(
+                        self.records.store().message_table().keep_send_target(
                             &inbox,
                             request_id,
                             &binding.route.target,
@@ -1090,7 +1088,8 @@ impl Daemon {
                     .map_err(ErrorBody::internal)?;
                 }
                 let label = self
-                    .get_agent(&recipient.agent_id)
+                    .records
+                    .agent(&recipient.agent_id)
                     .filter(|agent| Reach::from(caller).reaches(&agent.info()))
                     .map(|agent| self.agent_label(&agent))
                     .transpose()?;
@@ -1158,7 +1157,7 @@ impl Daemon {
             }
         }
         let background = if wait_inbox || admission.is_some() {
-            let work = self.lifecycle.begin(Work::Send).ok_or_else(|| {
+            let work = self.records.lifecycle().begin(Work::Send).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::Unavailable,
                     "Facade Framework is shutting down; the message was not saved",
@@ -1170,7 +1169,7 @@ impl Daemon {
         };
         let due = if wait_inbox { Due::now() } else { due };
         let message = Message {
-            from_machine_id: (machine != self.machine_id).then(|| machine.to_string()),
+            from_machine_id: (machine != self.records.machine_id()).then(|| machine.to_string()),
             reply_to_machine_id: reply.as_ref().map(|reference| reference.machine_id.clone()),
             command_line_reply: args.wait_for == Some(wire::SendWait::Result)
                 && matches!(caller, Caller::Terminal { .. }),
@@ -1477,7 +1476,7 @@ impl Daemon {
     ) -> ErrorBody {
         if wait_for.is_some() {
             error.data.message_ref = Some(MessageRef {
-                machine_id: self.machine_id.clone(),
+                machine_id: self.records.machine_id().to_owned(),
                 message_id: message.message_id.clone(),
             });
         }
@@ -1607,11 +1606,11 @@ impl Daemon {
                 first_prompts.insert(id, prompt);
             }
         }
-        for agent in self.agents() {
+        for agent in self.records.agents() {
             self.watch_creator(&agent, first_prompts.remove(agent.id()));
         }
         for (id, work) in typists {
-            let agent = self.get_agent(&id).expect("a running recipient");
+            let agent = self.records.agent(&id).expect("a running recipient");
             tokio::spawn(self.clone().feed_typist(agent, work));
         }
         Ok(())
@@ -1632,7 +1631,7 @@ impl Daemon {
         started: Instant,
         typists: &mut BTreeMap<String, TypistWork>,
     ) -> Option<(String, PromptWatch)> {
-        let recipient = self.get_agent(&message.to);
+        let recipient = self.records.agent(&message.to);
         let guest = recipient.as_ref().is_some_and(AgentHandle::is_guest);
         // Recover a Guest's bounded delivery so a replay can wait for its read or timeout.
         if guest && message.delivery.deadline.is_none() {
@@ -1655,7 +1654,7 @@ impl Daemon {
         let settled = self
             .messages
             .take_up(message.clone(), paste.is_some(), is_prompt, owes);
-        if notify_failure && let Some(work) = self.lifecycle.begin(Work::Send) {
+        if notify_failure && let Some(work) = self.records.lifecycle().begin(Work::Send) {
             let daemon = self.clone();
             let sent = message.clone();
             let mut settled = settled.clone();

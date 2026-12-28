@@ -23,10 +23,7 @@ use crate::access::server::Client;
 use crate::network::connections::{Event, FrontConnection, MachineGreeting, is_uuid_v4};
 use crate::network::directory::{machine_query_failure, machine_query_result, machine_selector};
 use crate::network::lookup::root_of;
-use crate::records::api;
-use crate::records::lifecycle::{Work, WorkGuard};
-use crate::records::store::MachineObservation;
-use crate::records::store::{SavedConnection, SavedSsh};
+use crate::records::{MachineObservation, SavedConnection, SavedSsh, Work, WorkGuard, api};
 
 /// The agent addresses in one machine view, with a selector shared by all rows of a holder.
 pub(crate) struct AgentAddresses {
@@ -83,7 +80,9 @@ pub(crate) async fn follow_network(
             } => {
                 let observations = machines
                     .iter()
-                    .filter(|row| row.machine_id != daemon.machine_id && row.route.is_some())
+                    .filter(|row| {
+                        row.machine_id != daemon.records.machine_id() && row.route.is_some()
+                    })
                     .map(|row| MachineObservation {
                         machine_id: &row.machine_id,
                         name: &row.name,
@@ -91,7 +90,8 @@ pub(crate) async fn follow_network(
                     });
                 if let Err(error) = blocking_in_place(|| {
                     daemon
-                        .store
+                        .records
+                        .store()
                         .remember_topology(observations, &retired_routes)
                 }) {
                     crate::records::log(
@@ -115,8 +115,12 @@ pub(crate) async fn follow_network(
             } => {
                 let _changing = daemon.machine_changes.lock().await;
                 if let Some(reader) = daemon.network.saved_ssh_reader(&machine_id, generation)
-                    && let Err(error) =
-                        blocking_in_place(|| daemon.store.remember_ssh_reader(&machine_id, reader))
+                    && let Err(error) = blocking_in_place(|| {
+                        daemon
+                            .records
+                            .store()
+                            .remember_ssh_reader(&machine_id, reader)
+                    })
                 {
                     crate::records::log(
                         "warn",
@@ -172,7 +176,7 @@ impl Daemon {
                     ssh_cleans_processes: local.ssh_cleans_processes,
                 }),
                 pid: std::process::id(),
-                agent_count: self.active_count() as u64,
+                agent_count: self.records.active_count() as u64,
                 keeper: None,
                 topics: wire::topic_names(wire::ClientKind::Machine),
                 ops: wire::operation_names(wire::ClientKind::Machine),
@@ -279,7 +283,8 @@ impl Daemon {
     }
 
     fn hold_machine_handoff(&self) -> Result<WorkGuard, api_v1::ErrorBody> {
-        self.lifecycle
+        self.records
+            .lifecycle()
             .begin(Work::Call)
             .ok_or_else(|| api::error("unavailable", "Facade Framework is shutting down"))
     }
@@ -325,7 +330,8 @@ impl Daemon {
                                 }
                                 _ => {
                                     let first = blocking_in_place(|| {
-                                        self.store
+                                        self.records
+                                            .store()
                                             .remember_machine(&remote.machine_id, &remote.name)
                                     })
                                     .map_err(|error| {
@@ -346,7 +352,7 @@ impl Daemon {
     /// Derives the caller from the local connection's accepted identity.
     pub(crate) fn local_caller(&self, client: &Client) -> Result<wire::Caller, ErrorBody> {
         use wire::Caller;
-        let machine_id = self.machine_id.clone();
+        let machine_id = self.records.machine_id().to_owned();
         match client.kind {
             wire::ClientKind::Terminal => Ok(Caller::Terminal { machine_id }),
             wire::ClientKind::Ide => Ok(Caller::Ide { machine_id }),
@@ -355,15 +361,15 @@ impl Daemon {
     }
 
     fn saved_ssh(&self) -> Result<Vec<SavedSsh>, ErrorBody> {
-        blocking_in_place(|| self.store.saved_ssh()).map_err(ErrorBody::internal)
+        blocking_in_place(|| self.records.store().saved_ssh()).map_err(ErrorBody::internal)
     }
 
     pub(crate) fn restore_machine_connections(&self) -> anyhow::Result<()> {
-        for saved in blocking_in_place(|| self.store.saved_ssh())? {
+        for saved in blocking_in_place(|| self.records.store().saved_ssh())? {
             let name = self.network.kept_name(&saved.config.machine_id);
             self.network.restore_saved_ssh(saved, name);
         }
-        for (id, route) in blocking_in_place(|| self.store.remembered_routes())? {
+        for (id, route) in blocking_in_place(|| self.records.store().remembered_routes())? {
             self.network.remember_route(id, route);
         }
         Ok(())
@@ -376,7 +382,8 @@ impl Daemon {
         expected_machine_id: Option<&str>,
     ) -> Result<(bool, SavedSsh), ErrorBody> {
         let (kept, first) = blocking_in_place(|| {
-            self.store
+            self.records
+                .store()
                 .save_verified_ssh(&saved, name, expected_machine_id)
         })
         .map_err(ErrorBody::internal)?;
@@ -401,8 +408,8 @@ impl Daemon {
         &self,
         disclose_ssh: bool,
     ) -> Result<Vec<wire::MachineInfo>, ErrorBody> {
-        let last_contact =
-            blocking_in_place(|| self.store.machine_last_seen()).map_err(ErrorBody::internal)?;
+        let last_contact = blocking_in_place(|| self.records.store().machine_last_seen())
+            .map_err(ErrorBody::internal)?;
         let mut rows = if disclose_ssh {
             self.network.machines_for_person()
         } else {
@@ -460,7 +467,7 @@ impl Daemon {
         if found.is_empty() {
             // A selector can name a machine seen before by any of its kept names, so this reads
             // them all rather than one by ID through `Network::kept_name`.
-            let known = blocking_in_place(|| self.store.known_machine_names())
+            let known = blocking_in_place(|| self.records.store().known_machine_names())
                 .map_err(ErrorBody::internal)?;
             found.extend(known.into_iter().filter_map(|(machine_id, name)| {
                 let identity = MachineIdentity { machine_id, name };
@@ -606,7 +613,7 @@ impl Daemon {
             }
             target => target?,
         };
-        let saved = blocking_in_place(|| self.store.saved_ssh())
+        let saved = blocking_in_place(|| self.records.store().saved_ssh())
             .map_err(ErrorBody::internal)?
             .into_iter()
             .find(|saved| saved.config.machine_id == id);
@@ -618,7 +625,7 @@ impl Daemon {
                     remote_home: saved.config.remote_home,
                 };
                 let remove_over_ssh = self.remove_over_ssh;
-                let (machine_id, local_id) = (id.clone(), self.machine_id.clone());
+                let (machine_id, local_id) = (id.clone(), self.records.machine_id().to_owned());
                 let asking = tokio::task::spawn_blocking(move || {
                     remove_over_ssh(&login, &machine_id, &local_id, scope)
                 });
@@ -655,7 +662,7 @@ impl Daemon {
             let target = self.select_machine(machine_selector(&args.machine)?)?;
             (target.machine_id, target.name, true)
         };
-        if id == self.machine_id {
+        if id == self.records.machine_id() {
             return Err(self.machine_failure(
                 &id,
                 ErrorBody::invalid_argument("Cannot remove the local machine"),
@@ -684,7 +691,7 @@ impl Daemon {
             .find(|machine| machine.machine_id == *machine_id);
         let known = known || live.is_some();
         let name = live.map_or(name, |machine| machine.name);
-        let saved = blocking_in_place(|| self.store.delete_connection(machine_id))
+        let saved = blocking_in_place(|| self.records.store().delete_connection(machine_id))
             .map_err(ErrorBody::internal)?;
         if saved.is_none() && !known && !unseen_too {
             return Err(self.machine_failure(
@@ -785,12 +792,13 @@ impl Daemon {
             .network
             .machines()
             .into_iter()
-            .find(|machine| machine.machine_id == self.machine_id)
+            .find(|machine| machine.machine_id == self.records.machine_id())
             .map(|machine| machine.name);
-        blocking_in_place(|| self.store.rename_machine(&name)).map_err(ErrorBody::internal)?;
+        blocking_in_place(|| self.records.store().rename_machine(&name))
+            .map_err(ErrorBody::internal)?;
         self.network.rename_local(name.clone());
         Ok(wire::MachineRenameResult {
-            machine_id: self.machine_id.clone(),
+            machine_id: self.records.machine_id().to_owned(),
             name,
             previous_name,
         })

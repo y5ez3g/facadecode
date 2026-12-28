@@ -33,7 +33,7 @@ use crate::network::session::{
     Deadline, Delivery, Output, Peer, Reply, SessionHandler, WatchObserver, remaining,
 };
 use crate::network::wire::Reader;
-use crate::records::store::{SavedConnection, SavedSsh};
+use crate::records::{SavedConnection, SavedSsh};
 
 pub(crate) use self::routes::is_uuid_v4;
 pub(crate) use crate::network::session::{Subscription, WatchRoute};
@@ -1181,7 +1181,7 @@ mod tests {
         for (id, name) in [(&previous_id, "previous"), (&unseen_id, "unseen")] {
             middle.restore_saved_ssh(
                 SavedSsh {
-                    config: crate::records::store::SavedConnection {
+                    config: crate::records::SavedConnection {
                         machine_id: id.clone(),
                         ssh_destination: name.into(),
                         remote_home: None,

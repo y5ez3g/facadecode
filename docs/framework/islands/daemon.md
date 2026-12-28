@@ -52,8 +52,8 @@ flowchart LR
 - The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
   is missing (SET-2).
 - Only the daemon writes and prunes `framework/logs/daemon.log` and writes and migrates `framework/facade.db`.
-- The parts receive their dependencies on construction and report back through returns, events, traits or
-  closures, as the [rules between islands](architecture.md#rules-between-islands) require.
+- Each island receives its dependencies at construction and reports back through return values, events, traits or
+  closures, as required by the [rules between islands](architecture.md#rules-between-islands).
 
 ### Who it talks to
 
@@ -97,7 +97,7 @@ flowchart LR
 |---|---|
 | `records/api.rs` | Projects typed API v1 values around the daemon's existing records and errors. |
 | `lib.rs` | Starts the daemon for this Facade home, schedules hourly cleanup and serves clients. |
-| `records/agents.rs` | Keeps each listed agent's record and accepted stop, joins them with the status of its runs, publishes the result, and saves what each run reports. See [the listed record](#the-listed-record). |
+| `records/agents.rs` | Maintains the list of local agents and their numbers and names. Combines each agent's record and any accepted stop request with the status of its run and publishes the result. See [the listed record](#the-listed-record). |
 | `records/store/` | Owns SQLite schema, migrations, table handles and transactions. `saved.rs` lets programs read the store without starting the daemon. The daemon publishes saved connections after the store commits. |
 | `control/start.rs` | Starts, resumes, renames and removes agents. |
 | `control/stop.rs` | Accepts stops, for one agent or a batch across machines, carries them out in admission order and answers everyone who waits for one. |
@@ -107,7 +107,7 @@ flowchart LR
 | `access/topics.rs`, `network/remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
 | `network/machines.rs`, `network/directory.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `access/relays/mod.rs`, `access/calls.rs` | Establish relay actors and serve both local and forwarded operations. `access/calls.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
-| `control/runs.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. |
+| `control/runs.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. Tracks each run and saves the session and exit it reports. |
 | `control/launch/mod.rs`, `control/launch/login_inventory.rs` | Resolve launch environment and settings, and pick the CLI entry of a start or resume. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately. Both find the program with the runtime's `ProgramRequest::resolve`, which names the file the login shell reads when that context came from it. |
 | `bus/notices.rs` | Writes and delivers what Facade Framework itself tells an agent or a Guest, including across machines: a managed run's lasting trouble or its end to its live agent creator, a failed send to its sender, and a start's result. |
 
@@ -204,9 +204,27 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 
 ### Invariants
 
-- The parts receive their dependencies on construction and report back through returns, events, traits or closures. A
-  part takes its own lock. The agent list lock comes first when it is needed with a part's lock. An agent's record lock
-  comes after both, and the kernel's locks come last. No lock of the kernel is held while it calls the `Ledger`.
+- The daemon acquires nested locks in the following order (ARCH-5). The same order applies to locks
+  acquired by callbacks.
+  1. Locks the daemon may hold while waiting for other work to finish. The daemon uses these locks
+     when changing an agent's run, updating saved machine records or the local machine's name,
+     saving an outgoing message, admitting a relay, adding its Guest, handing over to a new daemon
+     or handling a relay call. An operation holds at most one of these locks at a time, with two
+     exceptions. During relay admission, the connection lock comes before the authentication lock,
+     which comes before the lock for adding a Guest. During handover, the daemon acquires the
+     handover lock before waiting for relay calls to release their permits.
+  2. The lock on the table of starts in progress.
+  3. The delivery lock, which protects open deliveries. An inbox read holds this lock while it
+     rechecks the reader's identity. That check can acquire the locks on the agent list and the
+     Guest list.
+  4. The lock on the agent list.
+  5. At most one other daemon lock, such as the lock on an agent's record, the Guest list, the
+     reserved names or the store's connection. The network is the only exception at this level. It
+     can nest the locks on the machine table, a session, the session's activity and the count of
+     work in progress, in that order.
+- The kernel's locks come last. While holding the lock on an agent's record, the daemon may acquire
+  a kernel lock only to read the status of that agent's run. The kernel holds no locks when it calls
+  `Ledger`.
 - An addressed Agent is a stable machine ID and agent ID. The daemon projects a copyable `aN@machine`
   from the same rules it uses to match an address. Bare numbers and names search machines that are
   already connected. A named operation that needs to start or use an Agent can follow a saved route and
@@ -410,11 +428,12 @@ Read the code in this order:
 
 1. `lib.rs`: `serve`, `start_and_serve` and the `Daemon` value.
 2. `access/calls.rs` dispatches protocol operations and projects public records.
-3. `records/agents.rs`: `AgentHandle`, one listed agent, and `follow_run`, which takes what its run reports.
+3. `records/agents.rs`: `AgentHandle` represents one listed agent. The methods on `Records` manage the list.
 4. `control/start.rs` starts a run in `start_in` and handles `resume` and `remove`.
 5. `bus/delivery/mod.rs` routes sends in `route_send` and takes up pending messages in `take_up_messages`.
 6. `records/store/mod.rs`: `Store::open` and the cross-table transactions.
-7. `control/runs.rs`: `recover`, which lists the agents before clients are served.
+7. `control/runs.rs`: `recover` lists agents before the daemon serves clients. `follow_run` handles the events each run
+   reports.
 
 ### Pitfalls
 

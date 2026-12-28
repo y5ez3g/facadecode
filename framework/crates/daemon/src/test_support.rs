@@ -20,8 +20,7 @@ use tokio::time::timeout;
 use crate::Daemon;
 use crate::control::runs::RecoveryProgress;
 use crate::network::connections::Network;
-use crate::records::agents::AgentHandle;
-use crate::records::store::{AgentRecord, Store};
+use crate::records::{AgentHandle, AgentRecord, Records, Store};
 
 pub(crate) const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 pub(crate) const FIVE_SECONDS: Duration = Duration::from_secs(5);
@@ -30,7 +29,7 @@ pub(crate) const FIVE_SECONDS: Duration = Duration::from_secs(5);
 /// and no process started.
 pub(crate) async fn daemon(folder: &Path) -> Arc<Daemon> {
     // The kernel finds an agent's CLI among those a test installs here.
-    crate::records::catalog::catalog();
+    crate::records::catalog();
     let machine = ConnectedMachine {
         machine_id: MACHINE.into(),
         boot_id: facade_base::system::random_uuid(),
@@ -45,8 +44,7 @@ pub(crate) async fn daemon(folder: &Path) -> Arc<Daemon> {
     std::fs::create_dir_all(&framework).unwrap();
     let (daemon, recovery) = Daemon::new(
         &framework,
-        Store::in_memory(),
-        MACHINE.into(),
+        Records::new(MACHINE.into(), Store::in_memory()),
         Network::new(machine, None, mpsc::unbounded_channel().0),
         unconnected(folder, held),
         |_, _, _, _| unreachable!("no test removes a machine"),
@@ -69,11 +67,11 @@ pub(crate) async fn pixel(
 ) -> (AgentHandle, TestCli) {
     if let Some(creator) = creator {
         let record = record(creator);
-        daemon.store.insert(&record).unwrap();
+        daemon.records.store().insert(&record).unwrap();
     }
     let mut record = record("a1");
     record.creator = creator.map(str::to_owned);
-    daemon.store.insert(&record).unwrap();
+    daemon.records.store().insert(&record).unwrap();
 
     let (master, mut cli) = test_terminal(80, 24).unwrap();
     let border = "─".repeat(80);
@@ -83,10 +81,9 @@ pub(crate) async fn pixel(
     let installed = started.install().await.unwrap();
     let info = agent("a1", "Pixel", creator, "a1", true);
     let runs = installed.agent().clone();
-    let agent = AgentHandle::new(runs, info, Some("claude".into()), None);
-    let listed = agent.clone();
-    daemon.agents.lock().unwrap().insert("a1".into(), listed);
-    daemon.follow_run(agent.clone(), installed.mark_listed(), false);
+    let agent = (daemon.records).managed(runs, info, Some("claude".into()), None);
+    let events = (daemon.records).list([agent.clone()], None, || installed.mark_listed());
+    daemon.follow_run(agent.clone(), events, false);
     (agent, cli)
 }
 
@@ -108,7 +105,6 @@ pub(crate) async fn run_over(agent: &AgentHandle) -> DrainedRun<'_> {
 }
 
 pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
-    let store = Store::in_memory();
     let network = Network::new(
         wire::ConnectedMachine {
             machine_id: MACHINE.into(),
@@ -130,8 +126,7 @@ pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
     let connected = unconnected(folder, held);
     let (daemon, _recovery) = Daemon::new(
         &framework,
-        store,
-        MACHINE.into(),
+        Records::new(MACHINE.into(), Store::in_memory()),
         network,
         connected,
         |_, _, _, _| unreachable!("no test removes a machine"),
@@ -147,10 +142,11 @@ pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
         if number == count {
             saved.created_at = "2026-11-13T00:00:00.000Z".into();
         }
-        daemon.store.insert(&saved).unwrap();
+        daemon.records.store().insert(&saved).unwrap();
         if number % 2 == 1 {
             daemon
-                .store
+                .records
+                .store()
                 .record_session_name(
                     &id,
                     &session,
@@ -163,8 +159,8 @@ pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
         info.cli = "claude".into();
         info.session = Some(session);
         info.created_at = saved.created_at;
-        let handle = AgentHandle::for_record(info, "claude".into());
-        daemon.agents.lock().unwrap().insert(id, handle);
+        let agent = daemon.records.for_record(info, "claude".into());
+        daemon.records.list([agent], None, || ());
     }
     daemon
 }

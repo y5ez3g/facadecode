@@ -27,9 +27,8 @@ use std::time::Instant;
 
 use crate::access::server::Outbox;
 use crate::bus::delivery::SendOrder;
-use crate::records::api;
 use crate::records::api::decode_value;
-use crate::records::lifecycle::RelayLink;
+use crate::records::{RelayLink, api};
 use facade_base::model::error::{ErrorBody, Reason};
 use serde::Deserialize;
 use serde_json::{Map, Value};

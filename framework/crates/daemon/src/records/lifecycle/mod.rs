@@ -207,7 +207,7 @@ impl Lifecycle {
     }
 
     /// Waits up to `timeout` for every client connection to end.
-    pub(crate) async fn connections_closed(&self, timeout: Duration) {
+    async fn connections_closed(&self, timeout: Duration) {
         self.wait(timeout, || {
             let counts = self.counts.lock().unwrap();
             counts.of(Work::Connection) == 0 && counts.of(Work::EndedRunRelay) == 0
@@ -358,7 +358,7 @@ impl Lifecycle {
             }
             tokio::time::sleep(WRITERS_INTERVAL).await;
         }
-        crate::remove_endpoints_and_exit()
+        remove_endpoints_and_exit()
     }
 }
 
@@ -383,6 +383,17 @@ impl IdleDelayLog {
     fn cleared(&self) {
         *self.0.lock().unwrap() = None;
     }
+}
+
+/// Removes the daemon socket and, if empty, the SSH control folder, then exits (NET-58).
+pub(crate) fn remove_endpoints_and_exit() -> ! {
+    if let Ok(socket) = facade_base::paths::daemon_socket() {
+        let _ = std::fs::remove_file(socket);
+    }
+    if let Ok(home) = facade_base::paths::facade_home() {
+        facade_base::ssh::remove_ssh_control_dir(&home);
+    }
+    std::process::exit(0)
 }
 
 #[cfg(test)]

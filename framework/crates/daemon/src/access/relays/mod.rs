@@ -32,11 +32,8 @@ use crate::bus::delivery::missing_reply_inbox;
 use crate::bus::messages::{InboxRead, InboxSelection};
 use crate::control::guests::{GuestJoin, RelayProcess};
 use crate::network::machines::agent_caller;
-use crate::records::agents::AgentHandle;
 use crate::records::api::Cancel;
-use crate::records::catalog::{self, catalog};
-use crate::records::lifecycle::RelayLink;
-use crate::records::{api, log};
+use crate::records::{AgentHandle, RelayLink, api, catalog, log};
 use facade_kernel::runtime::{RunId, RunIdentity, ToolsStage};
 
 struct RelayEvidence {
@@ -118,14 +115,15 @@ impl BoundActor {
                 AgentKind::Guest
             },
             receives_terminal_messages: self.run.is_some()
-                && catalog::cli_if_valid(handle.rule()).is_some(),
+                && crate::records::cli_if_valid(handle.rule()).is_some(),
         }
     }
 
     fn current(&self, daemon: &Daemon, process: &RelayProcess) -> Result<CurrentActor, ErrorBody> {
         let unavailable = || ErrorBody::new(Reason::Unavailable, "This relay's run has ended");
         let handle = daemon
-            .get_agent(&self.reference.agent_id)
+            .records
+            .agent(&self.reference.agent_id)
             .ok_or_else(unavailable)?;
         let (generation, info) = handle.installed_record();
         let current = match self.run {
@@ -163,7 +161,7 @@ impl Daemon {
     ) -> Result<RelayHandshake, ErrorBody> {
         let process = relay_process(peer_pid)?;
         let hello = RelayHelloParams::decode(params)?;
-        let link = self.lifecycle.relays.join()?;
+        let link = self.records.lifecycle().relays.join()?;
         let (verified_run, mut run) = watch::channel(None);
         let evidence = Arc::new(RelayEvidence {
             process: process.clone(),
@@ -256,7 +254,7 @@ impl Daemon {
                                         let id = daemon.join_relay_guest(&evidence, app).await?;
                                         let actor = BoundActor {
                                             reference: AgentRef {
-                                                machine_id: daemon.machine_id.clone(),
+                                                machine_id: daemon.records.machine_id().to_owned(),
                                                 agent_id: id,
                                             },
                                             run: None,
@@ -288,7 +286,7 @@ impl Daemon {
                     let (daemon, evidence) = (daemon.clone(), evidence.clone());
                     Box::pin(async move {
                         call.authorize(wire::ClientKind::Mcp)?;
-                        if let Some(error) = daemon.lifecycle.draining() {
+                        if let Some(error) = daemon.records.lifecycle().draining() {
                             return Err(error);
                         }
                         let actor = attached_actor(&evidence.actor, reference)
@@ -408,7 +406,7 @@ impl Daemon {
                             acquire: None,
                         });
                     };
-                    let (instructions, handle) = if catalog::cli_if_valid(handle.rule())
+                    let (instructions, handle) = if crate::records::cli_if_valid(handle.rule())
                         .is_some_and(Cli::instructs_by_hook)
                     {
                         // MCP-2, START-5: The run's own channel supplies its instructions.
@@ -496,8 +494,11 @@ impl Daemon {
             } else {
                 None
             };
-            let (count, projected) =
-                mcp::project_inbox(render.as_ref().unwrap_or(page), &self.machine_id, &machines)?;
+            let (count, projected) = mcp::project_inbox(
+                render.as_ref().unwrap_or(page),
+                self.records.machine_id(),
+                &machines,
+            )?;
             // The delivery lock covers projection and recording the returned messages together.
             actor.current(self, &evidence.process)?;
             if let Some(output) = &output {
@@ -536,7 +537,7 @@ impl Daemon {
             .iter()
             .filter(|machine| machine.status == wire::QueryStatus::Answered)
         {
-            let local = machine.machine_id == self.machine_id;
+            let local = machine.machine_id == self.records.machine_id();
             if !local
                 && !online.iter().any(|known| {
                     known.machine_id == machine.machine_id
@@ -655,7 +656,7 @@ impl Daemon {
             RelayRole::Guest => return Ok(RelayRole::Guest),
             RelayRole::UnknownCredential => return Ok(RelayRole::UnknownCredential),
         };
-        let actor = BoundActor::managed(&run, &self.machine_id);
+        let actor = BoundActor::managed(&run, self.records.machine_id());
         let current = actor.current(self, &evidence.process)?;
         if needs_binding {
             blocking_in_place(|| self.relay_bindings.remember(&evidence.process, &run))?;
@@ -701,7 +702,7 @@ impl Daemon {
             let proof = self.native_relay_run(
                 evidence,
                 meta,
-                self.get_agent(&saved.agent_id),
+                self.records.agent(&saved.agent_id),
                 &mut ancestry,
             )?;
             let proof = match proof {
@@ -719,7 +720,9 @@ impl Daemon {
             let proof = self.native_relay_run(
                 evidence,
                 meta,
-                candidates.iter().filter_map(|(id, _)| self.get_agent(id)),
+                candidates
+                    .iter()
+                    .filter_map(|(id, _)| self.records.agent(id)),
                 &mut ancestry,
             )?;
             return Ok(match proof {
@@ -737,7 +740,7 @@ impl Daemon {
                 }
             });
         }
-        self.native_relay_run(evidence, meta, self.agents(), &mut ancestry)
+        self.native_relay_run(evidence, meta, self.records.agents(), &mut ancestry)
             .map(|proof| (proof, true))
     }
 
@@ -796,7 +799,7 @@ impl Daemon {
         if info.guest || info.process != ProcessState::Running {
             return Ok(None);
         }
-        let Some(cli) = catalog::cli_if_valid(handle.rule()) else {
+        let Some(cli) = crate::records::cli_if_valid(handle.rule()) else {
             return Ok(None);
         };
         let Some(chain) = cli.native_relay_chain() else {
@@ -810,7 +813,8 @@ impl Daemon {
             return Ok(None);
         }
         let Some(kept) = self
-            .store
+            .records
+            .store()
             .relay_run(&info.agent_id)
             .map_err(ErrorBody::internal)?
         else {
@@ -835,7 +839,8 @@ impl Daemon {
 
     /// The CLI that started a relay without a binding, where its live ancestors show it.
     fn relay_cli(&self, ancestry: &mut Ancestry) -> Option<&'static Cli> {
-        self.agents()
+        self.records
+            .agents()
             .into_iter()
             .find_map(|handle| self.relay_ancestor(&handle, ancestry).ok().flatten())
             .map(|ancestor| ancestor.cli)
@@ -851,7 +856,7 @@ impl Daemon {
             return;
         };
         let parents = process::ancestors(evidence.process.pid);
-        let managed = self.agent_infos().into_iter().find(|info| {
+        let managed = self.records.agent_infos().into_iter().find(|info| {
             !info.guest
                 && info.cli == managed_cli.name()
                 && info.cwd == cwd
@@ -859,7 +864,8 @@ impl Daemon {
                 && info.pid.is_some_and(|pid| {
                     parents.contains(&pid)
                         && self
-                            .store
+                            .records
+                            .store()
                             .relay_run(&info.agent_id)
                             .ok()
                             .flatten()
@@ -901,23 +907,21 @@ impl Daemon {
         }
         let id = self.records.next_id().await?;
         let names = crate::control::launch::settings_names();
-        let name = self.reserve_name(names.as_deref());
+        let remote_names = self.running_names();
+        let name = self.records.reserve_name(remote_names, names.as_deref());
         let (info, record) = join.info(&id, &name);
         let info = self.project_guest(info);
         if let Err(err) = self.guests.keep_member(&record, info.yolo) {
             self.records.release_name(&name);
             return Err(err);
         }
-        {
-            let mut agents = self.agents.lock().unwrap();
-            agents.insert(id.clone(), AgentHandle::guest(info.clone()));
-            self.records.release_name(&name);
-        }
+        let guest = self.records.guest(info.clone());
+        self.records.list([guest], Some(&name), || ());
         self.guests.register_join(&id, join);
         if let Some(managed_cli) = catalog().project_host(&info.cli) {
             blocking_in_place(|| self.log_guest_warning(evidence, &id, managed_cli));
         }
-        let _ = self.changes.send(AgentsUpdate::Updated {
+        self.records.announce(AgentsUpdate::Updated {
             agent: Box::new(info),
         });
         Ok(id)
@@ -967,7 +971,7 @@ fn legacy_run_matches(evidence: &RelayEvidence, info: &ManagedAgent) -> bool {
 }
 
 fn deferred_tool_list(agent: &AgentHandle) -> bool {
-    catalog::cli_if_valid(agent.rule()).is_some_and(Cli::defers_tool_list)
+    crate::records::cli_if_valid(agent.rule()).is_some_and(Cli::defers_tool_list)
 }
 
 fn prepare_tool_presence(agent: AgentHandle, run: RunId, stage: ToolsStage) -> AcquirePresence {
@@ -1064,8 +1068,9 @@ mod tests {
     /// MCP-6: only a relay known to be of a CLI with a reload command is told that command.
     #[test]
     fn a_lost_binding_names_the_reload_command_of_a_known_cli_only() {
-        let message =
-            |cli: Option<&str>| native_reconnect_required(catalog::cli_if_valid(cli)).message;
+        let message = |cli: Option<&str>| {
+            native_reconnect_required(crate::records::cli_if_valid(cli)).message
+        };
         assert_eq!(
             message(Some("qoder")),
             "request refused because Facade Framework no longer recognizes this MCP connection. \

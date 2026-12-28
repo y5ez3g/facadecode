@@ -248,6 +248,20 @@ The [facade](facade.md) crate has these child islands:
 - `facade/machine`: Runs `facade machine` commands and connects machines over SSH.
 - `facade/upgrade`: Runs the installer for a newer release and reports the result.
 
+The [daemon](daemon.md) crate has these child islands:
+
+- `daemon/access`: Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response.
+- `daemon/control`: Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit.
+- `daemon/bus`: Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails.
+- `daemon/network`: Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it.
+- `daemon/records`: Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running.
+  - `daemon/records/store`: Keeps agents, messages, machines and Guests in one SQLite database.
+  - `daemon/records/lifecycle`: Tracks work in progress, determines when the daemon exits, coordinates handover to a newer daemon and maintains the daemon's log.
+  - `daemon/records/agents`: Maintains the local agent list, combines each agent's record with the status of its run and assigns agent numbers and names.
+  - `daemon/records/api`: Converts between the daemon's internal records and Daemon API values.
+  - `daemon/records/catalog`: Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests.
+  - `daemon/records/time_limits`: Defines request and delivery deadlines and how long the store keeps records.
+
 The [kernel](kernel.md) crate has these child islands:
 
 - `kernel/runtime`: Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run.
@@ -357,30 +371,37 @@ Project preparation holds MCP and hook files separately, with the same per-file 
 
 #### Rules between islands
 
-1. **ARCH-1** **The parent orders effects across siblings.** It gives a child a narrow handle, a channel sender or a
-   closure. A child can use shared values and helpers from its layer or an explicit dependency in the parent's
-   approved interface. For example, Store uses the daemon layer's `StartKey` and samples the cutoff supplied by its
-   caller. The parent retains the Daemon. [Start receipt](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::find_start`)
-2. **ARCH-2** **A child reports up** with return values, with events on a channel (the runtime's `Event`, `GuestEvent`),
-   through a trait its parent implements (the server's `Service`, the runtime's `Ledger`), or through closures its
-   parent gave it (the MCP server's `ActorServices`).
-3. **ARCH-3** **Every piece of data has one owner.** Fields are private. Store owns SQL, migrations and transactions
-   on one connection. Each daemon part uses its table handle; the daemon layer decides when to publish a committed
-   result. Every file and folder in the home has one owner. [Storage](daemon.md#storage-format-and-migrations)
-4. **ARCH-4** **Rust visibility defines the available interface.** A parent declares its children privately.
-   It exposes only the items its siblings need and uses the narrowest visibility that allows access. The base and kernel
-   crates may declare public child modules. In the kernel, the `interface` and `runtime` modules may do so as well.
-   Other crates use these public modules directly. In the base crate, `lib.rs` declares some modules public and
-   re-exports selected modules and other items from private modules. Other crates can refer to either kind of public
-   module as `facade_base::<module>`. In the kernel crate, `lib.rs` and `interface/mod.rs` use `pub mod` to expose the
-   modules other crates need. Neither file re-exports any items. `runtime/mod.rs` exposes only the items the daemon
-   needs. It declares `ledger` as a public module and re-exports selected items from private modules. Other
-   crates use each item's module path, as in `facade_kernel::interface::reading::read_wait`. Reviewers check that each
-   use of a crate-visible item follows the parent's approved dependencies.
-5. **ARCH-5** **Locks.** Only the daemon nests locks, in the order [daemon](daemon.md) gives: its layer's
-   first, a part's after. The keeper and the relay take no locks. The keeper has one thread. The relay has one
-   steady thread on macOS and Linux and two on Windows, its loop and standard-input reader. A temporary worker
-   runs startup and wakes the loop when it completes.
+1. **ARCH-1** **The coordinating island determines the order of effects.** It gives each island it calls only the
+   interface needed for the operation, such as a narrow handle, a channel sender or a closure. An island may call the
+   siblings listed in its `uses` field (ARCH-21). For example, when an agent starts with a first prompt,
+   `daemon/control` saves the agent's record and the prompt together through `daemon/records`. It then installs the run,
+   adds the agent to the list and asks `daemon/bus` to deliver the prompt.
+   [Start](../../../framework/crates/daemon/src/control/start.rs) (`Daemon::start_in`)
+2. **ARCH-2** **An island reports to its parent or to another island that uses it.** It can return a value, as when the
+   kernel's `runtime` returns a stream of `Event` values to the daemon. It can send events on a channel supplied by the
+   recipient. It can call a method of a trait the recipient implements, such as the server's `Service`, the runtime's
+   `Ledger` or the lifecycle's `LifecycleActivity`. It can also call a closure supplied by the recipient, such as one of
+   the closures in the MCP server's `ActorServices` or the handler for requests from other machines.
+3. **ARCH-3** **Every piece of data has one owner.** Fields are private. Store owns SQL, migrations and transactions on
+   one connection. Each island in the daemon uses its table handle. The coordinating island decides when to publish a
+   committed result. Every file and folder in the home has one owner. [Storage](daemon.md#storage-format-and-migrations)
+4. **ARCH-4** **Rust visibility defines the available interface.** A parent declares its children privately. It exposes
+   only the items its siblings need and uses the narrowest visibility that allows access. The base and kernel crates may
+   declare public child modules. In the kernel, the `interface` and `runtime` modules may do so as well. Other crates
+   use these public modules directly. In the daemon, `records` makes its `api` and `time_limits` modules visible
+   throughout the crate. Both contain small helpers that callers refer to by module and name, as in `api::error`. In the
+   base crate, `lib.rs` declares some modules public and re-exports selected modules and other items from private
+   modules. Other crates can refer to either kind of public module as `facade_base::<module>`. In the kernel crate,
+   `lib.rs` and `interface/mod.rs` use `pub mod` to expose the modules other crates need. Neither file re-exports any
+   items. `runtime/mod.rs` exposes only the items the daemon needs. It declares `ledger` as a public module and
+   re-exports selected items from private modules. Other crates use each item's module path, as in
+   `facade_kernel::interface::reading::read_wait`. Reviewers check that each use of a crate-visible item follows the
+   parent's approved dependencies.
+5. **ARCH-5** **Locks.** Only the daemon nests locks. An island may hold its own lock while calling an island it uses,
+   provided it follows [the daemon's lock order](daemon.md#invariants). A function running under a lock held by another
+   island must not wait for a second lock if any code can hold the second lock while waiting for the first. The keeper
+   and the relay take no locks. The keeper has one thread. The relay has one steady thread on macOS and Linux and two on
+   Windows, its loop and standard-input reader. A temporary worker runs startup and wakes the loop when it completes.
 6. **ARCH-6** **One place for each kind of knowledge.** Base's platform, Keeper and Relay own OS-specific process,
    terminal and transport behavior. Shell's [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
    selects the quoting syntax displayed to the person. The kernel handles shared behavior without naming individual
@@ -397,7 +418,8 @@ Project preparation holds MCP and hook files separately, with the same per-file 
 
 #### Operations that span islands
 
-The daemon's layer calls its islands in a fixed order so state can be recovered or explained after an interruption.
+The coordinating island calls the other islands in a fixed order so that the resulting state can be recovered or
+explained after an interruption.
 
 9. **ARCH-9** **Start.** Records assigns an agent number and runs asks the Keeper to start the CLI. The daemon commits
    the launch and any first prompt together, creates the actor and establishes any prompt hold, publishes the run,
@@ -473,17 +495,17 @@ The daemon's layer calls its islands in a fixed order so state can be recovered 
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ARCH-1 | WHEN an operation has effects in two sibling islands, THE parent island MUST order them and give each child only a narrow handle, channel sender or closure. | `framework/crates/daemon/src/lib.rs` `Daemon`; `framework/crates/daemon/src/records/store/mod.rs` `Store::find_start` | none | implemented |
-| ARCH-2 | WHEN a child island reports to its parent, THE child MUST use a return value, a channel its parent gave it, a trait its parent implements or closures its parent gave it. | `framework/crates/kernel/src/runtime/events.rs` `Event`; `framework/crates/kernel/src/runtime/ledger.rs` `Ledger`; `framework/crates/daemon/src/access/server/mod.rs` `Service` | none | implemented |
+| ARCH-1 | WHEN an operation has effects in more than one island, THE coordinating island MUST determine the order of those effects and give each island it calls only the interface needed for that operation. | `framework/crates/daemon/src/control/start.rs` `Daemon::start_in` | none | implemented |
+| ARCH-2 | WHEN an island reports to its parent or to another island that uses it, THE reporting island MUST use a return value, a channel supplied by the recipient, a trait implemented by the recipient or a closure supplied by the recipient. | `framework/crates/kernel/src/runtime/events.rs` `Event`; `framework/crates/kernel/src/runtime/ledger.rs` `Ledger`; `framework/crates/daemon/src/access/server/mod.rs` `Service`; `framework/crates/daemon/src/records/lifecycle/mod.rs` `LifecycleActivity` | none | implemented |
 | ARCH-3 | THE store MUST own all SQL, migrations and transactions on one connection, AND every file and folder in the home MUST have one owner island. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | none | implemented |
-| ARCH-4 | WHERE the parent island is not one of the four exceptions (the base crate, the kernel crate and the kernel's `interface` and `runtime` modules), THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` and `interface/mod.rs` MUST use `pub mod` to expose the modules other crates need and MUST NOT re-export any items. THE kernel's `runtime/mod.rs` MUST expose only the items the daemon needs. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. | each crate's `lib.rs` and `mod.rs`; `framework/crates/base/src/lib.rs`; `framework/crates/kernel/src/lib.rs`; `framework/crates/kernel/src/interface/mod.rs`; `framework/crates/kernel/src/runtime/mod.rs` | none | implemented |
-| ARCH-5 | WHERE locks nest, THE daemon MUST take its layer's lock before a part's; THE keeper and THE relay MUST NOT take locks. | [daemon](daemon.md#invariants); `framework/crates/keeper/src/keeper/mod.rs` `Keeper::turn`; `framework/crates/relay/src/relay.rs` `run` | none | implemented |
+| ARCH-4 | WHERE the parent island is not one of the five exceptions (the base crate, the kernel crate, the kernel's `interface` and `runtime` modules, and the daemon's `records` module), THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` and `interface/mod.rs` MUST use `pub mod` to expose the modules other crates need and MUST NOT re-export any items. THE kernel's `runtime/mod.rs` MUST expose only the items the daemon needs. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. THE daemon's `records/mod.rs` MUST declare `api` and `time_limits` with `pub(crate) mod` and MUST declare all other child modules privately. | each crate's `lib.rs` and `mod.rs`; `framework/crates/base/src/lib.rs`; `framework/crates/kernel/src/lib.rs`; `framework/crates/kernel/src/interface/mod.rs`; `framework/crates/kernel/src/runtime/mod.rs`; `framework/crates/daemon/src/records/mod.rs` | none | implemented |
+| ARCH-5 | WHERE locks nest, THE daemon MUST acquire them in the order listed in `daemon.md`. WHEN an island calls another island it uses, THE calling island MAY hold its own lock during the call if it follows that order. WHEN a function runs under a lock held by another island, THE function MUST NOT wait for a second lock if any code can hold the second lock while waiting for the first. THE keeper and THE relay MUST NOT take locks. | [daemon](daemon.md#invariants); `framework/crates/keeper/src/keeper/mod.rs` `Keeper::turn`; `framework/crates/relay/src/relay.rs` `run` | none | implemented |
 | ARCH-6 | THE platform module of base, the keeper and the relay MUST own OS-specific behavior, AND drivers MUST own CLI-specific behavior, AND a driver MUST NOT use another CLI's driver, AND the kernel MUST hold what every CLI shares without naming a CLI. | `framework/crates/base/src/platform/`; `framework/crates/drivers/src/lib.rs` `catalog`; `framework/crates/kernel/src/interface/catalog.rs` `Catalog::get`; `framework/crates/facade/src/errors.rs` `repair_command` | `framework/crates/drivers/tests/boundary.rs` `arch_6_shared_code_leaves_cli_choices_to_the_drivers`, `arch_6_no_driver_uses_another_cli_s_module`, `arch_6_the_kernel_and_the_daemon_name_no_cli_and_no_option_of_one`, `arch_6_only_the_kernel_and_the_drivers_read_a_cli_s_json`; `framework/crates/drivers/tests/boundary.rs` `arch_6_the_schema_has_no_field_for_one_cli_alone` | implemented |
 | ARCH-7 | WHEN an island's interface fails where a client will see it, THE island MUST return the protocol's `ErrorBody` with a `Reason`. | `framework/crates/base/src/protocol/api_v1/frame.rs` `ErrorBody` | none | implemented |
 | ARCH-8 | THE daemon MUST identify agents and messages by machine ID and number, never by a process ID or a local path. | `framework/crates/base/src/protocol/address/selector.rs`; `framework/crates/base/src/model/` | none | implemented |
 | ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. | `framework/crates/daemon/src/control/start.rs` `Daemon::start_in` | `framework/tests/tests/prompts.rs` `start_agent_s_prompt_goes_first_without_a_success_notice`; `framework/tests/tests/reliability.rs` `a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart` | implemented |
 | ARCH-10 | WHEN a message is delivered to a managed terminal, THE daemon MUST commit the inbox message before acknowledging it AND persist paste start before the typist writes terminal bytes. | `framework/crates/daemon/src/bus/delivery/mod.rs` `Daemon::route_send`; `framework/crates/daemon/src/bus/messages/handle.rs` `DeliveryHandle::begin_paste` | `framework/tests/tests/reliability.rs` `a_cancelled_send_whose_paste_has_not_begun_is_withdrawn_and_kept_nowhere`, `a_cancelled_send_whose_paste_began_goes_on` | implemented |
-| ARCH-11 | WHEN a CLI reports its session, THE daemon MUST commit the report before it sends the session to the agent's actor. | `framework/crates/daemon/src/records/agents.rs` `Daemon::save_session`; `framework/crates/kernel/src/runtime/mod.rs` `follow_session` | `framework/tests/tests/hooks.rs` `arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are_served` | implemented |
+| ARCH-11 | WHEN a CLI reports its session, THE daemon MUST commit the report before it sends the session to the agent's actor. | `framework/crates/daemon/src/control/runs.rs` `Daemon::save_session`; `framework/crates/kernel/src/runtime/mod.rs` `follow_session` | `framework/tests/tests/hooks.rs` `arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are_served` | implemented |
 | ARCH-12 | WHEN output or a resize reaches an agent's screen, THE actor MUST record it in the screen log before the terminal engine applies it. | `framework/crates/kernel/src/runtime/agent/screen/` `LoggedScreen::feed` | `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
 | ARCH-13 | WHEN an agent is removed, THE daemon MUST confirm its CLI exited before it deletes the record and inbox in one transaction. | `framework/crates/daemon/src/control/start.rs` `Daemon::remove` | `framework/tests/tests/agents.rs` `remove_ends_a_running_agent_first_and_removes_an_ended_one` | implemented |
 | ARCH-14 | WHEN a Guest joins, THE daemon MUST save its number, identity and YOLO setting before listing it; WHEN its connection ends, THE daemon MUST remove the record and inbox together. | `framework/crates/daemon/src/control/guests/`; `framework/crates/daemon/src/records/store/guests.rs` `GuestTable::keep_guest` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay` | implemented |

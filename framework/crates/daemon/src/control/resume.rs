@@ -24,7 +24,7 @@ use facade_kernel::interface::history::SavedSession;
 use facade_kernel::interface::launch::LaunchOrigin;
 
 use crate::records::api::decode_value;
-use crate::records::catalog::{self, catalog};
+use crate::records::{AgentHandle, api, catalog};
 use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 
@@ -34,8 +34,6 @@ use crate::access::calls::{
 use crate::control::start::{RestartRequest, StartOrigin, StartRequest};
 use crate::network::directory::{LIST_DEADLINE, Query, machine_query_result, require_person};
 use crate::network::lookup::{self, OperationTarget, Reach};
-use crate::records::agents::AgentHandle;
-use crate::records::api;
 use crate::{Daemon, control::launch};
 
 #[derive(Default)]
@@ -190,7 +188,10 @@ impl Daemon {
         // until the transport gives up, which can take minutes on the end that did not dial.
         // Waking the machine is not bounded.
         let wait = Query::Resume.wakes(caller).then_some(LIST_DEADLINE);
-        if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
+        if let Some(id) = selected
+            .as_ref()
+            .filter(|id| *id != self.records.machine_id())
+        {
             self.ensure_machine_route(id, caller).await?;
             let (mut items, mut machines) = if named_records {
                 let reply = self
@@ -260,7 +261,7 @@ impl Daemon {
         let mut machines = Vec::new();
         let mut jobs = JoinSet::new();
         for mut row in rows {
-            if row.machine_id == self.machine_id {
+            if row.machine_id == self.records.machine_id() {
                 row.status = MachineQueryStatus::Answered;
                 machines.push(row);
             } else if reachable {
@@ -338,7 +339,7 @@ impl Daemon {
             .map(|(rule, session, _)| (rule, session))
             .collect();
         let mut candidates = Vec::new();
-        for agent in self.agents() {
+        for agent in self.records.agents() {
             // SHELL-14: a run whose stop was accepted is offered, as its resume waits for its end.
             let (info, stop_pending) = agent.stop_projection();
             let Some(session) = info.session.clone() else {
@@ -358,7 +359,7 @@ impl Daemon {
             }
             // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
             // resumed, so it is not offered (LIFE-23).
-            let Some(cli) = catalog::cli_if_valid(Some(rule_name)) else {
+            let Some(cli) = crate::records::cli_if_valid(Some(rule_name)) else {
                 continue;
             };
             candidates.push((agent, info, session, cli, stop_pending));
@@ -384,7 +385,7 @@ impl Daemon {
                 address: info.address,
                 cli: info.cli,
                 folder: info.cwd,
-                machine_id: self.machine_id.clone(),
+                machine_id: self.records.machine_id().to_owned(),
                 session,
                 session_selector: None,
                 agent: Some(reference),
@@ -442,7 +443,7 @@ impl Daemon {
         agent: &AgentHandle,
         read: SessionNameRead,
     ) {
-        if catalog::cli_if_valid(agent.rule()).is_none() {
+        if crate::records::cli_if_valid(agent.rule()).is_none() {
             return;
         }
         let only_missing = !matches!(read, SessionNameRead::Refresh);
@@ -453,8 +454,8 @@ impl Daemon {
         let Some(session) = info.session.as_deref() else {
             return;
         };
-        let launch =
-            blocking_in_place(|| self.store.launch_details(agent.id())).unwrap_or_default();
+        let launch = blocking_in_place(|| self.records.store().launch_details(agent.id()))
+            .unwrap_or_default();
         if only_missing && launch.session_name.is_some() {
             return;
         }
@@ -465,7 +466,7 @@ impl Daemon {
             return;
         };
         let (store, id, session) = (
-            self.store.clone(),
+            self.records.store().clone(),
             agent.id().to_owned(),
             session.to_owned(),
         );
@@ -474,7 +475,7 @@ impl Daemon {
         })
         .await
         {
-            Ok(true) => agent.publish(&self.changes),
+            Ok(true) => agent.publish(),
             Ok(false) => {}
             Err(error) => crate::records::log(
                 "warn",
@@ -544,10 +545,13 @@ impl Daemon {
             wire::ResumeTarget::Selector {
                 scope: Some(wire::SingleMachineScope::Local),
                 ..
-            } => Some(self.machine_id.clone()),
+            } => Some(self.records.machine_id().to_owned()),
             wire::ResumeTarget::Selector { .. } => None,
         };
-        if let Some(id) = exact_machine.as_ref().filter(|id| *id != &self.machine_id) {
+        if let Some(id) = exact_machine
+            .as_ref()
+            .filter(|id| *id != self.records.machine_id())
+        {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
                     "A forwarded resume needs this machine",
@@ -659,7 +663,10 @@ impl Daemon {
             Some(id) => Some(id.clone()),
             None => self.machine_for(args.target.machine.as_deref())?,
         };
-        if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
+        if let Some(id) = selected
+            .as_ref()
+            .filter(|id| *id != self.records.machine_id())
+        {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
                     "A forwarded resume needs this machine",
@@ -692,13 +699,13 @@ impl Daemon {
                 AgentAddress::Local(AgentKey::Number(number)) if selected.is_some() => {
                     Ok(AgentRef {
                         agent_id: number.into(),
-                        machine_id: self.machine_id.clone(),
+                        machine_id: self.records.machine_id().to_owned(),
                     })
                 }
                 _ if selected.is_some() || forwarded => {
-                    let key = self.resume_key(syntax, &self.machine_id)?;
+                    let key = self.resume_key(syntax, self.records.machine_id())?;
                     let cards = self.lookup_candidates(
-                        self.agents().iter(),
+                        self.records.agents().iter(),
                         &Reach::All,
                         false,
                         &mut self.agent_addresses()?,
@@ -857,7 +864,7 @@ impl Daemon {
             }
             (Err(error), _) => return Err(error),
         };
-        if agent.machine_id != self.machine_id {
+        if agent.machine_id != self.records.machine_id() {
             let target = wire::ResumeTarget::Agent {
                 reference: api::wire_ref(&agent),
             };
@@ -1097,7 +1104,8 @@ impl Daemon {
     /// The sessions that agents' records hold, by rule and session ID, with their agents. Resume
     /// lists and resumes such a session as its agent, never as a saved session.
     fn held_sessions(&self) -> Vec<(String, String, AgentHandle)> {
-        self.agents()
+        self.records
+            .agents()
             .into_iter()
             .filter_map(|agent| Some((agent.rule()?.to_owned(), agent.info().session?, agent)))
             .collect()
@@ -1138,7 +1146,7 @@ impl Daemon {
                         ResumeCandidate {
                             address: format!("{}:{}", entry.name, session.id),
                             cli: entry.name.clone(),
-                            machine_id: self.machine_id.clone(),
+                            machine_id: self.records.machine_id().to_owned(),
                             session: session.id,
                             session_selector: None,
                             folder,

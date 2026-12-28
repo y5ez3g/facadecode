@@ -9,7 +9,7 @@ use tokio::sync::{OwnedRwLockReadGuard, TryAcquireError};
 use crate::access::mcp::lines::Response;
 use crate::access::server::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 use crate::bus::messages::InboxSelection;
-use crate::records::lifecycle::RelayLink;
+use crate::records::RelayLink;
 
 pub(crate) enum InboxAnswer {
     Page(Value),
@@ -152,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_commands_keep_the_outbox_room_they_waited_for() {
         let (outbox, mut flush) = Outbox::for_test();
-        let lifecycle = crate::records::lifecycle::Lifecycle::new();
+        let lifecycle = crate::records::Lifecycle::new();
         let link = lifecycle.relays.join().unwrap();
         let target = |id| {
             ReplyTarget::new(
@@ -190,7 +190,7 @@ mod tests {
         use facade_base::model::message::{MAX_MESSAGE_CHARS, Message, MessagesSnapshot};
 
         let (outbox, mut flush) = Outbox::for_test();
-        let lifecycle = crate::records::lifecycle::Lifecycle::new();
+        let lifecycle = crate::records::Lifecycle::new();
         let link = lifecycle.relays.join().unwrap();
         let target = |id: String| {
             ReplyTarget::new(

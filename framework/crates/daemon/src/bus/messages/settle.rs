@@ -19,7 +19,7 @@ use crate::bus::messages::{
     Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
     RESPONSE_GRACE, Settled, warn,
 };
-use crate::records::store::{Settlement, Store};
+use crate::records::{Settlement, Store};
 use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {

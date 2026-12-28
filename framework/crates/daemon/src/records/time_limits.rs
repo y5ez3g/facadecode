@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 /// How long a request ID answers again.
-pub(crate) const REQUEST_HOUR: Duration = Duration::from_secs(60 * 60);
+const REQUEST_HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// The time an hour before now, as request IDs look back to.
 pub(crate) fn an_hour_ago() -> String {

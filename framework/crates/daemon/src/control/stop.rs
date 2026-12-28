@@ -18,11 +18,8 @@ use crate::access::calls::{CallProgress, StopNotice, agent_label_of, sender_from
 use crate::control::startup_slots::StartupSlots;
 use crate::network::directory::{QueriedAgents, require_person};
 use crate::network::lookup::OperationTarget;
-use crate::records::agents::{AgentHandle, StopAnswer, StopTicket, StoppedRun};
-use crate::records::api;
 use crate::records::api::Cancel;
-use crate::records::lifecycle::{Work, WorkGuard};
-use crate::records::log;
+use crate::records::{AgentHandle, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, api, log};
 
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
@@ -97,11 +94,10 @@ impl Daemon {
         if agent.is_unavailable() {
             return Err(ErrorBody::agent_unavailable(agent.id()));
         }
-        let work = self.lifecycle.begin(Work::Stop).ok_or_else(|| {
+        let work = self.records.lifecycle().begin(Work::Stop).ok_or_else(|| {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
         })?;
-        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper), &self.changes)
-        else {
+        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper)) else {
             let address = self.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(
                 Reason::Ended,
@@ -130,7 +126,7 @@ impl Daemon {
         // LIFE-12: A single dispatcher admits work in queue order. Each task owns its permit.
         while let Some(job) = self.stops.next() {
             if let Some(ended) = self.queued_exit(&job) {
-                job.agent.finish_stop(&job.ticket, &self.changes);
+                job.agent.finish_stop(&job.ticket);
                 job.ticket.settle(Ok(ended));
                 continue;
             }
@@ -146,7 +142,7 @@ impl Daemon {
                     );
                 }
                 job.ticket.settle(result);
-                job.agent.finish_stop(&job.ticket, &daemon.changes);
+                job.agent.finish_stop(&job.ticket);
             });
         }
     }
@@ -268,7 +264,7 @@ impl Daemon {
         if forwarded
             && !matches!(&selection, wire::StopSelection::Targets { targets }
             if targets.iter().all(|target| matches!(target, wire::AgentTarget::Reference(reference)
-                if reference.machine_id == self.machine_id)))
+                if reference.machine_id == self.records.machine_id())))
         {
             return Err(ErrorBody::invalid_argument(
                 "A forwarded stop needs exact references on this machine",
@@ -311,7 +307,7 @@ impl Daemon {
             let daemon = self.clone();
             let request = request.clone();
             jobs.spawn(async move {
-                let result = if machine == daemon.machine_id {
+                let result = if machine == daemon.records.machine_id() {
                     daemon.stop_local_group(&targets, &request, send).await
                 } else {
                     daemon
@@ -572,7 +568,7 @@ impl Daemon {
         check_call()?;
         let from_name = if request.explicit {
             self.ensure_machine_route(machine, &request.caller).await?;
-            sender_from(&request.caller, self.caller_name(&request.caller)).from_name
+            sender_from(&request.caller, self.records.caller_name(&request.caller)).from_name
         } else {
             None
         };
@@ -698,7 +694,7 @@ mod tests {
 
         let mut keeper = connect_keeper(&daemon.runtime).await;
         // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
-        let mut published = daemon.changes.subscribe();
+        let mut published = daemon.records.subscribe();
         let stopped = tokio::spawn({
             let (daemon, agent) = (daemon.clone(), agent.clone());
             async move {
@@ -821,7 +817,7 @@ mod tests {
         assert!(Arc::ptr_eq(&ticket, &repeated));
         tokio::task::yield_now().await;
 
-        agent.rename("Renamed before exit".into(), &daemon.changes);
+        agent.rename("Renamed before exit".into());
         let exit = exit_with(23);
         report_exit(&daemon.runtime, "a1", exit.clone());
         let _drained = run_over(&agent).await;
@@ -832,7 +828,7 @@ mod tests {
         daemon.follow_run(agent.clone(), events, false);
         let next_run = runs.input_run();
         assert_ne!(next_run, ticket.run);
-        agent.rename("Replacement run".into(), &daemon.changes);
+        agent.rename("Replacement run".into());
 
         assert!(ticket.pending());
         drop(permits);

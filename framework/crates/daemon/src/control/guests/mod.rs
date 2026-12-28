@@ -24,8 +24,7 @@ use facade_base::{
     model::machine::location_id,
 };
 
-use crate::records::log;
-use crate::records::store::{GuestRecord, GuestTable};
+use crate::records::{GuestRecord, GuestTable, log};
 
 use roster::Roster;
 

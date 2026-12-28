@@ -27,8 +27,7 @@ use crate::network::connections::{
 use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
 use crate::network::machines::{offline_machine, project_machine_query};
 use crate::records::api;
-use crate::records::api::Cancel;
-use crate::records::api::decode_value;
+use crate::records::api::{Cancel, decode_value};
 
 /// How long a query waits for what an awake machine answers: its agent records and session labels,
 /// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
@@ -93,7 +92,7 @@ impl QueriedAgents {
                 self.remote_session_names
                     .insert(record.agent.reference.clone(), name);
             }
-            let renews = crate::records::catalog::renews_unsaved_session(Some(&record.agent.cli));
+            let renews = crate::records::renews_unsaved_session(Some(&record.agent.cli));
             self.agents.push(LookupCandidate {
                 info: record.agent,
                 has_rule: record.has_rule,
@@ -226,7 +225,7 @@ impl Daemon {
         may_install: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
         if let Some(machine) = machine
-            && machine != self.machine_id
+            && machine != self.records.machine_id()
         {
             if may_install {
                 self.ensure_route_to_run(machine, caller).await?;
@@ -264,12 +263,12 @@ impl Daemon {
     ) -> Result<QueriedAgents, ErrorBody> {
         let machine = match scope {
             wire::Scope::Reachable => None,
-            wire::Scope::Local => Some(self.machine_id.clone()),
+            wire::Scope::Local => Some(self.records.machine_id().to_owned()),
             wire::Scope::Machine { machine } => self.machine_for(Some(&machine))?,
         };
-        if machine.as_deref() == Some(self.machine_id.as_str()) {
+        if machine.as_deref() == Some(self.records.machine_id()) {
             return self
-                .query_agents(caller, Some(&self.machine_id), true, false)
+                .query_agents(caller, Some(self.records.machine_id()), true, false)
                 .await;
         }
         // Waking stops early enough to leave the answered machines time to send their records.
@@ -297,7 +296,7 @@ impl Daemon {
             || self.network.query_machines(),
             |id| BTreeMap::from([(id.to_owned(), QueryRoute::Current)]),
         );
-        candidates.remove(&self.machine_id);
+        candidates.remove(self.records.machine_id());
         let mut jobs = JoinSet::new();
         for id in candidates.keys().cloned() {
             let network = self.network.clone();
@@ -355,7 +354,7 @@ impl Daemon {
         // destination without a current row still gets an outcome for its passive probe.
         rows.retain(|row| {
             machine.is_none_or(|id| row.machine_id == id)
-                && (row.machine_id == self.machine_id
+                && (row.machine_id == self.records.machine_id()
                     || row.state == wire::MachineState::Online
                     || probes.contains_key(&row.machine_id))
         });
@@ -408,7 +407,7 @@ impl Daemon {
         let mut queried = QueriedAgents::default();
         let mut machines = BTreeMap::new();
         for mut result in rows {
-            if result.machine_id == self.machine_id {
+            if result.machine_id == self.records.machine_id() {
                 result.status = MachineQueryStatus::Answered;
                 let reach = if active {
                     Reach::from(caller)
@@ -416,8 +415,12 @@ impl Daemon {
                     // The selector checks reach and reports refusals without target details.
                     Reach::All
                 };
-                queried.agents =
-                    self.lookup_candidates(self.agents().iter(), &reach, active, &mut addresses)?;
+                queried.agents = self.lookup_candidates(
+                    self.records.agents().iter(),
+                    &reach,
+                    active,
+                    &mut addresses,
+                )?;
             } else if result.state == MachineState::Online || strict {
                 let daemon = self.clone();
                 let id = result.machine_id.clone();
@@ -466,7 +469,7 @@ impl Daemon {
         }
         for candidate in &mut queried.agents {
             let agent = &mut candidate.info;
-            if agent.reference.machine_id != self.machine_id {
+            if agent.reference.machine_id != self.records.machine_id() {
                 agent.address =
                     addresses.address(&agent.reference.machine_id, &agent.reference.agent_id)?;
             }
@@ -481,7 +484,7 @@ impl Daemon {
         active: bool,
     ) -> Result<Vec<wire::AgentLookupCandidate>, ErrorBody> {
         let candidates = self.lookup_candidates(
-            self.agents().iter(),
+            self.records.agents().iter(),
             &Reach::from(caller),
             active,
             &mut self.agent_addresses()?,
@@ -520,7 +523,7 @@ impl Daemon {
         if !matches!(caller, Caller::Ide { .. }) {
             records.agents.retain(|candidate| !candidate.stop_pending);
         }
-        Ok(agent_list_result(&self.machine_id, records))
+        Ok(agent_list_result(self.records.machine_id(), records))
     }
 
     pub(crate) fn machine_for(&self, selector: Option<&str>) -> Result<Option<String>, ErrorBody> {
@@ -954,11 +957,11 @@ mod tests {
         for count in [0, 1, 500] {
             let folder = TestFolder::new(&format!("launch-projection-{count}"));
             let daemon = holder_with_records(&folder, count);
-            let selects = daemon.store.count_selects();
+            let selects = daemon.records.store().count_selects();
             let reads = || {
                 (
                     selects.load(Ordering::Relaxed),
-                    daemon.store.connection_locks(),
+                    daemon.records.store().connection_locks(),
                 )
             };
             let assert_reads = |label, before: (usize, usize)| {
@@ -1055,7 +1058,7 @@ mod tests {
                 assert_eq!(record.session_name, record.agent.session_name);
             }
 
-            for agent in daemon.agents() {
+            for agent in daemon.records.agents() {
                 agent.mark_ended();
             }
             let before = reads();

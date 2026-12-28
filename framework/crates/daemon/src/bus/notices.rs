@@ -33,10 +33,7 @@ use crate::bus::messages::{
 };
 use crate::bus::result_waits::start_key;
 use crate::network::machines::machine_address_part;
-use crate::records::agents::AgentHandle;
-use crate::records::api;
-use crate::records::lifecycle::Work;
-use crate::records::log;
+use crate::records::{AgentHandle, Work, api, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
@@ -78,7 +75,8 @@ impl Daemon {
         prompt: Option<&PromptWatch>,
     ) -> Option<watch::Receiver<Option<Settled>>> {
         let (info, _) = self
-            .get_agent(id)
+            .records
+            .agent(id)
             .map(|agent| agent.prompt_result_facts())
             .filter(|(_, now)| *now == number)?;
         let fails_prompt = match trouble {
@@ -149,7 +147,7 @@ impl Daemon {
         }
         let agent = api::wire_ref(&info.reference());
         let resumable = info.session.is_some()
-            && crate::records::catalog::cli_if_valid(handle.rule())
+            && crate::records::cli_if_valid(handle.rule())
                 .is_some_and(facade_kernel::interface::catalog::Cli::resumes);
         let notice = wire::Notice::AgentEnded {
             agent,
@@ -169,11 +167,11 @@ impl Daemon {
         due: &Due,
     ) -> Result<Message, ErrorBody> {
         let text = self.notice_text(notice)?;
-        Ok(self.notice_message(recipient, &self.machine_id, text, due))
+        Ok(self.notice_message(recipient, self.records.machine_id(), text, due))
     }
 
     fn route_wait_notice(self: &Arc<Self>, notice: WaitNotice) {
-        let Some(work) = self.lifecycle.begin(Work::Send) else {
+        let Some(work) = self.records.lifecycle().begin(Work::Send) else {
             return;
         };
         let due = Due::now();
@@ -182,10 +180,10 @@ impl Daemon {
             let _work = work;
             let target = notice.recipient.machine_id.clone();
             let caller = Caller::Terminal {
-                machine_id: daemon.machine_id.clone(),
+                machine_id: daemon.records.machine_id().to_owned(),
             };
             let left = due.instant.saturating_duration_since(Instant::now());
-            let result = if target == daemon.machine_id {
+            let result = if target == daemon.records.machine_id() {
                 daemon
                     .deliver_wait_notice(&caller, notice, Some(left))
                     .await
@@ -233,7 +231,7 @@ impl Daemon {
     }
 
     pub(crate) fn route_notice(self: &Arc<Self>, recipient: AgentRef, notice: wire::Notice) {
-        let Some(work) = self.lifecycle.begin(Work::Send) else {
+        let Some(work) = self.records.lifecycle().begin(Work::Send) else {
             return;
         };
         let due = Due::now();
@@ -242,14 +240,14 @@ impl Daemon {
             let _work = work;
             let target = recipient.machine_id.clone();
             let caller = Caller::Terminal {
-                machine_id: daemon.machine_id.clone(),
+                machine_id: daemon.records.machine_id().to_owned(),
             };
             let args = wire::InternalDeliverNoticeArgs {
                 recipient: api::wire_ref(&recipient),
                 notice,
             };
             let left = due.instant.saturating_duration_since(Instant::now());
-            let result = if target == daemon.machine_id {
+            let result = if target == daemon.records.machine_id() {
                 daemon.deliver_notice(&caller, args, Some(left)).await
             } else {
                 daemon
@@ -370,7 +368,7 @@ impl Daemon {
     ) -> Result<(), ErrorBody> {
         if !matches!(caller, Caller::Terminal { .. })
             || caller.machine_id() != source
-            || self.machine_id != recipient.machine_id
+            || self.records.machine_id() != recipient.machine_id
         {
             return Err(ErrorBody::refused(
                 "the notice does not match the sending or receiving machine",
@@ -386,7 +384,7 @@ impl Daemon {
         text: String,
         remaining: Option<Duration>,
     ) -> Result<(), ErrorBody> {
-        let agent = self.get_agent(&recipient.agent_id).ok_or_else(|| {
+        let agent = self.records.agent(&recipient.agent_id).ok_or_else(|| {
             ErrorBody::new(Reason::NotFound, "the notice recipient is no longer listed")
         })?;
         if agent.info().process != ProcessState::Running {
@@ -423,7 +421,7 @@ impl Daemon {
         };
         let mut message =
             pending_message(from, &recipient.agent_id, text, None, Some(due.at.clone()));
-        message.from_machine_id = (source != self.machine_id).then(|| source.to_string());
+        message.from_machine_id = (source != self.records.machine_id()).then(|| source.to_string());
         message
     }
 
@@ -457,18 +455,18 @@ impl Daemon {
             machine_id: sent
                 .from_machine_id
                 .clone()
-                .unwrap_or_else(|| self.machine_id.clone()),
+                .unwrap_or_else(|| self.records.machine_id().to_owned()),
             agent_id: sent.from.clone(),
         };
         self.route_notice(
             sender,
             wire::Notice::SendFailed {
                 target: wire::AgentRef {
-                    machine_id: self.machine_id.clone(),
+                    machine_id: self.records.machine_id().to_owned(),
                     agent_id: sent.to.clone(),
                 },
                 message: wire::MessageRef {
-                    machine_id: self.machine_id.clone(),
+                    machine_id: self.records.machine_id().to_owned(),
                     message_id: sent.message_id.clone(),
                 },
                 delivery,
@@ -489,7 +487,7 @@ impl Daemon {
             message: crate::access::calls::stored_message(forwarded.message),
         };
         if !matches!(caller, Caller::Terminal { .. })
-            || args.recipient.machine_id != self.machine_id
+            || args.recipient.machine_id != self.records.machine_id()
             || args.message.from != facade_base::model::message::FACADE
             || args
                 .message
@@ -501,8 +499,10 @@ impl Daemon {
                 "The start result does not belong to the forwarding machine and local recipient",
             ));
         }
-        self.result_waits
-            .release(&start_key(&self.machine_id, &args.message.message_id));
+        self.result_waits.release(&start_key(
+            self.records.machine_id(),
+            &args.message.message_id,
+        ));
         args.message.from_machine_id = Some(caller.machine_id().to_string());
         let due = Due::within(remaining.map(|time| time.as_millis().min(u64::MAX as u128) as u64));
         args.message.delivery.deadline = Some(due.at);
@@ -559,7 +559,7 @@ impl Daemon {
         } else {
             "before-end-notice-delivery"
         });
-        let to = self.get_agent(&message.to)?;
+        let to = self.records.agent(&message.to)?;
         if to.is_guest() || self.hand_to_typist(&to, &message, deadline, false).await {
             self.messages
                 .settle_by_deadline(api::number(&message), &mut settled, deadline)
@@ -631,7 +631,7 @@ pub(crate) async fn deliver_results(
                             start_key(&reference.machine_id, &reference.message_id)
                         });
                     let caller = Caller::Terminal {
-                        machine_id: daemon.machine_id.clone(),
+                        machine_id: daemon.records.machine_id().to_owned(),
                     };
                     let message = match daemon.public_message(args.message) {
                         Ok(message) => message,

@@ -25,7 +25,7 @@ use tokio::task::JoinHandle;
 
 use crate::network::connections::routes::is_uuid_v4;
 use crate::network::wire;
-use crate::records::store::{SavedReader, SavedSsh};
+use crate::records::{SavedReader, SavedSsh};
 
 const STDERR_BYTES: usize = 32 * 1024;
 const EXIT_GRACE: Duration = Duration::from_millis(250);
@@ -594,7 +594,7 @@ impl Pipes {
 
     async fn probe(
         &mut self,
-        config: &crate::records::store::SavedConnection,
+        config: &crate::records::SavedConnection,
         system: RemoteSystem,
         build: &str,
         wake: bool,

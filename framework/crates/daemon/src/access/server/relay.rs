@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 use crate::access::server::connection::{Connection, Reader};
 use crate::access::server::outbox::Outbox;
 use crate::access::server::{RelayHandshake, RelayLines, Service};
-use crate::records::lifecycle::RelayLink;
+use crate::records::RelayLink;
 
 /// Serves the relay whose hello `params` request `id` carried, until it closes or answers
 /// `closing`. A relay the service refuses gets the error, and its connection ends.

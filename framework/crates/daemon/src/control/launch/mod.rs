@@ -14,16 +14,18 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::control::start::StartRequest;
+use facade_base::api_v1::daemon as wire;
 use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
+use facade_base::model::terminal::TerminalColors;
 use facade_base::settings::Settings;
 use facade_base::task::blocking_in_place;
 use facade_kernel::interface::catalog::Cli;
 use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
 use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
 
-use crate::records::catalog::catalog;
+use crate::records::catalog;
 
 use crate::Daemon;
 
@@ -351,4 +353,30 @@ fn cli_problem(
     let program =
         blocking_in_place(|| entry.resolve_program(Path::new(folder), &entry.environment(env)));
     Some(program.map(|_| ()))
+}
+
+pub(crate) fn start_args(
+    args: wire::StartArgs,
+    result: Option<wire::MessageRef>,
+    colors: TerminalColors,
+) -> StartRequest {
+    StartRequest {
+        cli: args.cli,
+        args: args.args,
+        folder: args.folder,
+        worktree: args.worktree,
+        model: args.model,
+        effort: args.effort,
+        name: args.name,
+        prompt: args.prompt,
+        env: args.env.unwrap_or_default(),
+        from_login_shell: false,
+        cols: args.size.cols,
+        rows: args.size.rows,
+        colors,
+        call_id: args.call_id,
+        request_id: args.request_id,
+        result_message_id: result.as_ref().map(|result| result.message_id.clone()),
+        result_message_machine_id: result.map(|result| result.machine_id),
+    }
 }

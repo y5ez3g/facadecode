@@ -98,7 +98,46 @@
 					"promises": "Only one daemon serves a Facade home at a time. If another daemon already serves the home, `serve` returns success immediately. The functions in `saved` start no services and write no data. The daemon controls the order of operations when removing a machine. If removal requires a request over SSH, the daemon calls the function that `facade` passes to `serve` and waits for SSH to finish.",
 					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::run_process` returns `None` if it finds no saved process identity for an active run matching both the agent and the CLI. Both functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
 				}
-			]
+			],
+			"islands": {
+				"access": {
+					"does": "Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response."
+				},
+				"control": {
+					"does": "Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit."
+				},
+				"bus": {
+					"does": "Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails."
+				},
+				"network": {
+					"does": "Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it."
+				},
+				"records": {
+					"does": "Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running.",
+					"never": "Decides which agents a caller can reach, starts or stops agents, or sends them messages.",
+					"uses": ["kernel", "base"],
+					"islands": {
+						"store": {
+							"does": "Keeps agents, messages, machines and Guests in one SQLite database."
+						},
+						"lifecycle": {
+							"does": "Tracks work in progress, determines when the daemon exits, coordinates handover to a newer daemon and maintains the daemon's log."
+						},
+						"agents": {
+							"does": "Maintains the local agent list, combines each agent's record with the status of its run and assigns agent numbers and names."
+						},
+						"api": {
+							"does": "Converts between the daemon's internal records and Daemon API values."
+						},
+						"catalog": {
+							"does": "Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests."
+						},
+						"time_limits": {
+							"does": "Defines request and delivery deadlines and how long the store keeps records."
+						}
+					}
+				}
+			}
 		},
 		"drivers": {
 			"does": "Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed.",

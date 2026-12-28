@@ -6,20 +6,22 @@
 //!
 //! Its parts each own their data and are joined here, never to each other:
 //!
-//! - `messages`: messages being delivered, and their numbers;
-//! - `records`: agent numbers, names and reach;
-//! - `windows`: working locations;
-//! - `guests`: sessions people start that join, MCP members, and integrations;
-//! - `lifecycle`: work under way, idle exit, takeover and the daemon log;
-//! - `network`: SSH sessions, machine routes and forwarding;
-//! - `server`: client connections; `mcp`: Facade Framework's MCP tools behind each relay.
+//! - `messages` tracks deliveries and message numbers.
+//! - `records` manages the store, agent list, agent numbers and names.
+//! - `windows` manages working locations.
+//! - `guests` tracks CLI sessions that join through hooks and MCP clients that join through relays.
+//! - `lifecycle` tracks work, idle shutdown, handover and the daemon log.
+//! - `network` manages SSH sessions, routes and forwarding.
+//! - `server` handles client connections. `mcp` serves Facade Framework's MCP tools through each
+//!   relay.
 //!
 //! The kernel's `runtime` runs the CLIs. `records/agents.rs` joins what it says of a run to the agent's
-//! record, and saves what the run reports.
+//! record, and `control/runs.rs` saves what the run reports.
 //!
-//! This level keeps the list of agents, the store and every write across its tables, and the
-//! order in which the parts are called (`records/agents.rs`, `control/start.rs`, `control/stop.rs`, `control/runs.rs`,
-//! `bus/delivery/mod.rs`, `bus/notices.rs`, `control/guests/presence.rs`, `access/topics.rs`, `access/relays/mod.rs`, `access/calls.rs`).
+//! The following files coordinate operations across modules (`records/agents.rs`,
+//! `control/start.rs`, `control/stop.rs`, `control/runs.rs`, `bus/delivery/mod.rs`,
+//! `bus/notices.rs`, `control/guests/presence.rs`, `access/topics.rs`, `access/relays/mod.rs`,
+//! `access/calls.rs`).
 
 #![expect(
     clippy::result_large_err,
@@ -57,51 +59,27 @@ use crate::control::locations::Windows;
 use crate::control::resume::SessionNameRead;
 use crate::control::start::{SessionKey, StartAnswer};
 use crate::network::connections::Network;
-use crate::network::lookup::Records;
-use crate::records::agents::AgentHandle;
-use crate::records::lifecycle::{Lifecycle, LifecycleActivity, Work};
-use crate::records::store::{StartKey, Store};
-use crate::records::{log, time_limits};
+use crate::records::{
+    LifecycleActivity, MAX_QUEUED_AGENT_CHANGES, Records, StartKey, Store, Work, log, time_limits,
+};
 
-pub use crate::records::store::saved;
+pub use crate::records::saved;
 
 #[cfg(feature = "test-support")]
-pub use crate::records::store::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
+pub use crate::records::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
 
-/// The queued agent changes allowed before a client must get a complete list instead.
-const MAX_QUEUED_AGENT_CHANGES: usize = 1024;
 /// How often a running daemon deletes old messages, guests not heard from, and result files no one
 /// can use.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// Removes the daemon socket and, if empty, the SSH control folder, then exits (NET-58).
-pub(crate) fn remove_endpoints_and_exit() -> ! {
-    if let Ok(socket) = facade_base::paths::daemon_socket() {
-        let _ = std::fs::remove_file(socket);
-    }
-    if let Ok(home) = facade_base::paths::facade_home() {
-        facade_base::ssh::remove_ssh_control_dir(&home);
-    }
-    std::process::exit(0)
-}
-
-/// The daemon: its parts, the agent list and the store that joins them.
+/// The shared state of the daemon and its modules.
 pub(crate) struct Daemon {
-    /// Lock order: this lock first, then at most one lock of a part, through its methods; the
-    /// parts' locks never nest. An agent's record comes after both: it is also read while the
-    /// account of the messages is held. Under it only the status of the agent's run is read, whose
-    /// lock is a leaf, as the keeper link's is.
-    agents: Mutex<HashMap<String, AgentHandle>>,
-    store: Arc<Store>,
-    machine_id: String,
+    records: Records,
     network: Network,
     machine_changes: tokio::sync::Mutex<()>,
     machine_views: broadcast::Sender<()>,
     remote_agents: Mutex<crate::network::remote_agents::RemoteAgents>,
     remote_changes: broadcast::Sender<facade_base::api_v1::daemon::AgentsChange>,
-    /// Changes for clients following the `agents` topic.
-    changes: broadcast::Sender<AgentsUpdate>,
-    lifecycle: Arc<Lifecycle>,
     /// The starts under way with a request ID: a second call with the same ID waits for the
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
@@ -113,7 +91,6 @@ pub(crate) struct Daemon {
     command_replies: crate::bus::command_replies::CommandReplies,
     result_waits: crate::bus::result_waits::ResultWaits,
     runtime: Runtime,
-    records: Records,
     windows: Windows,
     guests: Guests,
     relay_bindings: crate::access::relays::Bindings,
@@ -135,11 +112,7 @@ impl LifecycleActivity for Daemon {
     }
 
     fn holds_agents(&self) -> bool {
-        self.agents
-            .lock()
-            .unwrap()
-            .values()
-            .any(|agent| agent.is_guest() || agent.exit().is_none())
+        (self.records.agents().iter()).any(|agent| agent.is_guest() || agent.exit().is_none())
     }
 
     fn runs_busy(&self) -> Option<Busy> {
@@ -159,7 +132,8 @@ impl LifecycleActivity for Daemon {
     }
 
     fn running_managed_agents(&self) -> Vec<wire::AgentLabel> {
-        self.agents()
+        self.records
+            .agents()
             .into_iter()
             .filter_map(|agent| {
                 let info = agent.info();
@@ -189,7 +163,7 @@ impl LifecycleActivity for Daemon {
     }
 
     fn running_count(&self) -> usize {
-        self.active_count()
+        self.records.active_count()
     }
 
     fn keeper_api_version(&self) -> Option<ApiVersion> {
@@ -245,10 +219,6 @@ pub fn serve(remove_over_ssh: RemoveOverSsh) -> anyhow::Result<()> {
         .thread_keep_alive(Duration::from_secs(1))
         .enable_all();
     #[cfg(feature = "perf")]
-    builder
-        .on_thread_start(facade_base::perf::thread_started)
-        .on_thread_stop(facade_base::perf::thread_stopped);
-    #[cfg(feature = "perf")]
     apply_perf_runtime_overrides(&mut builder).map_err(|err| failed(&mut channel, err))?;
     let runtime = builder
         .build()
@@ -272,8 +242,11 @@ pub fn serve(remove_over_ssh: RemoveOverSsh) -> anyhow::Result<()> {
 fn apply_perf_runtime_overrides(builder: &mut tokio::runtime::Builder) -> anyhow::Result<()> {
     use std::num::NonZeroUsize;
 
-    use crate::records::store::perf_number;
+    use crate::records::perf_number;
 
+    builder
+        .on_thread_start(facade_base::perf::thread_started)
+        .on_thread_stop(facade_base::perf::thread_stopped);
     if let Some(workers) = perf_number::<NonZeroUsize>("FACADE_PERF_WORKERS")? {
         builder.worker_threads(workers.get());
     }
@@ -328,7 +301,7 @@ async fn start_and_serve(
     }
     facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
-    crate::records::lifecycle::take_clean_end(&framework);
+    crate::records::take_clean_end(&framework);
     let held = Arc::new(facade_base::install::install_this_build()?);
     startup.advance("connecting to the keeper")?;
     // As written: the keeper's socket is named after the home's spelling.
@@ -351,7 +324,6 @@ async fn start_and_serve(
     facade_base::perf_mark!("c6.daemon.store_open", "");
     progress.advance();
     startup.advance("store opened")?;
-    let store = opened.store.clone();
     let readable: std::collections::HashSet<String> = opened
         .records
         .iter()
@@ -370,14 +342,8 @@ async fn start_and_serve(
         Some(home),
         network_events,
     );
-    let (daemon, recovery) = Daemon::new(
-        &framework,
-        store,
-        opened.machine_id,
-        network,
-        connected,
-        remove_over_ssh,
-    );
+    let records = Records::new(opened.machine_id, opened.store);
+    let (daemon, recovery) = Daemon::new(&framework, records, network, connected, remove_over_ssh);
     let daemon = Arc::new(daemon);
     if daemon.outside_desktop == Some(OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
@@ -437,7 +403,7 @@ async fn start_and_serve(
     }
     tokio::spawn(follow_session_names(
         daemon.clone(),
-        daemon.changes.subscribe(),
+        daemon.records.subscribe(),
     ));
     tokio::spawn(sweep_every_hour(daemon.clone()));
     // LIFE-49. A Facade home can contain thousands of old startup folders. Delete them in the
@@ -453,7 +419,7 @@ async fn start_and_serve(
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = crate::access::server::bind()?;
     facade_base::perf_mark!("c6.daemon.listening", "");
-    let lifecycle = daemon.lifecycle.clone();
+    let lifecycle = daemon.records.lifecycle().clone();
     daemon.network.set_session_work(move |work| {
         let work = match work {
             crate::network::connections::SessionWork::Call => Work::Call,
@@ -474,7 +440,7 @@ async fn start_and_serve(
         true
     });
     // The names machines were last seen with, for errors about one that is not in the live table.
-    let store = daemon.store.clone();
+    let store = daemon.records.store().clone();
     daemon.network.set_machine_names(move |machine_id| {
         blocking_in_place(|| store.known_machine_names())
             .ok()?
@@ -487,12 +453,11 @@ async fn start_and_serve(
     ));
     let (closing, closed) = watch::channel(false);
     let (paused, observed_paused) = watch::channel(false);
-    tokio::spawn(
-        daemon
-            .lifecycle
-            .clone()
-            .exit_when_idle(daemon.clone(), closing, observed_paused),
-    );
+    tokio::spawn(daemon.records.lifecycle().clone().exit_when_idle(
+        daemon.clone(),
+        closing,
+        observed_paused,
+    ));
     crate::access::server::serve(listener, daemon, closed, paused, || {
         facade_base::perf_mark!("c6.daemon.accepting", "");
         startup.ready()?;
@@ -531,7 +496,7 @@ async fn follow_session_names(daemon: Arc<Daemon>, mut changes: broadcast::Recei
                 } else {
                     continue;
                 };
-                if let Some(agent) = daemon.get_agent(&agent.agent_id) {
+                if let Some(agent) = daemon.records.agent(&agent.agent_id) {
                     let daemon = daemon.clone();
                     tokio::spawn(async move { daemon.learn_session_name(&agent, read).await });
                 }
@@ -549,18 +514,16 @@ impl Daemon {
     /// The daemon, and what brings back the agents of the one before.
     fn new(
         framework: &Path,
-        store: Arc<Store>,
-        machine_id: String,
+        records: Records,
         network: Network,
         connected: Connected,
         remove_over_ssh: RemoveOverSsh,
     ) -> (Self, Recovery) {
-        let messages = Arc::new(Messages::new(store.message_table(), machine_id.clone()));
+        let store = records.store().clone();
+        let machine_id = records.machine_id().to_owned();
+        let messages = Arc::new(Messages::new(store.message_table(), machine_id));
         let (runtime, recovery) = connected.open(Arc::new(messages.delivery_handle()));
         let daemon = Self {
-            agents: Mutex::default(),
-            changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
-            lifecycle: Lifecycle::new(),
             starting: Mutex::default(),
             startup_slots: crate::control::startup_slots::StartupSlots::for_machine(),
             stops: crate::control::stop::StopQueue::new(),
@@ -579,14 +542,12 @@ impl Daemon {
             command_replies: crate::bus::command_replies::CommandReplies::default(),
             result_waits: crate::bus::result_waits::ResultWaits::default(),
             runtime,
-            records: Records::new(store.number_table()),
-            machine_id,
+            records,
             network,
             machine_changes: tokio::sync::Mutex::new(()),
             machine_views: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
             remote_agents: Mutex::default(),
             remote_changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
-            store,
         };
         (daemon, recovery)
     }
@@ -606,7 +567,7 @@ impl Daemon {
             self.messages.keeps(number)
         });
         self.relay_bindings.sweep();
-        if let Err(err) = crate::records::lifecycle::prune(now) {
+        if let Err(err) = crate::records::prune(now) {
             log(
                 "warn",
                 &format!("could not prune the daemon's log: {err:#}"),

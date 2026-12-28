@@ -23,10 +23,8 @@ use crate::access::server::{ShellWatch, Watch, WatchChange};
 use crate::network::connections::WatchRoute;
 use crate::network::lookup::{OperationTarget, Reach};
 use crate::network::machines::AgentAddresses;
-use crate::records::agents::AgentHandle;
-use crate::records::api;
 use crate::records::api::decode_value;
-use crate::records::store::RemovalCause;
+use crate::records::{AgentHandle, RemovalCause, api};
 use facade_kernel::runtime::{ResizeError, Seat, View, Viewer, ViewerChange};
 
 const SCREEN_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -116,7 +114,7 @@ impl Daemon {
         let reference = if forwarded {
             match &args.target {
                 wire::AgentTarget::Reference(reference)
-                    if reference.machine_id == self.machine_id =>
+                    if reference.machine_id == self.records.machine_id() =>
                 {
                     api::agent_ref(reference.clone())
                 }
@@ -134,7 +132,7 @@ impl Daemon {
             self.addressed_agent(caller, args.target.clone(), operation)
                 .await?
         };
-        if reference.machine_id != self.machine_id {
+        if reference.machine_id != self.records.machine_id() {
             self.watch_remote_screen(reference, caller.clone(), args, viewer, shell)
                 .await
         } else {
@@ -523,13 +521,13 @@ impl Daemon {
         caller: &Caller,
         include_remote: bool,
     ) -> Result<Watch, ErrorBody> {
-        let mut local = self.changes.subscribe();
+        let mut local = self.records.subscribe();
         let mut remote = (include_remote && !matches!(caller, Caller::Agent { yolo: false, .. }))
             .then(|| self.remote_changes.subscribe());
         let mut machine_changes = include_remote.then(|| self.machine_views.subscribe());
         let reach = Reach::from(caller);
         let mut addresses = self.agent_addresses()?;
-        let mut local_selector = addresses.selector(&self.machine_id)?;
+        let mut local_selector = addresses.selector(self.records.machine_id())?;
         let agents = self.watched_local_agents(&reach, &mut addresses)?;
         let mut listed = agents
             .iter()
@@ -557,7 +555,7 @@ impl Daemon {
                                 AgentsChange::Updated { agent: Box::new(agent) }
                             }
                             Ok(AgentsUpdate::Removed { machine_id, agent_id }) if listed.remove(&agent_id) => {
-                                let cause = blocking_in_place(|| daemon.store.removal_cause(&agent_id));
+                                let cause = blocking_in_place(|| daemon.records.store().removal_cause(&agent_id));
                                 let cause = match cause {
                                     Ok(Some(RemovalCause::Expired)) => AgentRemoval::Expired,
                                     Ok(Some(RemovalCause::Removed)) | Ok(None) => AgentRemoval::Removed,
@@ -593,7 +591,7 @@ impl Daemon {
                         // LIFE-2, DAPI-19. A peer's addition or rename can change the local selector too.
                         let refreshed = (|| {
                             let mut addresses = daemon.agent_addresses()?;
-                            let selector = addresses.selector(&daemon.machine_id)?;
+                            let selector = addresses.selector(daemon.records.machine_id())?;
                             if selector == local_selector { return Ok(Vec::new()); }
                             local_selector = selector;
                             daemon.watched_local_agents(&reach, &mut addresses)
@@ -625,6 +623,7 @@ impl Daemon {
     ) -> Result<Vec<wire::AgentInfo>, ErrorBody> {
         // DAPI-13: the records as the topic publishes them.
         let agents: Vec<_> = self
+            .records
             .agents()
             .iter()
             .map(AgentHandle::published)

@@ -24,8 +24,7 @@ use crate::bus::messages::outcome::read_delivery;
 use crate::bus::messages::warn;
 use crate::bus::messages::{Deliveries, Due, GuestReplyWait, Messages, OpenMap, Settled};
 use crate::records::api::Cancel;
-use crate::records::store::{CommandRequest, Gone, InboxPage};
-use crate::records::{api, time_limits};
+use crate::records::{CommandRequest, Gone, InboxPage, api, time_limits};
 
 /// The most message IDs one `messages` watch selects.
 #[cfg(test)]

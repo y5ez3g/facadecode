@@ -7,7 +7,7 @@ use facade_base::model::terminal::first_control;
 use serde_json::{Map, Value, json};
 
 use crate::access::mcp::{Problems, envelope};
-use crate::records::catalog::catalog;
+use crate::records::catalog;
 
 /// Refuses cut-off text and control characters before any text is typed.
 pub(super) fn check_text(arguments: &Map<String, Value>, problems: &mut Problems) {

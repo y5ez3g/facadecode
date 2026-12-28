@@ -12,7 +12,7 @@ use crate::access::mcp::{
 };
 use crate::access::server::Outbox;
 use crate::bus::delivery::SendTurn;
-use crate::records::lifecycle::RelayLink;
+use crate::records::RelayLink;
 
 /// The MCP versions this server speaks, newest first.
 const MCP_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];

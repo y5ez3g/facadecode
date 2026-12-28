@@ -11,7 +11,6 @@ use facade_base::{
 };
 
 use crate::Daemon;
-use crate::records::agents::AgentHandle;
 use crate::records::{log, time_limits};
 
 impl Daemon {
@@ -25,13 +24,13 @@ impl Daemon {
     /// Takes guest `id` out of the list: its record says it ended first, then its record goes with
     /// its inbox in one transaction, and watchers learn of each message that went.
     pub(crate) fn end_listed_guest(&self, id: &str) {
-        let Some(guest) = self.agents.lock().unwrap().remove(id) else {
+        let Some(guest) = self.records.unlist(id) else {
             return;
         };
         guest.mark_ended();
         // Its record and inbox go before anything else can settle: a result its start's prompt
         // owes it is then never written.
-        let gone = match blocking_in_place(|| self.store.delete_guest(id)) {
+        let gone = match blocking_in_place(|| self.records.store().delete_guest(id)) {
             Ok(gone) => gone,
             Err(err) => {
                 log("warn", &format!("{err:#}"));
@@ -40,12 +39,12 @@ impl Daemon {
         };
         gate_for_test("before-guest-inbox-removal");
         self.messages.drop_inbox(id, gone);
-        let _ = self.changes.send(AgentsUpdate::Removed {
+        self.records.announce(AgentsUpdate::Removed {
             agent_id: id.to_string(),
-            machine_id: self.machine_id.clone(),
+            machine_id: self.records.machine_id().to_owned(),
         });
         // With its last guest gone, the daemon may become idle.
-        self.lifecycle.note_change();
+        self.records.lifecycle().note_change();
     }
 
     /// Lists again the guests a daemon before this one had; ends those that ended meanwhile, by
@@ -54,21 +53,17 @@ impl Daemon {
         let kept_since = time_limits::kept_since(std::time::SystemTime::now());
         let restored = self.guests.restore(&kept_since)?;
         for record in restored.ended {
-            blocking_in_place(|| self.store.delete_guest(&record.agent_id))?;
+            blocking_in_place(|| self.records.store().delete_guest(&record.agent_id))?;
         }
-        let mut agents = self.agents.lock().unwrap();
-        for info in restored.listed {
-            agents.insert(
-                info.agent_id.clone(),
-                AgentHandle::guest(self.project_guest(info)),
-            );
-        }
+        let guests = restored.listed.into_iter();
+        let guests = guests.map(|info| self.records.guest(self.project_guest(info)));
+        self.records.list(guests, None, || ());
         Ok(())
     }
 
     /// Gives a recovered guest its stable running machine.
     pub(crate) fn project_guest(&self, mut info: ManagedAgent) -> ManagedAgent {
-        info.machine_id = self.machine_id.clone();
+        info.machine_id = self.records.machine_id().to_owned();
         info.windows.clear();
         info
     }
