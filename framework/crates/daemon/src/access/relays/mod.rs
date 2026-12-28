@@ -17,7 +17,7 @@ use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{self, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::mcp::NativeRelayHost;
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -95,12 +95,13 @@ struct ManagedRun {
     generation: RunId,
 }
 
-/// A managed run whose process is a relay's ancestor.
+/// A managed run that may own the relay because its CLI process is an ancestor of the relay.
 struct RelayAncestor {
     cli: &'static Cli,
     run: RunId,
     info: ManagedAgent,
     process: ProcessIdentity,
+    owner: RelayOwner,
 }
 
 type VerifiedRelayRun = watch::Sender<Option<(AgentHandle, RunId)>>;
@@ -751,18 +752,19 @@ impl Access {
         let mut role = RelayRole::Guest;
         for handle in candidates {
             let Some(RelayAncestor {
-                cli,
+                cli: _,
                 run,
                 info,
                 process,
-            }) = self.relay_ancestor(&handle, ancestry)?
+                owner,
+            }) = self.relay_ancestor(&handle, meta, ancestry)?
             else {
                 continue;
             };
             if !matches!(role, RelayRole::Guest) {
                 return Ok(RelayRole::AwaitingSession);
             }
-            role = if relay_session_matches(cli, &info, &process, &ancestry.relay, meta)? {
+            role = if owner == RelayOwner::Run {
                 RelayRole::Managed(RunIdentity {
                     agent_id: info.agent_id,
                     process,
@@ -775,11 +777,13 @@ impl Access {
         Ok(role)
     }
 
-    /// The run of `handle`, where its committed process is the relay's live ancestor at the end of
-    /// the chain its CLI declares. It says nothing of the session the relay serves.
+    /// Returns the candidate run for `handle` if its recorded CLI process is a live ancestor of the
+    /// relay. Returns `None` if the driver determines that another program started the relay.
+    /// `meta` is the `_meta` field of the call forwarded by the relay.
     fn relay_ancestor(
         &self,
         handle: &AgentHandle,
+        meta: Option<&Value>,
         ancestry: &mut Ancestry,
     ) -> Result<Option<RelayAncestor>, ErrorBody> {
         let (Some(run), info) = handle.installed_record() else {
@@ -791,16 +795,9 @@ impl Access {
         let Some(cli) = crate::records::cli_if_valid(handle.rule()) else {
             return Ok(None);
         };
-        let Some(chain) = cli.native_relay_chain() else {
+        let Some(at) = info.pid.and_then(|pid| ancestry.position(pid)) else {
             return Ok(None);
         };
-        ancestry.read_through(chain.len() + 1);
-        let Some(managed) = ancestry.parents.get(chain.len()) else {
-            return Ok(None);
-        };
-        if info.pid != Some(managed.pid) {
-            return Ok(None);
-        }
         let Some(kept) = self
             .records
             .store()
@@ -809,12 +806,19 @@ impl Access {
         else {
             return Ok(None);
         };
-        if kept.process != *managed
-            || !chain
-                .iter()
-                .zip(ancestry.parents[..chain.len()].iter().rev())
-                .all(|(expected, observed)| relay_host_matches(expected, observed, managed))
-        {
+        if kept.process != ancestry.parents[at] {
+            return Ok(None);
+        }
+        let helpers: Vec<_> = ancestry.parents[..at].iter().rev().cloned().collect();
+        let owner = cli.relay_owner(&NativeRelay {
+            helpers: &helpers,
+            cli: &kept.process,
+            relay: &ancestry.relay,
+            folder: Path::new(&info.cwd),
+            session: info.session.as_deref(),
+            meta,
+        })?;
+        if owner == RelayOwner::Other {
             return Ok(None);
         }
         Ok(Some(RelayAncestor {
@@ -822,6 +826,7 @@ impl Access {
             run,
             info,
             process: kept.process,
+            owner,
         }))
     }
 
@@ -830,47 +835,9 @@ impl Access {
         self.records
             .agents()
             .into_iter()
-            .find_map(|handle| self.relay_ancestor(&handle, ancestry).ok().flatten())
+            .find_map(|handle| self.relay_ancestor(&handle, None, ancestry).ok().flatten())
             .map(|ancestor| ancestor.cli)
     }
-}
-
-fn relay_host_matches(
-    expected: &NativeRelayHost,
-    observed: &ProcessIdentity,
-    managed: &ProcessIdentity,
-) -> bool {
-    let executable = |process| process::executable(process).ok().flatten();
-    expected.matches(executable(observed).as_deref(), || executable(managed))
-}
-
-fn relay_session_matches(
-    cli: &Cli,
-    info: &ManagedAgent,
-    managed: &ProcessIdentity,
-    relay: &ProcessIdentity,
-    meta: Option<&Value>,
-) -> Result<bool, ErrorBody> {
-    cli.relay_session_matches(
-        info.session.as_deref(),
-        meta,
-        || process::environment(relay).ok().flatten(),
-        |id| {
-            let Some(managed_env) = process::environment(managed).ok().flatten() else {
-                return Ok(false);
-            };
-            let Some(started_at) = process::started_at(managed).ok().flatten() else {
-                return Ok(false);
-            };
-            cli.has_session_open(
-                Path::new(&info.cwd),
-                &managed_env,
-                id,
-                managed.pid,
-                started_at,
-            )
-        },
-    )
 }
 
 fn deferred_tool_list(agent: &AgentHandle) -> bool {

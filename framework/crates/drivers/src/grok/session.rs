@@ -353,7 +353,7 @@ mod tests {
         assert!(first.captures);
         assert_eq!(
             first.entries.session,
-            facade_kernel::interface::project::recover(rule("grok"), None, "facade-mcp", HOST)
+            facade_kernel::interface::tools::recover(rule("grok"), None, "facade-mcp", HOST)
                 .entries
                 .session
         );

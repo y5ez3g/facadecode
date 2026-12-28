@@ -12,12 +12,14 @@ use std::path::Path;
 use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::Profile;
 use facade_kernel::interface::config::{folder_named, home, project_folders, read_config};
+use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};
-use facade_kernel::interface::project::check_entry;
+use facade_kernel::interface::tools::check_entry;
 use serde_json::Value;
 
-use super::{Driver, project_entry, session_entry};
+use super::Driver;
+use super::tools::{project_entry, session_entry};
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -38,7 +40,11 @@ impl Launch for Driver {
             plan.entries.tools = Some(entry);
         }
         if run.session_file.is_some() {
-            plan.entries.session = Some(session_entry(run.profile(), run.hook_host()));
+            let host = HookHost {
+                facade: run.facade,
+                home: Some(run.home),
+            };
+            plan.entries.session = Some(session_entry(run.profile(), host));
             plan.captures = true;
         }
         Ok(())
@@ -114,7 +120,7 @@ mod tests {
     use facade_kernel::interface::mcp::Relay;
     use serde_json::json;
 
-    use super::super::PROJECT_ENTRY_FILE;
+    use super::super::tools::PROJECT_ENTRY_FILE;
     use super::*;
     use crate::test_support::{
         LaunchPolicy, PERSON, YOLO_FOLDER, a_child_has_no_run_token, built_in as rule, describes,

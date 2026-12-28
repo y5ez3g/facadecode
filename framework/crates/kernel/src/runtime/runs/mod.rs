@@ -36,7 +36,7 @@ use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::launch::LaunchOrigin;
-use facade_kernel::interface::project::{ProjectEntry, Withdrawal};
+use facade_kernel::interface::tools::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;

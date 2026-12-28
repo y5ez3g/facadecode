@@ -302,7 +302,7 @@ mod tests {
             .collect();
         assert_eq!(
             from_hook,
-            test_support::names(|r| r["mcp"]["managed_instructions_from_hook"] == true
+            test_support::names(|r| r["tools"]["managed_instructions_from_hook"] == true
                 && (r["catalog"]["test_only"] != true
                     || cfg!(any(debug_assertions, feature = "perf"))))
         );

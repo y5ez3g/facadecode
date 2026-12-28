@@ -13,6 +13,13 @@ use facade_kernel::interface::session::{Session, SessionRule};
 
 use super::Driver;
 
+/// A canonical OpenCode session ID consists of `ses_` followed by 1 to 64 ASCII letters or digits.
+pub(super) fn session_id(text: &str) -> Option<String> {
+    let id = text.strip_prefix("ses_")?;
+    let plain = id.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    (plain && (1..=64).contains(&id.len())).then(|| text.to_owned())
+}
+
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let file = env_var(history.environment, "OPENCODE_DB")
@@ -87,7 +94,12 @@ fn list(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{ID, native_mcp_evidence, replays, resumes_with, session_ids};
+    use facade_kernel::interface::tools::RelayOwner;
+
+    use crate::test_support::{
+        ID, native_mcp_evidence, needs_a_canonical_id, own_process, relay_owner, replays,
+        resumes_with, session_ids,
+    };
 
     #[test]
     fn it_takes_only_the_session_ids_of_its_own_forms() {
@@ -119,9 +131,27 @@ mod tests {
         );
     }
 
+    /// Checks that the relay must have exactly one OpenCode helper process and that the call
+    /// metadata must identify the run's recorded session (SEC-25).
     #[test]
     fn native_mcp_evidence_names_the_recorded_session() {
-        native_mcp_evidence("opencode", "ai.opencode/sessionID", "ses_1F2e3D");
+        let own = own_process();
+        let (key, id) = ("ai.opencode/sessionID", "ses_1F2e3D");
+        native_mcp_evidence("opencode", std::slice::from_ref(&own), key, id);
+        let call = serde_json::json!({ key: id });
+        for helpers in [&[][..], &[own.clone(), own]] {
+            let owner = relay_owner("opencode", helpers, Some(id), Some(&call));
+            assert_eq!(owner, RelayOwner::Other, "{helpers:?}");
+        }
+    }
+
+    /// Checks that a relay without a run credential cannot match the run if the recorded session ID
+    /// is not a canonical OpenCode ID (SEC-25).
+    #[test]
+    fn native_mcp_evidence_needs_a_canonical_recorded_session() {
+        for id in [ID, "ses_", "SES_1F2e3D", "ses_1F2e-3D"] {
+            needs_a_canonical_id("opencode", &[own_process()], "ai.opencode/sessionID", id);
+        }
     }
 
     #[test]

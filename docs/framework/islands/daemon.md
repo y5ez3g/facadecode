@@ -158,8 +158,8 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   connection negotiates its supported version and gets the operation and topic directory for its
   client kind. MCP calls use a typed asynchronous dispatch with the same operation registry and
   the actor proved by the relay connection. The caller's permissions come from the installed run
-  record verified for that call. A native relay without a run credential checks the declared
-  process chain and session evidence on every managed request. Another session on the same
+  record verified for that call. For a native relay without a run credential, every managed request
+  checks the process chain and the session evidence again. Another session on the same
   connection cannot borrow or replace that connection's managed actor. Initialization, the catalog
   and valid tool calls share that binding. A matching native host with incomplete session evidence
   can load the catalog and cannot register as a Guest. A native relay reconnecting to the same

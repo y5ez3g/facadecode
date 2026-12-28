@@ -10,11 +10,9 @@ use crate::control::RelayProcess;
 use crate::records::NativeRelayTable;
 use facade_kernel::runtime::RunIdentity;
 
-#[derive(Default)]
-struct LegacyRuns {
-    by_process: HashMap<ProcessIdentity, Vec<String>>,
-    depth: usize,
-}
+/// Agent IDs for runs that predate relay bindings, grouped by the identity of each run's CLI
+/// process.
+type LegacyRuns = HashMap<ProcessIdentity, Vec<String>>;
 
 pub(in crate::access) struct Bindings {
     table: NativeRelayTable,
@@ -59,27 +57,12 @@ impl Bindings {
 
     /// The keeper and the old committed run record already agreed on this process. Index it
     /// before serving relays, so an old relay needs only to look up its observed ancestors.
-    pub(in crate::access) fn remember_legacy_run(
-        &self,
-        agent_id: &str,
-        process: &ProcessIdentity,
-        rule: Option<&str>,
-    ) {
-        if !self.predates_migration(process) {
-            return;
+    pub(in crate::access) fn remember_legacy_run(&self, agent_id: &str, process: &ProcessIdentity) {
+        if self.predates_migration(process) {
+            let mut legacy = self.legacy.lock().unwrap();
+            let agents = legacy.entry(process.clone()).or_default();
+            agents.push(agent_id.to_owned());
         }
-        let Some(chain) = crate::records::cli_if_valid(rule)
-            .and_then(facade_kernel::interface::Cli::native_relay_chain)
-        else {
-            return;
-        };
-        let mut legacy = self.legacy.lock().unwrap();
-        legacy.depth = legacy.depth.max(chain.len() + 1);
-        legacy
-            .by_process
-            .entry(process.clone())
-            .or_default()
-            .push(agent_id.to_owned());
     }
 
     pub(super) fn legacy_candidates(
@@ -89,18 +72,12 @@ impl Bindings {
         if !self.predates_migration(&ancestry.relay) {
             return Vec::new();
         }
-        let depth = self.legacy.lock().unwrap().depth;
-        ancestry.read_through(depth);
+        while ancestry.read_next() {}
         let legacy = self.legacy.lock().unwrap();
         ancestry
             .parents
             .iter()
-            .filter_map(|process| {
-                legacy
-                    .by_process
-                    .get(process)
-                    .map(|agents| (process, agents))
-            })
+            .filter_map(|process| legacy.get(process).map(|agents| (process, agents)))
             .flat_map(|(process, agents)| {
                 agents.iter().map(move |id| (id.clone(), process.clone()))
             })
@@ -119,9 +96,11 @@ impl Bindings {
     }
 }
 
-/// A proof reads each link of the live ancestor chain once, even if several rules inspect it.
+/// The relay's live ancestry. The daemon reads each link at most once per check, even when it
+/// checks several candidate runs.
 pub(super) struct Ancestry {
     pub(super) relay: ProcessIdentity,
+    /// The ancestors found so far, starting with the relay's parent.
     pub(super) parents: Vec<ProcessIdentity>,
     reached_end: bool,
 }
@@ -138,14 +117,58 @@ impl Ancestry {
         }
     }
 
-    pub(super) fn read_through(&mut self, depth: usize) {
-        while self.parents.len() < depth && !self.reached_end {
-            let child = self.parents.last().unwrap_or(&self.relay);
-            if let Ok(Some(parent)) = process::parent_identity(child) {
-                self.parents.push(parent);
-            } else {
-                self.reached_end = true;
+    /// Returns the index of the ancestor with `pid` in `parents`, or `None` if no ancestor matches.
+    /// Stops reading the chain at the first match.
+    pub(super) fn position(&mut self, pid: u32) -> Option<usize> {
+        let mut at = 0;
+        while at < self.parents.len() || self.read_next() {
+            if self.parents[at].pid == pid {
+                return Some(at);
             }
+            at += 1;
+        }
+        None
+    }
+
+    /// Reads the next parent and appends it to `parents`. Returns `false` if no further parent can
+    /// be read.
+    fn read_next(&mut self) -> bool {
+        if !self.reached_end {
+            let child = self.parents.last().unwrap_or(&self.relay);
+            match process::parent_identity(child) {
+                Ok(Some(parent)) => self.parents.push(parent),
+                _ => self.reached_end = true,
+            }
+        }
+        !self.reached_end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checks that the search finds a CLI process at any depth in the relay's ancestry, stops at
+    /// the match and excludes the relay itself (SEC-25).
+    #[test]
+    fn a_run_is_found_anywhere_above_its_relay() {
+        let own = process::own_identity().unwrap();
+        let relay = RelayProcess {
+            pid: own.pid,
+            birth: own.birth.clone(),
+        };
+        let mut ancestry = Ancestry::new(&relay);
+        assert_eq!(ancestry.position(own.pid), None, "the relay itself");
+        let all = ancestry.parents.clone();
+        assert_eq!(
+            all.first(),
+            process::parent_identity(&own).unwrap().as_ref()
+        );
+        for (at, process) in all.iter().enumerate() {
+            let mut fresh = Ancestry::new(&relay);
+            assert_eq!(fresh.position(process.pid), Some(at));
+            assert_eq!(fresh.parents, all[..=at], "nothing above it is read");
+            assert_eq!(ancestry.position(process.pid), Some(at));
         }
     }
 }

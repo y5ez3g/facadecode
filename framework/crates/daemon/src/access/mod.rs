@@ -61,8 +61,7 @@ impl Access {
     /// Indexes `agent` by its run's process identity, `process`, if a relay that predates relay
     /// bindings may still serve the run (SEC-25).
     pub(crate) fn remember_legacy_run(&self, agent: &AgentHandle, process: &ProcessIdentity) {
-        self.relay_bindings
-            .remember_legacy_run(agent.id(), process, agent.rule());
+        self.relay_bindings.remember_legacy_run(agent.id(), process);
     }
 
     /// Removes bindings for relays that have ended or belong to a different process scope.

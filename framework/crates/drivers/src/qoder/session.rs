@@ -11,7 +11,7 @@ use facade_kernel::interface::history::{
     title, uuid,
 };
 use facade_kernel::interface::hooks::hook_transcript;
-use facade_kernel::interface::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
+use facade_kernel::interface::session::{Reported, Session, SessionChange};
 use serde_json::Value;
 
 use super::{Driver, PROMPT_HOOK, config_dir};
@@ -30,28 +30,19 @@ impl Session for Driver {
     ) -> Result<Option<SavedSession>, ErrorBody> {
         conversation(file, folder)
     }
-
-    fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-        let session = match event {
-            HookEvent::Prompt { input } => session_from_prompt(input).map(SessionChange::Set),
-            _ => None,
-        };
-        HookOutcome {
-            session: session.unwrap_or_default(),
-            ..HookOutcome::default()
-        }
-    }
 }
 
-/// The main conversation the input of [`PROMPT_HOOK`] names. A subagent's prompt names its agent.
-fn session_from_prompt(input: &Value) -> Option<Reported> {
+/// Returns the main conversation's session ID and transcript path from a [`PROMPT_HOOK`] event.
+/// Ignores subagent prompts, identified by `agent_id`.
+pub(super) fn prompted(input: &[u8]) -> Option<SessionChange> {
+    let input: Value = serde_json::from_slice(input).ok()?;
     if input["hook_event_name"] != PROMPT_HOOK || input.get("agent_id").is_some() {
         return None;
     }
-    Some(Reported {
+    Some(SessionChange::Set(Reported {
         id: input["session_id"].as_str()?.into(),
-        saved_in: hook_transcript(input),
-    })
+        saved_in: Some(hook_transcript(&input)?),
+    }))
 }
 
 fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
@@ -189,10 +180,9 @@ fn user_prompt(row: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::interface::hooks::HookRules;
     use facade_kernel::interface::session::{Reported, SessionChange};
 
-    use crate::test_support::replays;
+    use crate::test_support::{on_hook, replays};
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 
@@ -215,10 +205,7 @@ mod tests {
             "permission_mode": "yolo",
             "prompt": "Local session capture check.",
         });
-        let prompt = |cli, input: &str| {
-            HookRules::Of(crate::catalog().get(cli).unwrap().unwrap())
-                .session_prompt(input.as_bytes())
-        };
+        let prompt = |cli, input: &str| on_hook(cli, "session-prompt", input, &[]).session;
         let payload = input.to_string();
         assert_eq!(
             prompt("qoder", &payload),
@@ -228,7 +215,7 @@ mod tests {
             })
         );
         assert_eq!(
-            HookRules::Every(crate::catalog()).session_start(payload.as_bytes()),
+            on_hook("qoder", "session-start", &payload, &[]).session,
             SessionChange::Ignore
         );
         assert_eq!(prompt("claude", &payload), SessionChange::Ignore);

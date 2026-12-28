@@ -9,8 +9,8 @@ use facade_base::system::same_variable;
 use facade_kernel::interface::Program;
 use facade_kernel::interface::config::{read_config, read_toml_config};
 use facade_kernel::interface::mcp::{MCP_FILE, SERVER, is_server_program};
-use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::tools::Tools;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ impl Program for Driver {}
 
 // The person's own `facade` servers in the project, which Oh My Pi starts beside the run's and
 // whose relays join as Guests.
-impl Project for Driver {
+impl Tools for Driver {
     /// The diagnostic for Oh My Pi's separate project server that joins as a Guest. Oh My Pi also
     /// reads `.codex/config.toml` of the folder it starts in (see [`codex_server`]). A server without
     /// `FACADE_HOME` uses the run's home.
@@ -88,9 +88,18 @@ fn starts_relay(server: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
+    use facade_kernel::interface::tools::RelayOwner;
     use serde_json::json;
 
-    use crate::test_support::{built_in, reach, scratch, wait_on, write};
+    use crate::test_support::{ID, built_in, reach, relay_owner, scratch, wait_on, write};
+
+    /// Checks that a relay without a run credential never belongs to the run, even if Oh My Pi
+    /// starts it directly (SEC-25).
+    #[test]
+    fn a_relay_without_a_credential_is_not_the_run_s() {
+        let owner = relay_owner("omp", &[], Some(ID), None);
+        assert_eq!(owner, RelayOwner::Other);
+    }
 
     #[test]
     fn msg_59_how_far_from_the_bottom_its_controls_count() {

@@ -223,7 +223,9 @@ fn filename_uuid(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{ID, native_mcp_evidence, replays, resumes_with};
+    use crate::test_support::{
+        ID, native_mcp_evidence, needs_a_canonical_id, replays, resumes_with,
+    };
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]
@@ -266,7 +268,16 @@ mod tests {
 
     #[test]
     fn native_mcp_evidence_names_the_recorded_session() {
-        native_mcp_evidence("codex", "sessionId", ID);
+        native_mcp_evidence("codex", &[], "sessionId", ID);
+    }
+
+    /// Checks that a relay without a run credential cannot match the run if the recorded session ID
+    /// is not a canonical UUID (SEC-25).
+    #[test]
+    fn native_mcp_evidence_needs_a_canonical_recorded_session() {
+        for id in ["ses_abc", &ID.to_uppercase()] {
+            needs_a_canonical_id("codex", &[], "sessionId", id);
+        }
     }
 
     #[test]

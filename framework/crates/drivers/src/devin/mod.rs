@@ -8,13 +8,15 @@ mod session;
 
 use std::path::{Path, PathBuf};
 
+use facade_base::model::error::ErrorBody;
+use facade_base::process::executable;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_kernel::interface::config::config_home;
 use facade_kernel::interface::hooks::HookHost;
-use facade_kernel::interface::project::{
-    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
-};
 use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::tools::{
+    NativeRelay, ProjectEntries, ProjectEntry, RecoveredProject, RelayOwner, Tools, shared_entry,
+};
 use facade_kernel::interface::{Env, Profile, Program};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -30,7 +32,19 @@ impl Program for Driver {}
 
 impl Reading for Driver {}
 
-impl Project for Driver {
+impl Tools for Driver {
+    /// Checks that Devin's MCP host started the relay. The host is a second process running the
+    /// same executable as the CLI.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        let image = |process| executable(process).ok().flatten();
+        Ok(match relay.helpers {
+            [host] if image(host).is_some_and(|host| image(relay.cli) == Some(host)) => {
+                RelayOwner::Run
+            }
+            _ => RelayOwner::Other,
+        })
+    }
+
     fn recover(
         &self,
         _: &Profile,
@@ -99,8 +113,29 @@ fn object_at<'a>(
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
+    use facade_kernel::interface::tools::RelayOwner;
 
-    use crate::test_support::{built_in, read_state, waits_without_its_composer, written};
+    use crate::test_support::{
+        built_in, own_process, read_state, relay_owner, waits_without_its_composer, written,
+    };
+
+    /// Checks that the relay belongs to the run only if a second process running the Devin
+    /// executable started it (SEC-25).
+    #[test]
+    fn a_relay_is_the_run_s_only_below_devin_s_own_host() {
+        let own = own_process();
+        for (helpers, owner) in [
+            (&[own.clone()][..], RelayOwner::Run),
+            (&[], RelayOwner::Other),
+            (&[own.clone(), own.clone()], RelayOwner::Other),
+        ] {
+            assert_eq!(
+                relay_owner("devin", helpers, None, None),
+                owner,
+                "{helpers:?}"
+            );
+        }
+    }
 
     /// MSG-48. Devin 3000.15.14 also uses its input prompt in the transcript.
     #[test]

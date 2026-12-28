@@ -4,11 +4,10 @@
 //! choice, as an earlier version saved it, resumes the same way. A start prompt goes to the CLI at
 //! the start and not at a resume.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use facade_scenarios::resume::KEEPS_WRITING;
+use facade_scenarios::resume::{KEEPS_WRITING, report_session};
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -100,35 +99,10 @@ impl Run {
         args.unwrap()
     }
 
-    /// Reports `session` as the CLI's session-start hook does, into the run's session file.
+    /// Reports `session` for the current run as the CLI would.
     fn report(&self, session: &str) {
-        self.hook(session, None);
+        report_session(&self.home, "a1", session, None);
         self.records(session);
-    }
-
-    /// Runs the session-start hook with `session`, which the CLI keeps in `saved_in` if given.
-    fn hook(&self, session: &str, saved_in: Option<&std::path::Path>) {
-        let runs = self.home.path.join("framework/runs/a1");
-        let run = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
-        let mut hook = self
-            .home
-            .command(&test_binaries().facade)
-            .args(["hook", "session-start"])
-            .arg(run.path().join("session"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let input = json!({
-            "hook_event_name": "SessionStart", "session_id": session, "transcript_path": saved_in,
-        });
-        hook.stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        assert!(hook.wait().unwrap().success());
     }
 
     fn records(&self, session: &str) {
@@ -262,7 +236,7 @@ fn life_24_a_resume_of_a_conversation_that_never_began_starts_a_new_session() {
         let file = run.home.folder().join("not-written.jsonl");
         for report in [false, true] {
             if report {
-                run.hook(&session, Some(&file));
+                report_session(&run.home, "a1", &session, Some(&file));
                 assert!(
                     wait_until(secs(30), || run.agent()["session"].is_null()),
                     "{}",
@@ -436,9 +410,10 @@ fn grok_refuses_a_start_that_does_not_name_its_session() {
 
 #[test]
 fn kiro_resumes_after_its_own_resume_id() {
-    let (run, _) = Run::start("kiro-cli", &["--resume-id", CHOSEN]);
-    run.report(REPORTED);
-    run.resumes(&[], REPORTED, &["--resume-id", REPORTED]);
+    let [chosen, reported] = [CHOSEN, REPORTED].map(|id| format!("sess_{id}"));
+    let (run, _) = Run::start("kiro-cli", &["--resume-id", &chosen]);
+    run.report(&reported);
+    run.resumes(&[], &reported, &["--resume-id", &reported]);
 }
 
 #[test]

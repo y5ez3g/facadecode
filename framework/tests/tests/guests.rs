@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::Stdio;
 
+use facade_scenarios::resume::report_session;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -586,29 +587,6 @@ fn a_guest_server_with_a_variable_or_a_word_that_is_not_utf8_serves() {
     assert_eq!(guest_rows(&home).len(), 2, "the second server joined");
 }
 
-/// Reports `session` as the session of `agent`'s run, as its CLI's session-start hook in the run
-/// does.
-fn report_run_session(home: &TestHome, agent: &str, session: &str) {
-    let runs: Vec<_> = std::fs::read_dir(home.path.join("framework/runs").join(agent))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    let mut command = home.command(&test_binaries().facade);
-    command
-        .args(["hook", "session-start"])
-        .arg(runs[0].join("session"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null());
-    let mut child = command.spawn().unwrap();
-    let input = json!({ "hook_event_name": "SessionStart", "session_id": session });
-    std::io::Write::write_all(
-        &mut child.stdin.take().unwrap(),
-        input.to_string().as_bytes(),
-    )
-    .unwrap();
-    assert!(child.wait().unwrap().success());
-}
-
 fn inspected(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["agent"].clone()
 }
@@ -629,10 +607,16 @@ fn a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own() {
             .as_array()
             .map_or(0, Vec::len)
     };
-    for (index, cli) in ["claude", "codex", "opencode", "pi", "muse", "agy"]
-        .into_iter()
-        .enumerate()
-    {
+    // Each CLI, and the variable that names its current session to its own processes.
+    let clis = [
+        ("claude", "CLAUDE_CODE_SESSION_ID"),
+        ("codex", "CODEX_SESSION_ID"),
+        ("opencode", "OPENCODE_SESSION_ID"),
+        ("pi", "PI_SESSION_ID"),
+        ("muse", "MUSE_SESSION_ID"),
+        ("agy", "ANTIGRAVITY_CONVERSATION_ID"),
+    ];
+    for (index, (cli, variable)) in clis.into_iter().enumerate() {
         stand_in(&bin, cli, &folder.join(format!("{cli}.argv")));
         let name = format!("{cli}run");
         let started = home
@@ -655,14 +639,12 @@ fn a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own() {
             format!("0000000{index}-0000-4000-8000-000000000001"),
             format!("0000000{index}-0000-4000-8000-000000000002"),
         );
-        report_run_session(&home, &run, &own);
+        report_session(&home, &run, &own, None);
         assert!(
             wait_until(secs(10), || inspected(&home, &address)["session"] == own),
             "{cli}: {}",
             inspected(&home, &address)
         );
-        let native = facade_drivers::catalog().get(cli).unwrap().unwrap();
-        let variable = facade_kernel::interface::environment::own_session_variable(native).unwrap();
         let meta = json!({
             "sessionId": nested, "ai.opencode/sessionID": nested,
             "antigravity.google/root_conversation_id": nested,

@@ -107,12 +107,7 @@
 			]
 		}
 	},
-	"project": {},
-	"mcp": {
-		"native_relay_chain": [],
-		"session_meta_key": "sessionId",
-		"evidence": "metadata_uuid"
-	},
+	"tools": {},
 	"session": {
 		"capture": "session_start",
 		"resume": ["resume", "${session_id}"],

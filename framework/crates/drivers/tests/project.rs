@@ -1,10 +1,11 @@
 //! The current build must recognize and remove the shared project entries that earlier versions
 //! created for the same Facade home.
 
-use facade_kernel::interface::hooks::{HookHost, hook_command_words};
-use facade_kernel::interface::project::recover;
+use facade_drivers::test_support::powershell_script;
+use facade_kernel::interface::hooks::HookHost;
+use facade_kernel::interface::tools::recover;
 #[cfg(windows)]
-use facade_kernel::interface::project::{EntryFormat, ProjectEntry};
+use facade_kernel::interface::tools::{EntryFormat, ProjectEntry};
 
 /// The entry that gives the tools to the runs of `cli` in one project.
 #[cfg(windows)]
@@ -20,10 +21,12 @@ fn tools_entry(
     recover(cli, None, program, host).entries.tools
 }
 
-/// The `text` of an entry with its hook command as words. Windows encodes that command.
+/// Returns the entry's `text` with any encoded PowerShell hook command replaced by its decoded
+/// script.
 fn readable(text: &str) -> String {
+    let script = |part: &str| powershell_script(part.split_once("-EncodedCommand ")?.1);
     text.split('"')
-        .map(|part| hook_command_words(part).map_or(part.into(), |words| words.join(" ")))
+        .map(|part| script(part).unwrap_or(part.into()))
         .collect::<Vec<String>>()
         .join("\"")
 }

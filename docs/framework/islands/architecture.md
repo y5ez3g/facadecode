@@ -201,8 +201,8 @@ operation fails (`on_error`). Each entry in `names` is a Rust path relative to t
 `interface::Cli`. Listing a module allows access to all its public items.
 
 The `shares` list identifies source files that other crates compile directly. The `words` object pairs key terms
-with their exact [glossary](../glossary.md) definitions. The `rule_sections` list names the eight sections common to
-all CLI rule files.
+with their exact [glossary](../glossary.md) definitions. The `rule_sections` list names the sections common to all CLI
+rule files.
 
 An island lists its child islands under `islands`. Each child must have a `does` field and may also have `never`,
 `uses`, `gives` and `islands` fields. Only a crate can declare `tests_use` or `shares`.
@@ -245,7 +245,7 @@ The [facade](facade.md) crate has these child islands:
 - `facade/daemon_client`: Connects to the daemon. Starts Facade Framework if needed and handles takeovers from older builds. Reports startup and takeover progress to the editor and installers.
 - `facade/commands`: Runs agent commands and `facade status` over an existing connection and prints the results.
 - `facade/attach`: Displays an agent's screen in the person's terminal. Forwards keystrokes, mouse input and terminal size changes to the agent.
-- `facade/hooks`: Handles `facade hook`. Records the session a CLI reports and prints the run's instructions or a tool approval in the CLI's format. Exits with code 0 even on error (SHELL-22).
+- `facade/hooks`: Handles `facade hook`. Records the session a CLI reports and prints any text the CLI's driver returns. Exits with code 0 even on error (SHELL-22).
 - `facade/machine`: Runs `facade machine` commands and connects machines over SSH.
 - `facade/upgrade`: Runs the installer for a newer release and reports the result.
 
@@ -321,10 +321,10 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/arguments`: Parses CLI arguments and handles model and effort options.
   - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
   - `kernel/interface/launch`: Builds the launch command and prepares the file contents and launch notes for a start or resume.
-  - `kernel/interface/mcp`: Builds MCP server entries and helps the daemon match relays to managed runs.
-  - `kernel/interface/project`: Defines how to add, recognize and remove shared project entries, including entries from earlier versions.
+  - `kernel/interface/mcp`: Builds MCP server entries.
+  - `kernel/interface/tools`: Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run. Adds, recognizes and removes shared project entries, including entries from earlier versions.
   - `kernel/interface/history`: Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes.
-  - `kernel/interface/hooks`: Builds hook commands for a CLI, interprets hook input and prepares hook output.
+  - `kernel/interface/hooks`: Builds hook commands for a CLI. Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder.
   - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions.
   - `kernel/interface/typing`: Encodes keys, pastes and parts of messages as terminal input.
   - `kernel/interface/input_box`: Locates the input box where text appeared and reads its contents in later frames.

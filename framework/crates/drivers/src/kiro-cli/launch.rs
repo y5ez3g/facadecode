@@ -8,13 +8,12 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::arguments::ArgsGrammar;
 use facade_kernel::interface::config::parse_jsonc;
-use facade_kernel::interface::environment::RUN_FOLDER;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::RUN_TOKEN;
-use facade_kernel::interface::project::check_entry;
+use facade_kernel::interface::tools::check_entry;
 use serde_json::Value;
 
-use super::{Driver, PROFILE, config_dir, project_entry, retire, saved_profile};
+use super::{Driver, PROFILE, RUN_FOLDER, config_dir, project_entry, retire, saved_profile};
 
 impl Launch for Driver {
     /// START-36: Kiro reads the entry in its project, including when the starting folder is home.
@@ -35,9 +34,7 @@ impl Launch for Driver {
             Ok((relay, check_entry(entry, run.cwd)?))
         });
         if let Some((relay, entry)) = tools {
-            plan.args
-                .tools
-                .clone_from(&run.profile().project.entry_args);
+            plan.args.tools.clone_from(&run.profile().tools.entry_args);
             plan.env
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
@@ -136,6 +133,7 @@ fn managed_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
+    use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
     use facade_kernel::interface::launch::LaunchOrigin;
     use facade_kernel::interface::mcp::Relay;
     use serde_json::Value;
@@ -214,10 +212,15 @@ mod tests {
         ] {
             assert!(!text.contains(private), "{private}");
         }
-        let hook = agent["hooks"][0]["action"]["command"].as_str().unwrap();
-        let words = facade_kernel::interface::hooks::hook_command_words(hook);
-        let event = ["hook", "session-start", "--cli", "kiro-cli", "--home"];
-        assert_eq!(words.unwrap(), [&[facade][..], &event, &[home]].concat());
+        let args = [HookArg::Word("--cli"), HookArg::Word("kiro-cli")];
+        let host = HookHost {
+            facade,
+            home: Some(home),
+        };
+        assert_eq!(
+            agent["hooks"][0]["action"]["command"],
+            hook_command(host, "session-start", &args, [])
+        );
     }
 
     /// START-60: a resume reads the saved profile only where the person chose none.
@@ -289,8 +292,7 @@ mod tests {
                 .any(|words| words == ["--agent", "facade"])
                 && hook.is_some_and(|hook| {
                     hook["trigger"] == "SessionStart"
-                        && hook["action"]["command"]
-                            == reporting("kiro-cli", "session-start", &[], &[])
+                        && hook["action"]["command"] == reporting("kiro-cli", "session-start", &[])
                 })
         });
     }

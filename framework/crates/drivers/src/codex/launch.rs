@@ -12,6 +12,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::arguments::{ArgsGrammar, ChoiceValue, without_spans};
 use facade_kernel::interface::config::{folder_named, home, read_toml_config, toml_string};
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, toml_folder};
 use facade_kernel::interface::mcp::{
     CALL_SECONDS, LEFT_AS_IT_IS, SERVER, ServerEntry, foreign_server, is_server_program,
@@ -29,7 +30,21 @@ impl Launch for Driver {
         });
         plan.args.tools = tools.unwrap_or_default();
         let grammar = run.profile().arguments();
-        if let Some(hook) = run.session_hook([])
+        let hook = run.session_file.map(|file| {
+            let file = file.to_string_lossy();
+            let cli = &run.profile().catalog.cli;
+            let args = [
+                HookArg::Literal(&file),
+                HookArg::Word("--cli"),
+                HookArg::Word(cli),
+            ];
+            let host = HookHost {
+                facade: run.facade,
+                home: Some(run.home),
+            };
+            hook_command(host, "session-start", &args, [])
+        });
+        if let Some(hook) = hook
             && let Some((args, words)) = hooks(grammar, &plan.args.words, &hook, SYSTEM)
         {
             plan.args.report = args;
@@ -349,10 +364,9 @@ fn inline_toml(value: &toml::Value) -> Option<String> {
 mod tests {
     use facade_kernel::interface::config::shell_word;
     use facade_kernel::interface::environment::RunVariables;
-    use facade_kernel::interface::hooks::hook_command_words;
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
     use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
-    use facade_kernel::interface::project::ProjectEntries;
+    use facade_kernel::interface::tools::ProjectEntries;
 
     use super::*;
     use crate::test_support::{
@@ -375,7 +389,7 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("codex", |launch| {
             let hooks = hooks_word(launch).and_then(|word| word.parse::<toml::Table>().ok());
-            hooks.is_some_and(|table| starts_with_report(&json!(table)["hooks"], "codex", &[]))
+            hooks.is_some_and(|table| starts_with_report(&json!(table)["hooks"], "codex"))
         });
     }
 
@@ -659,7 +673,7 @@ mod tests {
 
     #[test]
     fn codex_s_session_hook_only_reports_the_session() {
-        let hooks = |launch: &CommandLine| {
+        let command = |launch: &CommandLine| {
             let setting = launch
                 .command
                 .iter()
@@ -667,10 +681,8 @@ mod tests {
                 .cloned()
                 .unwrap_or_default();
             let table: toml::Table = toml::from_str(&setting).unwrap();
-            let command = table["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-                .as_str()
-                .unwrap();
-            hook_command_words(command).unwrap()
+            let command = &table["hooks"]["SessionStart"][0]["hooks"][0]["command"];
+            command.as_str().unwrap().to_owned()
         };
         let codex = launch("codex", &["fix it"], &[]);
         let without_tools = start(
@@ -681,18 +693,8 @@ mod tests {
             &BTreeMap::new(),
             PERSON,
         );
-        let session_start = words(&[
-            "/opt/facade",
-            "hook",
-            "session-start",
-            "/home/.facade/framework/runs/a3/1f/session",
-            "--cli",
-            "codex",
-            "--home",
-            "/home/.facade",
-        ]);
-        assert_eq!(hooks(&codex), session_start);
-        assert_eq!(hooks(&without_tools), session_start);
+        assert_eq!(command(&codex), hook("codex"));
+        assert_eq!(command(&without_tools), hook("codex"));
     }
 
     /// An option Facade Framework sets or decides is refused in every spelling the CLI takes:

@@ -216,7 +216,7 @@ fn cli_options() -> HashSet<String> {
             &mut options,
         );
         add(
-            &serde_json::to_value(&profile.project.entry_args).unwrap(),
+            &serde_json::to_value(&profile.tools.entry_args).unwrap(),
             &mut options,
         );
     }
@@ -463,31 +463,19 @@ const SHARED: &[(&str, &str)] = &[
         "a start picks the session and names it to the CLI",
     ),
     (
-        "session.report.parent_is_program",
-        "a shared hook finds its run by the process that started it (LIFE-48)",
-    ),
-    (
-        "session.windows.events",
-        "a hook's command is written for the shell that runs it",
-    ),
-    (
-        "project.entry_args",
+        "tools.entry_args",
         "a run whose project entry cannot be added starts without them",
     ),
     (
-        "mcp.deferred_tool_list",
+        "tools.deferred_tool_list",
         "a relay's agent shows its tools before it lists them",
     ),
     (
-        "mcp.native_relay_chain[].executable",
-        "a relay is known by the processes over it",
-    ),
-    (
-        "mcp.reconnect_command",
+        "tools.reconnect_command",
         "a refused relay's answer names the command",
     ),
     (
-        "project.project_guest",
+        "tools.project_guest",
         "another CLI's session may use this CLI's project server",
     ),
     (

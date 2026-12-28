@@ -15,7 +15,7 @@
 		"Facade home": "The folder `FACADE_HOME` names, `~/.facade` by default",
 		"driver": "A CLI's rule file and any code needed to implement behavior the file cannot describe"
 	},
-	"rule_sections": ["catalog", "program", "launch", "project", "mcp", "session", "typing", "reading"],
+	"rule_sections": ["catalog", "program", "launch", "tools", "session", "typing", "reading"],
 	"islands": {
 		"facade": {
 			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon.",
@@ -69,7 +69,7 @@
 					]
 				},
 				"hooks": {
-					"does": "Handles `facade hook`. Records the session a CLI reports and prints the run's instructions or a tool approval in the CLI's format. Exits with code 0 even on error (SHELL-22).",
+					"does": "Handles `facade hook`. Records the session a CLI reports and prints any text the CLI's driver returns. Exits with code 0 even on error (SHELL-22).",
 					"never": "Connects to the daemon or starts a service.",
 					"uses": ["daemon", "kernel", "base"]
 				},
@@ -93,10 +93,10 @@
 			"gives": [
 				{
 					"to": ["facade"],
-					"for": "Run the daemon with `serve`. Use `saved` to read the local machine name or look up the process identity of an agent's current run without starting the daemon.",
+					"for": "Run the daemon with `serve`. Without starting the daemon, use `saved` to look up the local machine's name, an agent's CLI or the process identity of the agent's current run.",
 					"names": ["saved", "serve"],
 					"promises": "Only one daemon serves a Facade home at a time. If another daemon already serves the home, `serve` returns success immediately. The functions in `saved` start no services and write no data. The daemon controls the order of operations when removing a machine. If removal requires a request over SSH, the daemon calls the function that `facade` passes to `serve` and waits for SSH to finish.",
-					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::run_process` returns `None` if it finds no saved process identity for an active run matching both the agent and the CLI. Both functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
+					"on_error": "If startup fails, `serve` reports the error through the startup channel if available, then returns the error. `saved::machine_name` returns `None` if no name is saved. `saved::agent_cli` returns `None` if the agent has no record or runs a custom program. `saved::run_process` returns `None` if it finds no saved process identity for an active run matching both the agent and the CLI. All three functions return `None` if they cannot read the store. The SSH function returns the outcome of the removal request on the remote machine."
 				}
 			],
 			"islands": {
@@ -298,7 +298,7 @@
 					"for": "Get the catalog of built-in CLIs for `facade` to install in the kernel.",
 					"names": ["catalog"],
 					"promises": "The catalog includes every built-in CLI. The kernel validates each embedded rule file on first use and lists CLIs with valid rules in display order.",
-					"on_error": "If a rule fails validation at first use, only that CLI becomes unavailable. The build fails if a rule file contains invalid JSON, if `catalog.cli` does not match the file name or if two CLIs share the same `program.name` or `catalog.order`."
+					"on_error": "If a rule fails validation at first use, only that CLI becomes unavailable. The build fails if a CLI's folder lacks `mod.rs`, if a rule file contains invalid JSON, if `catalog.cli` does not match the file name or if two CLIs share the same `program.name` or `catalog.order`."
 				}
 			]
 		},
@@ -421,7 +421,8 @@
 							"names": [
 								"interface::Catalog", "interface::Cli", "interface::entries",
 								"interface::history::SavedSession", "interface::launch::LaunchOrigin",
-								"interface::mcp::NativeRelayHost", "interface::mcp::RUN_CREDENTIAL_ARG"
+								"interface::mcp::RUN_CREDENTIAL_ARG", "interface::tools::NativeRelay",
+								"interface::tools::RelayOwner"
 							],
 							"promises": "`facade` installs the catalog once at startup, before the daemon uses it. Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. These queries leave the data unchanged.",
 							"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
@@ -430,32 +431,32 @@
 							"to": ["drivers"],
 							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type.",
 							"names": [
-								"interface::Catalog", "interface::Env", "interface::environment::Role",
-								"interface::environment::RUN_FOLDER", "interface::launch::FilePart",
+								"interface::Catalog", "interface::Env", "interface::hooks::Hook",
+								"interface::hooks::HookOutcome", "interface::launch::FilePart",
 								"interface::launch::GivenTools", "interface::launch::INSTRUCTIONS_FILE",
 								"interface::launch::Launch", "interface::launch::LaunchOrigin",
 								"interface::launch::LaunchPlan", "interface::launch::NoteAt",
 								"interface::launch::Run", "interface::launch::RunServer", "interface::Profile",
-								"interface::Program", "interface::project::Project",
-								"interface::project::ProjectEntries", "interface::project::ProjectEntry",
-								"interface::project::RecoveredProject", "interface::reading",
-								"interface::Registration", "interface::session::HookEvent",
-								"interface::session::HookOutcome", "interface::session::Reported",
-								"interface::session::RunStart", "interface::session::Session",
-								"interface::session::SessionChange", "interface::session::SessionRule"
+								"interface::Program", "interface::reading", "interface::Registration",
+								"interface::session::Reported", "interface::session::Session",
+								"interface::session::SessionChange", "interface::session::SessionRule",
+								"interface::tools::NativeRelay", "interface::tools::ProjectEntries",
+								"interface::tools::ProjectEntry", "interface::tools::RecoveredProject",
+								"interface::tools::RelayOwner", "interface::tools::Tools"
 							],
-							"promises": "Every method in the five traits has a default implementation, so a rule file alone can define a CLI. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
 						},
 						{
 							"to": ["drivers"],
-							"for": "Use shared functions to read CLI settings and saved sessions, parse arguments and build MCP server entries and hook commands.",
+							"for": "Use shared functions to read CLI settings, saved sessions and session reports from hooks, parse arguments and build MCP server entries and hook commands.",
 							"names": [
 								"interface::arguments", "interface::config", "interface::history",
-								"interface::hooks::hook_command", "interface::hooks::hook_command_words",
-								"interface::hooks::hook_transcript", "interface::hooks::HookArg",
-								"interface::hooks::HookHost", "interface::launch::toml_folder", "interface::mcp",
-								"interface::project::check_entry", "interface::project::shared_entry"
+								"interface::hooks::hook_command", "interface::hooks::hook_transcript",
+								"interface::hooks::HookArg", "interface::hooks::HookHost",
+								"interface::hooks::session_start", "interface::launch::toml_folder",
+								"interface::mcp", "interface::tools::check_entry",
+								"interface::tools::shared_entry"
 							],
 							"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
 							"on_error": "A missing file is not an error. The readers treat CLI settings files they cannot read or parse as missing. If reading session history fails, the call returns an `ErrorBody` that identifies the affected path. The readers treat session history data as missing if it is invalid JSON or exceeds a size limit. If an entry cannot be added to a project file, `check_entry` returns the reason."
@@ -465,13 +466,12 @@
 							"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
 							"names": [
 								"interface::Catalog", "interface::Cli", "interface::environment::leave_runs",
-								"interface::environment::RUN_FOLDER", "interface::hooks::HookRules",
-								"interface::hooks::save_session", "interface::launch::INSTRUCTIONS_FILE",
-								"interface::session::run_folder", "interface::session::SESSION_FILE",
-								"interface::session::SessionChange"
+								"interface::hooks::Hook", "interface::hooks::save_session",
+								"interface::launch::INSTRUCTIONS_FILE", "interface::session::run_folder",
+								"interface::session::SESSION_FILE"
 							],
-							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. Only `save_session` changes a file. It updates the session file in the run's folder.",
-							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
+							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print. Only `save_session` changes a file. It updates the session file in the run's folder.",
+							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the reported session ID is not valid for the CLI, `save_session` leaves the session file unchanged. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
 						},
 						{
 							"to": ["kernel/runtime"],
@@ -495,7 +495,7 @@
 								"interface::arguments::replay_choices", "interface::direct_command",
 								"interface::entries::Entry", "interface::entries::LaunchOptions",
 								"interface::environment", "interface::hooks::HookHost", "interface::launch",
-								"interface::mcp::Relay", "interface::project", "interface::session"
+								"interface::mcp::Relay", "interface::session", "interface::tools"
 							],
 							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `end_run`, `retire_placed` and `write_session_file` can change files.",
 							"on_error": "If `plan` or `check` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
@@ -515,16 +515,16 @@
 							"does": "Builds the launch command and prepares the file contents and launch notes for a start or resume."
 						},
 						"mcp": {
-							"does": "Builds MCP server entries and helps the daemon match relays to managed runs."
+							"does": "Builds MCP server entries."
 						},
-						"project": {
-							"does": "Defines how to add, recognize and remove shared project entries, including entries from earlier versions."
+						"tools": {
+							"does": "Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run. Adds, recognizes and removes shared project entries, including entries from earlier versions."
 						},
 						"history": {
 							"does": "Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes."
 						},
 						"hooks": {
-							"does": "Builds hook commands for a CLI, interprets hook input and prepares hook output."
+							"does": "Builds hook commands for a CLI. Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder."
 						},
 						"session": {
 							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions."
@@ -616,10 +616,12 @@
 				},
 				{
 					"to": ["drivers"],
-					"for": "Look up files, programs, system information, times and text.",
+					"for": "Look up files, programs, processes, system information, times and text.",
 					"names": [
-						"build::version", "files::folder_key", "files::real_path", "files::same_path",
-						"install::is_copied_relay", "launch::LaunchCommand", "model",
+						"base64::decode", "build::version", "files::folder_key", "files::real_path",
+						"files::same_path", "install::is_copied_relay", "launch::LaunchCommand", "model",
+						"process::environment", "process::executable", "process::own_identity",
+						"process::parent_identity", "process::ProcessIdentity", "process::started_at",
 						"programs::has_native_executable_header", "programs::is_batch_command",
 						"programs::on_path", "programs::program_name", "programs::program_of",
 						"programs::quoted_command", "system::env_var", "system::home_folder_in",

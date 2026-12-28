@@ -2,8 +2,8 @@
 //! identity and terminal settings. It keeps `TERM_PROGRAM` and `TERM_PROGRAM_VERSION` because a
 //! CLI may adapt its display to the terminal in use.
 //!
-//! The CLI's `launch.env` rules assign roles to variables so that launch code, hooks and relays
-//! can look them up by role.
+//! The CLI's `launch.env` rules assign roles to variables so that other code can look them up by
+//! role.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub const WIRING_INPUT: &str = "wiring-input.json";
 
 /// START-36: the variable that names the run's folder to a session hook that the runs in a project
 /// share, where its driver sets it.
-pub const RUN_FOLDER: &str = "FACADE_RUN";
+pub(crate) const RUN_FOLDER: &str = "FACADE_RUN";
 
 /// A run never inherits these variables because they identify an enclosing run or describe the
 /// terminal or program that started Facade Framework.
@@ -83,24 +83,17 @@ const KEPT_VARIABLES: &[&str] = &[
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentRule {
-    /// The variables, each named once. The first with the `session` role names the current
-    /// session.
+    /// The variables, each named once.
     #[serde(default)]
     pub variables: Vec<Variable>,
 }
 
 impl EnvironmentRule {
     /// The variables with the requested role, in file order.
-    pub fn with_role(&self, role: Role) -> impl Iterator<Item = &Variable> {
+    pub(crate) fn with_role(&self, role: Role) -> impl Iterator<Item = &Variable> {
         self.variables
             .iter()
             .filter(move |variable| variable.roles.contains(&role))
-    }
-
-    /// The name of the first variable with `role`.
-    pub(crate) fn name_of(&self, role: Role) -> Option<&str> {
-        let variable = self.with_role(role).next()?;
-        Some(&variable.name)
     }
 
     pub(crate) fn check(&self) -> Result<(), Wrong> {
@@ -129,15 +122,6 @@ impl EnvironmentRule {
             if roles.is_empty() && unused {
                 return problem("needs a role, a value or a note");
             }
-            if roles.contains(&Role::RelaySession) && !roles.contains(&Role::Session) {
-                return problem("needs the session role when it has the relay_session role");
-            }
-        }
-        if self.with_role(Role::RelaySession).count() > 1 {
-            return Err(Wrong::value(
-                "launch.env.variables",
-                "only one variable in launch.env.variables can have the relay_session role",
-            ));
         }
         Ok(())
     }
@@ -226,14 +210,8 @@ pub enum Role {
     Session,
     /// Marks a run of the CLI. A new agent never inherits it.
     Run,
-    /// Names, to each MCP server the CLI starts, that server's session.
-    RelaySession,
     /// Set for one run, and removed before another program starts.
     RemoveOnChild,
-    /// Marks a background job of the CLI.
-    BackgroundJob,
-    /// Names the MCP server whose tools the run's hook approves.
-    ApprovalServer,
 }
 
 /// The variables a run sets in its CLI's environment.
@@ -458,17 +436,6 @@ pub fn owns_wiring_value(catalog: &Catalog, name: &str, value: &str) -> bool {
     (catalog.clis().iter()).any(|cli| cli.driver().owns_wiring_value(cli.profile(), name, value))
 }
 
-/// The variable that names the CLI's current session, where it provides one.
-pub fn own_session_variable(cli: &Cli) -> Option<&str> {
-    cli.profile().variables().name_of(Role::Session)
-}
-
-/// The variables that mark a background job of the CLI's session.
-pub fn background_job_variables(cli: &Cli) -> impl Iterator<Item = &str> {
-    (cli.profile().variables().with_role(Role::BackgroundJob))
-        .map(|variable| variable.name.as_str())
-}
-
 /// The record for one environment variable in [`LAUNCH_ENV`].
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -582,10 +549,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::interface::history::{History, SavedSession};
     use crate::interface::launch::{Launch, LaunchPlan, Run};
-    use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::interface::tools::Tools;
     use crate::interface::{Profile, Program, Registration};
     use crate::test_support::{catalog, profile_json};
 
@@ -630,8 +598,12 @@ mod tests {
         #[serde(deny_unknown_fields)]
         struct Merging {}
         impl Program for Merging {}
-        impl Project for Merging {}
-        impl Session for Merging {}
+        impl Tools for Merging {}
+        impl Session for Merging {
+            fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+                Ok(Vec::new())
+            }
+        }
         impl Reading for Merging {}
         impl Launch for Merging {
             fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {

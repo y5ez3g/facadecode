@@ -12,15 +12,19 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
+use facade_base::process::executable;
+use facade_base::programs::program_name;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::history::{Folder, directory_entries, read_metadata};
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
-use facade_kernel::interface::mcp::SERVER;
-use facade_kernel::interface::project::{
-    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
+use facade_kernel::interface::hooks::{
+    Hook, HookArg, HookHost, HookOutcome, hook_command, session_start,
 };
+use facade_kernel::interface::mcp::SERVER;
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::session::SessionRule;
+use facade_kernel::interface::tools::{
+    NativeRelay, ProjectEntries, ProjectEntry, RecoveredProject, RelayOwner, Tools, shared_entry,
+};
 use facade_kernel::interface::{Env, Profile, Program};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,7 +36,29 @@ pub(super) struct Driver {}
 
 impl Program for Driver {}
 
-impl Project for Driver {
+impl Tools for Driver {
+    /// Requires `FACADE_RUN` to point to the run's folder when the hook command names the CLI. Kiro
+    /// runs in the same project share a hook whose command names no run. The driver skips the
+    /// `FACADE_RUN` check for commands from Facade Framework 0.1.0 or 0.1.1 that omit the CLI's
+    /// name. Those versions did not set `FACADE_RUN` for Kiro (START-36).
+    fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+        let named = env_var(hook.env, RUN_FOLDER).and_then(|run| fs::canonicalize(run).ok());
+        if hook.names_cli && (named.is_none() || named.as_deref() != hook.folder) {
+            return HookOutcome::default();
+        }
+        session_start(hook)
+    }
+
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        let image = |process| executable(process).ok().flatten();
+        let images: Vec<_> = relay.helpers.iter().map(image).collect();
+        Ok(if start_relay(&images) {
+            RelayOwner::Run
+        } else {
+            RelayOwner::Other
+        })
+    }
+
     /// A run that an earlier version gave an agent file of its own does not use the shared one.
     fn recover(
         &self,
@@ -57,6 +83,18 @@ impl Project for Driver {
 }
 
 impl Reading for Driver {}
+
+/// Whether `images` lists exactly the two helpers Kiro uses to start a relay, `bun` followed by
+/// `node`.
+fn start_relay(images: &[Option<PathBuf>]) -> bool {
+    let names = images
+        .iter()
+        .map(|image| image.as_deref().map(program_name));
+    names.eq([Some("bun".into()), Some("node".into())])
+}
+
+/// The environment variable that identifies the run's folder for Kiro's shared hook (START-36).
+const RUN_FOLDER: &str = "FACADE_RUN";
 
 const PROFILE: &str = "facade";
 const PROJECT_ENTRY_FILE: &str = ".kiro/agents/facade.json";
@@ -84,7 +122,7 @@ fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> Proj
         // Earlier versions named neither the CLI nor the home, and the hook found the run's agent.
         let named = home.map(|_| [HookArg::Word("--cli"), HookArg::Word(&cli.catalog.cli)]);
         let args = named.as_ref().map_or(&[][..], |args| args);
-        let hook = hook_command(cli, HookHost { facade, home }, "session-start", args, []);
+        let hook = hook_command(HookHost { facade, home }, "session-start", args, []);
         whole(
             PROJECT_ENTRY_FILE,
             json!({
@@ -104,7 +142,7 @@ fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> Proj
                 }],
             }),
         )
-        .selected_by(cli.project.entry_args.clone())
+        .selected_by(cli.tools.entry_args.clone())
     })
 }
 
@@ -296,14 +334,70 @@ mod tests {
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::launch::Launch;
     use facade_kernel::interface::reading::{Pattern, ScreenState, read_wait, startup};
+    use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
 
     use super::*;
     use crate::test_support::recorded::{self, view_of};
     use crate::test_support::{
-        built_in, control, labeled, program_on_path, reach, read_state, runs_its_name_on_path,
+        ID, built_in, control, labeled, program_on_path, reach, read_state, runs_its_name_on_path,
         waits_without_its_composer, written,
     };
+
+    /// Checks that Kiro's shared hook requires `FACADE_RUN` to point to the run's folder when the
+    /// command names the CLI. If a command from 0.1.0 or 0.1.1 omits the CLI's name, the hook
+    /// records the session even when `FACADE_RUN` is unset (START-36).
+    #[test]
+    fn start_36_the_shared_hook_reports_only_to_the_run_its_environment_names() {
+        let folder = TestFolder::new("kiro-hook");
+        let [run, other, missing] = ["run", "other", "missing"].map(|name| folder.join(name));
+        fs::create_dir_all(&run).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let found = fs::canonicalize(&run).unwrap();
+        let input = json!({ "hook_event_name": "SessionStart", "session_id": ID }).to_string();
+        for (names_cli, named, reports) in [
+            (true, Some(&run), true),
+            (true, Some(&other), false),
+            (true, Some(&missing), false),
+            (true, None, false),
+            (false, None, true),
+        ] {
+            let env = named.map(|run| (RUN_FOLDER.into(), run.to_str().unwrap().into()));
+            let outcome = built_in("kiro-cli").on_hook(&Hook {
+                event: "session-start",
+                names_cli,
+                input: input.as_bytes(),
+                env: &env.into_iter().collect(),
+                folder: Some(&found),
+                run_process: &|| None,
+                instructions: None,
+            });
+            let reported = matches!(outcome.session, SessionChange::Set(_));
+            assert_eq!(reported, reports, "names the CLI: {names_cli}, {named:?}");
+        }
+    }
+
+    /// Checks that the relay belongs to the run only when Kiro's `bun` starts `node` and that
+    /// `node` process starts the relay (SEC-25).
+    #[test]
+    fn a_relay_is_the_run_s_only_below_kiro_s_own_helpers() {
+        let started_by = |names: &[Option<&str>]| {
+            let images: Vec<_> = names.iter().map(|name| name.map(PathBuf::from)).collect();
+            start_relay(&images)
+        };
+        let (bun, node) = (Some("/kiro/bun"), Some("/kiro/node"));
+        assert!(started_by(&[bun, node]));
+        for others in [
+            &[][..],
+            &[bun],
+            &[node],
+            &[node, bun],
+            &[bun, None],
+            &[bun, node, Some("/bin/sh")],
+        ] {
+            assert!(!started_by(others), "{others:?}");
+        }
+    }
 
     #[test]
     fn a_retired_agent_file_leaves_the_workspace_as_it_was() {

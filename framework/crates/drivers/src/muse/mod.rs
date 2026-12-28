@@ -2,6 +2,7 @@
 
 mod launch;
 mod session;
+mod tools;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,6 @@ use std::sync::LazyLock;
 use facade_base::system::env_var;
 use facade_kernel::interface::arguments::path_argument;
 use facade_kernel::interface::config::config_home;
-use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{
     BaseState, Frame, FrameReading, Page, Pattern, Reading, ScreenState, StateSource,
 };
@@ -60,6 +60,10 @@ pub(super) struct Driver {
 /// installation, with a number after it where that name is taken too.
 const MANAGED_ALIAS: &str = "facade_managed";
 
+/// The environment variable that tells the approval hook the alternate name of the run's MCP
+/// server.
+const MANAGED_SERVER: &str = "FACADE_MUSE_MANAGED_SERVER";
+
 // Muse Code's installer puts a batch wrapper on PATH; the native program it runs stands in its
 // place.
 impl Program for Driver {
@@ -67,9 +71,6 @@ impl Program for Driver {
         command(file, env)
     }
 }
-
-// A run of Muse Code writes nothing into the person's projects or configuration.
-impl Project for Driver {}
 
 // Some Muse Code builds send no state reports, so its screen is read until it reports, around its
 // input frame: working while its working line stands above the frame, idle in its known resting

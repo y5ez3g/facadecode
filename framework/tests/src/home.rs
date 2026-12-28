@@ -443,6 +443,15 @@ impl TestHome {
 
     /// [`TestHome::add_custom_cli`], with the words its entry gives the program every start.
     pub fn add_custom_cli_with(&self, name: &str, program: &Path, args: &[&str]) {
+        self.add_cli(
+            name,
+            json!({ "type": "custom", "program": program, "args": args }),
+        );
+    }
+
+    /// Sets the entry for `name` to `entry` in this home's `facade.json`, preserving the other
+    /// settings.
+    fn add_cli(&self, name: &str, entry: Value) {
         let file = self.path.join("facade.json");
         let mut settings: Value = match std::fs::read_to_string(&file) {
             // The commented template Facade Framework writes where the file was missing sets nothing.
@@ -450,7 +459,7 @@ impl TestHome {
             Ok(text) => serde_json::from_str(&text).expect("the test's facade.json is JSON"),
             Err(_) => json!({}),
         };
-        settings["clis"][name] = json!({ "type": "custom", "program": program, "args": args });
+        settings["clis"][name] = entry;
         std::fs::write(
             &file,
             format!("{}\n", serde_json::to_string_pretty(&settings).unwrap()),
@@ -472,6 +481,13 @@ impl TestHome {
         let path = self.path_with_test_programs();
         env.push(("PATH", &path));
         self.start_in_background(name, "fake", &env)
+    }
+
+    /// Starts the fake CLI with the rules for `cli` and uses `cli` as the agent's name.
+    pub fn start_as(&self, cli: &str, env: &[(&str, &str)]) -> TestAgent {
+        let program = &test_binaries().fakecli;
+        self.add_cli(cli, json!({ "type": cli, "program": program }));
+        self.start_in_background(cli, cli, env)
     }
 
     /// Starts `count` fake CLIs as a custom program, without a rule and so without an MCP server, and

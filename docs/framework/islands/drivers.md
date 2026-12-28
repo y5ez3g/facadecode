@@ -16,7 +16,7 @@ See [terminal input](terminal-input.md) for how the kernel uses dialog and input
 ```mermaid
 flowchart LR
     F["framework/crates/drivers/src/&lt;cli&gt;/&lt;cli&gt;.json"] --> CAT["catalog"]
-    M["src/&lt;cli&gt;/mod.rs: Driver, if the CLI has Rust code"] --> CAT
+    M["src/&lt;cli&gt;/mod.rs: Driver"] --> CAT
     CAT --> I["facade: installs the catalog"]
     I --> K["kernel: Catalog, Cli"]
     K --> M
@@ -28,12 +28,12 @@ flowchart LR
 ### What it owns
 
 - `crates/drivers/build.rs` reads `framework/crates/drivers/src/<cli>/<cli>.json` in the source tree and generates a
-  registration for each CLI in display order (SET-6). Each registration embeds the rule file with `include_str!`. If the
-  CLI has Rust code, the registration also names the `Driver` type defined in `src/<cli>/mod.rs`. The kernel's
-  `Catalog` parses and checks them once, on first use. Only debug and measurement builds include test rules.
+  registration for each CLI in display order (SET-6). Each registration embeds the rule file with `include_str!` and
+  names the `Driver` type defined in `src/<cli>/mod.rs`. The kernel's `Catalog` parses and checks the rule files once,
+  on first use. Only debug and measurement builds include test rules.
 - The Rust code for each CLI's [driver](#a-clis-driver). The private `Driver` struct in `src/<cli>/mod.rs`
-  implements the kernel's `Program`, `Launch`, `Project`, `Session` and `Reading` traits. The `Launch`
-  implementation goes in `launch.rs`. A separate `session.rs` is needed only for `Session` overrides.
+  implements the kernel's `Program`, `Launch`, `Tools`, `Session` and `Reading` traits. The `Launch`
+  implementation goes in `launch.rs` and the `Session` implementation in `session.rs`.
 - Each CLI's recordings in `tests/cases/<cli>/`, which the tests find.
 - What each CLI's own files look like where Facade Framework reads or writes them: its MCP settings,
   hook settings, plugin and extension files.
@@ -84,17 +84,17 @@ What the CLIs share is the kernel's. These sections say what its modules take fr
 | --- | --- | --- |
 | `arguments`, `entries` and `launch` | The `launch.yolo` and `launch.choices` fields in the CLI's rule file and the `clis` table in `facade.json` | [command_line](kernel.md#command_line) |
 | `environment`, `history` and `session` | The run's session file, the `${session_id}` placeholder in `session.resume`, session variables and the CLI's session history | [sessions](kernel.md#sessions) |
-| `mcp`, `project` and `session` | Shared server setup, session reporting and hook calls | [wiring](kernel.md#wiring) |
+| `session` and `tools` | Shared server setup, session reporting and hook calls | [wiring](kernel.md#wiring) |
 | `input_box` and `reading` | The waits and state described in the CLI's `reading` section and the input box whose shape `input_box` learns from the screen | [dialogs](kernel.md#dialogs), [input_box](kernel.md#input_box), [state](kernel.md#state) |
 
 ### How it works
 
-The drivers crate handles CLI-specific behavior. The kernel handles shared behavior. The build registers each CLI's name
-and rule file. For CLIs with Rust code, it also registers the `Driver` type. The kernel passes launch or history data to
-the methods on `Driver`. These methods can use the kernel's argument and file helpers.
+The drivers crate handles CLI-specific behavior. The kernel handles shared behavior. The build registers each CLI's
+name, rule file and `Driver` type. The kernel passes data about a launch, a hook, a relay or saved sessions to methods
+on `Driver`. These methods can use the kernel's argument and file helpers.
 
 - `lib.rs` exposes `catalog()`, which returns the kernel's `Catalog` of registered CLIs. The kernel parses each rule
-  file as a `CliFile` and validates the eight required sections as a `Profile`. It builds an instance of the CLI's
+  file as a `CliFile` and validates the required sections as a `Profile`. It builds an instance of the CLI's
   `Driver` struct from the optional `own` section. The struct defines which fields `own` accepts. If validation
   fails, the error identifies the first problem by file, line, column and full path to the key. If the JSON reader
   can identify only the containing object, the error gives the path to that object (SET-9).
@@ -120,7 +120,7 @@ the methods on `Driver`. These methods can use the kernel's argument and file he
   locates its own settings and history. The Kiro driver reads the saved profile (`saved_profile`) only on a resume
   without an explicit `--agent`, `--profile` or `--mode`.
 - The CLIs' own text formats: JSON with comments, TOML strings and inline values, shell words, and merging Facade
-  Framework's settings into the person's in the kernel's `config.rs`; hook commands in its `session.rs`; and a trusted
+  Framework's settings into the person's in the kernel's `config.rs`; hook commands in its `hooks.rs`; and a trusted
   folder's key (`toml_folder`) in its `launch.rs`. Facade Framework writes POSIX
   hook commands on Unix and for Claude Code on Windows, whose Git Bash takes `'C:\…'` words as
   they are. On Windows, Antigravity passes its hooks from `hooks.json` verbatim to cmd.exe. Facade Framework
@@ -147,9 +147,9 @@ the methods on `Driver`. These methods can use the kernel's argument and file he
 **Rule files.** `framework/crates/drivers/src/<cli>/<cli>.json`, one per CLI. Unknown fields are refused. Patterns are
 Rust regular expressions.
 
-Each CLI rule file starts with `format`, the format version (SET-19). The eight required sections follow in
+Each CLI rule file starts with `format`, the format version (SET-19). The seven required sections follow in
 the order shown in the [CLI rule format](../spec/interfaces/cli-rule-format.md). Write an empty section as
-`{}`. If the driver's code needs additional data, add `own` as the ninth and final section. The `Driver` struct in
+`{}`. If the driver's code needs additional data, add `own` as the eighth and final section. The `Driver` struct in
 the CLI's `mod.rs` defines the fields in `own`. It rejects unknown fields and reports missing required
 fields. Keep the keys in the order shown below, omit values that match their defaults and never use `null`.
 
@@ -168,11 +168,12 @@ fields. Keep the keys in the order shown below, omit values that match their def
 | | `env` | each variable the CLI's runs use, once, in `variables`, with its `roles` and a `note` explaining any change. A run applies `set` unconditionally, `unattended` for unattended launches, `work` with YOLO on, and `startup` for unattended launches with YOLO on. The driver applies `conditional` when the run needs it for tools. Variables with the `session` role identify the session, and those with the `run` role mark a run. A new agent inherits neither |
 | | `windows` | what differs on Windows: the case of a folder used as a key |
 | | `notes` | descriptions of launch changes, selected by the arguments, settings or files actually added |
-| `project` | `project_guest` | the client name of a server shared in a project |
+| `tools` | `managed_instructions_from_hook` | whether a hook, an extension or a file supplies the managed instructions in place of the MCP server |
+| | `deferred_tool_list`, `reconnect_command` | whether the CLI starts the relay at launch but waits until the first turn to list its tools, and which command reloads the CLI's MCP servers |
+| | `project_guest` | the client name that identifies a Guest using the project's server |
 | | `entry_args` | the arguments that select a shared project entry |
-| `mcp` | `native_relay_chain` and the rest | the exact process chain to the CLI's native MCP host, the session key in MCP metadata, which `evidence` ties a relay to a session, and whether a run gets its instructions from a hook or extension. An empty `native_relay_chain` means the CLI starts the relay directly. If the field is absent, the daemon cannot identify a relay without a run credential as belonging to that run (SEC-25) |
 | `session` | `capture` and the rest | `capture` specifies how the run learns the session ID (`session_start`, `launch` or `none`). `resume` supplies the arguments for reopening a session, with `${session_id}` as a placeholder. `new` supplies the arguments for starting a session with an ID generated by Facade Framework. It is required for `launch` and optional for `session_start`. `options` and `subcommands` list the ways to select a session. For `launch`, `needs_id` lists the options that require an explicit session ID. `prompt` specifies how the CLI takes a start prompt. |
-| | `report`, `windows` | In `report`, `parent_is_program` specifies whether a shared project hook identifies its run by the CLI process that started the hook (LIFE-48). `hook_settings` specifies whether the launch notes treat the hook's launch argument as part of the merged settings. The `windows` section specifies how the CLI runs hook commands on Windows. |
+| | `report` | `hook_settings` specifies whether the launch notes count the hook's launch argument as part of the merged settings. |
 | `typing` | `enter_ms`, `line_ms` | the wait before Enter in direct typing, and how much longer for each line |
 | | `windows` | how a paste goes on Windows: `mode` is `paste`, `key_records` for a whole paste as key records, or `console` for a CLI that reads console input records. In any mode, `drop_final_breaks` controls whether the typist removes all trailing whitespace from a message if that whitespace includes a line break. With `console`: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `after_paste`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break |
 | `reading` | `composer` | patterns for determining the CLI's state from the area around the input box. A `working` line counts if it appears on the edge of the box or anywhere above it. The reader considers `authentication` and `permission` lines only when it detects no input box. The rule omits `composer` if the driver determines the CLI's state another way or relies solely on reports |
@@ -219,11 +220,10 @@ If the launch arguments include an option from `session.options` or a subcommand
 Facade Framework leaves the choice of session to the CLI and adds no ID. The hook reports the ID of the session
 the CLI opens.
 
-**Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). A CLI without Rust code uses the
-defaults for all five traits and must omit `own` from its rule file. If the CLI has Rust code but the rule file needs no
-`own` section, define `Driver` as a struct with no fields. Use the defaults where they fit, and keep CLI-specific code
-for tools and saved sessions in the CLI's folder. The catalog validates the rule file against the shared rules and the
-CLI's `Driver` type.
+**Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). Every CLI has a `mod.rs` file that
+defines `Driver`. If the rule file needs no `own` section, define `Driver` as a struct with no fields. Use the traits'
+defaults where they fit, and keep CLI-specific code for tools and saved sessions in the CLI's folder. The catalog
+validates the rule file against the shared rules and the CLI's `Driver` type.
 
 ## Reference
 
@@ -232,8 +232,8 @@ CLI's `Driver` type.
 - [`catalog()`](../../../framework/crates/drivers/src/lib.rs): the kernel's `Catalog` of every built-in CLI. `facade`
   installs it when it starts, and the daemon's tests and the scenario tests take it directly. The crate also exposes
   `test_support` in tests and when the `test-support` feature is enabled.
-- The build generates a `Registration` for each CLI. It supplies the kernel with the CLI's name and rule file and, for
-  CLIs with Rust code, the [`Driver`](#a-clis-driver) type.
+- The build generates a `Registration` for each CLI. Each registration gives the kernel the CLI's name, rule file and
+  [`Driver`](#a-clis-driver) type.
 
 What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.md#interface).
 
@@ -266,11 +266,10 @@ What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.
 A driver's rule file describes the CLI's behavior. This section covers the Rust code that handles anything the file
 cannot describe.
 
-A CLI with Rust code defines `Driver` in `src/<cli>/mod.rs`. This type implements five kernel traits, `Program`,
-`Launch`, `Project`, `Session` and `Reading`. Every method has a default implementation. A CLI without Rust code uses
-all the defaults. The default `Reading` methods use the CLI's `reading` rules to interpret the screen. Keep values
-that need no Rust in the CLI's rule file. Release builds exclude test-only CLIs unless the `perf` feature is
-enabled.
+Each CLI defines `Driver` in `src/<cli>/mod.rs`. Its five kernel traits are `Program`, `Launch`, `Tools`, `Session` and
+`Reading`. Each driver must implement `Launch::prepare` and `Session::history`. Every other method has a default
+implementation. The default `Reading` methods use the CLI's `reading` rules to interpret the screen. Keep values that
+require no Rust code in the CLI's rule file. Release builds exclude test-only CLIs unless the `perf` feature is enabled.
 
 | Trait | Operations | Why the driver supplies them |
 | --- | --- | --- |
@@ -279,10 +278,11 @@ enabled.
 | | `check_windows_command` | On Windows, a wrapper may be unable to pass the arguments to the CLI. |
 | | `leave_run`, `owns_wiring_value` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
 | | `end_run` | An earlier version placed a file in a project for one run. The driver knows its record in the run's folder. |
-| [`Project`](../../../framework/crates/kernel/src/interface/project.rs) | `recover`, `guest_warning` | Recovery needs to reconstruct the exact project entries without starting a run. For a shared project server, `guest_warning` can explain in the daemon log why a relay joined as a Guest. |
+| [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
+| | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
+| | `recover`, `guest_warning` | Recovery must reconstruct the exact project entries without starting a run. For a shared project server, `guest_warning` can explain in the daemon log why a relay joined as a Guest. |
 | | `placed_projects`, `retire_placed` | An earlier version placed files in a project for the runs that share it. The driver knows its records and which files are still Facade Framework's. |
-| [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported`, `has_session_open` | The program chooses where and how it stores sessions. A reported transcript path can identify one directly, and a store can tie a connection to a particular process and start time. |
-| | `owns_session`, `on_hook` | A hook can also run for a subagent's session. A session event or a tool approval needs a reply in the program's own format. |
+| [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `reads_frame`, `read_frame`, `read_block`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some programs show their state in a layout of their own, or in their reports' words. |
 
 The [boundary test](../../../framework/crates/drivers/tests/boundary.rs) reads CLI names from
@@ -294,17 +294,17 @@ component. In the production code of the kernel and the daemon it
 rejects any CLI name, any long option that a rule file's `launch` or `session` holds, and `facade_drivers`.
 It does not expand macros or evaluate expressions.
 
-Every CLI has a rule file. A CLI with Rust code also has `mod.rs` and usually `launch.rs`. The `Driver` struct in
-`mod.rs` rejects unknown fields. A driver that uses all the `Session` defaults puts `impl Session for Driver {}` in
-`mod.rs` and omits `session.rs`. Each additional Rust file has a private module declaration in `mod.rs`. The `launch`
-and `session` modules may not depend on each other. Their shared code belongs in `mod.rs`. No file may refer to files in
-another CLI's folder.
+Each CLI has a rule file and a `mod.rs` file. Most also have `launch.rs` and `session.rs`. The `Driver` struct in
+`mod.rs` rejects unknown fields. Declare each additional Rust file as a private module in `mod.rs`. The `launch` and
+`session` modules must not depend on each other. Put shared code in `mod.rs`. No file may refer to files in another
+CLI's folder.
 
 | File | What it holds |
 | --- | --- |
-| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Project` identifies shared entries during recovery, supplies a warning for the daemon log explaining why a relay joined as a Guest and cleans up shared files installed by earlier versions. `Reading` interprets the CLI's screen and status reports. |
+| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. It identifies shared project entries during recovery, explains in the daemon log why a relay joined as a Guest and cleans up shared files that earlier versions installed. `Reading` interprets the CLI's screen and status reports. |
 | `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can restore configuration paths before a child run inherits them and remove temporary files when the run ends. |
-| `session.rs` | `Session` reads saved sessions, checks whether a session belongs to the run and handles hook events from the CLI. |
+| `session.rs` | `Session` reads saved sessions. This file can also contain code that extracts a session from a hook's input. |
+| `tools.rs` | The `Tools` implementation for Grok Build and Muse Code. Both drivers keep it separate from `mod.rs`. |
 
 ### Change guide
 
@@ -322,8 +322,8 @@ Read the code in this order:
 
 1. `lib.rs`: `catalog`, and the kernel's `interface/mod.rs`: `Catalog`, `Cli`, and the checks.
 2. The kernel's `launch.rs` puts the whole command line in order in `plan`.
-3. `<cli>/mod.rs` defines the CLI's `Driver`. `launch.rs` configures each run. If the CLI overrides any `Session`
-   methods, `session.rs` contains those overrides.
+3. `<cli>/mod.rs` defines the CLI's `Driver`. Typically, `launch.rs` configures each run and `session.rs` reads saved
+   sessions.
 4. The kernel's `reading.rs` for `read_wait` and `input_box.rs` for `Shape` and `new_symbol`; then
    `Reading` in `<cli>/mod.rs` for a CLI's own state reading.
 5. The kernel's `arguments.rs`: `Reader`, then `problems`.

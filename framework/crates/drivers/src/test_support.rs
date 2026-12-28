@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::agent::WaitKind;
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::process::ProcessIdentity;
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
@@ -13,7 +14,7 @@ use facade_kernel::interface::arguments::{Refused, check_managed_options};
 use facade_kernel::interface::config::merge_settings;
 use facade_kernel::interface::entries::{Entry, find, read, select};
 use facade_kernel::interface::environment::remove_run_environment;
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_kernel::interface::hooks::{Hook, HookArg, HookHost, HookOutcome, hook_command};
 use facade_kernel::interface::launch::{
     CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan,
 };
@@ -22,6 +23,7 @@ use facade_kernel::interface::reading::{
     Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
 };
 use facade_kernel::interface::session::resume_args;
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use facade_kernel::interface::typing::{self, LineBreakKey};
 use facade_kernel::interface::{Catalog, Cli, Env, Registration};
 use facade_screen::Screen;
@@ -491,16 +493,15 @@ pub fn reports_its_session(cli: &str, reports: impl Fn(&CommandLine) -> bool) {
 
 /// The command by which a hook of `cli` runs `facade hook <event>`, which names the CLI after the
 /// run's file, where it names one.
-pub fn reporting(name: &str, event: &str, args: &[&str], variables: &[(&str, &str)]) -> String {
+pub fn reporting(cli: &str, event: &str, args: &[&str]) -> String {
     let mut args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
-    args.extend([HookArg::Word("--cli"), HookArg::Word(name)]);
-    let variables = variables.iter().copied();
-    hook_command(built_in(name).profile(), HOST, event, &args, variables)
+    args.extend([HookArg::Word("--cli"), HookArg::Word(cli)]);
+    hook_command(HOST, event, &args, [])
 }
 
 /// Whether a `SessionStart` hook among `hooks` reports the session of a run of `cli`.
-pub fn starts_with_report(hooks: &Value, cli: &str, variables: &[(&str, &str)]) -> bool {
-    let command = reporting(cli, "session-start", &[SESSION], variables);
+pub fn starts_with_report(hooks: &Value, cli: &str) -> bool {
+    let command = hook(cli);
     let groups = hooks["SessionStart"].as_array().into_iter().flatten();
     groups
         .filter_map(|group| group["hooks"].as_array())
@@ -975,20 +976,81 @@ impl OwnServer {
     }
 }
 
-/// That the native MCP client of `cli` proves session `id` by `key` in what it sends, whatever a
-/// variable of another CLI's says.
-pub fn native_mcp_evidence(cli: &str, key: &str, id: &str) {
-    let env = BTreeMap::from([("CODEX_SESSION_ID".into(), ID.into())]);
-    let proves = |meta: Option<&Value>| {
-        let live =
-            |_: &str| -> Result<bool, String> { Err("the run has reported its session".into()) };
-        built_in(cli).relay_session_matches(Some(id), meta, || Some(env.clone()), live)
+/// Passes `event`, `input` and the environment in `variables` to the driver for `cli` and returns
+/// its response. The test supplies no run folder, process identity or managed instructions.
+pub fn on_hook(cli: &str, event: &str, input: &str, variables: &[(&str, &str)]) -> HookOutcome {
+    let env: Env = (variables.iter())
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    built_in(cli).on_hook(&Hook {
+        event,
+        names_cli: true,
+        input: input.as_bytes(),
+        env: &env,
+        folder: None,
+        run_process: &|| None,
+        instructions: None,
+    })
+}
+
+/// Asks the driver for `cli` who owns the relay. The test process stands in for both the CLI and
+/// the relay. `helpers` lists the intervening processes.
+pub fn relay_owner(
+    cli: &str,
+    helpers: &[ProcessIdentity],
+    session: Option<&str>,
+    meta: Option<&Value>,
+) -> RelayOwner {
+    let own = own_process();
+    let relay = NativeRelay {
+        helpers,
+        cli: &own,
+        relay: &own,
+        folder: Path::new("/nowhere/project"),
+        session,
+        meta,
     };
+    built_in(cli).relay_owner(&relay).unwrap()
+}
+
+/// Returns the identity of the test process.
+pub fn own_process() -> ProcessIdentity {
+    facade_base::process::own_identity().unwrap()
+}
+
+/// Checks that the driver for `cli` accepts a relay with `helpers` as the intervening processes
+/// only if the call's metadata contains the recorded session ID `id` under `key` (SEC-25).
+pub fn native_mcp_evidence(cli: &str, helpers: &[ProcessIdentity], key: &str, id: &str) {
+    let owner = |session, meta| relay_owner(cli, helpers, session, meta);
     let matching = json!({ key: id });
     let other = json!({ key: "96da4482-2bae-4a45-b193-a5664c19826a" });
-    assert_eq!(proves(Some(&matching)), Ok(true));
-    assert_eq!(proves(Some(&other)), Ok(false));
-    assert_eq!(proves(None), Ok(false));
+    assert_eq!(owner(Some(id), Some(&matching)), RelayOwner::Run);
+    for (session, meta) in [
+        (Some(id), Some(&other)),
+        (Some(id), None),
+        (None, Some(&matching)),
+        (None, None),
+    ] {
+        let found = owner(session, meta);
+        assert_eq!(found, RelayOwner::OtherSession, "{session:?} {meta:?}");
+    }
+}
+
+/// Checks that the driver for `cli` rejects a relay if the recorded session ID `id` is not in
+/// canonical form, even when the call's metadata contains the same ID under `key` (SEC-25).
+/// `helpers` lists the processes between the CLI and the relay.
+pub fn needs_a_canonical_id(cli: &str, helpers: &[ProcessIdentity], key: &str, id: &str) {
+    let call = json!({ key: id });
+    let owner = relay_owner(cli, helpers, Some(id), Some(&call));
+    assert_eq!(owner, RelayOwner::OtherSession, "{id:?}");
+}
+
+/// Checks that the driver for `cli` accepts a relay without a run credential only if the CLI
+/// started it directly (SEC-25).
+pub fn owns_only_direct_relays(cli: &str) {
+    assert_eq!(relay_owner(cli, &[], None, None), RelayOwner::Run);
+    let helper = own_process();
+    assert_eq!(relay_owner(cli, &[helper], None, None), RelayOwner::Other);
 }
 
 /// That `cli`, with nothing configured, runs the program of its own name on the PATH. Returns the
@@ -1064,15 +1126,14 @@ pub fn resumes_with(cli: &str, args: &[&str]) {
     assert_eq!(resume_args(built_in(cli).profile(), ID).unwrap(), args);
 }
 
-/// A hook's command names the CLI as it is registered, in the form its own JSON gives: the driver
-/// of `known`, registered as `copied`, starts it with a text that holds `named`.
+/// Registers the driver for `known` as `copied` and checks that the generated hook command contains
+/// `named`, the expected text for that registration.
 pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     let folder = TestFolder::new(&format!("rules-copied-driver-{known}"));
     let (run, project) = (folder.join("run"), folder.join("project"));
     std::fs::create_dir_all(&project).unwrap();
     let mut json = rule_file(known);
     json["catalog"]["cli"] = "copied".into();
-    json["session"]["windows"]["hook"] = "verbatim".into();
     let copied = Catalog::new(vec![registration(known, "copied", &json)].leak());
     let copied = Box::leak(Box::new(copied)).get("copied").unwrap().unwrap();
     let run = Run {
@@ -1138,7 +1199,7 @@ pub fn launcher_text(server: &serde_json::Value) -> String {
 
 /// The script in `encoded`, the word after PowerShell's `-EncodedCommand`; none where it is not
 /// base64.
-fn powershell_script(encoded: &str) -> Option<String> {
+pub fn powershell_script(encoded: &str) -> Option<String> {
     let bytes = facade_base::base64::decode(encoded).ok()?;
     let (pairs, rest) = bytes.as_chunks::<2>();
     assert!(rest.is_empty(), "encoded PowerShell is UTF-16");

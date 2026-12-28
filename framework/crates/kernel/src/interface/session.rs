@@ -13,14 +13,12 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use facade_base::files;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::home_folder_in;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::interface::history::{Folder, History, SavedSession, uuid};
 use crate::interface::rule_text::{Wrong, given, is_literal};
@@ -90,12 +88,9 @@ pub struct SessionRule {
     /// (START-64).
     #[serde(default)]
     pub prompt: Prompt,
-    /// How the CLI's hooks report and answer.
+    /// How the launch notes describe the argument that sets up the session hook.
     #[serde(default)]
     pub(crate) report: ReportRule,
-    /// What differs on Windows.
-    #[serde(default)]
-    pub(crate) windows: SessionWindows,
 }
 
 impl SessionRule {
@@ -247,74 +242,19 @@ pub enum PromptWords {
     AfterEnd,
 }
 
-/// How the CLI's hooks report and answer.
+/// How the launch notes describe the argument that sets up the session hook.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReportRule {
-    /// Whether a hook shared in a project finds the run by the CLI process that started it
-    /// (LIFE-48).
-    #[serde(default)]
-    pub(crate) parent_is_program: bool,
     /// Whether the hook's launch argument counts as merged settings in the launch notes.
     #[serde(default)]
     pub(crate) hook_settings: bool,
 }
 
-/// What differs on Windows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SessionWindows {
-    /// How the CLI runs a hook's command.
-    #[serde(default)]
-    pub(crate) hook: HookShell,
-    /// The events whose command runs in another way.
-    #[serde(default)]
-    pub(crate) events: HookEvents,
-}
-
-impl SessionWindows {
-    /// How the CLI runs the command of `event` on Windows.
-    pub(crate) fn shell(&self, event: &str) -> HookShell {
-        match (event, self.events.title) {
-            ("title", Some(shell)) => shell,
-            _ => self.hook,
-        }
-    }
-}
-
-/// How a CLI runs a hook's command on Windows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HookShell {
-    /// As encoded PowerShell.
-    #[default]
-    Encoded,
-    /// As words of a POSIX shell.
-    Shell,
-    /// As it is.
-    Verbatim,
-}
-
-/// The events whose command runs in another way than `session.windows.hook`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct HookEvents {
-    /// The title event. As `session.windows.hook` without it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "HookShell")]
-    pub(crate) title: Option<HookShell>,
-}
-
 /// What a CLI's driver knows of its sessions.
 pub trait Session {
     /// The sessions in the CLI's own history.
-    fn history(&self, _history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        Ok(Vec::new())
-    }
+    fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody>;
 
     /// The session in `file`, where the CLI said it keeps the session. The CLI's history is read
     /// where this has none, as for a CLI whose sessions are read only there. An error ends the
@@ -326,75 +266,6 @@ pub trait Session {
     ) -> Result<Option<SavedSession>, ErrorBody> {
         Ok(None)
     }
-
-    /// Whether the process `pid`, started at `started`, has `session` open.
-    fn has_session_open(
-        &self,
-        _folder: &Path,
-        _env: &Env,
-        _session: &str,
-        _pid: u32,
-        _started: SystemTime,
-    ) -> Result<bool, ErrorBody> {
-        Ok(false)
-    }
-
-    /// Whether `session`, which a hook reported, is the run's own as far as `env` tells, and not
-    /// one the run started.
-    fn owns_session(&self, _profile: &Profile, _env: &Env, _session: &str) -> bool {
-        true
-    }
-
-    /// What a hook of the CLI's does: what it says of the run's session, and what it prints. A hook
-    /// the driver has no use for changes nothing and prints nothing.
-    fn on_hook(&self, _event: &HookEvent) -> HookOutcome {
-        HookOutcome::default()
-    }
-}
-
-/// A hook of the CLI's that ran `facade hook`.
-pub enum HookEvent<'a> {
-    /// The run started: `facade hook instructions <cli>`.
-    Instructions(&'a RunStart<'a>),
-    /// The CLI asks whether a tool may run: `facade hook approve <cli>`. `server` is the run's MCP
-    /// server, as the variable with the role `approval_server` names it.
-    Approve {
-        /// The JSON payload from the approval hook.
-        input: &'a Value,
-        /// The run's MCP server name, if supplied.
-        server: Option<&'a str>,
-    },
-    /// The person submitted a prompt: `facade hook session-prompt <file> <cli>`. The driver answers
-    /// with the session its input names, as the CLI wrote it.
-    Prompt {
-        /// The JSON payload from the prompt hook.
-        input: &'a Value,
-    },
-    /// The CLI wants its title: `facade hook title`.
-    Title {
-        /// The raw input to the title hook.
-        input: &'a [u8],
-    },
-}
-
-/// What the hook at a run's start has to work with.
-#[derive(Default)]
-pub struct RunStart<'a> {
-    /// The hook's input, read as JSON. None where there was none or it was not JSON.
-    pub input: Option<&'a Value>,
-    /// The run's own session, as the CLI's environment names it to its hooks.
-    pub own_session: Option<&'a str>,
-    /// The instructions of the agent the run is, as the run's start wrote them.
-    pub instructions: Option<&'a str>,
-}
-
-/// What a hook does.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HookOutcome {
-    /// How the hook changes the current session.
-    pub session: SessionChange,
-    /// What the hook prints.
-    pub output: Option<String>,
 }
 
 /// What a hook says of the run's session.
@@ -488,22 +359,6 @@ impl Cli {
         Ok(read_history(self, &scope, environment, arguments)?
             .into_iter()
             .next())
-    }
-
-    /// Whether the process `pid`, started at `started`, has the session `id` open
-    /// ([`Session::has_session_open`]). An ID that is not canonical names none. Blocking.
-    pub fn has_session_open(
-        &self,
-        folder: &Path,
-        env: &Env,
-        id: &str,
-        pid: u32,
-        started: SystemTime,
-    ) -> Result<bool, ErrorBody> {
-        if self.canonical_session_id(id).as_deref() != Some(id) {
-            return Ok(false);
-        }
-        (self.driver()).has_session_open(folder, env, id, pid, started)
     }
 }
 
@@ -693,15 +548,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::Registration;
-    use crate::test_support::catalog;
+    use crate::test_support::{catalog, rule_only};
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 
-    static ONE: Catalog = Catalog::new(&[Registration::rule_only(
+    static ONE: Catalog = Catalog::new(&[rule_only(
         "one",
         r#"{"format":1,"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
-            "launch":{"arguments":{"reserved":[]}},"project":{},"mcp":{},"session":{"capture":"none"},
+            "launch":{"arguments":{"reserved":[]}},"tools":{},"session":{"capture":"none"},
             "typing":{},"reading":{}}"#,
     )]);
 

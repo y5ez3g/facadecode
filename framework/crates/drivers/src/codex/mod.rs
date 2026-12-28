@@ -3,11 +3,13 @@
 mod launch;
 mod session;
 
-use facade_kernel::interface::project::Project;
+use facade_base::model::error::ErrorBody;
+use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
     StateSource,
 };
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 
@@ -57,7 +59,22 @@ impl TryFrom<String> for Footer {
 
 impl Program for Driver {}
 
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Checks the thread ID in each call's metadata because all threads in a Codex process share
+    /// one relay. The recorded ID must be a canonical UUID.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        if !relay.helpers.is_empty() {
+            return Ok(RelayOwner::Other);
+        }
+        let named = relay.meta.and_then(|meta| meta.get("sessionId")?.as_str());
+        let own = relay.session.filter(|id| uuid(id).as_deref() == Some(*id));
+        Ok(if own.is_some() && named == own {
+            RelayOwner::Run
+        } else {
+            RelayOwner::OtherSession
+        })
+    }
+}
 
 // `working` is reported while commands left in the background outlive the turn. A finished turn
 // above the input prompt narrows that report to idle.

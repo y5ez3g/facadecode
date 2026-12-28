@@ -60,8 +60,7 @@
 			"trust": ["Bypassed Devin's workspace trust check because YOLO is on."]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": ["managed_executable"], "deferred_tool_list": true },
+	"tools": { "deferred_tool_list": true },
 	"session": {
 		"capture": "session_start",
 		"id": ["uuid", "word_pair"],

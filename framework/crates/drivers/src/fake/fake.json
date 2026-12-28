@@ -32,8 +32,7 @@
 		},
 		"notes": { "capture": ["Added a test hook to record the native conversation."] }
 	},
-	"project": {},
-	"mcp": {},
+	"tools": {},
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],

@@ -18,11 +18,12 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::{on_path, program_of};
 use facade_base::system::{env_var, remove_env_var, same_variable, set_env_var};
 use facade_kernel::interface::config::{merge_settings, parse_jsonc, project_folders, read_config};
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
 use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER, is_server_program, runs_facade_mcp};
-use facade_kernel::interface::project::{ProjectEntry, check_entry};
+use facade_kernel::interface::tools::{ProjectEntry, check_entry};
 use facade_kernel::interface::{Env, Profile};
 use serde_json::{Value, json};
 
@@ -53,7 +54,20 @@ impl Launch for Driver {
         if let Some(yolo) = run.yolo_settings() {
             merge_settings(settings.get_or_insert_with(|| json!({})), &yolo);
         }
-        let hook = run.session_hook([]);
+        let hook = run.session_file.map(|file| {
+            let file = file.to_string_lossy();
+            let cli = &run.profile().catalog.cli;
+            let args = [
+                HookArg::Literal(&file),
+                HookArg::Word("--cli"),
+                HookArg::Word(cli),
+            ];
+            let host = HookHost {
+                facade: run.facade,
+                home: Some(run.home),
+            };
+            hook_command(host, "session-start", &args, [])
+        });
         if (settings.is_some() || hook.is_some())
             && let Some(folder) = run.settings_folder()
             && let Some(file) = settings_file(run, settings, hook, config_dir)
@@ -625,7 +639,7 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("devin", |launch| {
             given_file(launch, "--config", "devin-settings.json")
-                .is_some_and(|text| starts_with_report(&json_of(text)["hooks"], "devin", &[]))
+                .is_some_and(|text| starts_with_report(&json_of(text)["hooks"], "devin"))
         });
     }
 

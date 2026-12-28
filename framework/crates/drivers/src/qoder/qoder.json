@@ -112,8 +112,7 @@
 			]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [], "reconnect_command": "/mcp reload" },
+	"tools": { "reconnect_command": "/mcp reload" },
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],

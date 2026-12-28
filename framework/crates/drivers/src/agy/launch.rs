@@ -15,7 +15,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::arguments::{spans, values, without_spans};
 use facade_kernel::interface::config::{home, merge_settings, parse_jsonc};
-use facade_kernel::interface::hooks::{HookArg, hook_command};
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
 use facade_kernel::interface::mcp::{
     RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher,
@@ -296,7 +296,11 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
         let mut args = vec![HookArg::Literal(&session_file)];
         args.extend(theirs.map(HookArg::Literal));
         args.extend([HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)]);
-        let command = hook_command(profile, run.hook_host(), "title", &args, []);
+        let host = HookHost {
+            facade: run.facade,
+            home: Some(run.home),
+        };
+        let command = hook_command(host, "title", &args, []);
         title.insert("type".into(), json!("command"));
         title.insert("enabled".into(), json!(true));
         title.insert("command".into(), json!(command));
@@ -349,7 +353,7 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("agy", |launch| {
             given_file(launch, "--settings", "settings.json").is_some_and(|text| {
-                json_of(text)["title"]["command"] == reporting("agy", "title", &[SESSION], &[])
+                json_of(text)["title"]["command"] == reporting("agy", "title", &[SESSION])
             })
         });
     }

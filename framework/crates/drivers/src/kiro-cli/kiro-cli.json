@@ -70,8 +70,7 @@
 			"trust": ["Configured the CLI to trust the starting folder because YOLO is on."]
 		}
 	},
-	"project": { "entry_args": ["--agent", "facade"] },
-	"mcp": { "native_relay_chain": [{ "executable": "bun" }, { "executable": "node" }] },
+	"tools": { "entry_args": ["--agent", "facade"] },
 	"session": {
 		"capture": "session_start",
 		"id": [{ "prefixed_uuid": "sess_" }],

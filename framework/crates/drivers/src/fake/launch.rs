@@ -3,6 +3,7 @@
 
 use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::arguments::path_argument;
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{MCP_CONFIG, command_entry, mcp_config};
 
@@ -20,7 +21,21 @@ impl Launch for Driver {
             ];
             plan.add_file(FilePart::Tools, config);
         }
-        if let Some(hook) = run.session_hook([]) {
+        let hook = run.session_file.map(|file| {
+            let file = file.to_string_lossy();
+            let cli = &run.profile().catalog.cli;
+            let args = [
+                HookArg::Literal(&file),
+                HookArg::Word("--cli"),
+                HookArg::Word(cli),
+            ];
+            let host = HookHost {
+                facade: run.facade,
+                home: Some(run.home),
+            };
+            hook_command(host, "session-start", &args, [])
+        });
+        if let Some(hook) = hook {
             plan.env.own.insert(HOOK.into(), hook);
             plan.captures = true;
         }

@@ -73,9 +73,8 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "MUSE_SESSION_ID", "roles": ["session", "relay_session"] },
+				{ "name": "MUSE_SESSION_ID", "roles": ["session"] },
 				{ "name": "MUSE_THREAD_ID", "roles": ["session"] },
-				{ "name": "FACADE_MUSE_MANAGED_SERVER", "roles": ["approval_server"] },
 				{
 					"name": "MUSE_NO_AUTO_UPDATE",
 					"unattended": "1",
@@ -93,12 +92,7 @@
 			"trust": ["Configured the CLI to trust the starting folder because YOLO is on."]
 		}
 	},
-	"project": {},
-	"mcp": {
-		"native_relay_chain": [],
-		"managed_instructions_from_hook": true,
-		"evidence": "environment_uuid"
-	},
+	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"capture": "session_start",
 		"resume": ["resume", "${session_id}"],

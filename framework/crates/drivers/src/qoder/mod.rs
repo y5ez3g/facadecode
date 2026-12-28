@@ -5,9 +5,11 @@ mod session;
 
 use std::path::{Path, PathBuf};
 
+use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::project::Project;
+use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
 use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Profile, Program};
 use serde::Deserialize;
 
@@ -17,7 +19,26 @@ pub(super) struct Driver {}
 
 impl Program for Driver {}
 
-impl Project for Driver {}
+impl Tools for Driver {
+    fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+        match hook.event {
+            "session-prompt" => HookOutcome {
+                session: session::prompted(hook.input).unwrap_or_default(),
+                output: None,
+            },
+            _ => session_start(hook),
+        }
+    }
+
+    /// Treats a relay without a run credential as part of this run only if Qoder started it
+    /// directly.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
 
 impl Reading for Driver {}
 
@@ -59,9 +80,16 @@ mod tests {
 
     use crate::test_support::recorded;
     use crate::test_support::{
-        built_in, labeled, program_on_path, read_state, runs_its_name_on_path,
-        waits_without_its_composer, written,
+        built_in, labeled, owns_only_direct_relays, program_on_path, read_state,
+        runs_its_name_on_path, waits_without_its_composer, written,
     };
+
+    /// Checks that a relay without a run credential belongs to the run only if Qoder started it
+    /// directly (SEC-25).
+    #[test]
+    fn only_a_relay_that_it_started_directly_is_the_run_s() {
+        owns_only_direct_relays("qoder");
+    }
 
     /// MSG-48. Its trust question shows at any height, and the input is the line its hidden cursor
     /// is in. A screen drawn only down to its status row has none yet.

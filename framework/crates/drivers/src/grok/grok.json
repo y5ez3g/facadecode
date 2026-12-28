@@ -115,8 +115,7 @@
 			]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [] },
+	"tools": {},
 	"session": {
 		"capture": "launch",
 		"resume": ["--resume", "${session_id}"],
@@ -133,8 +132,7 @@
 			"-s"
 		],
 		"needs_id": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "-s"],
-		"prompt": { "words": "all" },
-		"report": { "parent_is_program": true }
+		"prompt": { "words": "all" }
 	},
 	"typing": {
 		"enter_ms": 80,

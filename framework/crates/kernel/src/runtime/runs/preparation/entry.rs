@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use facade_base::base64;
 use facade_base::files::{create_private_folder_all, private_options, real_path};
-use facade_kernel::interface::project::{EntryFormat, ProjectEntry};
+use facade_kernel::interface::tools::{EntryFormat, ProjectEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -554,7 +554,7 @@ mod tests {
     use super::*;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::hooks::HookHost;
-    use facade_kernel::interface::project::{EntryFormat, recover};
+    use facade_kernel::interface::tools::{EntryFormat, recover};
     use serde_json::json;
 
     /// Where Grok Build's project file holds the shared server.

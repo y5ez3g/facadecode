@@ -10,3 +10,5 @@
 
 #[path = "../src/runtime/mod.rs"]
 mod runtime;
+#[path = "../src/test_support.rs"]
+mod test_support;

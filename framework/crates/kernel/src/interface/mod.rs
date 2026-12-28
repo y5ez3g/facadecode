@@ -16,7 +16,7 @@ pub mod launch;
 // Tools: the MCP server, hooks and shared project entries for each run.
 pub mod hooks;
 pub mod mcp;
-pub mod project;
+pub mod tools;
 
 // Session: history, saved sessions and the run's session file.
 pub mod history;
@@ -87,10 +87,8 @@ struct CliFile {
     program: ProgramRule,
     /// How the CLI starts.
     launch: launch::LaunchRule,
-    /// What the runs in one project share.
-    project: project::ProjectRule,
-    /// What the CLI's MCP client does.
-    mcp: mcp::McpRule,
+    /// How the CLI receives Facade Framework's tools and managed instructions.
+    tools: tools::ToolsRule,
     /// How the CLI's session is reported and resumed.
     session: session::SessionRule,
     /// How to type into the CLI.
@@ -114,10 +112,8 @@ pub struct Profile {
     pub program: ProgramRule,
     /// How the CLI starts.
     pub launch: launch::LaunchRule,
-    /// What the runs in one project share.
-    pub project: project::ProjectRule,
-    /// What the CLI's MCP client does.
-    mcp: mcp::McpRule,
+    /// How the CLI receives Facade Framework's tools and managed instructions.
+    pub tools: tools::ToolsRule,
     /// How the CLI's session is reported and resumed.
     pub session: session::SessionRule,
     /// How to type into the CLI.
@@ -136,8 +132,7 @@ impl Profile {
             catalog: file.catalog,
             program: file.program,
             launch: file.launch,
-            project: file.project,
-            mcp: file.mcp,
+            tools: file.tools,
             session: file.session,
             typing: file.typing,
             reading: file.reading,
@@ -165,12 +160,10 @@ impl Profile {
         self.catalog.check()?;
         self.program.check()?;
         self.launch.check()?;
-        self.project.check()?;
-        self.mcp.check()?;
+        self.tools.check()?;
         self.session.check()?;
         self.typing.check()?;
-        self.reading.check()?;
-        self.mcp.check_evidence(self.variables())
+        self.reading.check()
     }
 }
 
@@ -256,13 +249,14 @@ impl ProgramRule {
     }
 }
 
-/// Combines the five traits for CLI-specific behavior. Each method has a default implementation.
-/// Use [`Registration::rule_only`] if the rule file describes all the CLI's behavior. Otherwise,
-/// `self` holds the fields from `own`, and [`Profile`] provides the shared sections.
+/// The five traits that define CLI-specific behavior. Each driver must implement
+/// [`launch::Launch::prepare`] and [`session::Session::history`]. Every other method has a default
+/// implementation. The fields of `self` come from `own`, and [`Profile`] provides the shared
+/// sections.
 pub trait Driver:
     Program
     + launch::Launch
-    + project::Project
+    + tools::Tools
     + session::Session
     + reading::Reading
     + Send
@@ -274,7 +268,7 @@ pub trait Driver:
 impl<T> Driver for T where
     T: Program
         + launch::Launch
-        + project::Project
+        + tools::Tools
         + session::Session
         + reading::Reading
         + Send
@@ -475,21 +469,6 @@ pub struct Registration {
 /// Reads a driver from the `own` section, None where the JSON has none.
 type ReadDriver = fn(Option<&RawValue>) -> Result<Box<dyn Driver>, Wrong>;
 
-/// Uses the defaults for all five traits. The rule file must omit the `own` section.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RuleOnly {}
-
-impl Program for RuleOnly {}
-
-impl launch::Launch for RuleOnly {}
-
-impl project::Project for RuleOnly {}
-
-impl session::Session for RuleOnly {}
-
-impl reading::Reading for RuleOnly {}
-
 impl Registration {
     /// `D` is read from the JSON's `own` section, or from an empty one where the JSON has none, so
     /// its fields are that section's. A driver without data is a struct without fields.
@@ -499,11 +478,6 @@ impl Registration {
             json,
             driver: driver_of::<D>,
         }
-    }
-
-    /// Registers a CLI whose driver consists of its rule file alone.
-    pub const fn rule_only(cli: &'static str, json: &'static str) -> Self {
-        Self::new::<RuleOnly>(cli, json)
     }
 
     /// The same driver, for JSON that a test has edited, under the name `cli`.
@@ -642,10 +616,11 @@ fn is_cmd_file(file: &Path) -> bool {
 mod tests {
     use std::fmt::Write as _;
 
+    use facade_base::model::error::ErrorBody;
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{catalog, merge, profile_json};
+    use crate::test_support::{catalog, merge, profile_json, rule_only};
 
     fn read(json: &str) -> Result<Profile, String> {
         let read = Profile::read(json).map(|(profile, _)| profile);
@@ -744,16 +719,8 @@ mod tests {
                 "the same role more than once",
             ),
             (
-                variables(json!([{ "name": "A", "roles": ["relay_session"] }])),
-                "needs the session role when it has the relay_session role",
-            ),
-            (
-                json!({ "mcp": { "evidence": "metadata_uuid" } }),
-                "session_meta_key",
-            ),
-            (
-                json!({ "mcp": { "evidence": "environment_uuid" } }),
-                "relay_session",
+                json!({ "tools": { "entry_args": [""] } }),
+                "tools.entry_args must be nonempty literal text",
             ),
             (
                 json!({ "session": { "resume": ["${session_id}"] } }),
@@ -884,7 +851,7 @@ mod tests {
             ]
         );
         assert_eq!(entries[0].problems, [""; 0]);
-        let problem = "the built-in rule for two is invalid: two.json:1:193: typing.odd: unknown \
+        let problem = "the built-in rule for two is invalid: two.json:1:182: typing.odd: unknown \
                        field `odd`";
         for (entry, place) in [(&entries[1], ""), (&entries[2], "facade.json:1:51: ")] {
             let [said] = &entry.problems[..] else {
@@ -897,10 +864,7 @@ mod tests {
     #[test]
     fn a_cli_is_read_alone_until_every_cli_is_asked_for() {
         let good = profile_json("one", &json!({})).to_string().leak();
-        let clis = vec![
-            Registration::rule_only("one", good),
-            Registration::rule_only("two", "{"),
-        ];
+        let clis = vec![rule_only("one", good), rule_only("two", "{")];
         let catalog = Catalog::new(clis.leak());
         let one = catalog.get("one").unwrap().unwrap();
         assert!(std::ptr::eq(one, catalog.get("one").unwrap().unwrap()));
@@ -928,9 +892,24 @@ mod tests {
                 Err(format!("{}{output}", self.mark))
             }
         }
-        impl launch::Launch for Marked {}
-        impl project::Project for Marked {}
-        impl session::Session for Marked {}
+        impl launch::Launch for Marked {
+            fn prepare(
+                &self,
+                _: &launch::Run,
+                _: &mut launch::LaunchPlan,
+            ) -> Result<(), ErrorBody> {
+                Ok(())
+            }
+        }
+        impl tools::Tools for Marked {}
+        impl session::Session for Marked {
+            fn history(
+                &self,
+                _: &history::History,
+            ) -> Result<Vec<history::SavedSession>, ErrorBody> {
+                Ok(Vec::new())
+            }
+        }
         impl reading::Reading for Marked {}
 
         fn read<D: Driver + DeserializeOwned>(more: Value) -> Result<String, String> {
@@ -1099,7 +1078,7 @@ mod tests {
              # CLI rule format\n\n\
              Each built-in CLI has one JSON rule file, \
              `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the \
-             eight required sections in the order shown below. Write an empty required section as \
+             seven required sections in the order shown below. Write an empty required section as \
              `{}`. Include the final section, `own`, only if the driver needs additional data. \
              Omit fields whose values match their defaults. Unknown fields and `null` values are \
              errors. The JSON Schema is in `framework/crates/kernel/schema.json`.\n",

@@ -350,20 +350,17 @@ responses and watch updates back to clients.
 
 ### mcp
 
-The relay and the daemon's MCP server form Facade API v1's MCP entry point. The local relay opens
-its daemon connection with the `relay:1` handshake. MCP negotiates its own date-format
-`protocolVersion` during `initialize`. Initialization and tool discovery are available before a
-Guest is listed. The first tool call locks the identity of its connection.
-Runs generate a private, unpredictable credential for each new run and the CLI's driver puts it in that launch's
-MCP arguments. Authentication, initialization and tool discovery await that run's installation on
-the daemon runtime and verify its keeper PID, birth and run generation. A relay without a run
-credential must have the exact live parent chain declared by the installed CLI rule. Rules that
-declare a native session source also require the current run's reported session to match that
-source. The daemon reads a declared environment key from the relay process and a declared
-metadata key from the MCP request. Before Muse reports its session, its native session log must
-name the same session, managed process and folder in an event recorded during that verified
-process's lifetime.
-Resume has a new credential scope even when it uses the same Agent ID.
+The relay and the daemon's MCP server form the MCP entry point for Facade API v1. The local relay opens its connection
+to the daemon with the `relay:1` handshake. During `initialize`, MCP negotiates its own `protocolVersion` in date
+format. Initialization and tool discovery are available before a Guest is listed. The first tool call binds the
+connection to one identity. Each new run gets a private, unpredictable credential. The CLI's driver supplies it to the
+relay through MCP arguments or the environment. Authentication, initialization and tool discovery wait for the daemon's
+runtime to register the run and verify its keeper PID, birth identity and run generation. To act for a managed run
+without a credential, a relay must descend from the run's live CLI process. The CLI's driver must recognize every
+intervening process. If the CLI identifies the relay's session in the relay's environment or the MCP request metadata,
+the session ID must match the one the run reported. Until Muse Code reports its session, its session log must identify
+the same session, managed process and folder in an event recorded during that process's lifetime. A resumed run gets a
+new credential even if it keeps the same Agent ID.
 
 During MCP initialization, the daemon can verify a managed run and check its CLI rule. A run whose rule supplies the
 managed instructions through a hook receives the general connection text, as does a connection whose run is still

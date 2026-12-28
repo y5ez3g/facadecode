@@ -2,7 +2,7 @@
 
 # CLI rule format
 
-Each built-in CLI has one JSON rule file, `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the eight required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
+Each built-in CLI has one JSON rule file, `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the seven required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
 
 ## `format`
 
@@ -72,7 +72,7 @@ How the CLI starts.
 | `launch.yolo.startup.args` | list of strings | `[]` | Arguments, with the folder as `${folder}`, or as `${folder_toml}` quoted for TOML. |
 | `launch.yolo.startup.settings` | object | none | An object merged over the person's settings, in the CLI's own format, with `${folder}` in its strings. |
 | `launch.env` | object | `{}` | The environment variables the CLI reads or a run sets. |
-| `launch.env.variables` | list of objects | `[]` | The variables, each named once. The first with the `session` role names the current session. |
+| `launch.env.variables` | list of objects | `[]` | The variables, each named once. |
 | `launch.env.variables[].name` | string | required | The variable's name. |
 | `launch.env.variables[].roles` | list of [Role](#role) | `[]` | What the variable is for. |
 | `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
@@ -99,27 +99,17 @@ How the CLI starts.
 | `launch.notes.trust` | list of strings | `[]` | Said when the run trusts its starting folder. |
 | `launch.notes.trust_settings` | list of strings | `[]` | Said when merged settings trust the starting folder. |
 
-## `project`
+## `tools`
 
-What the runs in one project share.
-
-| Field | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `project.project_guest` | string | none | The client name that identifies a Guest using this CLI's project server. |
-| `project.entry_args` | list of strings | `[]` | The arguments that select the shared project entry. A run whose entry cannot be added starts without them. |
-
-## `mcp`
-
-What the CLI's MCP client does.
+How the CLI receives Facade Framework's tools and managed instructions.
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `mcp.native_relay_chain` | list of [NativeRelayHost](#nativerelayhost) | none | The processes from the managed CLI to the relay's parent, in order. An empty list means that the CLI starts the relay itself. |
-| `mcp.deferred_tool_list` | boolean | `false` | Whether the CLI starts the relay at startup and lists its tools only on the first turn. |
-| `mcp.session_meta_key` | string | none | The `_meta` key in which a tool call names its session. |
-| `mcp.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
-| `mcp.evidence` | [Evidence](#evidence) | `"none"` | Where a tool call or its relay names the session. |
-| `mcp.reconnect_command` | string | none | What a person types in the CLI to reload its MCP servers. |
+| `tools.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
+| `tools.deferred_tool_list` | boolean | `false` | Whether the CLI starts the relay at startup and lists its tools only on the first turn. |
+| `tools.reconnect_command` | string | none | What a person types in the CLI to reload its MCP servers. |
+| `tools.project_guest` | string | none | The client name that identifies a Guest using this CLI's project server. |
+| `tools.entry_args` | list of strings | `[]` | The arguments that select the shared project entry. A run whose entry cannot be added starts without them. |
 
 ## `session`
 
@@ -138,13 +128,8 @@ How the CLI's session is reported and resumed.
 | `session.prompt` | object | `{}` | How the CLI takes a start prompt, which the words saved for a resume leave out (START-64). |
 | `session.prompt.words` | [PromptWords](#promptwords) | `"none"` | Which positional arguments form the start prompt. |
 | `session.prompt.options` | list of strings | `[]` | The options whose value is the prompt, written with their dashes. |
-| `session.report` | object | `{}` | How the CLI's hooks report and answer. |
-| `session.report.parent_is_program` | boolean | `false` | Whether a hook shared in a project finds the run by the CLI process that started it (LIFE-48). |
+| `session.report` | object | `{}` | How the launch notes describe the argument that sets up the session hook. |
 | `session.report.hook_settings` | boolean | `false` | Whether the hook's launch argument counts as merged settings in the launch notes. |
-| `session.windows` | object | `{}` | What differs on Windows. |
-| `session.windows.hook` | [HookShell](#hookshell) | `"encoded"` | How the CLI runs a hook's command. |
-| `session.windows.events` | object | `{}` | The events whose command runs in another way. |
-| `session.windows.events.title` | [HookShell](#hookshell) | none | The title event. As `session.windows.hook` without it. |
 
 ## `typing`
 
@@ -231,10 +216,7 @@ What an environment variable is for.
 | --- | --- |
 | `session` | Names the CLI's session or thread. A new agent never inherits it. |
 | `run` | Marks a run of the CLI. A new agent never inherits it. |
-| `relay_session` | Names, to each MCP server the CLI starts, that server's session. |
 | `remove_on_child` | Set for one run, and removed before another program starts. |
-| `background_job` | Marks a background job of the CLI. |
-| `approval_server` | Names the MCP server whose tools the run's hook approves. |
 
 ### FolderCase
 
@@ -256,26 +238,6 @@ When the notes say that Facade Framework's tools need no approval.
 | `settings` | When merged settings give the run its tools. |
 | `entry` | When a project entry gives the run its tools. |
 | `attended` | For an attended run that gets the tools. |
-
-### NativeRelayHost
-
-A process between the managed CLI and the relay.
-
-| Word | Meaning |
-| --- | --- |
-| `managed_executable` | The helper runs the same executable as the managed process. |
-| `{"executable": …}` | The helper runs this executable name, as read from its loaded image. |
-
-### Evidence
-
-Where a tool call or its relay names the session.
-
-| Word | Meaning |
-| --- | --- |
-| `none` | Nowhere. |
-| `environment_uuid` | A UUID in the relay's environment, in the variable with the `relay_session` role. |
-| `metadata_uuid` | A UUID in the call's metadata, under `session_meta_key`. |
-| `metadata_session` | A session ID that is no UUID, in the call's metadata, under `session_meta_key`. |
 
 ### Capture
 
@@ -307,16 +269,6 @@ Which positional arguments form the start prompt.
 | `none` | None of them. |
 | `all` | All of them. |
 | `after_end` | Those after the end of the options. |
-
-### HookShell
-
-How a CLI runs a hook's command on Windows.
-
-| Word | Meaning |
-| --- | --- |
-| `encoded` | As encoded PowerShell. |
-| `shell` | As words of a POSIX shell. |
-| `verbatim` | As it is. |
 
 ### WindowsMode
 

@@ -20,7 +20,7 @@ use facade_base::programs::display_command;
 use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::interface::mcp::Relay;
-use facade_kernel::interface::project::{
+use facade_kernel::interface::tools::{
     self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal,
 };
 use facade_kernel::interface::{Cli, session as cli_session};
@@ -285,7 +285,7 @@ impl Preparation {
             facade: &facade.to_string_lossy(),
             home: Some(&self.home.to_string_lossy()),
         };
-        project::recover(cli, run, &program.to_string_lossy(), host)
+        tools::recover(cli, run, &program.to_string_lossy(), host)
     }
 
     /// Has run `id` in `cwd` use its project entry, adding it where it is missing. A refusal goes
@@ -441,7 +441,7 @@ fn new_credential() -> String {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::interface::{Catalog, Registration};
+    use facade_kernel::interface::Catalog;
 
     use super::*;
 
@@ -451,7 +451,7 @@ mod tests {
             facade: "facade",
             home: Some("/home/.facade"),
         };
-        project::recover(known(cli), None, "facade-mcp", host).entries
+        tools::recover(known(cli), None, "facade-mcp", host).entries
     }
 
     fn known(cli: &str) -> &'static Cli {
@@ -560,9 +560,11 @@ mod tests {
         let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
         let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
         let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
-        let hook =
-            facade_kernel::interface::hooks::hook_command_words(hook.as_str().unwrap()).unwrap();
-        assert_eq!(hook[hook.len() - 2..], ["--home", named]);
+        let home = facade_kernel::interface::config::shell_word(named);
+        assert!(
+            (hook.as_str().unwrap()).ends_with(&format!(" --home {home}")),
+            "{hook}"
+        );
     }
 
     /// Composing a run writes nothing, so a launch that is refused or finds no keeper leaves no
@@ -593,23 +595,12 @@ mod tests {
     /// that Facade Framework chose and recorded at launch.
     #[test]
     fn a_cli_defined_by_a_rule_file_alone_gets_its_recorded_session_back() {
-        let rule = serde_json::json!({
-            "format": 1,
-            "catalog": { "cli": "plain", "display_name": "Plain", "order": 1 },
-            "program": { "name": "plain" },
-            "launch": { "arguments": { "reserved": [] } },
-            "project": {},
-            "mcp": {},
-            "session": {
-                "capture": "launch",
-                "new": ["--session", "${session_id}"],
-                "resume": ["--resume", "${session_id}"],
-            },
-            "typing": {},
-            "reading": {},
-        });
-        let plain = Registration::rule_only("plain", rule.to_string().leak());
-        let plain = Box::leak(Box::new(Catalog::new(vec![plain].leak())));
+        let more = serde_json::json!({ "session": {
+            "capture": "launch",
+            "new": ["--session", "${session_id}"],
+            "resume": ["--resume", "${session_id}"],
+        } });
+        let plain = Box::leak(Box::new(crate::test_support::catalog(&[("plain", more)])));
         let home = facade_base::test_support::TestFolder::new("preparation-rule-file-alone");
         let preparation = preparation(&home);
         program(&home, "plain");
@@ -789,7 +780,7 @@ mod tests {
     /// Facade's entry from changed project files while preserving the person's settings.
     #[test]
     fn store_16_a_starting_daemon_takes_every_cli_s_entry_out_of_a_changed_file() {
-        use facade_kernel::interface::project::EntryFormat;
+        use facade_kernel::interface::tools::EntryFormat;
 
         let home = facade_base::test_support::TestFolder::new("preparation-unused-entries");
         let before = preparation(&home);

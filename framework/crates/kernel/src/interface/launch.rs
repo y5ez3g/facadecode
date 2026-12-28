@@ -21,11 +21,10 @@ use serde_json::{Map, Value, json};
 use crate::interface::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session};
 use crate::interface::config::{merge_settings, toml_string};
 use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
-use crate::interface::hooks::{HookArg, HookHost, hook_command};
 use crate::interface::mcp::{Relay, SERVER};
-use crate::interface::project::ProjectEntries;
 use crate::interface::rule_text::{Wrong, given, is_literal};
 use crate::interface::session::{self, Capture};
+use crate::interface::tools::ProjectEntries;
 use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// Where a hook reads the instructions for its run.
@@ -285,9 +284,7 @@ pub trait Launch {
     ///
     /// Where the driver cannot add the session report, as with settings it cannot read, it leaves
     /// [`LaunchPlan::captures`] false and the person's words as they are.
-    fn prepare(&self, _run: &Run, _plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        Ok(())
-    }
+    fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody>;
 
     /// Checks the resolved command on Windows, before anything of the launch is written.
     /// `scoped_effort` is the plan's ([`LaunchPlan::scoped_effort`]).
@@ -394,48 +391,6 @@ impl<'a> Run<'a> {
         }
         settings
     }
-
-    /// What the run's hooks run and the home they name.
-    pub fn hook_host(&self) -> HookHost<'a> {
-        HookHost {
-            facade: self.facade,
-            home: Some(self.home),
-        }
-    }
-
-    /// The command of the CLI's session-start hook, with `variables` set. None for a run that
-    /// reports no session.
-    pub fn session_hook<'v>(
-        &self,
-        variables: impl IntoIterator<Item = (&'v str, &'v str)>,
-    ) -> Option<String> {
-        self.start_hook(variables, false)
-    }
-
-    /// The same command, which where `instructs` also gives the model the run's instructions, for a
-    /// CLI that takes them from this hook (START-5).
-    pub fn start_hook<'v>(
-        &self,
-        variables: impl IntoIterator<Item = (&'v str, &'v str)>,
-        instructs: bool,
-    ) -> Option<String> {
-        let file = self.session_file?.to_string_lossy();
-        let profile = self.profile();
-        let args = [
-            HookArg::Literal(&file),
-            HookArg::Word("--cli"),
-            HookArg::Word(&profile.catalog.cli),
-            HookArg::Word("--instructions"),
-        ];
-        let args = &args[..if instructs { 4 } else { 3 }];
-        Some(hook_command(
-            profile,
-            self.hook_host(),
-            "session-start",
-            args,
-            variables,
-        ))
-    }
 }
 
 impl fmt::Debug for Run<'_> {
@@ -460,10 +415,9 @@ pub struct LaunchPlan {
     pub env: RunVariables,
     /// Files in the run's folder.
     pub files: Vec<RunFile>,
-    /// The entries that the runs in one project share, made as
-    /// [`Project::recover`](crate::interface::project::Project::recover) makes them for the same
-    /// programs, so that a run found after a restart keeps using those it started with. They hold
-    /// no run's identity.
+    /// The entries shared by runs in the same project. They contain no run identity. For the same
+    /// programs, these entries must match those that
+    /// [`Tools::recover`](crate::interface::tools::Tools::recover) reconstructs after a restart.
     pub entries: ProjectEntries,
     /// Whether the plan has the CLI report its session to the run's session file. A driver sets it
     /// only once the arguments, files, variables or entry that do so are in the plan.
@@ -1145,11 +1099,12 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::interface::project::Project;
+    use crate::interface::history::{History, SavedSession};
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::interface::tools::Tools;
     use crate::interface::{Program, Registration};
-    use crate::test_support::profile_json;
+    use crate::test_support::{profile_json, rule_only};
 
     /// Gives the tools and reports its session, or cannot, as its fields say.
     #[derive(Deserialize)]
@@ -1160,9 +1115,13 @@ mod tests {
 
     impl Program for Reporting {}
 
-    impl Project for Reporting {}
+    impl Tools for Reporting {}
 
-    impl Session for Reporting {}
+    impl Session for Reporting {
+        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+            Ok(Vec::new())
+        }
+    }
 
     impl Reading for Reporting {}
 
@@ -1176,7 +1135,8 @@ mod tests {
                 plan.args.tools.push(arg);
                 plan.env.own.insert("TOOLS".into(), "1".into());
             }
-            plan.args.report.extend(run.session_hook([]));
+            let report = run.session_file.map(|file| file.display().to_string());
+            plan.args.report.extend(report);
             plan.captures = run.session_file.is_some();
             Ok(())
         }
@@ -1190,9 +1150,13 @@ mod tests {
 
     impl Program for Failing {}
 
-    impl Project for Failing {}
+    impl Tools for Failing {}
 
-    impl Session for Failing {}
+    impl Session for Failing {
+        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+            Ok(Vec::new())
+        }
+    }
 
     impl Reading for Failing {}
 
@@ -1274,7 +1238,7 @@ mod tests {
     fn a_cli_can_be_its_rule_file_alone() {
         let catalog = |more: Value| {
             let json = profile_json("plain", &more).to_string().leak();
-            Catalog::new(vec![Registration::rule_only("plain", json)].leak())
+            Catalog::new(vec![rule_only("plain", json)].leak())
         };
         let plain = catalog(json!({ "launch": { "args": ["--quiet"] } }));
         assert_eq!(plain.shipping().collect::<Vec<_>>(), ["plain"]);
@@ -1409,7 +1373,7 @@ mod tests {
             "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["-r", "${session_id}"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
-        let plain = Registration::rule_only("sample", json);
+        let plain = rule_only("sample", json);
         let catalog = Catalog::new(vec![plain].leak());
         let cli = catalog.get("sample").unwrap().unwrap();
         for file in [None, Some(Path::new("/nowhere/run/session"))] {
@@ -1438,7 +1402,7 @@ mod tests {
             "subcommands": ["fork"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
-        let plain = Registration::rule_only("sample", json);
+        let plain = rule_only("sample", json);
         let catalog = Catalog::new(vec![plain].leak());
         let cli = catalog.get("sample").unwrap().unwrap();
         let started = |words: &[&str], resume| {
@@ -1475,7 +1439,7 @@ mod tests {
         let plain = profile_json("plain", &json!({ "catalog": { "order": 2 } }));
         let registrations = vec![
             failing("one", 1),
-            Registration::rule_only("plain", plain.to_string().leak()),
+            rule_only("plain", plain.to_string().leak()),
             failing("two", 3),
         ];
         let catalog = Catalog::new(registrations.leak());

@@ -6,11 +6,12 @@ mod session;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use facade_base::model::error::ErrorBody;
 use facade_base::programs::on_path;
 use facade_base::system::env_var;
 use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{Frame, Page, Reading};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
 use serde::Deserialize;
@@ -27,7 +28,15 @@ impl Program for Driver {
     }
 }
 
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Treats a relay without a run credential as part of this run only if Pi started it directly.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
 
 impl Reading for Driver {
     /// Pi downloads the tools it misses as it starts. Its message input shows and Pi reports Idle
@@ -156,7 +165,14 @@ mod tests {
 
     use super::*;
     use crate::test_support::recorded;
-    use crate::test_support::{built_in, labeled, reach, wait_on};
+    use crate::test_support::{built_in, labeled, owns_only_direct_relays, reach, wait_on};
+
+    /// Checks that a relay without a run credential belongs to the run only if Pi started it
+    /// directly (SEC-25).
+    #[test]
+    fn only_a_relay_that_it_started_directly_is_the_run_s() {
+        owns_only_direct_relays("pi");
+    }
 
     /// Pi's `pi.cmd` as its installer writes it, with `setup` choosing its Node.
     fn installed(setup: &str) -> String {

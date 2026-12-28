@@ -86,7 +86,7 @@
 			"work": { "args": ["--approval-mode", "yolo"] }
 		},
 		"env": {
-			"variables": [{ "name": "PI_SESSION_ID", "roles": ["session", "relay_session"] }]
+			"variables": [{ "name": "PI_SESSION_ID", "roles": ["session"] }]
 		},
 		"notes": {
 			"argument_tail": 2,
@@ -98,8 +98,7 @@
 			"unattended": "Disabled Oh My Pi's update check, automatic updates, and marketplace plugin updates for this run."
 		}
 	},
-	"project": { "project_guest": "omp-coding-agent" },
-	"mcp": {},
+	"tools": { "project_guest": "omp-coding-agent" },
 	"session": {
 		"capture": "session_start",
 		"resume": ["--session", "${session_id}"],

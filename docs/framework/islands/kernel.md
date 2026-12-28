@@ -29,12 +29,12 @@ flowchart LR
 
 - The kernel's [driver interface](../../../framework/crates/kernel/src/interface/mod.rs) combines five traits in
   `interface::Driver`. Each CLI's [private `Driver` struct](drivers.md#a-clis-driver) implements `Program`, `Launch`,
-  `Project`, `Session` and `Reading`. Every method has a default implementation. `Registration::rule_only` registers a
-  CLI that uses all the defaults.
-- `CliFile` represents the entire JSON file. `Profile` contains the eight required sections (`catalog`, `program`,
-  `launch`, `project`, `mcp`, `session`, `typing` and `reading`). The optional ninth section, `own`, holds data
-  that only the driver's code reads. The schema test generates `crates/kernel/schema.json` from `CliFile` and the
-  [CLI rule format](../spec/interfaces/cli-rule-format.md) from that schema.
+  `Tools`, `Session` and `Reading`. Only `Launch::prepare` and `Session::history` require explicit implementations.
+  Every other method has a default implementation.
+- `CliFile` represents the entire JSON file. `Profile` contains the required sections (`catalog`, `program`, `launch`,
+  `tools`, `session`, `typing` and `reading`). The optional last section, `own`, holds data that only the driver's code
+  reads. The schema test generates `crates/kernel/schema.json` from `CliFile`, then generates the [CLI rule
+  format](../spec/interfaces/cli-rule-format.md) from that schema.
 - The rule file format version (`FORMAT` in `interface/mod.rs`). Increment `FORMAT` and update `format` in every
   rule file whenever a change would cause an earlier build to reject or misinterpret a file. This includes
   adding, removing or redefining a key (SET-19).
@@ -72,7 +72,7 @@ It never does these:
 | The daemon | To start, stop and watch agents, type into them and deliver messages | [runtime](kernel-runs.md#runtime) |
 | The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries and saved sessions | [Interface](#interface) |
 | The keeper | To start, stop and hand over CLIs, over Keeper API v1 | [runs](kernel-runs.md#keeper_link) |
-| The drivers crate | Each CLI's `Driver` implements five kernel traits. A `Registration` associates the CLI's name and rule file with its `Driver` type. A CLI without Rust code uses the default implementations instead. | [drivers](drivers.md#a-clis-driver) |
+| The drivers crate | Each CLI's `Driver` implements five kernel traits. A `Registration` associates the CLI's name and rule file with its `Driver` type. | [drivers](drivers.md#a-clis-driver) |
 | Scenario tests | The shared names and tools, such as `session::run_folder`, `session::SESSION_FILE` and `reading::read_wait` | [sessions](#sessions) |
 
 #### Depends on
@@ -104,14 +104,14 @@ It omits dependencies on `interface/mod.rs` and the private `rule_text` module.
 | 1 | `typing` | — | [Interface](#interface) |
 | 2 | `history` | `config` | [sessions](#sessions) |
 | 2 | `input_box` | `reading` | [input_box](#input_box) |
+| 2 | `mcp` | `config` | [wiring](#wiring) |
 | 3 | `session` | `history` | [sessions](#sessions) |
 | 4 | `arguments` | `config`, `session` | [command_line](#command_line) |
-| 4 | `hooks` | `config`, `environment`, `history`, `session` | [sessions](#sessions), [wiring](#wiring) |
-| 4 | `mcp` | `config`, `environment`, `history` | [wiring](#wiring) |
+| 4 | `hooks` | `config`, `history`, `session` | [sessions](#sessions), [wiring](#wiring) |
 | 5 | `entries` | `arguments` | [command_line](#command_line) |
-| 5 | `project` | `config`, `environment`, `hooks`, `mcp` | [wiring](#wiring) |
-| 6 | `launch` | `arguments`, `config`, `environment`, `hooks`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
-| 7 | `runtime::runs` | `arguments`, `entries`, `environment`, `history`, `hooks`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
+| 5 | `tools` | `config`, `environment`, `hooks`, `mcp` | [sessions](#sessions), [wiring](#wiring) |
+| 6 | `launch` | `arguments`, `config`, `environment`, `mcp`, `session`, `tools` | [command_line](#command_line), [wiring](#wiring) |
+| 7 | `runtime::runs` | `arguments`, `entries`, `environment`, `history`, `hooks`, `launch`, `mcp`, `session`, `tools` | [runs](kernel-runs.md) |
 | 8 | `runtime::agent` | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
 | 9 | `runtime` | `agent`, `history`, `runs` | [runtime](kernel-runs.md#runtime) |
 
@@ -119,10 +119,7 @@ Each `Cli` pairs a validated `Profile` with the CLI's `Driver`. Two rules govern
 definitions.
 
 - `interface/mod.rs` uses only rule types and driver traits from the modules in layers 1 to 6. It parses the CLI's JSON
-  file, calls the validation methods on the rule types and builds the `Driver` from the optional `own` section. When a
-  check spans sections, the module that needs the extra data performs the check. For example, `interface/mod.rs` passes
-  `launch.env` to `McpRule::check_evidence`, which checks for a variable with the `relay_session` role when the MCP rule
-  requires one.
+  file, calls the validation methods on the rule types and builds the `Driver` from the optional `own` section.
 - Each module in a numbered layer may read only the parts of `Profile` that it owns or that its dependencies own.
   `interface/mod.rs` owns the `catalog` and `program` sections of `Profile`. Three parts of the `launch` section belong
   to other modules. The `environment` module owns `launch.env`, and `arguments` owns `launch.arguments` and
@@ -136,10 +133,9 @@ changes it made to the CLI's environment and how to undo them for a child run.
 ### How it works
 
 Each built-in CLI has a driver consisting of its rule file and any code needed to implement behavior the file cannot
-describe. The drivers crate registers each CLI's name and rule file in the catalog. If the CLI has Rust code, it also
-registers the CLI's `Driver` type.
+describe. The drivers crate registers each CLI's name, rule file and `Driver` type in the catalog.
 
-The kernel parses the rule file as a `CliFile` and validates the eight required sections as a `Profile`. It builds
+The kernel parses the rule file as a `CliFile` and validates the seven required sections as a `Profile`. It builds
 an instance of `Driver` from the optional `own` section, using an empty object if the section is absent. Each CLI's
 `Driver` struct defines and stores those fields. The kernel needs no knowledge of the individual fields.
 
@@ -209,7 +205,7 @@ delegates CLI-specific operations to methods on `Driver`.
 - `interface::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
   the file a start's command resolved to. On Windows, Pi's and Muse Code's installers' wrappers
   start the CLI's own program; everything else is as base's `programs::direct_command` has it.
-- `project::recover(cli, run, program, facade) -> RecoveredProject` identifies the shared entries a running agent uses
+- `tools::recover(cli, run, program, host) -> RecoveredProject` identifies the shared entries a running agent uses
   after a daemon restart. It also reports whether the run still uses shared project files installed by an earlier
   version.
 - `typing` and `reading`, which say what a rule file has for typing into the CLI and reading its screen:
@@ -229,11 +225,10 @@ delegates CLI-specific operations to methods on `Driver`.
 
 **facade** (`facade hook …` and the environment the Shell sends with a start request)
 
-- The `hooks` module interprets hook input and formats hook output for each CLI. `HookRules::session_start`,
-  `HookRules::session_prompt` and `HookRules::title` each return a `SessionChange`. `hooks::save_session` applies that
-  change to the run's session file. `Cli::run_start_output` and `Cli::approval_output` format what the hook prints.
-- `Cli::needs_hook_process`, `Cli::is_hook_process`, `HookRules::background_job_variables`, `session::run_folder`,
-  `session::SESSION_FILE`, `launch::INSTRUCTIONS_FILE` and `environment::RUN_FOLDER`.
+- `Cli::on_hook(&Hook) -> HookOutcome` passes a hook to the CLI's driver. The result specifies any session change and
+  any text to print. `hooks::save_session` applies the change to the run's session file. By default, drivers use
+  `hooks::session_start` to read the session from a standard `SessionStart` event.
+- `session::run_folder`, `session::SESSION_FILE` and `launch::INSTRUCTIONS_FILE`.
 - The Shell uses `environment::leave_runs` to prepare the environment it sends to the daemon with a start request.
 - `environment::leave_runs(catalog, env)`: puts back the configuration folder that a Devin run an earlier build started
   replaced, in the environment a child launch from that run uses; runs now leave it as it is. It also removes a Copilot
@@ -503,12 +498,17 @@ the native stores with shared helpers from the kernel's `history.rs`.
 - **Interface:**
   - Within the kernel: `SessionRule::check` validates the resume template, and `launch` calls `session::resume_args(profile, session)` to fill in the session ID.
   - `facade hook` (`hooks.rs`):
-    - `HookRules::session_start(input) -> SessionChange` reads a `SessionStart` hook's `session_id` and `transcript_path`. `HookRules::title(input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `SessionChange::Set` carries the reported session. `SessionChange::Clear` means no session is selected. `SessionChange::Ignore` leaves the file unchanged.
-    - For Qoder runs started by earlier versions, `HookRules::session_prompt(input) -> SessionChange` asks the driver to extract the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
-    - `save_session(rules, run, change, env)` applies the change to the session file. It records a session only if `Session::owns_session` confirms that the session belongs to the run.
+    - `Cli::on_hook(&Hook) -> HookOutcome` passes a hook to the CLI's driver. `HookOutcome.session` specifies how to
+      update the session file. `SessionChange::Set` carries the reported session. `SessionChange::Clear` clears the
+      recorded session. `SessionChange::Ignore` leaves the file unchanged.
+    - By default, drivers use `session_start(&Hook)` to read `session_id` and `transcript_path` from a `SessionStart`
+      event. Antigravity's driver reads `conversation_id` or `conversationId` from the title command's input when
+      `product` is `antigravity`. For Qoder runs started by earlier versions, the driver extracts the main
+      conversation's session ID and transcript path from the prompt submission event. Claude Code's driver ignores
+      background jobs. Muse Code's driver ignores session IDs from subagents. The drivers for Grok Build and Kiro check
+      that the hook belongs to the run.
+    - `save_session(cli, run, change)` applies the change to the session file. It records a session only if its ID matches one of the CLI's accepted formats.
     - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` names the session file in the run folder.
-    - `environment::own_session_variable(cli)` returns the name of the variable that holds the CLI's current session ID. `Cli::run_start_output` reads that ID and passes it to the driver in `RunStart`.
-    - `rules.background_job_variables()` returns the names of variables that identify background jobs. Hooks that run in background jobs do not report sessions.
   - The daemon and `runtime`:
     - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. If the write fails, the start fails.
     - `runtime` reads the file with `read_session_file(catalog, path) -> SessionFile`. The possible results are `Session(id)`, `NoSession`, `Missing` and `Unreadable(why)`.
@@ -527,17 +527,18 @@ the native stores with shared helpers from the kernel's `history.rs`.
       order. The session directory and `workspace.yaml` must agree on the exact UUID, the
       workspace must match the launch folder, and the journal must show a persisted visible
       primary user message. The session-start hook supplies the live ID.
-    - the kernel's `Cli::relay_session_matches(recorded, meta, relay_env, live)` checks whether the relay's session
-      matches the run's. If the CLI requires no session evidence, the check passes. Otherwise, the evidence in the
-      call's `_meta` field or the relay's environment must match the recorded session ID. If no ID is recorded, only an
-      ID from the relay's environment that passes the `live` check can match. The daemon verifies which current run the
-      operating system's relay process belongs to before relying on that comparison.
-  - The test package uses `environment::own_session_variable(cli)` in `tests/tests/guests.rs`.
+    - The kernel's `Cli::relay_owner(&NativeRelay) -> Result<RelayOwner, ErrorBody>` asks the CLI's driver whether a
+      relay without a run credential belongs to the run, another session of the same CLI process or another program. The
+      daemon first verifies that the run's CLI process is a live ancestor of the relay. The driver checks the
+      intervening processes. By default, a relay without a run credential does not belong to the run. If the CLI supplies
+      a session ID in the call's `_meta` field or in the relay's environment and the run has a recorded session ID, the
+      two IDs must match. The recorded ID must be in canonical form. If the run has no recorded ID yet, Muse Code's
+      driver checks whether the CLI process has that session open.
 
 ### wiring
 
-The kernel and the CLI's driver use `launch`, `project` and `mcp` to configure tools and session reporting for a
-run. The kernel also defines the formats of Facade Framework's hooks.
+The kernel and the CLI's driver use the `launch` and `tools` sections to configure the run's tools and session
+reporting. The kernel also builds the commands for Facade Framework's hooks.
 
 - **Owns** the managed server arguments, credential handling, shared file formats and the order in
   which the driver supplies tool configuration, session reporting and launch settings.
@@ -545,12 +546,11 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - `Relay::entry` puts `--run-credential` with the token for that run into the run's MCP server arguments. `runtime`
     supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits the token,
     the command, the environment and file contents.
-  - Muse Code's session hook (`Run::start_hook`) supplies the managed instructions and reports the session. Pi receives
-    the instructions through its run extension. Antigravity includes the contents of the plugin's `rules/AGENTS.md` in
-    the model prompt. Copilot reads them from a file
-    in the run's private folder (START-5). Other managed clients
-    receive instructions from the MCP server. The Pi run extension registers its tools with
-    deferred exposure. The person's Pi configuration governs exposure for their own entries.
+  - In Muse Code's `launch.rs`, `start_hook` builds the command that reports the session and can also supply the managed
+    instructions. Pi receives the managed instructions through its run extension. Antigravity includes the contents of
+    the plugin's `rules/AGENTS.md` in the model prompt. Copilot reads the instructions from a file in the run's private
+    folder (START-5). Other managed clients receive instructions from the MCP server. The Pi run extension registers its
+    tools with deferred exposure. The person's Pi configuration governs exposure for their own entries.
   - Facade Framework reads and changes only entries it wrote. A server is Facade Framework's when its program is
     `facade-mcp`, whatever its arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it
     starts with Facade Framework's marker line. An Antigravity workspace plugin Facade Framework 0.0.1 placed has a
@@ -628,7 +628,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - Each hook command is written in a form its CLI hands intact to the program that runs it
     (the kernel's `hooks::hook_command`). The supported forms include encoded PowerShell for Codex and
     Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
-  - Each hook command ends with `--home` and the run's Facade home (`Run::hook_host`, START-67).
+  - Each hook command ends with `--home` and the run's Facade home (`HookHost`, START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
     `FACADE_AGENT` in its `session-start` and `approve` hooks.
   - On Windows, the person's own Antigravity title command, when enabled, goes into Facade Framework's
@@ -660,10 +660,10 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - `runtime` supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed. At
     the end of the run, `launch::end_run` asks every driver to remove what the run left outside its folder. `runtime`
     then deletes the files that only the running CLI needed (START-55, START-56). For shared files installed by
-    earlier versions, `runtime` uses `project::recover` to identify the runs that use them and
-    `project::placed_projects` to find recorded projects. Once no run of that CLI in the project still uses the files,
-    `runtime` calls `project::retire_placed`. It logs each failure and continues cleanup.
-  - A launch or `project::recover` can supply two independent entries in `ProjectEntries`. The optional `tools` entry
+    earlier versions, `runtime` uses `tools::recover` to identify the runs that use them and
+    `tools::placed_projects` to find recorded projects. Once no run of that CLI in the project still uses the files,
+    `runtime` calls `tools::retire_placed`. It logs each failure and continues cleanup.
+  - A launch or `tools::recover` can supply two independent entries in `ProjectEntries`. The optional `tools` entry
     configures the shared `facade` server in Devin's or Grok Build's MCP file or in Kiro's profile. The optional
     `session` entry provides Grok Build's native session hook. During recovery, `runtime` checks the files and records
     which entries each run uses. `ProjectEntry` names the file, whether it is a session hook (`is_session_hook`) and its
@@ -677,11 +677,11 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     saves its settings to `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went
     in, or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings stay as the CLI
     laid them out, though comments just above the table go with it and line breaks are written as `\n`.
-  - `facade hook` uses the kernel's `run_start_output`, `approval_output`, `save_session` and
-    `background_job_variables`. A run reads its instructions from `INSTRUCTIONS_FILE`.
-    On `PermissionRequest`, Muse Code's driver approves calls to Facade Framework tools on the run's server. If the run
-    uses an alias because another installation owns the name `facade`, the `PreToolUse` hook blocks calls to that
-    installation's Facade Framework tools and directs the caller to the run's server.
+  - `facade hook` uses the kernel's `Cli::on_hook` and `save_session`. It reads the run's managed
+    instructions from the file named by `INSTRUCTIONS_FILE`. On `PermissionRequest`, Muse Code's driver approves calls
+    to Facade Framework tools on the run's server. If the run uses an alias because another installation owns the name
+    `facade`, the `PreToolUse` hook blocks calls to that installation's Facade Framework tools and directs the caller to
+    the run's server.
   - On launch, `framework/crates/drivers/src/muse/launch.rs` filters out old Facade guest hooks in Muse Code
     settings (START-29). `framework/crates/drivers/src/pi/launch.rs` recognizes Pi's old Facade guest
     extension by its first line (START-32). Both leave the person's files unchanged.
@@ -738,19 +738,18 @@ and `facade hook session-start --cli kiro-cli` reports the session of the run wh
 names. A saved `facade` or legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
 chosen by the person keeps its own configuration and tools.
 
-The kernel's `mcp.rs` supplies the common server entries. A server entry with no run identity gets its
-credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` builds the shell launcher for
-Antigravity's private plugin and for Unix shared entries. `shared_entry` in `project.rs` points Windows
-shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes the
-forms that earlier versions wrote for this Facade home: without the home, and in 0.0.3 on Windows through PowerShell.
-`facade_kernel::interface::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
-`project.rs` also holds the project's file check as a launch is composed (`check_entry`). A session-hook entry
-has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
-`config.rs` helps drivers find and read CLI settings files and merge the run's settings with the person's settings.
-If a server named `facade` does not belong to Facade Framework, `foreign_server` in `mcp.rs` formats the message
-explaining why the run cannot use Facade Framework tools. `Run::session_hook` builds the command for the CLI's
-session-start hook. Each driver handles its CLI's settings, plugins, server conflicts and import checks.
-`session.rs` dispatches run-start and approval requests and supplies the common output formats.
+The kernel's `mcp.rs` supplies common MCP server entries. A server entry without a run identity gets the run credential
+through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` builds the shell command for Antigravity's private
+plugin and for shared entries on Unix. On Windows, `shared_entry` in `tools.rs` points shared entries for Devin, Grok
+Build and Kiro directly at the relay. It also recognizes earlier entries that omit the Facade home, including those that
+0.0.3 wrote on Windows to launch the relay through PowerShell. `facade_kernel::interface::tools::ProjectEntry` supports
+merging entries into JSON or TOML files and writing entire JSON files. When preparing a launch, the driver calls
+`check_entry` in `tools.rs` to check the project file. Session hook entries have their own error messages for conflicts
+and symbolic links. The messages for MCP and Kiro entries stay the same. `config.rs` helps drivers find and read CLI
+settings files and merge the run's settings with the person's settings. If a server named `facade` does not belong to
+Facade Framework, `foreign_server` in `mcp.rs` formats the message explaining why the run cannot use Facade Framework's
+tools. `hook_command` in `hooks.rs` builds hook commands. Each driver selects its CLI's hooks, interprets their input
+and formats their output. It also handles the CLI's settings, plugins, server conflicts and import checks.
 
 ### Change guide
 

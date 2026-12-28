@@ -309,26 +309,26 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles managed hooks. `session-start [<file>] [--cli <cli>] [--instructions]`, `session-prompt <file> <cli>`
-and `title <file> [command] [--cli <cli>]` write the session report only to the current run's private session file.
-With `--instructions`, `session-start` also prints the run's managed instructions for Muse Code (START-5).
-Kiro's shared hook calls `session-start` without a session file. It uses `FACADE_RUN` to locate the run folder
-(START-36). When Grok Build's shared hook or a hook from an earlier version calls `session-start` without a file, it
-uses `FACADE_AGENT` to find the agent's current run.
-The `session-start` and `session-prompt` hooks look for the run's folder before reading their input or any CLI rules.
-If they cannot find the folder, they exit. If the command names a CLI, the hook reads only that CLI's rule file. For
-compatibility with earlier versions, the hook reads all built-in rule files if the command omits the CLI (START-17).
-A hook uses the home that `--home` names in its command. `main.rs` selects it before anything reads `FACADE_HOME`. A
-run of another home is left alone and noted in `framework/logs/hook.log` (START-67).
-For Grok Build, the shared hook's `--cli grok` without a session file additionally reads the active run's existing PID and birth identity through
-`facade_daemon::saved::run_process`. The nearest CLI ancestor must match that exact identity before the
-hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
-A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
-`title` also passes the same input to the configured title command.
-Antigravity and Muse Code agents still running from earlier versions continue to use `instructions <cli> [<file>]`. If
-the command specifies an `instructions.md` file, the Shell verifies the run folder before reading the file (START-27).
-If the command omits the file, Shell uses `FACADE_AGENT` to locate the run folder. `approve <cli>` uses the rule for approval of
-Facade Framework tools. Drivers owns the CLI-specific input and output.
+`hooks.rs` handles managed CLI hooks. It passes the event, input and environment to the CLI's driver through
+`Cli::on_hook`, applies any session change and prints any text the driver returns. The driver interprets the CLI's input
+and formats its reply. The commands `session-start [<file>] [--cli <cli>] [--instructions]`, `session-prompt
+<file> <cli>` and `title <file> [command] [--cli <cli>]` write session reports only to the current run's private session
+file. With `--instructions`, `session-start` also prints the managed instructions for Muse Code (START-5). When a shared
+hook such as Kiro's or Grok Build's omits the file, the hook uses `FACADE_AGENT` to find the agent's current run folder.
+The `session-start` and `session-prompt` hooks look for the folder before reading their input or any CLI rule file. They
+exit if they cannot find it. If the command names a CLI, the hook uses only that CLI's rule file and driver. If a
+command from 0.1.0 or 0.1.1 omits the CLI's name, the hook looks it up in the agent's record through
+`facade_daemon::saved::agent_cli` (START-17). The `--home` option selects the run's Facade home. `main.rs` applies it
+before anything reads `FACADE_HOME`. The hook leaves runs in other homes untouched and logs any mismatch in
+`framework/logs/hook.log` (START-67). When the hook command names the CLI, Kiro's driver accepts a session only if
+`FACADE_RUN` points to the run folder. It skips this check for hook commands from 0.1.0 or 0.1.1 that omit the CLI's
+name (START-36). For Grok Build, the hook reads the active run's PID and birth identity through
+`facade_daemon::saved::run_process`. The driver requires the hook's nearest Grok Build ancestor to match both before the
+hook writes the session file (LIFE-48). A missing record, a gap in the ancestry, a nested CLI or a reused PID leaves the
+session unchanged. `title` also passes its input to the person's configured title command. Antigravity and Muse Code
+agents still running from earlier versions continue to use `instructions <cli> [<file>]`. If the command names an
+`instructions.md` file, the Shell verifies the run folder before reading the file (START-27). Otherwise, the Shell uses
+`FACADE_AGENT` to locate the folder. `approve <cli>` prints the driver's response to a tool approval request.
 
 Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts.
 The only run file a hook can change is the run's own session file. The inherited run hint is separate from Facade Framework's MCP identity.

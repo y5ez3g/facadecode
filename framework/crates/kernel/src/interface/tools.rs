@@ -1,14 +1,17 @@
-//! Defines how to add, recognize and remove configuration entries shared by runs in the same
-//! project, including entries from earlier versions. The daemon tracks which runs use each entry
-//! and writes the changes to disk.
+//! Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run.
+//! Adds, recognizes and removes configuration entries shared by runs in the same project, including
+//! entries from earlier versions. The daemon tracks which runs use each entry and writes the
+//! changes to disk.
 //!
-//! Shared MCP entries keep the run credential in the CLI's environment. On Unix, the launcher
-//! checks it before starting the relay. On Windows, a relay launched directly checks it before
+//! Shared MCP entries get the run credential from the CLI's environment. On Unix, the launcher
+//! checks it before starting the relay. On Windows, a relay started directly checks it before
 //! connecting. A separate session hook verifies the calling process.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::model::error::ErrorBody;
+use facade_base::process::ProcessIdentity;
 use facade_base::system::{SYSTEM, System, remove_env_var};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,15 +19,29 @@ use serde_json::{Map, Value, json};
 
 use crate::interface::config::toml_string;
 use crate::interface::environment::RUN_FOLDER;
-use crate::interface::hooks::HookHost;
+use crate::interface::hooks::{Hook, HookHost, HookOutcome, session_start};
 use crate::interface::mcp::{RUN_TOKEN, SERVER, launcher};
 use crate::interface::rule_text::{Wrong, given, is_literal};
 use crate::interface::{Catalog, Cli, Env, Profile};
 
-/// What the runs in one project share.
+/// How the CLI receives Facade Framework's tools and managed instructions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ProjectRule {
+pub struct ToolsRule {
+    /// Whether the CLI gets the managed instructions through its own channel.
+    #[serde(default)]
+    pub(crate) managed_instructions_from_hook: bool,
+    /// Whether the CLI starts the relay at startup and lists its tools only on the first turn.
+    #[serde(default)]
+    pub(crate) deferred_tool_list: bool,
+    /// What a person types in the CLI to reload its MCP servers.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "String")]
+    pub(crate) reconnect_command: Option<String>,
     /// The client name that identifies a Guest using this CLI's project server.
     #[serde(
         default,
@@ -39,21 +56,33 @@ pub struct ProjectRule {
     pub entry_args: Vec<String>,
 }
 
-impl ProjectRule {
+impl ToolsRule {
     pub(crate) fn check(&self) -> Result<(), Wrong> {
         let wrong = |arg: &String| arg.is_empty() || !is_literal(arg);
         if let Some(index) = self.entry_args.iter().position(wrong) {
             return Err(Wrong::value(
-                format!("project.entry_args[{index}]"),
-                "each entry in project.entry_args must be nonempty literal text",
+                format!("tools.entry_args[{index}]"),
+                "each entry in tools.entry_args must be nonempty literal text",
             ));
         }
         Ok(())
     }
 }
 
-/// What a CLI's driver knows of the projects its runs work in.
-pub trait Project {
+/// The driver's operations for CLI hooks, MCP relays and shared project entries.
+pub trait Tools {
+    /// Returns any session change reported by the hook and any text the hook should print.
+    fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+        session_start(hook)
+    }
+
+    /// Determines whether a relay without a run credential belongs to this run, to another session
+    /// or to another program. By default, a relay without a run credential does not belong to this
+    /// run.
+    fn relay_owner(&self, _relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(RelayOwner::Other)
+    }
+
     /// What a run found after a restart uses of its project, for the relay `program` and `host`,
     /// the program and home of its hooks. `run` is its folder, None where that is gone.
     fn recover(
@@ -84,6 +113,35 @@ pub trait Project {
     fn retire_placed(&self, _records: &Path, _project: &Path) -> Result<Option<String>, String> {
         Ok(None)
     }
+}
+
+/// A relay without a run credential and the CLI process it descends from. The daemon has verified
+/// that the CLI process matches the one recorded for the run (SEC-25).
+pub struct NativeRelay<'a> {
+    /// The processes between the CLI and the relay, starting with the one closest to the CLI.
+    pub helpers: &'a [ProcessIdentity],
+    /// The identity of the run's CLI process.
+    pub cli: &'a ProcessIdentity,
+    /// The identity of the relay process.
+    pub relay: &'a ProcessIdentity,
+    /// The folder in which the run started.
+    pub folder: &'a Path,
+    /// The session ID recorded for the run, if any.
+    pub session: Option<&'a str>,
+    /// The tool call's `_meta` field, or `None` if the relay has received no call or the call has
+    /// no metadata.
+    pub meta: Option<&'a Value>,
+}
+
+/// The owner of a relay without a run credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayOwner {
+    /// The managed run.
+    Run,
+    /// Another session of the run's CLI process, or a session that the driver cannot identify.
+    OtherSession,
+    /// Another program started by the run's CLI process.
+    Other,
 }
 
 /// What a run found after a restart uses of its project.
@@ -503,7 +561,7 @@ pub fn check_entry(entry: ProjectEntry, cwd: &Path) -> Result<ProjectEntry, Stri
     Ok(entry)
 }
 
-/// See [`Project::recover`].
+/// See [`Tools::recover`].
 pub fn recover(
     cli: &Cli,
     run: Option<&Path>,
@@ -517,19 +575,45 @@ impl Catalog {
     /// The CLI whose project server a session of `guest` can use as a Guest.
     pub fn project_host(&self, guest: &str) -> Option<&Cli> {
         (self.clis().iter().copied())
-            .find(|cli| cli.profile().project.project_guest.as_deref() == Some(guest))
+            .find(|cli| cli.profile().tools.project_guest.as_deref() == Some(guest))
     }
 }
 
 impl Cli {
-    /// Returns the warning from [`Project::guest_warning`] for `project` and the run's Facade home
+    /// See [`Tools::on_hook`].
+    pub fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+        self.driver().on_hook(hook)
+    }
+
+    /// Calls [`Tools::relay_owner`] on the CLI's driver. This call blocks.
+    pub fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        self.driver().relay_owner(relay)
+    }
+
+    /// Whether the CLI gets the managed instructions through its own channel, so that the MCP
+    /// server leaves them out.
+    pub fn instructs_by_hook(&self) -> bool {
+        self.profile().tools.managed_instructions_from_hook
+    }
+
+    /// Whether the CLI starts the relay at startup and lists its tools only on the first turn.
+    pub fn defers_tool_list(&self) -> bool {
+        self.profile().tools.deferred_tool_list
+    }
+
+    /// What a person types in the CLI to reload its MCP servers, where it has such a command.
+    pub fn reconnect_command(&self) -> Option<&str> {
+        self.profile().tools.reconnect_command.as_deref()
+    }
+
+    /// Returns the warning from [`Tools::guest_warning`] for `project` and the run's Facade home
     /// `home`. This call blocks.
     pub fn guest_warning(&self, project: &Path, home: &Path) -> Option<String> {
         self.driver().guest_warning(project, home)
     }
 }
 
-/// Each project with a record, and the CLI whose record it is ([`Project::placed_projects`]).
+/// Each project with a record, and the CLI whose record it is ([`Tools::placed_projects`]).
 pub fn placed_projects<'a>(catalog: &'a Catalog, records: &Path) -> Vec<(&'a Cli, PathBuf)> {
     (catalog.clis().iter().copied())
         .flat_map(|cli| {
@@ -539,7 +623,7 @@ pub fn placed_projects<'a>(catalog: &'a Catalog, records: &Path) -> Vec<(&'a Cli
         .collect()
 }
 
-/// See [`Project::retire_placed`].
+/// See [`Tools::retire_placed`].
 pub fn retire_placed(cli: &Cli, records: &Path, project: &Path) -> Result<Option<String>, String> {
     cli.driver().retire_placed(records, project)
 }
@@ -707,11 +791,12 @@ fn foreign() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::launch::Launch;
+    use crate::interface::history::{History, SavedSession};
+    use crate::interface::launch::{Launch, LaunchPlan, Run};
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
     use crate::interface::{Program, Registration};
-    use crate::test_support::profile_json;
+    use crate::test_support::{catalog, profile_json, rule_only};
 
     /// The table of the tests' TOML entries, where Grok Build places its own.
     const TABLE: &[&str] = &["mcp_servers", "facade"];
@@ -776,13 +861,21 @@ mod tests {
 
     impl Program for Failing {}
 
-    impl Session for Failing {}
+    impl Session for Failing {
+        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+            Ok(Vec::new())
+        }
+    }
 
     impl Reading for Failing {}
 
-    impl Launch for Failing {}
+    impl Launch for Failing {
+        fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
+            Ok(())
+        }
+    }
 
-    impl Project for Failing {
+    impl Tools for Failing {
         fn placed_projects(&self, records: &Path) -> Vec<PathBuf> {
             vec![records.join(&self.name)]
         }
@@ -790,6 +883,27 @@ mod tests {
         fn retire_placed(&self, _: &Path, _: &Path) -> Result<Option<String>, String> {
             Err(format!("{} project", self.name))
         }
+    }
+
+    /// Checks that, by default, a relay without a run credential does not belong to the run even if
+    /// the CLI starts it directly (SEC-25).
+    #[test]
+    fn a_relay_without_a_run_credential_is_not_the_run_s_by_default() {
+        let process = |pid| ProcessIdentity {
+            pid,
+            birth: "1".into(),
+        };
+        let relay = NativeRelay {
+            helpers: &[],
+            cli: &process(1),
+            relay: &process(9),
+            folder: Path::new("/work"),
+            session: None,
+            meta: None,
+        };
+        let catalog = catalog(&[("plain", json!({}))]);
+        let owner = catalog.get("plain").unwrap().unwrap().relay_owner(&relay);
+        assert_eq!(owner, Ok(RelayOwner::Other));
     }
 
     /// In each format, the entry goes into a file beside the person's content and comes out of it
@@ -1106,7 +1220,7 @@ mod tests {
         let plain = profile_json("plain", &more(2)).to_string().leak();
         let registrations = vec![
             failing("one", 1),
-            Registration::rule_only("plain", plain),
+            rule_only("plain", plain),
             failing("two", 3),
         ];
         let catalog = Catalog::new(registrations.leak());

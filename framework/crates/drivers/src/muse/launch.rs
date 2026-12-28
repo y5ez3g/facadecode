@@ -24,8 +24,7 @@ use facade_kernel::interface::Env;
 use facade_kernel::interface::Profile;
 use facade_kernel::interface::arguments::{ArgsGrammar, key_parts, spans, without_spans};
 use facade_kernel::interface::config::{parse_jsonc, project_files, read_config};
-use facade_kernel::interface::environment::Role;
-use facade_kernel::interface::hooks::{HookArg, hook_command, hook_command_words};
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
     RunServer,
@@ -35,7 +34,8 @@ use facade_kernel::interface::mcp::{
 };
 use serde_json::{Value, json};
 
-use super::{Driver, MANAGED_ALIAS, settings_file};
+use super::tools::hook_command_words;
+use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER, settings_file};
 
 impl Launch for Driver {
     /// The tools, by where the run's `facade` server comes from; the hook at a session's start,
@@ -56,8 +56,7 @@ impl Launch for Driver {
             }
             hooks = tools.hooks;
         }
-        let variables = run.relay.iter().flat_map(Relay::hook_variables);
-        let start_hook = run.start_hook(variables, plan.tools.given());
+        let start_hook = (run.session_file).map(|file| start_hook(run, file, plan.tools.given()));
         let reports = start_hook.is_some();
         hooks.extend(start_hook.map(|hook| ("SessionStart".into(), hook)));
         // The person's settings are read where the run has the tools, reports its session or has
@@ -88,6 +87,33 @@ impl Launch for Driver {
     ) -> Result<(), ErrorBody> {
         check_scoped_launch(command, env, scoped_effort, origin)
     }
+}
+
+/// Builds the session start command that reports the session to `file`. If `instructs` is true, the
+/// hook also supplies the run's managed instructions to the model (START-5).
+fn start_hook(run: &Run, file: &Path, instructs: bool) -> String {
+    let file = file.to_string_lossy();
+    let args = [
+        HookArg::Literal(&file),
+        HookArg::Word("--cli"),
+        HookArg::Word(&run.profile().catalog.cli),
+        HookArg::Word("--instructions"),
+    ];
+    let args = &args[..if instructs { 4 } else { 3 }];
+    hook(run, "session-start", args, None)
+}
+
+/// Builds the `facade hook <event>` command. Muse Code omits the run's variables from the hook's
+/// environment, so the command sets `FACADE_AGENT` when available and uses `server` to pass any
+/// alternate MCP server name.
+fn hook(run: &Run, event: &str, args: &[HookArg<'_>], server: Option<&str>) -> String {
+    let host = HookHost {
+        facade: run.facade,
+        home: Some(run.home),
+    };
+    let agent = (run.relay.as_ref()).map(|relay| ("FACADE_AGENT", relay.agent));
+    let server = server.map(|name| (MANAGED_SERVER, name));
+    hook_command(host, event, args, agent.into_iter().chain(server))
 }
 
 /// What the run's tools add to its launch.
@@ -143,30 +169,16 @@ fn entry(entry: &ServerEntry) -> Value {
 
 /// The tools of a server named `name`: `added`, the relay's entry, where the run registers its own.
 fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> Tools {
-    let profile = run.profile();
     let args = added
         .map(entry)
         .map(|entry| vec!["-c".into(), format!("mcpServers.{name}={entry}")])
         .unwrap_or_default();
     let renamed = (name != SERVER).then_some(name);
-    // Where the server takes another name, the hooks learn it from the variable that the rule
-    // gives the approval server role, which `facade hook approve` reads.
-    let approval = profile.variables().with_role(Role::ApprovalServer).next();
-    let named = renamed
-        .zip(approval)
-        .map(|(name, variable)| (variable.name.as_str(), name));
-    let hook = |event| {
-        hook_command(
-            profile,
-            run.hook_host(),
-            event,
-            &[HookArg::Word(&profile.catalog.cli)],
-            relay.hook_variables().chain(named),
-        )
-    };
-    let mut hooks = vec![("PermissionRequest".into(), hook("approve"))];
+    let cli = HookArg::Word(&run.profile().catalog.cli);
+    let approve = hook(run, "approve", &[cli], renamed);
+    let mut hooks = vec![("PermissionRequest".into(), approve.clone())];
     let instructions = if renamed.is_some() {
-        hooks.push(("PreToolUse".into(), hook("approve")));
+        hooks.push(("PreToolUse".into(), approve));
         let prefix = format!("mcp__{name}__");
         format!(
             "Use only the `{name}` MCP server for Facade Framework tools in this run. Tool names \

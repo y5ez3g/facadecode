@@ -112,7 +112,7 @@
 				{ "name": "CLAUDE_CODE_BRIDGE_SESSION_ID", "roles": ["run"] },
 				{ "name": "CLAUDE_CODE_EXECPATH", "roles": ["run"] },
 				{ "name": "CLAUDE_CODE_ENTRYPOINT", "roles": ["run"] },
-				{ "name": "CLAUDE_JOB_DIR", "roles": ["run", "background_job"] },
+				{ "name": "CLAUDE_JOB_DIR", "roles": ["run"] },
 				{ "name": "CLAUDE_CODE_MESSAGING_SOCKET", "roles": ["run"] },
 				{ "name": "CLAUDE_CODE_MESSAGING_TOKEN", "roles": ["run"] },
 				{ "name": "CLAUDE_CODE_SESSION_ATTENDED", "roles": ["run"] },
@@ -139,8 +139,7 @@
 			]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [] },
+	"tools": {},
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
@@ -157,8 +156,7 @@
 			"--teleport"
 		],
 		"prompt": { "words": "all" },
-		"report": { "hook_settings": true },
-		"windows": { "hook": "shell" }
+		"report": { "hook_settings": true }
 	},
 	"typing": {},
 	"reading": {

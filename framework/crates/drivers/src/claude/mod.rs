@@ -3,8 +3,11 @@
 mod launch;
 mod session;
 
-use facade_kernel::interface::project::Project;
+use facade_base::model::error::ErrorBody;
+use facade_base::system::env_var;
+use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
 use facade_kernel::interface::reading::{Pattern, Reading};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Profile, Program};
 use facade_screen::ReportedState;
 use serde::Deserialize;
@@ -34,7 +37,25 @@ struct Record {
 impl Program for Driver {}
 
 // A run of Claude Code writes nothing into the person's projects or configuration.
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Ignores hooks from background jobs, identified by a nonempty `CLAUDE_JOB_DIR`, so they
+    /// cannot change the run's recorded session.
+    fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+        if env_var(hook.env, "CLAUDE_JOB_DIR").is_some_and(|folder| !folder.is_empty()) {
+            return HookOutcome::default();
+        }
+        session_start(hook)
+    }
+
+    /// Treats a relay without a run credential as part of this run only if Claude Code started it
+    /// directly.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
 
 // Claude Code reports `working` while work it left in the background outlives its turn, and names
 // that work in the report's words. Such a report means that the turn has ended.
@@ -59,11 +80,34 @@ mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_kernel::interface::input_box::{Landing, Shape, new_symbol, plain_landing};
     use facade_kernel::interface::reading::{self, Frame, read_wait, rewrite_report, startup};
+    use facade_kernel::interface::session::SessionChange;
     use facade_screen::ReportedState::{Blocked, Idle, Working};
     use facade_screen::Screen;
+    use serde_json::json;
 
     use crate::test_support::recorded::{self, view_of};
-    use crate::test_support::{built_in, reach};
+    use crate::test_support::{ID, built_in, on_hook, owns_only_direct_relays, reach};
+
+    /// Checks that a relay without a run credential belongs to the run only if Claude Code started it
+    /// directly (SEC-25).
+    #[test]
+    fn only_a_relay_that_it_started_directly_is_the_run_s() {
+        owns_only_direct_relays("claude");
+    }
+
+    /// Checks that a background job's hook leaves the run's recorded session unchanged (START-17).
+    #[test]
+    fn a_background_job_s_hook_reports_no_session() {
+        let input = json!({ "hook_event_name": "SessionStart", "session_id": ID }).to_string();
+        let reported = |variables: &[(&str, &str)]| {
+            on_hook("claude", "session-start", &input, variables).session
+        };
+        let job = reported(&[("CLAUDE_JOB_DIR", "/jobs/1")]);
+        assert_eq!(job, SessionChange::Ignore);
+        for run in [&[][..], &[("CLAUDE_JOB_DIR", "")]] {
+            assert!(matches!(reported(run), SessionChange::Set(_)), "{run:?}");
+        }
+    }
 
     #[test]
     fn a_working_report_of_work_in_the_background_means_idle() {

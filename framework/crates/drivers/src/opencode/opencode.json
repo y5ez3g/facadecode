@@ -54,12 +54,7 @@
 			"permission": "tools"
 		}
 	},
-	"project": {},
-	"mcp": {
-		"native_relay_chain": ["managed_executable"],
-		"session_meta_key": "ai.opencode/sessionID",
-		"evidence": "metadata_session"
-	},
+	"tools": {},
 	"session": {
 		"capture": "session_start",
 		"id": [{ "prefixed_word": "ses_" }],

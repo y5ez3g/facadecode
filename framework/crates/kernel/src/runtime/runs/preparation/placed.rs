@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use facade_base::files::real_path;
-use facade_kernel::interface::{Catalog, Cli, project};
+use facade_kernel::interface::{Catalog, Cli, tools};
 
 /// Maps each run ID to its CLI and the resolved project path.
 type Usage = HashMap<String, (&'static Cli, PathBuf)>;
@@ -53,7 +53,7 @@ impl Placed {
             return;
         }
         let usage = self.usage.lock().unwrap();
-        for (cli, project) in project::placed_projects(catalog, &self.records) {
+        for (cli, project) in tools::placed_projects(catalog, &self.records) {
             self.retire(&usage, cli, &project);
         }
     }
@@ -63,7 +63,7 @@ impl Placed {
         if others.any(|(user, at)| user.name() == cli.name() && at == folder) {
             return;
         }
-        let (level, text) = match project::retire_placed(cli, &self.records, folder) {
+        let (level, text) = match tools::retire_placed(cli, &self.records, folder) {
             Ok(None) => return,
             Ok(Some(why)) => ("info", why),
             Err(error) => ("warn", error),
@@ -77,6 +77,7 @@ mod tests {
     use std::cell::Cell;
 
     use facade_base::model::error::ErrorBody;
+    use facade_kernel::interface::history::{History, SavedSession};
     use facade_kernel::interface::{Program, Registration, launch, reading, session};
     use serde::{Deserialize, Deserializer};
     use serde_json::json;
@@ -109,10 +110,14 @@ mod tests {
             Ok(())
         }
     }
-    impl session::Session for Placing {}
+    impl session::Session for Placing {
+        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+            Ok(Vec::new())
+        }
+    }
     impl reading::Reading for Placing {}
 
-    impl project::Project for Placing {
+    impl tools::Tools for Placing {
         fn placed_projects(&self, records: &Path) -> Vec<PathBuf> {
             let project = fs::read_to_string(records.join(&self.name));
             project.into_iter().map(PathBuf::from).collect()
@@ -151,8 +156,7 @@ mod tests {
                     "catalog": { "cli": name, "display_name": name, "order": order },
                     "program": { "name": name },
                     "launch": { "arguments": { "reserved": [] } },
-                    "project": {},
-                    "mcp": {},
+                    "tools": {},
                     "session": { "capture": "none" },
                     "typing": {},
                     "reading": {},

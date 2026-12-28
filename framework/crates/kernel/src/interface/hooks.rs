@@ -1,169 +1,88 @@
-//! Builds hook commands, interprets session reports and prepares hook output. The driver interprets
-//! CLI-specific events. The `facade hook` command handles input and output.
+//! Builds CLI hook commands, reads standard `SessionStart` events and saves session changes in the
+//! run folder. Each CLI's driver interprets its other hooks. `facade hook` handles input and
+//! output.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use facade_base::programs::program_name;
+use facade_base::process::ProcessIdentity;
 use facade_base::system::{SYSTEM, System};
 use serde_json::Value;
 
-use crate::interface::config::{
-    decoded_powershell, encoded_powershell, powershell_word, shell_word,
-};
-use crate::interface::environment::{Role, background_job_variables, own_session_variable};
-use crate::interface::history::is_uuid;
+use crate::interface::config::{encoded_powershell, powershell_word, shell_word};
+use crate::interface::history::{is_uuid, uuid};
 use crate::interface::session::{
-    HookEvent, HookShell, Reported, RunStart, SESSION_FILE, SessionChange, is_one_absolute_path,
-    write_session_file,
+    Reported, SESSION_FILE, SessionChange, is_one_absolute_path, write_session_file,
 };
-use crate::interface::{Catalog, Cli, Env, Profile};
+use crate::interface::{Cli, Env};
 
-/// The characters outside quotes that make a command more than plain words to a POSIX shell.
-const POSIX_SYNTAX: &str = "\"$`;&|<>()*?[#~{";
-
-/// The CLIs whose rules a hook reads. A hook is a process of its own, so each rule file it reads
-/// costs the CLI that much time at every event.
-#[derive(Clone, Copy)]
-pub enum HookRules<'a> {
-    /// The CLI that the hook's command names.
-    Of(&'a Cli),
-    /// Every CLI, for a command from an earlier version, which names none.
-    Every(&'a Catalog),
+/// A hook of the CLI's that ran `facade hook`.
+pub struct Hook<'a> {
+    /// The event named in the hook command, such as `session-start`.
+    pub event: &'a str,
+    /// Whether the hook command names the CLI. Hook commands from 0.1.0 or 0.1.1 may omit the CLI's
+    /// name (START-17).
+    pub names_cli: bool,
+    /// The bytes the CLI wrote to the hook's standard input.
+    pub input: &'a [u8],
+    /// The hook's environment.
+    pub env: &'a Env,
+    /// The run folder, or `None` if the hook found no run.
+    pub folder: Option<&'a Path>,
+    /// A function that reads the identity of the CLI process from the daemon's record for this run.
+    pub run_process: &'a dyn Fn() -> Option<ProcessIdentity>,
+    /// The run's managed instructions, or `None` if the hook command does not request them or the
+    /// file cannot be read.
+    pub instructions: Option<&'a str>,
 }
 
-impl<'a> HookRules<'a> {
-    fn clis(&self) -> &[&'a Cli] {
-        match self {
-            Self::Of(cli) => std::slice::from_ref(cli),
-            Self::Every(catalog) => catalog.clis(),
-        }
-    }
+/// What a hook does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HookOutcome {
+    /// How the hook changes the current session.
+    pub session: SessionChange,
+    /// What the hook prints.
+    pub output: Option<String>,
+}
 
-    /// The variables that mark a background job of the CLI's session.
-    pub fn background_job_variables(&self) -> impl Iterator<Item = &str> {
-        (self.clis().iter()).flat_map(|cli| background_job_variables(cli))
-    }
-
-    /// Reads a session change from `input` when `hook_event_name` is `SessionStart`. A valid
-    /// `session_id` sets the session. A null or empty ID clears it. Uses `transcript_path` only if
-    /// it is an absolute path on one line.
-    pub fn session_start(&self, input: &[u8]) -> SessionChange {
-        started_session(self, input).unwrap_or_default()
-    }
-
-    /// The `session-prompt` command names the CLI, so it consults only that CLI's driver. If the
-    /// driver reports a valid ID and a transcript path for the main session in response to
-    /// [`HookEvent::Prompt`], this method returns `SessionChange::Set` with the ID in the CLI's
-    /// canonical form. Otherwise, it returns `SessionChange::Ignore`.
-    pub fn session_prompt(&self, input: &[u8]) -> SessionChange {
-        let Ok(input) = serde_json::from_slice(input) else {
-            return SessionChange::Ignore;
-        };
-        (self.clis().iter())
-            .find_map(|cli| prompted_session(cli, &input))
-            .map_or(SessionChange::Ignore, SessionChange::Set)
-    }
-
-    /// Returns the first session change a driver reports for the title hook, or
-    /// `SessionChange::Ignore` if none does.
-    pub fn title(&self, input: &[u8]) -> SessionChange {
-        (self.clis().iter())
-            .map(|cli| cli.driver().on_hook(&HookEvent::Title { input }).session)
-            .find(|change| *change != SessionChange::Ignore)
-            .unwrap_or_default()
-    }
-
-    /// Whether all applicable rules are readable and every corresponding driver accepts `session`
-    /// as the run's own ([`crate::interface::session::Session::owns_session`]).
-    fn owns_session(&self, env: &Env, session: &str) -> bool {
-        let readable = match self {
-            Self::Of(_) => true,
-            Self::Every(catalog) => catalog.broken().is_empty(),
-        };
-        readable
-            && (self.clis().iter())
-                .all(|cli| cli.driver().owns_session(cli.profile(), env, session))
+/// Reads a session change from a `session-start` hook when `hook_event_name` is `SessionStart`. A
+/// nonempty `session_id` sets the session. A null or empty ID clears it. The hook uses
+/// `transcript_path` only if it is an absolute path on one line.
+pub fn session_start(hook: &Hook<'_>) -> HookOutcome {
+    let session = match hook.event {
+        "session-start" => started_session(hook.input).unwrap_or_default(),
+        _ => SessionChange::Ignore,
+    };
+    HookOutcome {
+        session,
+        output: None,
     }
 }
 
-impl Cli {
-    /// LIFE-48. Returns whether session reports must come from the run's own CLI process (see
-    /// [`Self::is_hook_process`]).
-    pub fn needs_hook_process(&self) -> bool {
-        self.profile().session.report.parent_is_program
-    }
-
-    /// LIFE-48: whether this image is a root process for the shared native session hook. A
-    /// configured executable, `managed`, also counts, so a nested copy of the managed program
-    /// cannot report for its parent. This identifies CLI processes only; the caller compares their
-    /// PID and birth identity.
-    pub fn is_hook_process(&self, image: &Path, managed: &Path) -> bool {
-        self.needs_hook_process()
-            && (image == managed || program_name(image) == self.profile().program.name)
-    }
-
-    /// Formats `instructions` for the CLI's startup hook. Some CLIs require output even without
-    /// instructions. `input` is `None` if the hook input is not JSON. `variable` reads the hook's
-    /// environment.
-    pub fn run_start_output(
-        &self,
-        input: Option<&Value>,
-        instructions: Option<&str>,
-        variable: impl Fn(&str) -> Option<String>,
-    ) -> Option<String> {
-        let own_session = own_session_variable(self).and_then(variable);
-        let start = RunStart {
-            input,
-            own_session: own_session.as_deref(),
-            instructions,
-        };
-        self.driver()
-            .on_hook(&HookEvent::Instructions(&start))
-            .output
-    }
-
-    /// Formats the CLI's approval response for a tool on the run's MCP server. `variable` reads the
-    /// hook's environment.
-    pub fn approval_output(
-        &self,
-        input: &Value,
-        variable: impl Fn(&str) -> Option<String>,
-    ) -> Option<String> {
-        let server = self.profile().variables().name_of(Role::ApprovalServer);
-        let server = server.and_then(variable);
-        let event = HookEvent::Approve {
-            input,
-            server: server.as_deref(),
-        };
-        self.driver().on_hook(&event).output
-    }
-}
-
-/// Updates the session file in `run`. The caller must first verify the run folder. `Clear` clears
-/// the recorded session. `Set` calls `env` to read the environment and records the session only if
-/// it belongs to the run. No other case calls `env`. The file stays unchanged on `Ignore`, a failed
-/// ownership check or a write error.
-pub fn save_session(
-    rules: HookRules,
-    run: &Path,
-    change: &SessionChange,
-    env: impl FnOnce() -> Env,
-) -> io::Result<()> {
+/// Updates the session file in the run folder `run`. The caller must verify the folder first.
+/// `Clear` clears the recorded session. `Set` records the session with its ID in canonical form.
+/// The file stays unchanged on `Ignore`, a write error or an ID that matches none of the formats in
+/// `session.id`.
+pub fn save_session(cli: &Cli, run: &Path, change: &SessionChange) -> io::Result<()> {
     let session = match change {
         SessionChange::Ignore => return Ok(()),
         SessionChange::Clear => None,
-        SessionChange::Set(reported) if rules.owns_session(&env(), &reported.id) => Some(reported),
-        SessionChange::Set(_) => return Ok(()),
+        SessionChange::Set(Reported { id, saved_in }) => {
+            let Some(id) = cli.canonical_session_id(id) else {
+                return Ok(());
+            };
+            let saved_in = saved_in.clone();
+            Some(Reported { id, saved_in })
+        }
     };
-    write_session_file(&run.join(SESSION_FILE), session)
+    write_session_file(&run.join(SESSION_FILE), session.as_ref())
 }
 
 /// An argument of a Facade Framework hook. Encoded PowerShell writes both kinds as literals.
 pub enum HookArg<'a> {
-    /// A fixed word written as-is in the POSIX and cmd.exe forms.
+    /// A fixed word written without quotes in a POSIX shell command.
     Word(&'a str),
-    /// A word quoted in the POSIX and cmd.exe forms, such as a session file path.
+    /// A word that needs quoting in a POSIX shell command, such as the path to a session file.
     Literal(&'a str),
 }
 
@@ -177,37 +96,26 @@ pub struct HookHost<'a> {
     pub home: Option<&'a str>,
 }
 
-/// Writes `<program> hook <event> <args> --home <home>` with `variables` set, in the form the CLI passes intact
-/// to its shell. Unix takes POSIX words, and Windows the form in which the CLI runs that event's
-/// command (`session.windows`).
+/// Builds `<program> hook <event> <args>` with `variables` set and appends `--home <home>` if
+/// `host` specifies a home. Uses a POSIX shell command on Unix and an encoded PowerShell script on
+/// Windows.
 pub fn hook_command<'a>(
-    profile: &Profile,
     host: HookHost<'_>,
     event: &str,
     args: &[HookArg<'_>],
     variables: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> String {
-    let shell = match SYSTEM {
-        System::Unix => HookShell::Shell,
-        System::Windows => profile.session.windows.shell(event),
-    };
-    let literal: fn(&str) -> String = match shell {
-        HookShell::Encoded => powershell_word,
-        HookShell::Verbatim => |word| format!("\"{word}\""),
-        HookShell::Shell => shell_word,
-    };
-    let mut command: String = variables
-        .into_iter()
-        .map(|(name, value)| match shell {
-            HookShell::Encoded => format!("$env:{name}={}; ", literal(value)),
-            HookShell::Verbatim => format!("set \"{name}={value}\" && "),
-            HookShell::Shell => format!("{name}={} ", literal(value)),
-        })
-        .collect();
-    match shell {
-        HookShell::Encoded => command.push_str("& "),
-        HookShell::Verbatim => command.push('@'),
-        HookShell::Shell => {}
+    let encoded = SYSTEM == System::Windows;
+    let literal: fn(&str) -> String = if encoded { powershell_word } else { shell_word };
+    let mut command = String::new();
+    for (name, value) in variables {
+        command.push_str(&match literal(value) {
+            value if encoded => format!("$env:{name}={value}; "),
+            value => format!("{name}={value} "),
+        });
+    }
+    if encoded {
+        command.push_str("& ");
     }
     command.push_str(&literal(host.facade));
     let home = (host.home).map(|home| [HookArg::Word("--home"), HookArg::Literal(home)]);
@@ -218,40 +126,26 @@ pub fn hook_command<'a>(
     {
         command.push(' ');
         match arg {
-            HookArg::Word(word) if shell != HookShell::Encoded => command.push_str(word),
+            HookArg::Word(word) if !encoded => command.push_str(word),
             HookArg::Word(word) | HookArg::Literal(word) => command.push_str(&literal(word)),
         }
     }
-    if shell != HookShell::Encoded {
+    if !encoded {
         return command;
     }
     command.push_str("; exit $LASTEXITCODE");
     encoded_powershell(&command)
 }
 
-/// Parses any command format produced by [`hook_command`]. Returns one `NAME=value` word per
-/// variable, followed by the program and its arguments. Returns `None` for unsupported shell
-/// syntax.
-pub fn hook_command_words(command: &str) -> Option<Vec<String>> {
-    if let Some(words) = powershell_words(command) {
-        return Some(words);
-    }
-    if command.starts_with("set \"") || command.starts_with('@') {
-        cmd_words(command)
-    } else {
-        posix_words(command)
-    }
-}
-
-/// START-16. A hook may report the previous session's transcript path, for example after `/clear`.
-/// If the file stem and `id` are different UUIDs, replace the stem with `id` and keep the folder
-/// and extension. Otherwise, keep the original path.
+/// Corrects a transcript path that still names the previous session, for example after `/clear`
+/// (START-16). If the file stem and `id` are different UUIDs, the lowercase `id` replaces the stem.
+/// The folder and extension stay the same. Otherwise, the function returns the original path.
 fn own_transcript(file: PathBuf, id: &str) -> PathBuf {
     let named = file.file_stem().and_then(|name| name.to_str());
     let another = named.is_some_and(|name| is_uuid(name) && !name.eq_ignore_ascii_case(id));
-    if !another || !is_uuid(id) {
+    let Some(id) = uuid(id).filter(|_| another) else {
         return file;
-    }
+    };
     let mut own = file.with_file_name(id);
     if let Some(extension) = file.extension() {
         own.set_extension(extension);
@@ -268,192 +162,76 @@ pub fn hook_transcript(input: &Value) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// [`HookRules::session_start`]. None for input that says nothing.
-fn started_session(rules: &HookRules, input: &[u8]) -> Option<SessionChange> {
+/// Parses the session change in `input` for [`session_start`]. Returns `None` if the input contains
+/// no valid `SessionStart` report.
+fn started_session(input: &[u8]) -> Option<SessionChange> {
     let input: Value = serde_json::from_slice(input).ok()?;
     if input.get("hook_event_name")?.as_str()? != "SessionStart" {
         return None;
     }
-    let text = match input.get("session_id")? {
+    let id = match input.get("session_id")? {
         Value::Null => "",
-        Value::String(text) => text.as_str(),
+        Value::String(id) => id.as_str(),
         _ => return None,
     };
-    if text.is_empty() {
+    if id.is_empty() {
         return Some(SessionChange::Clear);
     }
-    let id = (rules.clis().iter()).find_map(|cli| cli.canonical_session_id(text))?;
     Some(SessionChange::Set(Reported {
-        saved_in: hook_transcript(&input).map(|file| own_transcript(file, &id)),
-        id,
+        id: id.into(),
+        saved_in: hook_transcript(&input).map(|file| own_transcript(file, id)),
     }))
-}
-
-/// [`HookRules::session_prompt`] for one CLI.
-fn prompted_session(cli: &Cli, input: &Value) -> Option<Reported> {
-    let event = HookEvent::Prompt { input };
-    let SessionChange::Set(reported) = cli.driver().on_hook(&event).session else {
-        return None;
-    };
-    Some(Reported {
-        id: cli.canonical_session_id(&reported.id)?,
-        saved_in: Some(reported.saved_in?),
-    })
-}
-
-/// The words of an encoded PowerShell hook, including its optional home.
-fn powershell_words(command: &str) -> Option<Vec<String>> {
-    let script = decoded_powershell(command)?;
-    let mut rest = script.strip_suffix("; exit $LASTEXITCODE")?;
-    let mut words = Vec::new();
-    if let Some(home) = rest.strip_prefix("$env:FACADE_HOME=") {
-        rest = home;
-        words.push(format!("FACADE_HOME={}", take_powershell_word(&mut rest)?));
-        rest = rest.strip_prefix("; ")?;
-    }
-    rest = rest.strip_prefix("& ")?;
-    loop {
-        words.push(take_powershell_word(&mut rest)?);
-        if rest.is_empty() {
-            return Some(words);
-        }
-        rest = rest.strip_prefix(' ')?;
-    }
-}
-
-/// The words a POSIX shell splits `command` into, where it is plain words, single quotes and
-/// backslashes alone.
-fn posix_words(command: &str) -> Option<Vec<String>> {
-    /// The word being read, a new one where none is.
-    fn word<'a>(words: &'a mut Vec<String>, in_word: &mut bool) -> &'a mut String {
-        if !std::mem::replace(in_word, true) {
-            words.push(String::new());
-        }
-        words.last_mut().expect("a word")
-    }
-    let mut words = Vec::new();
-    let (mut in_word, mut quoted, mut escaped) = (false, false, false);
-    for c in command.chars() {
-        if quoted && c == '\'' {
-            quoted = false;
-        } else if quoted || escaped {
-            escaped = false;
-            word(&mut words, &mut in_word).push(c);
-        } else if c == '\'' || c == '\\' {
-            word(&mut words, &mut in_word);
-            (quoted, escaped) = (c == '\'', c == '\\');
-        } else if c.is_whitespace() {
-            in_word = false;
-        } else if POSIX_SYNTAX.contains(c) {
-            return None;
-        } else {
-            word(&mut words, &mut in_word).push(c);
-        }
-    }
-    (!quoted && !escaped).then_some(words)
-}
-
-/// The words of a Facade Framework cmd.exe hook: `set "NAME=value" && ` prefixes, then `@` and the
-/// program in quotes, then plain or quoted words.
-fn cmd_words(command: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut rest = command;
-    while let Some(after) = rest.strip_prefix("set \"") {
-        let (variable, after) = after.split_once("\" && ")?;
-        words.push(variable.to_string());
-        rest = after;
-    }
-    let mut chars = rest.strip_prefix('@')?.chars().peekable();
-    loop {
-        while chars.next_if(|c| *c == ' ').is_some() {}
-        let Some(first) = chars.next() else {
-            return Some(words);
-        };
-        let mut word = String::new();
-        if first == '"' {
-            loop {
-                match chars.next()? {
-                    '"' => break,
-                    c => word.push(c),
-                }
-            }
-            if chars.peek().is_some_and(|c| *c != ' ') {
-                return None;
-            }
-        } else {
-            word.push(first);
-            while let Some(c) = chars.next_if(|c| *c != ' ') {
-                word.push(c);
-            }
-            if !word.chars().all(is_plain_for_cmd) {
-                return None;
-            }
-        }
-        words.push(word);
-    }
-}
-
-/// The characters a cmd.exe word may hold without quotes.
-fn is_plain_for_cmd(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "._:/\\-".contains(c)
-}
-
-/// Reads one single-quoted PowerShell literal; doubled apostrophes are literal apostrophes.
-fn take_powershell_word(rest: &mut &str) -> Option<String> {
-    let quoted = rest.strip_prefix('\'')?;
-    let mut chars = quoted.char_indices().peekable();
-    let mut word = String::new();
-    while let Some((index, ch)) = chars.next() {
-        if ch != '\'' {
-            word.push(ch);
-        } else if chars.peek().is_some_and(|(_, next)| *next == '\'') {
-            chars.next();
-            word.push('\'');
-        } else {
-            *rest = &quoted[index + 1..];
-            return Some(word);
-        }
-    }
-    None
 }
 
 #[cfg(test)]
 mod tests {
+    use facade_base::model::error::ErrorBody;
+    use facade_base::test_support::TestFolder;
     use serde::Deserialize;
     use serde_json::json;
 
     use super::*;
-    use crate::interface::launch::Launch;
-    use crate::interface::project::Project;
+    use crate::interface::history::{History, SavedSession};
+    use crate::interface::launch::{Launch, LaunchPlan, Run};
     use crate::interface::reading::Reading;
-    use crate::interface::session::{HookOutcome, Session};
-    use crate::interface::{Program, Registration};
-    use crate::test_support::profile_json;
+    use crate::interface::session::Session;
+    use crate::interface::tools::Tools;
+    use crate::interface::{Catalog, Program, Registration};
+    use crate::test_support::{catalog, profile_json, rule_only};
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 
-    /// Knows titles and sessions of its own.
+    /// Returns the result of passing `event` and `input` to the driver for `cli` without a run
+    /// folder.
+    fn outcome(cli: &Cli, event: &str, input: &str) -> HookOutcome {
+        cli.on_hook(&Hook {
+            event,
+            names_cli: true,
+            input: input.as_bytes(),
+            env: &Env::new(),
+            folder: None,
+            run_process: &|| None,
+            instructions: None,
+        })
+    }
+
+    /// A test driver that reports the session ID in its title hook's input.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Titled {}
 
     impl Program for Titled {}
 
-    impl Launch for Titled {}
-
-    impl Project for Titled {}
-
-    impl Reading for Titled {}
-
-    impl Session for Titled {
-        fn owns_session(&self, _: &Profile, _: &Env, session: &str) -> bool {
-            session == ID
+    impl Launch for Titled {
+        fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
+            Ok(())
         }
+    }
 
-        fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-            let session = match event {
-                HookEvent::Title { input: b"" } => SessionChange::Clear,
-                HookEvent::Title { input: b"mine" } => SessionChange::Set(Reported::saved(ID)),
+    impl Tools for Titled {
+        fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
+            let session = match (hook.event, std::str::from_utf8(hook.input)) {
+                ("title", Ok(id)) => SessionChange::Set(Reported::saved(id)),
                 _ => SessionChange::Ignore,
             };
             HookOutcome {
@@ -463,102 +241,65 @@ mod tests {
         }
     }
 
-    /// Reports the session that a submitted prompt's input names, saved where the input says.
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Prompted {}
+    impl Reading for Titled {}
 
-    impl Program for Prompted {}
-
-    impl Launch for Prompted {}
-
-    impl Project for Prompted {}
-
-    impl Reading for Prompted {}
-
-    impl Session for Prompted {
-        fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-            let HookEvent::Prompt { input } = event else {
-                return HookOutcome::default();
-            };
-            let session = SessionChange::Set(Reported {
-                id: input["session"].as_str().unwrap_or_default().into(),
-                saved_in: input["saved"].as_str().map(PathBuf::from),
-            });
-            HookOutcome {
-                session,
-                output: None,
-            }
+    impl Session for Titled {
+        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+            Ok(Vec::new())
         }
     }
 
-    const PLAIN: &str = r#"{
-        "format": 1,
-        "catalog": { "cli": "plain", "display_name": "Plain", "order": 1 },
-        "program": { "name": "plain" }, "launch": { "arguments": { "reserved": [] } },
-        "project": {}, "mcp": {}, "session": { "capture": "none" }, "typing": {}, "reading": {}
-    }"#;
-
-    const TITLED: &str = r#"{
-        "format": 1,
-        "catalog": { "cli": "titled", "display_name": "Titled", "order": 2 },
-        "program": { "name": "titled" }, "launch": { "arguments": { "reserved": [] } },
-        "project": {}, "mcp": {}, "session": { "capture": "none", "windows": {
-            "hook": "verbatim", "events": { "title": "encoded" } } },
-        "typing": {}, "reading": {}
-    }"#;
-
-    static CATALOG: Catalog = Catalog::new(&[
-        Registration::rule_only("plain", PLAIN),
-        Registration::new::<Titled>("titled", TITLED),
-    ]);
-
-    #[test]
-    fn a_session_is_the_run_s_own_only_where_no_cli_denies_it() {
-        let every = HookRules::Every(&CATALOG);
-        assert!(every.owns_session(&Env::new(), ID));
-        assert!(!every.owns_session(&Env::new(), "ses_other"));
-    }
-
-    /// START-17: a hook that names its CLI takes that CLI's word alone, for the session's owner and
-    /// the ID's form.
+    /// Checks that a hook naming a CLI uses only that CLI's driver to interpret the event and only
+    /// that CLI's rules to validate the session ID (START-17).
     #[test]
     fn start_17_a_hook_that_names_its_cli_goes_by_that_cli_s_rule() {
-        let plain = HookRules::Of(CATALOG.get("plain").unwrap().unwrap());
-        assert!(plain.owns_session(&Env::new(), "ses_other"));
-        let titled = HookRules::Of(CATALOG.get("titled").unwrap().unwrap());
-        assert!(!titled.owns_session(&Env::new(), "ses_other"));
-        assert_eq!(plain.title(b"mine"), SessionChange::Ignore);
-        assert_ne!(titled.title(b"mine"), SessionChange::Ignore);
+        let more = json!({ "catalog": { "order": 2 },
+            "session": { "id": [{ "prefixed_word": "w_" }] } });
+        let titled = profile_json("titled", &more).to_string().leak();
+        let plain = profile_json("plain", &json!({})).to_string().leak();
+        let registered = vec![
+            rule_only("plain", plain),
+            Registration::new::<Titled>("titled", titled),
+        ];
+        let catalog = Catalog::new(registered.leak());
+        let [plain, titled] = ["plain", "titled"].map(|cli| catalog.get(cli).unwrap().unwrap());
+        assert_eq!(outcome(plain, "title", "w_7aB"), HookOutcome::default());
+        let change = outcome(titled, "title", "w_7aB").session;
+        assert_eq!(change, SessionChange::Set(Reported::saved("w_7aB")));
+        let run = TestFolder::new("hook-cli-rule");
+        save_session(plain, &run, &change).unwrap();
+        assert!(!run.join(SESSION_FILE).exists(), "another CLI's ID");
+        save_session(titled, &run, &change).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(run.join(SESSION_FILE)).unwrap(),
+            "w_7aB\n"
+        );
     }
 
     #[test]
-    fn no_session_is_the_run_s_own_where_a_rule_cannot_be_read() {
-        static BROKEN: Catalog = Catalog::new(&[
-            Registration::new::<Titled>("titled", TITLED),
-            Registration::rule_only("broken", "{"),
-        ]);
-        assert!(BROKEN.get("titled").unwrap().is_some());
-        assert!(!HookRules::Every(&BROKEN).owns_session(&Env::new(), ID));
-    }
-
-    #[test]
-    fn only_a_session_start_with_a_uuid_or_no_session_is_written() {
-        let hook = |input: &str| HookRules::Every(&CATALOG).session_start(input.as_bytes());
+    fn only_a_session_start_that_names_a_session_or_none_changes_it() {
+        let catalog = catalog(&[("plain", json!({}))]);
+        let plain = catalog.get("plain").unwrap().unwrap();
+        let hook = |input: &str| outcome(plain, "session-start", input).session;
         // An absolute path on this system.
         let transcript = match SYSTEM {
             System::Unix => "/x",
             System::Windows => "C:/x",
         };
+        let started = format!(
+            r#"{{"hook_event_name":"SessionStart","session_id":"{ID}","transcript_path":"{transcript}","cwd":"/w"}}"#
+        );
         assert_eq!(
-            hook(&format!(
-                r#"{{"hook_event_name":"SessionStart","session_id":"{}","transcript_path":"{transcript}","cwd":"/w"}}"#,
-                ID.to_uppercase()
-            )),
+            hook(&started),
             SessionChange::Set(Reported {
                 id: ID.into(),
                 saved_in: Some(transcript.into())
             })
+        );
+        assert_eq!(
+            outcome(plain, "session-prompt", &started),
+            HookOutcome::default(),
+            "another event"
         );
         for transcript in [r#""relative/x""#, r#""""#, "7", r#""/a\nb""#] {
             let input = format!(
@@ -587,19 +328,18 @@ mod tests {
                 format!("rollout-{another}.jsonl"),
             ),
         ] {
-            let input = json!({
-                "hook_event_name": "SessionStart", "session_id": ID,
-                "transcript_path": format!("{transcript}/{named}"),
-            });
-            let saved_in = Path::new(transcript).join(kept);
-            assert_eq!(
-                hook(&input.to_string()),
-                SessionChange::Set(Reported {
-                    id: ID.into(),
-                    saved_in: Some(saved_in)
-                }),
-                "{named}"
-            );
+            for id in [ID.to_string(), ID.to_uppercase()] {
+                let input = json!({
+                    "hook_event_name": "SessionStart", "session_id": id,
+                    "transcript_path": format!("{transcript}/{named}"),
+                });
+                let saved_in = Some(Path::new(transcript).join(&kept));
+                assert_eq!(
+                    hook(&input.to_string()),
+                    SessionChange::Set(Reported { id, saved_in }),
+                    "{named}"
+                );
+            }
         }
         assert_eq!(
             hook(r#"{"hook_event_name":"SessionStart","session_id":null}"#),
@@ -613,7 +353,6 @@ mod tests {
             r#"{"hook_event_name":"SessionStart"}"#.to_string(),
             format!(r#"{{"hook_event_name":"Stop","session_id":"{ID}"}}"#),
             format!(r#"{{"session_id":"{ID}"}}"#),
-            r#"{"hook_event_name":"SessionStart","session_id":"not-a-uuid"}"#.to_string(),
             r#"{"hook_event_name":"SessionStart","session_id":7}"#.to_string(),
             "not json".to_string(),
         ] {
@@ -621,60 +360,40 @@ mod tests {
         }
     }
 
-    /// START-16. A submitted prompt's hook reports a session in one of its CLI's own forms, in its
-    /// one spelling, with the transcript it is saved in. An ID in another form, as a UUID for a CLI
-    /// whose IDs have a prefix, or a session not saved yet, reports none.
+    /// Checks that the session file records the canonical ID and transcript path (START-16). An ID
+    /// in an unsupported format, such as a bare UUID for a CLI that requires a prefix, leaves the
+    /// file unchanged. Clearing the session empties the file.
     #[test]
-    fn a_prompt_reports_a_session_in_its_cli_s_own_forms() {
-        let words = json!({ "session": { "id": [{ "prefixed_word": "w_" }] } });
-        let clis = [("uuids", json!({})), ("words", words)];
-        let registered = clis.map(|(cli, mut more)| {
-            if cli == "words" {
-                more["catalog"] = json!({ "order": 2 });
-            }
-            Registration::new::<Prompted>(cli, profile_json(cli, &more).to_string().leak())
-        });
-        let catalog = Catalog::new(registered.to_vec().leak());
+    fn a_session_is_recorded_in_its_cli_s_own_forms() {
+        let words = json!({ "catalog": { "order": 2 },
+            "session": { "id": [{ "prefixed_word": "w_" }] } });
+        let catalog = catalog(&[("uuids", json!({})), ("words", words)]);
         let [uuids, words] = ["uuids", "words"].map(|cli| catalog.get(cli).unwrap().unwrap());
-        let saved = "/history/session.jsonl";
-        let prompt = |cli: &Cli, session: &str, saved: Option<&str>| {
-            let input = json!({ "session": session, "saved": saved });
-            HookRules::Of(cli).session_prompt(input.to_string().as_bytes())
+        let run = TestFolder::new("hook-session-forms");
+        let file = run.join(SESSION_FILE);
+        let transcript = match SYSTEM {
+            System::Unix => "/history/session.jsonl",
+            System::Windows => r"C:\history\session.jsonl",
         };
-        let reported = |id: &str| {
-            SessionChange::Set(Reported {
+        let recorded = |cli: &Cli, id: &str| {
+            std::fs::write(&file, "before").unwrap();
+            let reported = Reported {
                 id: id.into(),
-                saved_in: Some(saved.into()),
-            })
+                saved_in: Some(transcript.into()),
+            };
+            save_session(cli, &run, &SessionChange::Set(reported)).unwrap();
+            std::fs::read_to_string(&file).unwrap()
         };
-        let upper = ID.to_ascii_uppercase();
-        assert_eq!(prompt(uuids, &upper, Some(saved)), reported(ID));
-        assert_eq!(prompt(words, "w_7aB", Some(saved)), reported("w_7aB"));
-        assert_eq!(prompt(words, ID, Some(saved)), SessionChange::Ignore);
-        assert_eq!(prompt(uuids, "w_7aB", Some(saved)), SessionChange::Ignore);
-        assert_eq!(prompt(words, "w_7aB", None), SessionChange::Ignore);
-    }
-
-    #[test]
-    fn the_first_cli_that_knows_a_title_answers_for_its_session() {
-        assert_eq!(HookRules::Every(&CATALOG).title(b""), SessionChange::Clear);
-        assert!(
-            matches!(HookRules::Every(&CATALOG).title(b"mine"), SessionChange::Set(found) if found.id == ID)
-        );
         assert_eq!(
-            HookRules::Every(&CATALOG).title(b"other"),
-            SessionChange::Ignore
+            recorded(uuids, &ID.to_uppercase()),
+            format!("{ID}\n{transcript}\n")
         );
-    }
-
-    #[test]
-    fn a_hook_runs_in_the_form_its_event_takes_on_windows() {
-        let windows = |cli: &str, event| {
-            let cli = CATALOG.get(cli).unwrap().unwrap();
-            cli.profile().session.windows.shell(event)
-        };
-        assert_eq!(windows("titled", "instructions"), HookShell::Verbatim);
-        assert_eq!(windows("titled", "title"), HookShell::Encoded);
-        assert_eq!(windows("plain", "title"), HookShell::Encoded);
+        assert_eq!(recorded(words, "w_7aB"), format!("w_7aB\n{transcript}\n"));
+        assert_eq!(recorded(words, ID), "before");
+        assert_eq!(recorded(uuids, "w_7aB"), "before");
+        save_session(uuids, &run, &SessionChange::Ignore).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+        save_session(uuids, &run, &SessionChange::Clear).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
     }
 }

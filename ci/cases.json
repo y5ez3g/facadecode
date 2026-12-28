@@ -167,7 +167,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/own_session.rs:381",
+        "framework/tests/tests/own_session.rs:355",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -598,9 +598,9 @@
       "assertion": "Through an editor-launched relay, compare workspace and machine-scoped listings to known managed addresses and the caller’s reach, then confirm an eligible Guest is identified separately.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:515",
+        "framework/tests/tests/guests.rs:516",
         "framework/tests/tests/yolo.rs:285",
-        "framework/tests/tests/guests.rs:819",
+        "framework/tests/tests/guests.rs:801",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ]
     },
@@ -619,8 +619,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:489",
-        "framework/tests/tests/guests.rs:457",
-        "framework/tests/tests/guests.rs:307",
+        "framework/tests/tests/guests.rs:458",
+        "framework/tests/tests/guests.rs:308",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ]
     },
@@ -2832,7 +2832,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/yolo.rs:285",
-        "framework/tests/tests/guests.rs:515",
+        "framework/tests/tests/guests.rs:516",
         "framework/tests/tests/mcp.rs:1094",
         "framework/tests/tests/guests.rs",
         "framework/tests/tests/yolo.rs"
@@ -2861,8 +2861,8 @@
       "assertion": "Verify the owning Guest reads the complete correlated reply and can find its retained record by the original address. The unread list clears and a different Guest cannot fetch or settle that reply.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:307",
-        "framework/tests/tests/guests.rs:217",
+        "framework/tests/tests/guests.rs:308",
+        "framework/tests/tests/guests.rs:218",
         "framework/crates/daemon/src/access/mcp/lines.rs:442",
         "framework/tests/tests/mcp.rs:1094"
       ],
@@ -2891,7 +2891,7 @@
       "assertion": "Correlate the original full receipt with complete delivery to the intended managed terminal through Guest MCP. An explicit read wait uses that message ID and accepts only a linked reply, and the send offers no implicit next call.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:217",
+        "framework/tests/tests/guests.rs:218",
         "framework/tests/tests/mcp.rs:12",
         "framework/tests/tests/mcp.rs:1094"
       ],
@@ -3065,7 +3065,7 @@
       "assertion": "A Guest receives exactly one reply over MCP correlated to the original request.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:217",
+        "framework/tests/tests/guests.rs:218",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3079,7 +3079,7 @@
       "assertion": "A second caller cannot fetch the original Guest’s reply.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/guests.rs:307",
+        "framework/tests/tests/guests.rs:308",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -3427,7 +3427,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1446",
-        "framework/crates/drivers/src/claude/launch.rs:645",
+        "framework/crates/drivers/src/claude/launch.rs:654",
         "framework/crates/drivers/src/opencode/launch.rs:662"
       ],
       "test": {
@@ -3944,8 +3944,8 @@
       "assertion": "Send a fake session-start payload and check that the hook records the session for the current run and ignores background jobs.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:259",
-        "framework/tests/tests/hooks.rs:558",
+        "framework/tests/tests/hooks.rs:258",
+        "framework/tests/tests/hooks.rs:570",
         "framework/crates/drivers/tests/launch.rs:101"
       ],
       "test": {
@@ -3959,7 +3959,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:757"
+        "framework/tests/tests/hooks.rs:769"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3972,7 +3972,7 @@
       "assertion": "Run the title hook with fixture input; verify the saved conversation and that only the configured title command's stdout reaches the CLI after it receives the original input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:447"
+        "framework/tests/tests/hooks.rs:440"
       ],
       "test": {
         "runner": "framework-scenario",

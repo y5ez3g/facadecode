@@ -92,8 +92,7 @@
 			"trust": ["Enabled Pi's startup approval option because YOLO is on."]
 		}
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
+	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"capture": "session_start",
 		"resume": ["--session", "${session_id}"],

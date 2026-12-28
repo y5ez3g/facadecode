@@ -46,6 +46,22 @@ fn run_process_in(framework: &Path, agent: &str, rule_name: &str) -> Option<Proc
     .ok()
 }
 
+/// Returns the CLI rule name from the record for `agent` (START-17). Hook commands from 0.1.0 and
+/// 0.1.1 can omit the CLI's name.
+pub fn agent_cli(agent: &str) -> Option<String> {
+    agent_cli_in(&framework_folder().ok()?, agent)
+}
+
+fn agent_cli_in(framework: &Path, agent: &str) -> Option<String> {
+    let db = open(framework)?;
+    db.query_row(
+        "SELECT rule FROM agents WHERE agent_id = ?1",
+        params![agent],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
 /// Even after the daemon exits normally when idle, the write-ahead log (WAL) can hold the latest
 /// rows or an entire table. SQLite must read the WAL if it is nonempty.
 fn open(framework: &Path) -> Option<Connection> {
@@ -161,6 +177,23 @@ mod tests {
             )
             .unwrap();
         assert!(super::run_process_in(&framework, "a1", "grok").is_none());
+    }
+
+    /// Checks that a hook can read the CLI rule name from the agent's record without creating a
+    /// store. An agent that runs a custom program has no rule name (START-17).
+    #[test]
+    fn start_17_a_hook_reads_the_cli_of_an_agent() {
+        let framework = framework("agent-cli");
+        assert!(agent_cli_in(&framework, "a1").is_none());
+        assert!(!framework.join(FILE_NAME).exists());
+        let store = Store::open(&framework, &[]).unwrap().store;
+        for (id, rule) in [("a1", Some("kiro-cli")), ("a2", None)] {
+            let mut agent = record(id);
+            agent.rule = rule.map(str::to_string);
+            store.insert(&agent).unwrap();
+            assert_eq!(agent_cli_in(&framework, id).as_deref(), rule);
+        }
+        assert!(agent_cli_in(&framework, "a3").is_none());
     }
 
     /// An old store without ownership columns stays byte-for-byte unchanged and supplies no identity.

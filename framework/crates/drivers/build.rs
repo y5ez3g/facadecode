@@ -71,8 +71,8 @@ fn main() {
     registrations(&catalog, &out);
 }
 
-/// Generates a registration for every CLI and a module declaration for each CLI with custom Rust
-/// code.
+/// Generates a module declaration and a registration for each CLI. Each CLI's `mod.rs` must define
+/// `Driver`.
 fn registrations(catalog: &Catalog, out: &Path) {
     // The paths are absolute, as the generated file is not beside the files it names.
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");
@@ -86,16 +86,11 @@ fn registrations(catalog: &Catalog, out: &Path) {
         } else {
             String::new()
         };
-        let new = if has_code(&folder) {
-            let (file, module) = (folder.join("mod.rs"), module_name(id));
-            writeln!(modules, "{gate}#[path = {file:?}] mod {module};").unwrap();
-            format!("new::<{module}::Driver>")
-        } else {
-            "rule_only".to_owned()
-        };
+        let (file, module) = (folder.join("mod.rs"), module_name(id));
+        writeln!(modules, "{gate}#[path = {file:?}] mod {module};").unwrap();
         writeln!(
             entries,
-            "{gate}Registration::{new}({id:?}, include_str!({rule:?})),"
+            "{gate}Registration::new::<{module}::Driver>({id:?}, include_str!({rule:?})),"
         )
         .unwrap();
     }
@@ -105,18 +100,6 @@ fn registrations(catalog: &Catalog, out: &Path) {
     )
     .unwrap();
     fs::write(out.join("catalog.rs"), modules).unwrap();
-}
-
-/// Whether `folder` contains a Rust source file at the top level. If it does, `mod.rs` must
-/// define `Driver`.
-fn has_code(folder: &Path) -> bool {
-    let mut files = fs::read_dir(folder).unwrap();
-    files.any(|file| {
-        file.unwrap()
-            .path()
-            .extension()
-            .is_some_and(|kind| kind == "rs")
-    })
 }
 
 /// The name of a CLI's module. The prefix keeps a CLI named like a keyword or another module apart.

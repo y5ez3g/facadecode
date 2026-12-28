@@ -1,18 +1,53 @@
 //! Shared test helpers for building CLI catalogs. Each test specifies only the fields it needs.
 
+use facade_base::model::error::ErrorBody;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::interface::{Catalog, FORMAT, Registration};
+use facade_kernel::interface::history::{History, SavedSession};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::session::Session;
+use facade_kernel::interface::tools::Tools;
+use facade_kernel::interface::{Catalog, Program, Registration};
+
+/// A test driver for a CLI whose rule file has no `own` section. It adds nothing to the launch and
+/// returns no saved sessions.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleOnly {}
+
+impl Program for RuleOnly {}
+
+impl Launch for RuleOnly {
+    fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        Ok(())
+    }
+}
+
+impl Tools for RuleOnly {}
+
+impl Session for RuleOnly {
+    fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+        Ok(Vec::new())
+    }
+}
+
+impl Reading for RuleOnly {}
+
+/// Registers a test CLI using only its rule file.
+pub(crate) const fn rule_only(cli: &'static str, json: &'static str) -> Registration {
+    Registration::new::<RuleOnly>(cli, json)
+}
 
 /// The least JSON a CLI can have, with `more` merged into it.
 pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
     let mut profile = json!({
-        "format": FORMAT,
+        "format": 1,
         "catalog": { "cli": cli, "display_name": cli, "order": 1 },
         "program": { "name": cli },
         "launch": { "arguments": { "reserved": [] } },
-        "project": {},
-        "mcp": {},
+        "tools": {},
         "session": { "capture": "none" },
         "typing": {},
         "reading": {},
@@ -39,7 +74,7 @@ pub(crate) fn catalog(clis: &[(&'static str, Value)]) -> Catalog {
         .iter()
         .map(|(cli, more)| {
             let json = profile_json(cli, more).to_string().leak();
-            Registration::rule_only(cli, json)
+            rule_only(cli, json)
         })
         .collect();
     Catalog::new(registrations.leak())

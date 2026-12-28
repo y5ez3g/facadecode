@@ -82,19 +82,12 @@
 			]
 		}
 	},
-	"project": {},
-	"mcp": {
-		"native_relay_chain": [],
-		"session_meta_key": "antigravity.google/root_conversation_id",
-		"managed_instructions_from_hook": true,
-		"evidence": "metadata_uuid"
-	},
+	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"capture": "session_start",
 		"resume": ["--conversation", "${session_id}"],
 		"options": ["--conversation", "--resume", "-r", "--continue", "-c"],
-		"prompt": { "options": ["--prompt-interactive", "-i"] },
-		"windows": { "hook": "verbatim", "events": { "title": "encoded" } }
+		"prompt": { "options": ["--prompt-interactive", "-i"] }
 	},
 	"typing": {},
 	"reading": {

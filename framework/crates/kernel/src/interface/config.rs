@@ -143,19 +143,6 @@ pub fn encoded_powershell(script: &str) -> String {
     )
 }
 
-/// Decodes a script from a command in the format used by [`encoded_powershell`].
-/// Returns `None` if the prefix is missing or the script cannot be decoded.
-pub(crate) fn decoded_powershell(command: &str) -> Option<String> {
-    let encoded = command.strip_prefix(ENCODED_POWERSHELL)?;
-    let bytes = facade_base::base64::decode(encoded).ok()?;
-    let (pairs, remainder) = bytes.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return None;
-    }
-    let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-    String::from_utf16(&units).ok()
-}
-
 /// Looks up `name` in the environment and returns `None` unless the value is an absolute path.
 /// The XDG specification says applications should ignore relative paths.
 fn absolute_folder(environment: &Env, name: &str) -> Option<PathBuf> {

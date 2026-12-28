@@ -9,8 +9,8 @@ use facade_kernel::interface::history::{
     Folder, History, SavedSession, file_url, integer, read_index, saved_file, text, title,
     unix_time, uuid,
 };
-use facade_kernel::interface::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
-use serde_json::{Value, json};
+use facade_kernel::interface::session::{Reported, Session, SessionChange};
+use serde_json::Value;
 
 use super::Driver;
 
@@ -21,32 +21,13 @@ impl Session for Driver {
             .map(|home| home.join(".gemini").join("antigravity-cli"));
         history.under(root, list)
     }
-
-    fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-        match event {
-            HookEvent::Instructions(start) => HookOutcome {
-                output: Some(match start.instructions {
-                    Some(instructions) => {
-                        json!({"injectSteps":[{"ephemeralMessage":instructions}]}).to_string()
-                    }
-                    None => "{}".into(),
-                }),
-                ..HookOutcome::default()
-            },
-            HookEvent::Title { input } => HookOutcome {
-                session: session_from_title(input).unwrap_or_default(),
-                ..HookOutcome::default()
-            },
-            HookEvent::Approve { .. } | HookEvent::Prompt { .. } => HookOutcome::default(),
-        }
-    }
 }
 
 /// The session change the input of Antigravity's title command asks for. The input's `product` must
 /// be `antigravity`; `conversation_id`, or `conversationId` as in Antigravity's hook payloads, names
 /// the conversation shown, or is empty before there is one. Antigravity only names saved
 /// conversations.
-fn session_from_title(input: &[u8]) -> Option<SessionChange> {
+pub(super) fn shown_by_title(input: &[u8]) -> Option<SessionChange> {
     let input: Value = serde_json::from_slice(input).ok()?;
     if input.get("product")?.as_str()? != "antigravity" {
         return None;
@@ -108,24 +89,43 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::interface::hooks::HookRules;
+    use facade_kernel::interface::hooks::{Hook, HookOutcome};
+    use facade_kernel::interface::tools::Tools;
+    use serde_json::json;
 
     use super::*;
-    use crate::test_support::{ID, built_in, native_mcp_evidence, replays, resumes_with};
+    use crate::test_support::{
+        ID, native_mcp_evidence, needs_a_canonical_id, on_hook, replays, resumes_with,
+    };
 
+    /// Checks that the hook returns the empty JSON object Antigravity expects when no instructions
+    /// are available.
     #[test]
     fn antigravity_s_hooks_answer_in_its_own_format() {
-        assert_eq!(
-            built_in("agy").run_start_output(None, Some("hi"), |_| None),
-            Some(json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] }).to_string())
-        );
+        let output = |instructions| {
+            let hook = Hook {
+                event: "instructions",
+                names_cli: true,
+                input: b"",
+                env: &Default::default(),
+                folder: None,
+                run_process: &|| None,
+                instructions,
+            };
+            let HookOutcome { session, output } = Driver {}.on_hook(&hook);
+            assert_eq!(session, SessionChange::Ignore);
+            output.unwrap()
+        };
+        let steps = json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] });
+        assert_eq!(output(Some("hi")), steps.to_string());
+        assert_eq!(output(None), "{}");
     }
 
     /// Antigravity's title input names the conversation it shows, or none before it has one; other
     /// input changes nothing.
     #[test]
     fn antigravity_s_title_names_the_conversation_it_shows() {
-        let title = |input: &str| HookRules::Every(crate::catalog()).title(input.as_bytes());
+        let title = |input: &str| on_hook("agy", "title", input, &[]).session;
         let input = format!(
             r#"{{"product":"antigravity","session_id":"","conversation_id":"{}","agent_state":"idle"}}"#,
             ID.to_uppercase()
@@ -177,7 +177,16 @@ mod tests {
 
     #[test]
     fn native_mcp_evidence_names_the_recorded_session() {
-        native_mcp_evidence("agy", "antigravity.google/root_conversation_id", ID);
+        native_mcp_evidence("agy", &[], "antigravity.google/root_conversation_id", ID);
+    }
+
+    /// Checks that a relay without a run credential cannot match the run if the recorded session ID
+    /// is not a canonical UUID (SEC-25).
+    #[test]
+    fn native_mcp_evidence_needs_a_canonical_recorded_session() {
+        for id in ["ses_abc", &ID.to_uppercase()] {
+            needs_a_canonical_id("agy", &[], "antigravity.google/root_conversation_id", id);
+        }
     }
 
     #[test]

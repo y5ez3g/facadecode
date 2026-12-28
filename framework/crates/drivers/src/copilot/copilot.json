@@ -79,8 +79,7 @@
 		},
 		"notes": { "permission": "tools" }
 	},
-	"project": {},
-	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
+	"tools": { "managed_instructions_from_hook": true },
 	"session": {
 		"capture": "session_start",
 		"resume": ["--resume=${session_id}"],

@@ -9,7 +9,7 @@ use facade_kernel::interface::arguments::{
     ArgsGrammar, path_argument, spans, values, without_spans,
 };
 use facade_kernel::interface::config::{
-    folder_named, home, merge_settings, project_files, read_config,
+    folder_named, home, merge_settings, project_files, read_config, shell_word,
 };
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{
@@ -45,7 +45,8 @@ impl Launch for Driver {
             merge_settings(settings.get_or_insert_with(|| json!({})), &yolo);
         }
         let grammar = run.profile().arguments();
-        if let Some(hook) = run.session_hook([])
+        if let Some(file) = run.session_file
+            && let hook = session_hook(run, file)
             && let Some((args, words)) = hooks(grammar, &plan.args.words, &hook, settings.as_ref())
         {
             plan.args.report = args;
@@ -54,6 +55,14 @@ impl Launch for Driver {
         }
         Ok(())
     }
+}
+
+/// Builds the command that reports the session to `file`. Claude Code runs hooks in a POSIX shell
+/// even on Windows.
+fn session_hook(run: &Run, file: &Path) -> String {
+    let [facade, file, home] = [run.facade, &file.to_string_lossy(), run.home].map(shell_word);
+    let cli = &run.profile().catalog.cli;
+    format!("{facade} hook session-start {file} --cli {cli} --home {home}")
 }
 
 /// Claude Code takes one `--settings` JSON value, whose hooks run beside those of the person's
@@ -177,7 +186,7 @@ mod tests {
     fn start_16_a_start_reports_its_session() {
         reports_its_session("claude", |launch| {
             let settings = json_of(after(launch, "--settings"));
-            starts_with_report(&settings["hooks"], "claude", &[])
+            starts_with_report(&settings["hooks"], "claude")
         });
     }
 

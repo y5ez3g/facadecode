@@ -20,13 +20,9 @@
       "$ref": "#/$defs/LaunchRule",
       "description": "How the CLI starts."
     },
-    "project": {
-      "$ref": "#/$defs/ProjectRule",
-      "description": "What the runs in one project share."
-    },
-    "mcp": {
-      "$ref": "#/$defs/McpRule",
-      "description": "What the CLI's MCP client does."
+    "tools": {
+      "$ref": "#/$defs/ToolsRule",
+      "description": "How the CLI receives Facade Framework's tools and managed instructions."
     },
     "session": {
       "$ref": "#/$defs/SessionRule",
@@ -52,8 +48,7 @@
     "catalog",
     "program",
     "launch",
-    "project",
-    "mcp",
+    "tools",
     "session",
     "typing",
     "reading"
@@ -524,36 +519,11 @@
           "items": {
             "$ref": "#/$defs/Variable"
           },
-          "description": "The variables, each named once. The first with the `session` role names the current\nsession.",
+          "description": "The variables, each named once.",
           "default": []
         }
       },
       "description": "The environment variables the CLI reads or a run sets."
-    },
-    "Evidence": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "description": "Nowhere."
-        },
-        {
-          "type": "string",
-          "const": "environment_uuid",
-          "description": "A UUID in the relay's environment, in the variable with the `relay_session` role."
-        },
-        {
-          "type": "string",
-          "const": "metadata_uuid",
-          "description": "A UUID in the call's metadata, under `session_meta_key`."
-        },
-        {
-          "type": "string",
-          "const": "metadata_session",
-          "description": "A session ID that is no UUID, in the call's metadata, under `session_meta_key`."
-        }
-      ],
-      "description": "Where a tool call or its relay names the session."
     },
     "FolderCase": {
       "oneOf": [
@@ -619,37 +589,6 @@
         "pattern"
       ],
       "description": "A line below a menu's own."
-    },
-    "HookEvents": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "title": {
-          "$ref": "#/$defs/HookShell",
-          "description": "The title event. As `session.windows.hook` without it."
-        }
-      },
-      "description": "The events whose command runs in another way than `session.windows.hook`."
-    },
-    "HookShell": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "encoded",
-          "description": "As encoded PowerShell."
-        },
-        {
-          "type": "string",
-          "const": "shell",
-          "description": "As words of a POSIX shell."
-        },
-        {
-          "type": "string",
-          "const": "verbatim",
-          "description": "As it is."
-        }
-      ],
-      "description": "How a CLI runs a hook's command on Windows."
     },
     "IdForm": {
       "oneOf": [
@@ -800,43 +739,6 @@
       ],
       "description": "A key that puts a line break in a CLI's input."
     },
-    "McpRule": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "native_relay_chain": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/NativeRelayHost"
-          },
-          "description": "The processes from the managed CLI to the relay's parent, in order. An empty list means\nthat the CLI starts the relay itself."
-        },
-        "deferred_tool_list": {
-          "type": "boolean",
-          "description": "Whether the CLI starts the relay at startup and lists its tools only on the first turn.",
-          "default": false
-        },
-        "session_meta_key": {
-          "type": "string",
-          "description": "The `_meta` key in which a tool call names its session."
-        },
-        "managed_instructions_from_hook": {
-          "type": "boolean",
-          "description": "Whether the CLI gets the managed instructions through its own channel.",
-          "default": false
-        },
-        "evidence": {
-          "$ref": "#/$defs/Evidence",
-          "description": "Where a tool call or its relay names the session.",
-          "default": "none"
-        },
-        "reconnect_command": {
-          "type": "string",
-          "description": "What a person types in the CLI to reload its MCP servers."
-        }
-      },
-      "description": "What the CLI's MCP client does."
-    },
     "Menu": {
       "type": "object",
       "additionalProperties": false,
@@ -885,29 +787,6 @@
         }
       ],
       "description": "What a menu waits for."
-    },
-    "NativeRelayHost": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "managed_executable",
-          "description": "The helper runs the same executable as the managed process."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "executable": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "executable"
-          ],
-          "additionalProperties": false,
-          "description": "The helper runs this executable name, as read from its loaded image."
-        }
-      ],
-      "description": "A process between the managed CLI and the relay."
     },
     "OverrideValues": {
       "oneOf": [
@@ -975,25 +854,6 @@
         "name"
       ],
       "description": "Which program the CLI is."
-    },
-    "ProjectRule": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "project_guest": {
-          "type": "string",
-          "description": "The client name that identifies a Guest using this CLI's project server."
-        },
-        "entry_args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The arguments that select the shared project entry. A run whose entry cannot be added\nstarts without them.",
-          "default": []
-        }
-      },
-      "description": "What the runs in one project share."
     },
     "Prompt": {
       "type": "object",
@@ -1088,18 +948,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "parent_is_program": {
-          "type": "boolean",
-          "description": "Whether a hook shared in a project finds the run by the CLI process that started it\n(LIFE-48).",
-          "default": false
-        },
         "hook_settings": {
           "type": "boolean",
           "description": "Whether the hook's launch argument counts as merged settings in the launch notes.",
           "default": false
         }
       },
-      "description": "How the CLI's hooks report and answer."
+      "description": "How the launch notes describe the argument that sets up the session hook."
     },
     "Role": {
       "oneOf": [
@@ -1115,23 +970,8 @@
         },
         {
           "type": "string",
-          "const": "relay_session",
-          "description": "Names, to each MCP server the CLI starts, that server's session."
-        },
-        {
-          "type": "string",
           "const": "remove_on_child",
           "description": "Set for one run, and removed before another program starts."
-        },
-        {
-          "type": "string",
-          "const": "background_job",
-          "description": "Marks a background job of the CLI."
-        },
-        {
-          "type": "string",
-          "const": "approval_server",
-          "description": "Names the MCP server whose tools the run's hook approves."
         }
       ],
       "description": "What an environment variable is for."
@@ -1227,18 +1067,9 @@
         },
         "report": {
           "$ref": "#/$defs/ReportRule",
-          "description": "How the CLI's hooks report and answer.",
+          "description": "How the launch notes describe the argument that sets up the session hook.",
           "default": {
-            "parent_is_program": false,
             "hook_settings": false
-          }
-        },
-        "windows": {
-          "$ref": "#/$defs/SessionWindows",
-          "description": "What differs on Windows.",
-          "default": {
-            "hook": "encoded",
-            "events": {}
           }
         }
       },
@@ -1246,23 +1077,6 @@
         "capture"
       ],
       "description": "How the CLI's session is reported and resumed."
-    },
-    "SessionWindows": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "hook": {
-          "$ref": "#/$defs/HookShell",
-          "description": "How the CLI runs a hook's command.",
-          "default": "encoded"
-        },
-        "events": {
-          "$ref": "#/$defs/HookEvents",
-          "description": "The events whose command runs in another way.",
-          "default": {}
-        }
-      },
-      "description": "What differs on Windows."
     },
     "SignIn": {
       "type": "object",
@@ -1383,6 +1197,39 @@
         "close"
       ],
       "description": "The CLI's panel of MCP servers, and what opens and closes it."
+    },
+    "ToolsRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "managed_instructions_from_hook": {
+          "type": "boolean",
+          "description": "Whether the CLI gets the managed instructions through its own channel.",
+          "default": false
+        },
+        "deferred_tool_list": {
+          "type": "boolean",
+          "description": "Whether the CLI starts the relay at startup and lists its tools only on the first turn.",
+          "default": false
+        },
+        "reconnect_command": {
+          "type": "string",
+          "description": "What a person types in the CLI to reload its MCP servers."
+        },
+        "project_guest": {
+          "type": "string",
+          "description": "The client name that identifies a Guest using this CLI's project server."
+        },
+        "entry_args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments that select the shared project entry. A run whose entry cannot be added\nstarts without them.",
+          "default": []
+        }
+      },
+      "description": "How the CLI receives Facade Framework's tools and managed instructions."
     },
     "TrustQuestion": {
       "type": "object",

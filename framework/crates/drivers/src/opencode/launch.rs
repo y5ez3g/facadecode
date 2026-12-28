@@ -394,7 +394,7 @@ mod tests {
 
     use facade_kernel::interface::environment::{owns_wiring_value, remove_run_environment};
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
-    use facade_kernel::interface::mcp::{NativeRelayHost, RUN_CREDENTIAL_ARG};
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
     use serde_json::{Value, json};
 
     use super::*;
@@ -949,14 +949,5 @@ mod tests {
             &servers("mcp", facade_mcp),
         );
         own.given(&[]);
-    }
-
-    /// OpenCode's own executable starts the relay.
-    #[test]
-    fn the_rule_names_the_relay_s_native_host() {
-        assert!(matches!(
-            built_in("opencode").native_relay_chain(),
-            Some([NativeRelayHost::ManagedExecutable])
-        ));
     }
 }

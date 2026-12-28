@@ -8,9 +8,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::Stdio;
 
-use facade_kernel::interface::environment;
 use facade_scenarios::resume::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
@@ -258,9 +257,8 @@ fn start_16_a_session_counts_once_its_cli_saved_it() {
 #[test]
 fn the_session_hook_records_the_session_and_skips_background_jobs() {
     let home = TestHome::new("hooksession");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST), KEEPS_WRITING]);
-    assert!(records_session(&home, "worker", Some(FIRST)));
-    let file = session_file(&home, "a1");
+    let worker = home.start_as("claude", &[KEEPS_WRITING]);
+    let file = session_file(&home, &worker.id);
     let report_session = |session: &str, background: bool| {
         let mut command = home.command(&test_binaries().facade);
         command
@@ -270,11 +268,7 @@ fn the_session_hook_records_the_session_and_skips_background_jobs() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if background {
-            for cli in facade_drivers::catalog().clis() {
-                for name in environment::background_job_variables(cli) {
-                    command.env(name, home.folder());
-                }
-            }
+            command.env("CLAUDE_JOB_DIR", home.folder());
         }
         let mut child = command.spawn().unwrap();
         let written = child.stdin.take().unwrap().write_all(
@@ -291,7 +285,7 @@ fn the_session_hook_records_the_session_and_skips_background_jobs() {
     };
     report_session(SECOND, false);
     assert!(
-        records_session(&home, "worker", Some(SECOND)),
+        records_session(&home, "claude", Some(SECOND)),
         "the session is still recorded"
     );
     let saved = std::fs::read(&file).unwrap();
@@ -354,13 +348,10 @@ fn hooks_report_in_order_even_when_the_first_is_slow() {
 #[test]
 fn the_hook_writes_only_a_session_start_with_a_session_and_never_holds_up_the_cli() {
     let home = TestHome::new("hookinput");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
-    let file = session_file(&home, "a1");
-    assert!(wait_until(secs(10), || std::fs::read_to_string(&file)
-        .is_ok_and(|text| text == format!("{FIRST}\n"))));
-    let start = |id: &str| {
-        format!(r#"{{"hook_event_name":"SessionStart","session_id":"{id}"}}"#).into_bytes()
-    };
+    let worker = home.start_as("claude", &[]);
+    let file = session_file(&home, &worker.id);
+    let start = |id: &str| input("SessionStart", id, json!({})).into_bytes();
+    run_hook(&home, &file, &start(FIRST), &[]);
     for (input, env) in [
         (start(SECOND), vec![("CLAUDE_JOB_DIR", "/tmp/job")]),
         (b"{not json".to_vec(), vec![]),
@@ -426,14 +417,15 @@ fn the_hook_writes_only_a_session_start_with_a_session_and_never_holds_up_the_cl
 #[test]
 fn start_17_a_session_a_subagent_of_muse_code_starts_is_not_the_run_s() {
     let home = TestHome::new("musesubagent");
-    let folder = home.path.join("framework/runs/a1/1f");
-    std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("session");
-    let start = |session: &str| {
-        format!(r#"{{"hook_event_name":"SessionStart","session_id":"{session}"}}"#).into_bytes()
-    };
+    let worker = home.start_as("muse", &[]);
+    let file = session_file(&home, &worker.id);
+    let start = |id: &str| input("SessionStart", id, json!({})).into_bytes();
     run_hook(&home, &file, &start(SECOND), &[("MUSE_SESSION_ID", FIRST)]);
-    assert!(!file.exists(), "a subagent's session is not written");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "",
+        "a subagent's session is not written"
+    );
     run_hook(&home, &file, &start(FIRST), &[("MUSE_SESSION_ID", FIRST)]);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
@@ -441,14 +433,14 @@ fn start_17_a_session_a_subagent_of_muse_code_starts_is_not_the_run_s() {
     );
 }
 
-/// Antigravity's title command writes the conversation its input names, then runs the person's own
-/// title command with the same input, whose output is the title.
+/// Checks that Antigravity's title hook records the conversation ID and passes the same input to
+/// the person's title command. Only that command's output becomes the title. If the hook command
+/// omits the CLI's name and the run has no record, only the person's command runs.
 #[test]
 fn antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own() {
     let home = TestHome::new("agytitle");
-    let folder = home.path.join("framework/runs/a1/1f");
-    std::fs::create_dir_all(&folder).unwrap();
-    let (file, forwarded) = (folder.join("session"), home.project.join("forwarded.json"));
+    let worker = home.start_as("agy", &[]);
+    let forwarded = home.project.join("forwarded.json");
     let input =
         format!(r#"{{"product":"antigravity","conversation_id":"{FIRST}","agent_state":"idle"}}"#);
     // The person's own command, for the shell Antigravity runs it with: sh, or on Windows cmd.exe.
@@ -458,64 +450,84 @@ fn antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own
     let theirs = format!("cat > '{}'; printf 'my title'", forwarded.display());
     #[cfg(windows)]
     let theirs = "<nul set /p =my title".to_string();
-    let mut command = home.command(&test_binaries().facade);
-    command
-        .args(["hook", "title"])
-        .arg(&file)
-        .arg(&theirs)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success() && output.stderr.is_empty(),
-        "{output:?}"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "my title",
-        "only the person's title reaches Antigravity"
-    );
+    let retitle = |file: &Path| {
+        let args = ["title", file.to_str().unwrap(), &theirs];
+        let output = hook(&home, &args, &[], &input);
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "my title",
+            "only the person's title reaches Antigravity"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::read_to_string(&forwarded).unwrap(),
+            input,
+            "the same input"
+        );
+        #[cfg(windows)]
+        let _ = &forwarded;
+    };
+    let file = session_file(&home, &worker.id);
+    retitle(&file);
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         format!("{FIRST}\n")
     );
-    #[cfg(unix)]
-    assert_eq!(
-        std::fs::read_to_string(&forwarded).unwrap(),
-        input,
-        "the same input"
-    );
-    #[cfg(windows)]
-    let _ = (&forwarded, &input);
+    let unknown = home.path.join("framework/runs/a9/1f/session");
+    std::fs::create_dir_all(unknown.parent().unwrap()).unwrap();
+    retitle(&unknown);
+    assert!(!unknown.exists());
+}
+
+/// Checks that after an upgrade, runs started by 0.1.0 or 0.1.1 can still use hook commands that
+/// name neither a Facade home nor a CLI. The hook looks up the CLI in the agent's record, records
+/// each new session and prints nothing (START-17).
+#[test]
+fn start_17_a_hook_command_that_names_no_cli_goes_by_the_agent_s() {
+    let home = TestHome::new("oldhooks");
+    let clis = [
+        "claude", "codex", "copilot", "devin", "muse", "qoder", "kiro-cli", "agy",
+    ];
+    let agents = clis.map(|cli| (cli, home.start_as(cli, &[KEEPS_WRITING])));
+    for id in [FIRST, SECOND] {
+        let session = |cli: &str| match cli {
+            "devin" if id == SECOND => "brave-otter".to_string(),
+            "kiro-cli" => format!("sess_{id}"),
+            _ => id.to_string(),
+        };
+        for (cli, agent) in &agents {
+            let file = session_file(&home, &agent.id);
+            let file = file.to_str().unwrap();
+            let started = input("SessionStart", &session(cli), json!({}));
+            let titled = json!({ "product": "antigravity", "conversation_id": id }).to_string();
+            let (args, input) = match *cli {
+                "agy" => (&["title", file][..], titled),
+                "kiro-cli" => (&["session-start"][..], started),
+                _ => (&["session-start", file][..], started),
+            };
+            let output = hook(&home, args, &[("FACADE_AGENT", &agent.id)], input);
+            assert!(
+                output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
+                "{cli}: {output:?}"
+            );
+        }
+        for (cli, _) in &agents {
+            assert!(
+                records_session(&home, cli, Some(&session(cli))),
+                "{cli}: {}\n{}",
+                inspected_agent(&home, cli)["session"],
+                home.daemon_log()
+            );
+        }
+    }
 }
 
 /// The session a run's hooks record in this file's tests.
 const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
-
-/// Runs `facade hook <args>` from this test, as a CLI's hook runs it, with `env` set and `input` on
-/// standard input.
-fn hook(home: &TestHome, args: &[&str], env: &[(&str, &str)], input: &str) -> Output {
-    let mut command = home.command(&test_binaries().facade);
-    command.arg("hook").args(args).envs(env.iter().copied());
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // A hook may end before it reads its input, as one in a background job of Claude Code does: a
-    // write it no longer takes is no failure.
-    let _ = std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes());
-    child.wait_with_output().unwrap()
-}
 
 /// A hook's input from a CLI: `event` for `session`, with `more`.
 fn input(event: &str, session: &str, more: Value) -> String {
@@ -565,7 +577,7 @@ fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
         &home,
         &["session-start", file],
         &own,
-        &input("SessionStart", SESSION, json!({})),
+        input("SessionStart", SESSION, json!({})),
     );
     assert!(
         started.status.success() && started.stdout.is_empty(),
@@ -709,7 +721,7 @@ fn start_36_kiro_s_shared_hook_reports_only_for_the_run_its_folder_names() {
     let output = hook(
         &home,
         &line,
-        &[("FACADE_RUN", run.to_str().unwrap())],
+        &[agent, ("FACADE_RUN", run.to_str().unwrap())],
         &start,
     );
     assert!(output.status.success(), "{output:?}");
@@ -767,7 +779,7 @@ fn the_prompt_hook_records_the_session_a_prompt_names() {
         &home,
         &["session-prompt", file, "qoder"],
         &own,
-        &input(
+        input(
             "UserPromptSubmit",
             SESSION,
             json!({ "transcript_path": transcript.to_str().unwrap() }),
@@ -853,21 +865,21 @@ fn shell_22_hooks_never_start_facade_and_always_exit_0() {
         !socket_exists(&home.daemon_socket()),
         "a hook started Facade Framework"
     );
-    let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
-    let file = hook_session_file(&home, &ada.id);
+    let claude = home.start_as("claude", &[KEEPS_WRITING]);
+    let file = hook_session_file(&home, &claude.id);
     let job = hook(
         &home,
         &["session-start", file.to_str().unwrap()],
         &[
-            ("FACADE_AGENT", ada.id.as_str()),
+            ("FACADE_AGENT", claude.id.as_str()),
             ("CLAUDE_JOB_DIR", "/tmp/job"),
         ],
-        &input("SessionStart", SESSION, json!({})),
+        input("SessionStart", SESSION, json!({})),
     );
     assert!(job.status.success() && job.stdout.is_empty(), "{job:?}");
     std::thread::sleep(secs(2));
     assert_ne!(
-        inspected_session(&home, "ada"),
+        inspected_session(&home, "claude"),
         SESSION,
         "a background job's session was recorded"
     );

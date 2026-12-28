@@ -6,12 +6,14 @@ mod session;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use facade_base::model::error::ErrorBody;
+use facade_base::process::executable;
 use facade_base::programs::has_native_executable_header;
-use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
     StateSource,
 };
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Profile, Program};
 use regex::Regex;
 use serde::Deserialize;
@@ -50,7 +52,26 @@ impl Program for Driver {
 }
 
 // A run of OpenCode writes nothing into the person's projects or configuration.
-impl Project for Driver {}
+impl Tools for Driver {
+    /// Checks that a second process running the OpenCode executable started the relay. OpenCode
+    /// sessions share the relay, so each call must identify its session in the metadata. The
+    /// recorded ID must be in canonical form.
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        let image = |process| executable(process).ok().flatten();
+        let hosted = matches!(relay.helpers, [host]
+            if image(host).is_some_and(|host| image(relay.cli) == Some(host)));
+        if !hosted {
+            return Ok(RelayOwner::Other);
+        }
+        let named = (relay.meta).and_then(|meta| meta.get("ai.opencode/sessionID")?.as_str());
+        let own = (relay.session).filter(|id| session::session_id(id).as_deref() == Some(*id));
+        Ok(if own.is_some() && named == own {
+            RelayOwner::Run
+        } else {
+            RelayOwner::OtherSession
+        })
+    }
+}
 
 // OpenCode reports a turn whose model call failed as a turn that ended. The error it draws right
 // above the turn's summary, at the end of the conversation over the input box, turns that report
