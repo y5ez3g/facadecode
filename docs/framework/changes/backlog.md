@@ -24,7 +24,6 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | FW-356 | `refactor` | Machines | Keep the daemon's SSH removal with its network code | Proposed |
 | FW-359 | `bugfix` | macOS | Stop logging a refused SIGKILL for a CLI that has just ended | Proposed |
 | FW-420 | `bugfix` | MCP | Keep the agent list accurate when Guests join | Proposed |
-| FW-421 | `refactor` | Messages | Read truncation markers only from CLI rule files | Proposed |
 
 ## Records
 
@@ -392,36 +391,3 @@ while it joins, the list shows the new name. No text changes.
 
 - 2026-12-27 Proposed. Screen-Mac left the fix out of 0.1.2 because no one has reproduced the problem and the
   disconnect or rename would have to occur within a few milliseconds.
-
-### FW-421 · Read truncation markers only from CLI rule files
-
-**Problem.** When Antigravity shortens a long argument, it replaces the beginning with `[Earlier output truncated]`.
-Facade Framework rejects messages, start prompts and input to `type_text` that begin with this marker. The checks
-use two separate definitions of the marker.
-
-- The `type_text` tool checks the truncation markers in all CLI rule files. Antigravity's rule file, `agy.json`,
-  defines its marker in `mcp.truncation_mark`.
-- The checks for messages and start prompts use only the constant `CUT_MARK` in the base crate. It repeats the
-  marker from `agy.json`.
-
-If Antigravity changes its marker or another CLI starts using one, updating the rule files changes only the check in
-`type_text`. The constant also puts CLI-specific behavior in shared code. The drivers own that behavior (ARCH-6).
-
-**Change.** Remove `CUT_MARK` and have callers pass the truncation markers to `check_message_text` in the base
-crate. The daemon and the `facade` program get the markers from `Catalog::truncation_marks` in the kernel, which
-reads them from the CLI rule files. The order of the checks and the error messages stay the same.
-
-**Files.**
-
-- `crates/base/src/model/`: `message.rs` and `terminal.rs`
-- `crates/daemon/src/`, `crates/facade/src/cli.rs` and `crates/kernel/src/runtime/agent/actor/tests/startup.rs`
-
-**Verification.** In CI, a test in `crates/base/src/model/message.rs` passes a marker to `check_message_text` and
-checks that it rejects text beginning with that marker. A new test checks that Facade Framework rejects a message
-beginning with the marker from `agy.json`.
-
-**Visible.** No.
-
-**History.**
-
-- 2026-12-27 Proposed. A review of FW-407 found the duplicate. The change is not part of 0.1.2.
