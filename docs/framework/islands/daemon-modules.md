@@ -17,7 +17,7 @@ page was split from the daemon page because of its size.
 | [native relay bindings](#native-relay-bindings) | `access/relays/` | return values |
 | [lifecycle](#lifecycle) | `records/lifecycle/` | the `LifecycleActivity` trait |
 | [server](#server) | `access/server/` | the `Service` trait |
-| [mcp](#mcp) | `access/mcp/` | the closures in `ActorServices` |
+| [mcp](#mcp) | `access/mcp/` | the `ActorServices` trait |
 
 The [rules between islands](architecture.md#rules-between-islands) apply to all these modules. The server section lists
 additional restrictions under "Never does".

@@ -134,22 +134,22 @@ pub(super) async fn dispatch(
     let deadline = call.arrived + EFFECT_TIMEOUT;
     let response = match tool {
         Tool::SendMessage => {
-            return message_tools::send_verified(relay, &actor, arguments, call, send_turn).await;
+            return message_tools::send_verified(relay, arguments, call, send_turn).await;
         }
         Tool::ReadMessages => return read(relay, &actor, arguments, call).await,
-        Tool::ListAgents => list(relay, &actor, call.arrived + CALL_TIMEOUT).await,
+        Tool::ListAgents => list(relay, call.arrived + CALL_TIMEOUT).await,
         Tool::StartAgent => start(relay, &actor, &arguments, call, deadline).await,
         Tool::StopAgent => {
             let cancel = call.cancellation();
-            let result = stop(relay, &actor, &arguments, deadline, cancel.clone()).await;
+            let result = stop(relay, &arguments, deadline, cancel.clone()).await;
             if cancel.is_requested() && result["reason"] == "cancelled" {
                 return ToolReply::Cancelled;
             }
             result
         }
-        Tool::ReadScreen => screen(relay, &actor, &arguments).await,
-        Tool::TypeText => type_into(relay, &actor, &arguments, false, deadline).await,
-        Tool::PressKeys => type_into(relay, &actor, &arguments, true, deadline).await,
+        Tool::ReadScreen => screen(relay, &arguments).await,
+        Tool::TypeText => type_into(relay, &arguments, false, deadline).await,
+        Tool::PressKeys => type_into(relay, &arguments, true, deadline).await,
     };
     if let Some((output, room)) = effect {
         room.send(output.line(response));
@@ -177,7 +177,7 @@ async fn start(
                 agent_id: actor.reference.agent_id.clone(),
             }),
         });
-        match daemon_call(relay, actor, inspect, None).await {
+        match daemon_call(relay, inspect, None).await {
             Ok(CallResult::Inspected(inspected, colors)) => {
                 size = inspected.agent.size.unwrap_or(size);
                 env = launch_environment(Some(&colors), false);
@@ -210,7 +210,7 @@ async fn start(
         request_id: Some(call.request_id.clone()),
     };
     match result!(
-        daemon_call(relay, actor, DaemonCall::AgentStart(start), Some(deadline)).await,
+        daemon_call(relay, DaemonCall::AgentStart(start), Some(deadline)).await,
         Started
     ) {
         Ok(started) => {
@@ -238,7 +238,7 @@ async fn start(
 /// The part of list_agents' time kept for listing CLIs after the roster has answered.
 const ROSTER_MARGIN: Duration = Duration::from_secs(2);
 
-async fn list(relay: &Relay, actor: &ActorIdentity, deadline: Instant) -> Value {
+async fn list(relay: &Relay, deadline: Instant) -> Value {
     let op = DaemonCall::AgentList(AgentListArgs { scope: None });
     // A machine that never answers would hold the roster past the call's time and lose every row
     // that did answer. The daemon answers by this earlier time with what it has, which leaves
@@ -247,10 +247,7 @@ async fn list(relay: &Relay, actor: &ActorIdentity, deadline: Instant) -> Value 
         .checked_sub(ROSTER_MARGIN)
         .filter(|at| *at > Instant::now())
         .unwrap_or(deadline);
-    match result!(
-        query(relay, actor, op, deadline, Some(answer_by)).await,
-        Listed
-    ) {
+    match result!(query(relay, op, deadline, Some(answer_by)).await, Listed) {
         Ok(listed) => {
             let agents: Vec<_> = listed
                 .agents
@@ -266,13 +263,9 @@ async fn list(relay: &Relay, actor: &ActorIdentity, deadline: Instant) -> Value 
                     started_at: entry.started_at,
                 })
                 .collect();
-            let mut discovered = if let Some(discover) = relay
-                .verified
-                .discover_clis
-                .as_ref()
-                .filter(|_| Instant::now() < deadline)
-            {
-                discover(&actor.reference, &listed.machines, deadline).await
+            let mut discovered = if Instant::now() < deadline {
+                let services = &relay.verified.services;
+                services.discover_clis(&listed.machines, deadline).await
             } else {
                 Default::default()
             };
@@ -312,7 +305,6 @@ async fn list(relay: &Relay, actor: &ActorIdentity, deadline: Instant) -> Value 
 
 async fn stop(
     relay: &Relay,
-    actor: &ActorIdentity,
     arguments: &Map<String, Value>,
     deadline: Instant,
     cancel: Cancel,
@@ -323,7 +315,7 @@ async fn stop(
     };
     let consequence =
         || format!("Could not confirm that {agent} stopped; use read_screen to check");
-    match call_stop(relay, actor, StopArgs { selection }, deadline, cancel).await {
+    match call_stop(relay, StopArgs { selection }, deadline, cancel).await {
         Ok(stopped) => match stopped.items.as_slice() {
             [
                 StopAcceptedItem {
@@ -344,7 +336,7 @@ async fn stop(
     }
 }
 
-async fn screen(relay: &Relay, actor: &ActorIdentity, arguments: &Map<String, Value>) -> Value {
+async fn screen(relay: &Relay, arguments: &Map<String, Value>) -> Value {
     let args = ScreenArgs {
         target: AgentTarget::Selector(text(arguments, "agent")),
         lines: arguments
@@ -353,7 +345,7 @@ async fn screen(relay: &Relay, actor: &ActorIdentity, arguments: &Map<String, Va
             .and_then(|lines| u16::try_from(lines).ok()),
     };
     match result!(
-        daemon_call(relay, actor, DaemonCall::AgentScreen(args), None).await,
+        daemon_call(relay, DaemonCall::AgentScreen(args), None).await,
         Screen
     ) {
         Ok(screen) => envelope::success(json!({
@@ -373,7 +365,6 @@ async fn screen(relay: &Relay, actor: &ActorIdentity, arguments: &Map<String, Va
 
 async fn type_into(
     relay: &Relay,
-    actor: &ActorIdentity,
     arguments: &Map<String, Value>,
     press_keys: bool,
     deadline: Instant,
@@ -393,7 +384,7 @@ async fn type_into(
         target: AgentTarget::Selector(agent.clone()),
         input,
     });
-    match result!(daemon_call(relay, actor, op, Some(deadline)).await, Typed) {
+    match result!(daemon_call(relay, op, Some(deadline)).await, Typed) {
         Ok(_) => envelope::success(json!({})),
         Err(error) => terminal_tools::input_failure(&error),
     }
@@ -466,8 +457,8 @@ async fn read(
         Err(error) => return envelope::refusal(&error).into(),
     };
     let output = call.output.clone().map(|target| InboxOutput { target });
-    let result =
-        (relay.verified.services.read_inbox)(&actor.reference, read, cancel.clone(), output).await;
+    let services = &relay.verified.services;
+    let result = services.read_inbox(read, cancel.clone(), output).await;
     match result {
         Ok(InboxAnswer::Page(result))
             if positive
@@ -531,7 +522,7 @@ async fn inbox_read(
         .any(|address| address.machine.is_some());
     let machines: Vec<MachineIdentity> = if qualified {
         let op = DaemonCall::MachineList(NoArgs {});
-        result!(query(relay, actor, op, deadline, None).await, Machines)
+        result!(query(relay, op, deadline, None).await, Machines)
             .map_err(|error| envelope::tool_error(&error))?
             .machines
             .into_iter()

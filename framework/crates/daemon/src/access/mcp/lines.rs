@@ -402,7 +402,8 @@ mod tests {
     use facade_base::model::agent::{AgentKind, AgentRef};
 
     use super::*;
-    use crate::access::mcp::{ActorIdentity, AuthenticatedActor};
+    use crate::access::mcp::ActorIdentity;
+    use crate::access::mcp::verified::NoDaemon;
 
     fn answered(line: &str) -> Value {
         Relay::for_test()
@@ -410,29 +411,25 @@ mod tests {
             .expect("an answer")
     }
 
-    /// A relay whose actor is verified, so that its calls get as far as their arguments, and whose
-    /// tools must not reach the daemon.
+    /// Provides a verified managed actor so the tests can exercise argument checks.
+    fn managed(receives_terminal_messages: bool) -> NoDaemon {
+        let actor = ActorIdentity {
+            reference: AgentRef {
+                machine_id: "00000000-0000-4000-8000-000000000001".into(),
+                agent_id: "a7".into(),
+            },
+            kind: AgentKind::Managed,
+            receives_terminal_messages,
+        };
+        NoDaemon {
+            actor: Some(actor),
+            ..NoDaemon::default()
+        }
+    }
+
+    /// Creates a relay with a verified actor whose tool calls must never reach the daemon.
     fn rejecting_relay(receives_terminal_messages: bool) -> Relay {
-        let mut relay = Relay::for_test();
-        let services = &mut relay.verified.services;
-        services.authenticate = Box::new(move |_, _, _| {
-            Box::pin(async move {
-                Ok(AuthenticatedActor {
-                    identity: ActorIdentity {
-                        reference: AgentRef {
-                            machine_id: "00000000-0000-4000-8000-000000000001".into(),
-                            agent_id: "a7".into(),
-                        },
-                        kind: AgentKind::Managed,
-                        receives_terminal_messages,
-                    },
-                    acquire: None,
-                })
-            })
-        });
-        services.call =
-            Box::new(|_, _, _, _, _| panic!("a rejected tool call must not reach the daemon"));
-        relay
+        Relay::with_services(managed(receives_terminal_messages).into())
     }
 
     #[test]
@@ -584,27 +581,11 @@ mod tests {
 
     #[test]
     fn every_native_managed_call_requires_its_session_evidence() {
-        let mut relay = rejecting_relay(true);
-        relay.verified.services.authenticate = Box::new(|_, meta, _| {
-            Box::pin(async move {
-                if meta.and_then(|value| value["nativeSession"].as_str()) != Some("own-session") {
-                    return Err(facade_base::model::error::ErrorBody::refused(
-                        "This request does not match the relay's managed session",
-                    ));
-                }
-                Ok(AuthenticatedActor {
-                    identity: ActorIdentity {
-                        reference: AgentRef {
-                            machine_id: "00000000-0000-4000-8000-000000000001".into(),
-                            agent_id: "a7".into(),
-                        },
-                        kind: AgentKind::Managed,
-                        receives_terminal_messages: true,
-                    },
-                    acquire: None,
-                })
-            })
-        });
+        let services = NoDaemon {
+            session: Some("own-session"),
+            ..managed(true)
+        };
+        let relay = Relay::with_services(services.into());
         for (id, meta, reason) in [
             (1, json!({ "nativeSession": "own-session" }), "unsupported"),
             (2, json!({ "nativeSession": "other-session" }), "refused"),
@@ -768,9 +749,8 @@ mod tests {
 
     #[test]
     fn an_unknown_tool_or_invalid_arguments_do_not_establish_an_actor() {
-        let mut relay = Relay::for_test();
-        relay.verified.services.authenticate =
-            Box::new(|_, _, _| panic!("a malformed call cannot authenticate"));
+        // These services panic if a call attempts to authenticate.
+        let relay = Relay::for_test();
         for (tool, arguments) in [
             ("unknown_tool", json!({})),
             ("send_message", json!({"text":"hello"})),

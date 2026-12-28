@@ -18,7 +18,7 @@ use crate::access::mcp::daemon_calls::result;
 use crate::access::mcp::envelope;
 use crate::access::mcp::schema::{Problems, optional, text};
 use crate::access::mcp::verified_tools::ToolReply;
-use crate::access::mcp::{ActorIdentity, Relay, ToolCall};
+use crate::access::mcp::{Relay, ToolCall};
 use crate::bus::{SendControl, SendTurn};
 use crate::records::time_limits;
 
@@ -40,7 +40,6 @@ pub(super) fn check_read(arguments: &Map<String, Value>, problems: &mut Problems
 /// Sends once through the daemon, with the relay's original deadline and request ID.
 pub(super) async fn send_verified(
     relay: &Relay,
-    actor: &ActorIdentity,
     arguments: Map<String, Value>,
     call: &ToolCall,
     send_turn: Option<SendTurn>,
@@ -79,19 +78,16 @@ pub(super) async fn send_verified(
     drop(arguments);
     facade_base::test_points::gate_for_test("mcp-writing-send");
     facade_base::test_points::gate_for_test("mcp-before-send");
-    let sent = (relay.verified.services.call)(
-        &actor.reference,
-        DaemonCall::AgentSend(args),
-        SendControl {
-            deadline: Some(send_deadline),
-            admission: turn.map(|turn| relay.send_order.admitted(turn)),
-            relay: call.output.as_ref().map(|output| output.link.clone()),
-            ..SendControl::default()
-        },
-        cancel.clone(),
-        None,
-    )
-    .await;
+    let control = SendControl {
+        deadline: Some(send_deadline),
+        admission: turn.map(|turn| relay.send_order.admitted(turn)),
+        relay: call.output.as_ref().map(|output| output.link.clone()),
+        ..SendControl::default()
+    };
+    let services = &relay.verified.services;
+    let sent = services
+        .call(DaemonCall::AgentSend(args), control, cancel.clone(), None)
+        .await;
     match result!(sent, Sent) {
         Ok(sent) => sent_result(*sent).into(),
         Err(error) if cancel.is_requested() && error.data.reason == "cancelled" => {

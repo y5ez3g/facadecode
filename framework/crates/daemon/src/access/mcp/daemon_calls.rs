@@ -8,7 +8,7 @@ use facade_base::api_v1::{
 };
 
 use crate::access::calls::CallResult;
-use crate::access::mcp::{ActorIdentity, Relay};
+use crate::access::mcp::Relay;
 use crate::bus::SendControl;
 use crate::request::Cancel;
 
@@ -17,33 +17,28 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) async fn call(
     relay: &Relay,
-    actor: &ActorIdentity,
     operation: DaemonCall,
     deadline: Option<Instant>,
 ) -> Result<CallResult, api_v1::ErrorBody> {
-    (relay.verified.services.call)(
-        &actor.reference,
-        operation,
-        SendControl {
-            deadline,
-            ..SendControl::default()
-        },
-        Cancel::default(),
-        None,
-    )
-    .await
+    let control = SendControl {
+        deadline,
+        ..SendControl::default()
+    };
+    let services = &relay.verified.services;
+    services
+        .call(operation, control, Cancel::default(), None)
+        .await
 }
 
 /// Calls the daemon for at most `deadline`. With `answer_by`, an operation that can answer in part,
 /// such as the roster, answers by then.
 pub(super) async fn query(
     relay: &Relay,
-    actor: &ActorIdentity,
     operation: DaemonCall,
     deadline: Instant,
     answer_by: Option<Instant>,
 ) -> Result<CallResult, api_v1::ErrorBody> {
-    tokio::time::timeout_at(deadline.into(), call(relay, actor, operation, answer_by))
+    tokio::time::timeout_at(deadline.into(), call(relay, operation, answer_by))
         .await
         .map_err(|_| {
             api_v1::ErrorBody::failed(
@@ -75,14 +70,12 @@ pub(super) use result;
 /// MCP-10: An accepted job outlives the tool call that requested it.
 pub(super) async fn call_stop(
     relay: &Relay,
-    actor: &ActorIdentity,
     args: StopArgs,
     deadline: Instant,
     cancel: Cancel,
 ) -> Result<BatchStopAccepted, api_v1::ErrorBody> {
     let (send, mut received) = tokio::sync::oneshot::channel();
-    let waiting = (relay.verified.services.call)(
-        &actor.reference,
+    let waiting = relay.verified.services.call(
         DaemonCall::AgentStop(args),
         SendControl {
             deadline: Some(deadline),

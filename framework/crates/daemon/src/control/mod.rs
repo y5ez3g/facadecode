@@ -14,7 +14,7 @@ mod stop;
 // Guests, the agents that Facade Framework did not start.
 mod guests;
 
-pub(crate) use guests::{GuestJoin, RelayProcess};
+pub(crate) use guests::GuestJoin;
 pub(crate) use launch::{check_size, launch_environment};
 pub(crate) use runs::RecoveryProgress;
 

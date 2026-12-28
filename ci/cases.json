@@ -557,7 +557,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:570",
-        "framework/crates/daemon/src/access/mcp/lines.rs:451",
+        "framework/crates/daemon/src/access/mcp/lines.rs:448",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
@@ -2758,7 +2758,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/protocol.rs:592",
-        "framework/crates/daemon/src/access/mcp/lines.rs:631"
+        "framework/crates/daemon/src/access/mcp/lines.rs:612"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2773,7 +2773,7 @@
       "existing_tests": [
         "framework/tests/tests/mcp.rs:1093",
         "framework/tests/tests/mcp.rs:570",
-        "framework/crates/daemon/src/access/mcp/lines.rs:451",
+        "framework/crates/daemon/src/access/mcp/lines.rs:448",
         "framework/crates/base/src/texts/instructions.rs:193",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
@@ -2863,7 +2863,7 @@
       "existing_tests": [
         "framework/tests/tests/guests.rs:308",
         "framework/tests/tests/guests.rs:218",
-        "framework/crates/daemon/src/access/mcp/lines.rs:439",
+        "framework/crates/daemon/src/access/mcp/lines.rs:436",
         "framework/tests/tests/mcp.rs:1093"
       ],
       "test": {
@@ -3565,7 +3565,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/lifecycle.rs:1214",
-        "framework/crates/daemon/src/access/mcp/mod.rs:497"
+        "framework/crates/daemon/src/access/mcp/mod.rs:476"
       ]
     },
     {

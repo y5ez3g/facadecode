@@ -30,16 +30,9 @@ use crate::records::{GuestRecord, GuestTable, log};
 
 use roster::Roster;
 
-/// A relay process: its pid and birth together belong to it alone.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RelayProcess {
-    pub(crate) pid: u32,
-    pub(crate) birth: String,
-}
-
 /// A guest's verified relay and the details it supplied on this connection.
 pub(crate) struct GuestJoin {
-    pub(crate) process: RelayProcess,
+    pub(crate) process: ProcessIdentity,
     pub(crate) app: Option<String>,
     /// The relay's directory for display.
     pub(crate) cwd: Option<String>,
@@ -138,7 +131,7 @@ impl Guests {
     }
 
     /// The member whose relay is `relay`.
-    fn member_of(&self, relay: &RelayProcess) -> Option<String> {
+    fn member_of(&self, relay: &ProcessIdentity) -> Option<String> {
         self.roster
             .lock()
             .unwrap()
@@ -173,7 +166,7 @@ impl Guests {
     }
 
     /// Lets go of the member whose relay is `relay`: the member it was, if any.
-    fn end_member(&self, relay: &RelayProcess) -> Option<String> {
+    fn end_member(&self, relay: &ProcessIdentity) -> Option<String> {
         self.roster
             .lock()
             .unwrap()
@@ -256,7 +249,7 @@ fn guest_info(record: &GuestRecord) -> ManagedAgent {
 }
 
 /// The session a member's record names: its relay process.
-fn member_session(relay: &RelayProcess) -> String {
+fn member_session(relay: &ProcessIdentity) -> String {
     format!("{}{}-{}", roster::MEMBER_PREFIX, relay.pid, relay.birth)
 }
 

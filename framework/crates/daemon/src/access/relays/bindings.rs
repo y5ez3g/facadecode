@@ -3,7 +3,6 @@
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{self, ProcessIdentity};
 
-use crate::control::RelayProcess;
 use crate::records::NativeRelayTable;
 use facade_kernel::runtime::RunIdentity;
 
@@ -22,17 +21,13 @@ impl Bindings {
 
     pub(super) fn remember(
         &self,
-        relay: &RelayProcess,
+        relay: &ProcessIdentity,
         run: &RunIdentity,
     ) -> Result<(), ErrorBody> {
-        let relay = ProcessIdentity {
-            pid: relay.pid,
-            birth: relay.birth.clone(),
-        };
         let saved = self
             .table
             .keep(
-                &relay,
+                relay,
                 &crate::records::NativeRelayBinding {
                     agent_id: run.agent_id.clone(),
                     process: run.process.clone(),
@@ -62,12 +57,9 @@ pub(super) struct Ancestry {
 }
 
 impl Ancestry {
-    pub(super) fn new(relay: &RelayProcess) -> Self {
+    pub(super) fn new(relay: &ProcessIdentity) -> Self {
         Self {
-            relay: ProcessIdentity {
-                pid: relay.pid,
-                birth: relay.birth.clone(),
-            },
+            relay: relay.clone(),
             parents: Vec::new(),
             reached_end: false,
             unreadable: false,
@@ -118,11 +110,7 @@ mod tests {
     #[test]
     fn a_run_is_found_anywhere_above_its_relay() {
         let own = process::own_identity().unwrap();
-        let relay = RelayProcess {
-            pid: own.pid,
-            birth: own.birth.clone(),
-        };
-        let mut ancestry = Ancestry::new(&relay);
+        let mut ancestry = Ancestry::new(&own);
         assert_eq!(ancestry.position(own.pid), None, "the relay itself");
         assert_eq!(ancestry.may_include(own.pid), ancestry.unreadable);
         let all = ancestry.parents.clone();
@@ -131,7 +119,7 @@ mod tests {
             process::parent_identity(&own).unwrap().as_ref()
         );
         for (at, process) in all.iter().enumerate() {
-            let mut fresh = Ancestry::new(&relay);
+            let mut fresh = Ancestry::new(&own);
             assert_eq!(fresh.position(process.pid), Some(at));
             assert_eq!(fresh.parents, all[..=at], "nothing above it is read");
             assert_eq!(ancestry.position(process.pid), Some(at));

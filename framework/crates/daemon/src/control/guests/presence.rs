@@ -5,9 +5,10 @@ use std::sync::atomic::AtomicBool;
 
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::ErrorBody;
+use facade_base::process::ProcessIdentity;
 use facade_base::test_points::{gate_for_test, mark_for_test};
 
-use crate::control::guests::{GuestJoin, RelayProcess};
+use crate::control::guests::GuestJoin;
 use crate::control::{Control, launch};
 use crate::records::log;
 
@@ -55,12 +56,12 @@ impl Control {
     }
 
     /// Returns the Guest ID for `relay` if it has joined.
-    pub(crate) fn guest_of(&self, relay: &RelayProcess) -> Option<String> {
+    pub(crate) fn guest_of(&self, relay: &ProcessIdentity) -> Option<String> {
         self.guests.member_of(relay)
     }
 
     /// Ends the Guest associated with `relay`, if any.
-    pub(crate) fn end_relay_guest(&self, relay: &RelayProcess) {
+    pub(crate) fn end_relay_guest(&self, relay: &ProcessIdentity) {
         if let Some(id) = self.guests.end_member(relay) {
             self.end_listed_guest(&id);
         }

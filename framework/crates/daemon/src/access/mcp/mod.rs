@@ -30,15 +30,13 @@ use crate::records::RelayLink;
 use crate::request::Cancel;
 use facade_base::api_v1::from_json;
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::process::ProcessIdentity;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub(super) use inbox_page::project_inbox;
 pub(super) use replies::{InboxAnswer, InboxOutput};
-pub(super) use verified::{
-    ActorCall, ActorFuture, ActorIdentity, ActorServices, Authenticate, AuthenticatedActor,
-    DiscoverClis, ReadInbox, VerifyRun,
-};
+pub(super) use verified::{ActorFuture, ActorIdentity, ActorServices, AuthenticatedActor};
 
 pub(super) type PresenceLease = Box<dyn Send + Sync>;
 
@@ -119,9 +117,8 @@ impl RelayHelloParams {
 /// One relay connection, shared by the tasks that answer its lines.
 pub(super) struct Relay {
     hello: RelayHelloParams,
-    /// The relay's process and when it started: together they name its calls at every daemon.
-    pid: u32,
-    birth: String,
+    /// The relay's process identity. Its process ID and start time form part of each request ID.
+    process: ProcessIdentity,
     /// The actor its calls act for, and the daemon services that verify and reach it.
     verified: verified::Verified,
     /// Request IDs not yet answered. Message calls can receive cancellations.
@@ -140,28 +137,21 @@ struct Presence {
 }
 
 impl Relay {
-    /// The relay whose `hello` came from process `pid`, started at `birth`. Its tools reach the
-    /// daemon through `services`, as the actor they verify.
+    /// Creates a relay for the `hello` sent by `process`. Its tools use `services` to verify the
+    /// actor and call the daemon on the actor's behalf.
     pub(super) fn of_verified(
         hello: RelayHelloParams,
-        pid: u32,
-        birth: String,
-        services: ActorServices,
+        process: ProcessIdentity,
+        services: Arc<dyn ActorServices>,
     ) -> Relay {
         Relay {
             hello,
-            pid,
-            birth,
+            process,
             verified: verified::Verified::new(services),
             requests: in_flight::Requests::default(),
             send_order: Arc::default(),
             presence: Mutex::new(Some(Presence::default())),
         }
-    }
-
-    pub(super) fn with_cli_discovery(mut self, discover_clis: DiscoverClis) -> Self {
-        self.verified.discover_clis = Some(discover_clis);
-        self
     }
 
     /// The agent its CLI runs as, for a measurement build's records; empty for a guest.
@@ -342,9 +332,10 @@ struct ToolCall {
 impl ToolCall {
     fn of(relay: &Relay, id: &Value, arrived: Instant, replay: lines::Replay) -> ToolCall {
         let key = id.to_string();
+        let ProcessIdentity { pid, birth } = &relay.process;
         ToolCall {
             id: id.as_str().map_or_else(|| key.clone(), str::to_string),
-            request_id: format!("facade-{}-{}-{key}", relay.pid, relay.birth),
+            request_id: format!("facade-{pid}-{birth}-{key}"),
             registration: None,
             arrived,
             replay,
@@ -381,8 +372,12 @@ fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Val
 
 #[cfg(test)]
 impl Relay {
-    /// A relay whose tools reach no daemon, as unit tests have none.
+    /// Creates a relay for tests that run without a daemon.
     fn for_test() -> Relay {
+        Relay::with_services(verified::NoDaemon::default().into())
+    }
+
+    fn with_services(services: Arc<verified::NoDaemon>) -> Relay {
         let hello = RelayHelloParams {
             relay: RELAY_CONTRACT,
             args: Vec::new(),
@@ -390,17 +385,11 @@ impl Relay {
             cwd: None,
             reconnect: false,
         };
-        let services = ActorServices {
-            authenticate: Box::new(|_, _, _| {
-                Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
-            }),
-            call: Box::new(|_, _, _, _, _| Box::pin(async { panic!("unit tests have no daemon") })),
-            read_inbox: Box::new(|_, _, _, _| {
-                Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
-            }),
-            verify_run: Box::new(|_, _, _| Box::pin(async { Ok(VerifiedRun::default()) })),
+        let process = ProcessIdentity {
+            pid: 7,
+            birth: "1".to_string(),
         };
-        Relay::of_verified(hello, 7, "1".to_string(), services)
+        Relay::of_verified(hello, process, services)
     }
 }
 
@@ -441,24 +430,14 @@ mod tests {
             RelayEvent::Listed,
             RelayEvent::Reconnected,
         ] {
-            let mut relay = Relay::for_test();
-            relay.hello.reconnect = first == RelayEvent::Reconnected;
             let lease = Arc::new(());
-            let events = Arc::new(Mutex::new(Vec::new()));
-            relay.verified.services.verify_run = {
-                let (lease, events) = (lease.clone(), events.clone());
-                Box::new(move |_, _, event| {
-                    events.lock().unwrap().push(event);
-                    let lease = lease.clone();
-                    Box::pin(async move {
-                        Ok(VerifiedRun {
-                            instructions: None,
-                            acquire: Some(Box::new(move || Some(Box::new(lease)))),
-                        })
-                    })
-                })
-            };
-            // The test and the callback each keep one.
+            let services = Arc::new(verified::NoDaemon {
+                lease: Some(lease.clone()),
+                ..verified::NoDaemon::default()
+            });
+            let mut relay = Relay::with_services(services.clone());
+            relay.hello.reconnect = first == RelayEvent::Reconnected;
+            // The test and the services each hold one reference.
             assert_eq!(Arc::strong_count(&lease), 2);
             if first == RelayEvent::Initialized {
                 let line = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
@@ -470,7 +449,7 @@ mod tests {
             assert_eq!(Arc::strong_count(&lease), 3, "{first:?}");
             relay.hold_verified_presence(RelayEvent::Listed, None).await;
             assert_eq!(Arc::strong_count(&lease), 3, "a later listing adds nothing");
-            assert_eq!(*events.lock().unwrap(), [first]);
+            assert_eq!(*services.events.lock().unwrap(), [first]);
             relay.close_presence();
             assert_eq!(Arc::strong_count(&lease), 2);
         }

@@ -409,9 +409,9 @@ Project preparation holds MCP and hook files separately, with the same per-file 
    [Start](../../../framework/crates/daemon/src/control/start.rs) (`Control::start_in`)
 2. **ARCH-2** **An island reports to its parent or to another island that uses it.** It can return a value, as when the
    kernel's `runtime` returns a stream of `Event` values to the daemon. It can send events on a channel supplied by the
-   recipient. It can call a method of a trait the recipient implements, such as the server's `Service`, the runtime's
-   `Ledger` or the lifecycle's `LifecycleActivity`. It can also call a closure supplied by the recipient, such as one of
-   the closures in the MCP server's `ActorServices` or the handler for requests from other machines.
+   recipient. It can call a method on a trait that the recipient implements. Examples include the server's `Service`,
+   the MCP server's `ActorServices`, the runtime's `Ledger` and the lifecycle's `LifecycleActivity`. It can also call a
+   closure that the recipient supplies, such as the handler for requests from other machines.
 3. **ARCH-3** **Every piece of data has one owner.** Fields are private. Store owns SQL, migrations and transactions on
    one connection. Each island in the daemon uses its table handle. The coordinating island decides when to publish a
    committed result. Every file and folder in the home has one owner. [Storage](daemon.md#storage-format-and-migrations)
