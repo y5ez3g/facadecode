@@ -32,7 +32,6 @@ use crate::runtime::runs::RunRequest;
 pub(super) use folder::RunFiles;
 pub(crate) use folder::note_automatic_trust;
 pub use program::{ProgramRequest, ResolvedProgram};
-pub use session::SessionUpdate;
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
 /// Owns preparation's folders and the uses of project files. Its locks are leaves.
@@ -376,19 +375,20 @@ impl Preparation {
         Some(folder::session_file(&folder))
     }
 
-    /// Reads the current run's session file once and compares the reported session ID with
-    /// `recorded`. A missing or unreadable file leaves the session unchanged. Logs a warning if the
-    /// file is unreadable.
-    pub(crate) async fn session_update(&self, id: &str, recorded: Option<&str>) -> SessionUpdate {
+    /// Reads the current run's session file once. Returns the reported session ID or `None` if the
+    /// report indicates that there is no saved session. Returns `recorded` if the file is missing
+    /// or unreadable and logs a warning if it is unreadable.
+    pub(crate) async fn current_session(
+        &self,
+        id: &str,
+        recorded: Option<String>,
+    ) -> Option<String> {
         let Some(folder) = folder::find(&self.folders, id) else {
-            return SessionUpdate::Unchanged;
+            return recorded;
         };
-        match session::read(id, folder::session_file(&folder), &mut false).await {
-            Some(session) if session.as_deref() != recorded => {
-                session.map_or(SessionUpdate::Cleared, SessionUpdate::Changed)
-            }
-            _ => SessionUpdate::Unchanged,
-        }
+        session::read(id, folder::session_file(&folder), &mut false)
+            .await
+            .unwrap_or(recorded)
     }
 
     /// Configuration notes recorded in the current run's private folder.
@@ -726,6 +726,32 @@ mod tests {
         assert_eq!(folder::find(&runs, "a1"), Some(folder.clone()));
         preparation.replace_folders("a1", &second).unwrap();
         assert!(folder::find(&runs, "a1").is_some_and(|found| found != folder));
+    }
+
+    /// START-16. A recovered agent keeps its recorded session ID if the run folder or report is
+    /// missing or the report is invalid. An empty report clears the ID. A valid report supplies the
+    /// current ID.
+    #[tokio::test]
+    async fn start_16_a_recovered_agent_keeps_its_session_without_a_report() {
+        const SAVED: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const OTHER: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        let home = facade_base::test_support::TestFolder::new("preparation-current-session");
+        let preparation = preparation(&home);
+        let current = || preparation.current_session("a1", Some(SAVED.into()));
+        assert_eq!(current().await.as_deref(), Some(SAVED), "no run folder");
+        let run = home.join("framework/runs/a1/run");
+        std::fs::create_dir_all(&run).unwrap();
+        assert_eq!(current().await.as_deref(), Some(SAVED), "no report");
+        let (saved, other) = (format!("{SAVED}\n"), format!("{OTHER}\n"));
+        for (report, session) in [
+            ("not a session", Some(SAVED)),
+            (saved.as_str(), Some(SAVED)),
+            (other.as_str(), Some(OTHER)),
+            ("", None),
+        ] {
+            std::fs::write(folder::session_file(&run), report).unwrap();
+            assert_eq!(current().await.as_deref(), session, "{report:?}");
+        }
     }
 
     /// For a CLI defined by a rule file alone, the resume command must pass back the session ID

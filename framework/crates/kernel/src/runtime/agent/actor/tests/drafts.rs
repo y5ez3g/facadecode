@@ -1904,7 +1904,9 @@ async fn recovered_actor(
         log: None,
         restart_size: resume,
     });
-    actor.begin(true, false, TerminalColors::default()).await;
+    actor
+        .begin(Begins::Recovered, TerminalColors::default())
+        .await;
     read_output(&mut actor, &mut cli, shown.as_bytes()).await;
     advance_delivery(&mut actor, 400).await;
     (actor, cli)
@@ -1919,8 +1921,10 @@ async fn msg_39_an_escape_is_settled_while_nothing_else_happens() {
     let room = Arc::clone(&actor.links.room);
     let (send, commands) = mpsc::channel(4);
     let actor = tokio::spawn(async move {
-        let colors = TerminalColors::default();
-        actor.run(commands, false, false, colors).await;
+        let begins = Begins::New {
+            allow_auto_trust: false,
+        };
+        actor.run(commands, begins, TerminalColors::default()).await;
         actor
     });
     for key in [b"\x12", b"\x1b"] {

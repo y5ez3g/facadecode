@@ -18,7 +18,7 @@ use tokio::time::Instant;
 
 use super::agent::{self, ActorStart, AgentCommand, FIRST_RUN, Kept, ScreenStart, StateStart};
 use super::events::Reporter;
-use super::runs::{FirstRead, KeeperOnly, RunEvent, SessionUpdate};
+use super::runs::{FirstRead, KeeperOnly, RunEvent};
 use super::{
     EndCause, Events, Installed, Left, RunCredential, RunEnd, RunId, Runtime, StartSlot, Status,
     exit_sink, log,
@@ -191,8 +191,8 @@ pub struct Recovered {
 pub struct RecoveredFacts {
     /// The state of the agent's run.
     pub run: RecoveredRun,
-    /// The session update to apply to the agent's record, if any.
-    pub session: SessionUpdate,
+    /// The session ID to store in the recovered agent's record, or `None` to clear it.
+    pub session: Option<String>,
 }
 
 /// What a recovered agent's run is at.
@@ -341,9 +341,9 @@ impl Runtime {
         let running = exit.is_none();
         let captures = running && runs.captures(&id);
         let session = if captures {
-            runs.session_update(&id, record.session.as_deref()).await
+            runs.current_session(&id, record.session.clone()).await
         } else {
-            SessionUpdate::Unchanged
+            record.session.clone()
         };
         let mut kept = tokio::task::spawn_blocking({
             let folder = folder.clone();

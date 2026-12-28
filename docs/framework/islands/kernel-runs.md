@@ -100,8 +100,9 @@ A run reports five events:
     contains a `RunRequest` with the checked program, the optional session to resume, the YOLO setting and the
     instructions for the CLI. The outer `LaunchRequest` holds the terminal size and colors along with a `StartSlot`.
   - `Started::install()` and `Recovered::install(SavedRun)` give an `Installed`. `SavedRun` adds the session, the launch
-    command, the relay credential and the startup slot that the daemon's records hold. `RecoveredFacts` says whether the
-    run is running, still has output to read or ended, and how its session differs from the recorded one.
+    command, the relay credential and the startup slot that the daemon's records hold. `RecoveredFacts` tells the daemon
+    whether the run is active, has final output left to read or has ended. It also gives the session ID, if any, to
+    store in the agent's record.
   - `Installed::agent()` and `status()` read it. `hold_for_prompt(text) -> PromptHold` keeps the first place for a start
     prompt: `wait_ready()` waits for the CLI's tools, and `enqueue(number, said, due)` gives the held text to the
     typist. Dropping the hold gives the place up.
@@ -111,8 +112,8 @@ A run reports five events:
     keeper start the next run, and the ended screen stays until that is installed. `DrainedRun::remove()` tells the
     viewers and deletes the screen and run folders.
   - `Agent::enqueue(PendingMessage)` returns once the current run took the message, or says that it was due or the run
-    ended. The typist settles a message it took. `enqueue_start_prompt(PendingMessage)` does so for the start prompt
-    that a recovered agent is still owed, before every other message.
+    ended. The typist settles a message it took. `start_prompt` marks a recovered agent's pending start prompt. The
+    typist enters it before any other queued message.
   - `Agent::type_in(Typing, InputWait)` returns once the typing reached the terminal, and `write_raw(keys, InputWait)`
     once the run took the keys. `InputWait` says whether input without room is refused, waits, or waits until it is
     cancelled. `read_screen(lines)`, `inspect()` and `attach(View) -> Viewer` read the screen. A `Viewer` has a
@@ -162,9 +163,10 @@ A run reports five events:
     was asked); `stop_in_progress(id, run)`; `creator_stopped(id, process)`, from the keeper's receipt; `holds_ended()`;
     `release(id)`; `retire_files(id)`, once the last session is read or a daemon starts and finds the agent ended;
     `abandon(id)`; `remove(id)`; `remove_folders(id)`.
-  - Sessions: `session_report_path(id)`, `captures(id)` and `session_update(id, recorded) -> SessionUpdate`. The last
-    method compares the session ID reported by the CLI with `recorded`. `runtime` starts a `Follower` for each
-    installed run whose CLI reports its session.
+  - Sessions: `session_report_path(id)`, `captures(id)` and `current_session(id, recorded) -> Option<String>`.
+    `current_session` returns the reported session ID or `None` if the report indicates that there is no saved session.
+    If the report is missing or unreadable, it returns `recorded`. `runtime` starts a `Follower` for each installed run
+    whose CLI reports its session.
   - Recovery: `take_back(&HeldAgent) -> PtyMaster`, `register_recovered(..)`, `restore_credential(..)`,
     `take_keeper_only(HeldAgent, KeeperOnly::{Unreadable, NoRecord})`, `delete_folders_without_records(&kept)`,
     `release_unused_project_files()`.
@@ -276,7 +278,7 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   `prepare(id, &RunRequest) -> Result<PreparedRun, ErrorBody>`,
   `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
   `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
-  `session_report_path`, `session_update`, `launch_notes`, `captures`; the type `RunFiles`. For
+  `session_report_path`, `current_session`, `launch_notes`, `captures`; the type `RunFiles`. For
   `runtime`: `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and
   `finished()`, where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate
   `before-placed-retire` is passed only when a run that used a 0.0.1 plugin lets go of it.

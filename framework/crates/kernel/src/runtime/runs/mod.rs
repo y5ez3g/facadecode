@@ -47,7 +47,7 @@ use preparation::Preparation;
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
 pub(crate) use preparation::{FirstRead, Follower, SessionReport, note_automatic_trust};
-pub use preparation::{ProgramRequest, ResolvedProgram, SessionUpdate};
+pub use preparation::{ProgramRequest, ResolvedProgram};
 
 /// The details of a run, including the program, its working folder, the optional session to resume
 /// and who requested the run.
@@ -513,10 +513,15 @@ impl Runs {
         }
     }
 
-    /// Reads the session report for agent `id` once and compares the reported session ID with
-    /// `recorded`.
-    pub(crate) async fn session_update(&self, id: &str, recorded: Option<&str>) -> SessionUpdate {
-        self.preparation.session_update(id, recorded).await
+    /// Returns the session ID that the CLI reports for agent `id`, or `None` if the report
+    /// indicates that there is no saved session. Returns `recorded` if the report is missing or
+    /// unreadable.
+    pub(crate) async fn current_session(
+        &self,
+        id: &str,
+        recorded: Option<String>,
+    ) -> Option<String> {
+        self.preparation.current_session(id, recorded).await
     }
 
     /// Notes recorded in the current run's private folder.

@@ -1567,9 +1567,9 @@ impl Bus {
             text: self.message_text(message),
             said: submission_of(message),
             due,
+            start_prompt: first,
         };
         let handed = match to.runs() {
-            Ok(runs) if first => runs.enqueue_start_prompt(pending).await,
             Ok(runs) => runs.enqueue(pending).await,
             Err(_) => Err(DeliveryFailure::Ended),
         };

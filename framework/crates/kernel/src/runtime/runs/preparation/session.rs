@@ -82,17 +82,6 @@ pub(crate) enum SessionReport {
     Confirmed,
 }
 
-/// How the session that a recovered agent's CLI reports differs from the recorded one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionUpdate {
-    /// It does not, or the CLI reports none to go by.
-    Unchanged,
-    /// The CLI has no session any more.
-    Cleared,
-    /// The session ID reported by the CLI when it differs from the recorded ID.
-    Changed(String),
-}
-
 /// Follows one run's session until the run ends.
 pub(crate) struct Follower {
     ended: watch::Sender<bool>,

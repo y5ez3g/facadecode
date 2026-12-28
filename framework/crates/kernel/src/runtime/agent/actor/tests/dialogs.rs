@@ -1916,7 +1916,8 @@ async fn muse_wait_stays_settled_through_clean_handover() {
         log: None,
         restart_size: None,
     });
-    new.begin(true, false, TerminalColors::default()).await;
+    new.begin(Begins::Recovered, TerminalColors::default())
+        .await;
     new.read_screen_status();
     assert_eq!(new.read_screen_input().info.state, InputState::Usable);
 
@@ -2022,7 +2023,8 @@ async fn muse_active_question_survives_replay(
         log: replayed.log,
         restart_size: None,
     });
-    new.begin(true, false, TerminalColors::default()).await;
+    new.begin(Begins::Recovered, TerminalColors::default())
+        .await;
     // MSG-30. The question the run reported before the restart still holds the message.
     assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
     let _settled = queue_a_message(

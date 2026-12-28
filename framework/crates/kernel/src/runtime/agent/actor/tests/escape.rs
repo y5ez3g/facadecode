@@ -10,9 +10,10 @@ async fn the_actor_releases_an_expired_escape_reply_without_other_activity() {
     let room = Arc::clone(&actor.links.room);
     let (send, commands) = mpsc::channel(4);
     let actor = tokio::spawn(async move {
-        actor
-            .run(commands, false, false, TerminalColors::default())
-            .await;
+        let begins = Begins::New {
+            allow_auto_trust: false,
+        };
+        actor.run(commands, begins, TerminalColors::default()).await;
         actor
     });
     let prefix_written = room.notified();

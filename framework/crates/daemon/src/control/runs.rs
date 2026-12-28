@@ -42,8 +42,7 @@ use facade_kernel::interface::entries;
 use facade_kernel::interface::history::SavedSession;
 use facade_kernel::runtime::{
     DaemonEnd, Event, Events, Installed, KeeperReports, KnownAgent, KnownAgents, Receipt,
-    Recovered, RecoveredRun, Recovery, RunCredential, RunEnd, RunId, SavedRun, SessionUpdate,
-    StartSlot,
+    Recovered, RecoveredRun, Recovery, RunCredential, RunEnd, RunId, SavedRun, StartSlot,
 };
 use tokio::sync::{OnceCell, broadcast};
 
@@ -226,12 +225,8 @@ impl Control {
             });
             slot = starting.then(|| StartSlot::new(self.startup_slots.restore()));
         }
-        let session = match &facts.session {
-            SessionUpdate::Unchanged => record.session.clone(),
-            SessionUpdate::Cleared => None,
-            SessionUpdate::Changed(session) => Some(session.clone()),
-        };
-        if session != record.session {
+        if facts.session != record.session {
+            let session = facts.session.clone();
             match blocking_in_place(|| self.records.store().record_session(&id, session.as_deref()))
             {
                 Ok(()) => record.session = session,

@@ -101,21 +101,35 @@ pub(super) struct Links {
     pub(super) tools_connections: watch::Receiver<ToolsConnections>,
 }
 
+/// How the actor's first run begins.
+enum Begins {
+    /// A new run. Facade Framework may answer the CLI's trust prompt only if `allow_auto_trust` is
+    /// `true`.
+    New { allow_auto_trust: bool },
+    /// A recovered run, which may still be in progress or may have ended. Facade Framework never
+    /// answers its trust prompt.
+    Recovered,
+}
+
 /// Builds the actor from `start` and runs it on its own task.
 pub(super) fn spawn(
     start: ActorStart,
     links: Links,
     commands: mpsc::Receiver<AgentCommand>,
 ) -> anyhow::Result<()> {
-    let (colors, allow_auto_trust) = (start.colors, start.allow_auto_trust);
-    let recovered = !matches!(start.screen, ScreenStart::New(_));
+    let colors = start.colors;
+    let begins = match start.screen {
+        ScreenStart::New(_) => Begins::New {
+            allow_auto_trust: start.allow_auto_trust,
+        },
+        ScreenStart::Recovered { .. } | ScreenStart::Released => Begins::Recovered,
+    };
+    let recovered = matches!(begins, Begins::Recovered);
     let mut actor = new_actor(start, links, recovered)?;
     // The status shows the state from the start.
     actor.record_state();
     tokio::spawn(async move {
-        actor
-            .run(commands, recovered, allow_auto_trust, colors)
-            .await;
+        actor.run(commands, begins, colors).await;
     });
     Ok(())
 }
@@ -457,11 +471,10 @@ impl Actor {
     async fn run(
         &mut self,
         mut commands: mpsc::Receiver<AgentCommand>,
-        recovered: bool,
-        allow_auto_trust: bool,
+        begins: Begins,
         colors: TerminalColors,
     ) {
-        Box::pin(self.begin(recovered, allow_auto_trust, colors)).await;
+        Box::pin(self.begin(begins, colors)).await;
         // A recovered run's first viewer needs the glyph from its restored evidence.
         self.publish_state();
         loop {
@@ -603,7 +616,8 @@ impl Actor {
     }
 
     /// Sets the screen up, starts keeping the state's facts, and takes up a run that is under way.
-    async fn begin(&mut self, recovered: bool, allow_auto_trust: bool, colors: TerminalColors) {
+    async fn begin(&mut self, begins: Begins, colors: TerminalColors) {
+        let recovered = matches!(begins, Begins::Recovered);
         let (cols, rows) = {
             let record = self.links.shared.record.lock().unwrap();
             (
@@ -638,7 +652,9 @@ impl Actor {
         // whole: what Facade Framework types next makes the CLI draw that part again.
         self.undrawn = (!recovered).then_some("the CLI has not produced any output yet");
         // A new run readies its tools and may answer its trust question.
-        if !recovered && self.exit.is_none() {
+        if let Begins::New { allow_auto_trust } = begins
+            && self.exit.is_none()
+        {
             self.ready_at = self.readiness.begin(
                 self.state.started(),
                 self.state.tools_given(),

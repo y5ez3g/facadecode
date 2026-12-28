@@ -81,7 +81,6 @@ pub use recovery::{
 };
 pub use runs::{
     EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential, RunIdentity, RunRequest,
-    SessionUpdate,
 };
 
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
@@ -710,6 +709,10 @@ pub struct PendingMessage {
     pub said: Submission,
     /// When its delivery fails, unless its paste has begun by then.
     pub due: Instant,
+    /// Whether this message is a recovered agent's pending start prompt. The typist enters it
+    /// before any other queued message. For a new agent, [`Installed::hold_for_prompt`] reserves
+    /// the first place in the queue.
+    pub start_prompt: bool,
 }
 
 /// Who asked for a stop, for the run's state and the keeper's receipt (LIFE-15).
@@ -1032,32 +1035,13 @@ impl Agent {
             text,
             said,
             due,
+            start_prompt,
         } = message;
-        let message = MessageTyping::new(text, number, due, said);
-        self.give_message(message, due).await
-    }
-
-    /// As [`Agent::enqueue`], for the start prompt that a recovered agent is still owed: it is typed
-    /// before every message that waits. A new agent's goes through [`Installed::hold_for_prompt`].
-    pub async fn enqueue_start_prompt(
-        &self,
-        message: PendingMessage,
-    ) -> Result<(), DeliveryFailure> {
-        let PendingMessage {
-            number,
-            text,
-            said,
-            due,
-        } = message;
-        let prompt = MessageTyping::start_prompt(text, number, due, said);
-        self.give_message(prompt, due).await
-    }
-
-    async fn give_message(
-        &self,
-        message: MessageTyping,
-        due: Instant,
-    ) -> Result<(), DeliveryFailure> {
+        let message = if start_prompt {
+            MessageTyping::start_prompt(text, number, due, said)
+        } else {
+            MessageTyping::new(text, number, due, said)
+        };
         let run = self.handle.run();
         let given = self.give(run, Input::Message(message), InputWait::Wait);
         match tokio::time::timeout_at(due, given).await {
