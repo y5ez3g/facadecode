@@ -59,9 +59,9 @@ const agent = `#${process.env.FACADE_AGENT!.replace(/^#/, '').split('@')[0]}`;
 const args = process.argv.slice(2);
 const redactCredential = (text: string) => text.replace(/("--run-credential"\s*,\s*)"[^"]+"/g, '$1"<redacted>"');
 const recordedArgs = args.map((word, index) => args[index - 1] === '--run-credential' ? '<redacted>' : redactCredential(word));
-// With the variables of Facade Extension's that reach it: the run's own, and OpenCode's inline configuration
+// With the variables of Facade Extension's and Kimi's launch that reach it: the run's own, OpenCode's inline configuration and Kimi's overlay
 const facadeEnv = Object.fromEntries(Object.entries(process.env)
-	.filter(([name]) => /^FACADE_(RUN|PTYD|AGENT)$|^OPENCODE_CONFIG_CONTENT$/.test(name))
+	.filter(([name]) => /^FACADE_(RUN|PTYD|AGENT)$|^OPENCODE_CONFIG_CONTENT$|^(KIMI_CODE_HOME|KIMI_CODE_NO_AUTO_UPDATE|KIMI_CODE_TRUST_WORKSPACE|KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION|PI_PROGRAM_STATUS)$/.test(name))
 	.map(([name, value]) => [name, value && redactCredential(value)]));
 const launchRecord = `${record}.args.${agent}`;
 const nextLaunch = `${launchRecord}.${process.pid}.next`;
@@ -158,6 +158,31 @@ if (sessionFile) {
 		run.stdin.end(JSON.stringify({ hook_event_name: 'SessionStart', session_id: session, transcript_path: transcript, cwd: process.cwd(), source: flag >= 0 ? 'resume' : 'startup' }));
 	}
 }
+// Kimi Code's run-private home overlay (START-67): its `config.toml` lists the SessionStart hooks this fixture runs with
+// Kimi's hook input, and its `mcp.json` below gives the Facade server the CLI connects to.
+const kimiConfigHome = process.env.KIMI_CODE_HOME;
+if (kimiConfigHome && !sessionFile && !sessionless) {
+	const note = (entry: unknown) => fs.appendFileSync(`${record}.kimi-hooks.${agent}`, `${JSON.stringify(entry)}\n`);
+	try {
+		const toml = fs.readFileSync(path.join(kimiConfigHome, 'config.toml'), 'utf8');
+		const session = args.find((_, at) => ['--session', '-S', '-r', '--resume'].includes(args[at - 1] ?? '')) ?? `session_${randomUUID()}`;
+		const payload = JSON.stringify({ hook_event_name: 'SessionStart', session_id: session, cwd: process.cwd(), source: 'startup' });
+		for (const block of toml.split('[[hooks]]').slice(1)) {
+			if (!/^event\s*=\s*"SessionStart"\s*$/m.test(block)) { continue; }
+			const commandLine = /^command\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*$/m.exec(block)?.[1];
+			if (!commandLine) { note({ skipped: block.slice(0, 200) }); continue; }
+			const raw = commandLine.startsWith('"') ? JSON.parse(commandLine) as string : commandLine.slice(1, -1);
+			const command = raw.replace(/^@/, '');
+			const run = spawn(command, { shell: true, stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+			let output = '';
+			run.stdout.on('data', chunk => { output += chunk; });
+			run.stderr.on('data', chunk => { output += chunk; });
+			run.on('error', error => note({ command, error: String(error) }));
+			run.on('exit', code => note({ command, code, output }));
+			run.stdin.end(payload);
+		}
+	} catch (error) { note({ error: String(error) }); }
+}
 process.stdout.write('fake agent ready\r\n');
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -216,6 +241,15 @@ function inputRows(width: number, shown: string): Row[] {
 			return [{ text: rule }, { text: `${shown}${SAVE_CURSOR}${inverse(' ')}` }, { text: rule }, { text: footer(process.cwd()) }, { text: '↑0 ↓0 0.0%/131k (auto)' }];
 		case 'opencode':
 			return [{ text: '  ┃' }, { text: `  ┃  ${shown}${SAVE_CURSOR}${shown ? '' : 'Ask anything… "Fix broken tests"'}` }, { text: '  ┃' }, { text: '  ┃  Build · qwen3.8-flash' }, { text: `  ╹${'▀'.repeat(Math.max(2, width - 3))}` }];
+		case 'kimi': {
+			const dashes = '─'.repeat(Math.max(1, width - 4));
+			return [
+				{ text: ` ╭${dashes}╮` },
+				{ text: ` │ > ${shown}${SAVE_CURSOR}` },
+				{ text: ` ╰${dashes}╯` },
+				{ text: footer(` fake-m6-model thinking  ${process.cwd()}`) }
+			];
+		}
 		default:
 			return [{ text: rule }, { text: `❯${NBSP}${shown}${SAVE_CURSOR}${shown ? '' : dim(PLACEHOLDER)}` }, { text: rule }];
 	}
@@ -553,6 +587,14 @@ async function serverOf(): Promise<Server | undefined> {
 	if (entry) {
 		const expanded = (value: string) => value.replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (_all, name: string, empty?: string) => process.env[name] ?? empty ?? '');
 		return { ...entry, env: Object.fromEntries(Object.entries(entry.env ?? {}).map(([name, value]) => [name, expanded(value)])) };
+	}
+	// Kimi Code reads the MCP servers of the run's private `KIMI_CODE_HOME` overlay (START-67).
+	const kimiMcp = process.env.KIMI_CODE_HOME ? path.join(process.env.KIMI_CODE_HOME, 'mcp.json') : '';
+	if (kimiMcp && fs.existsSync(kimiMcp)) {
+		const server = (JSON.parse(fs.readFileSync(kimiMcp, 'utf8')).mcpServers?.facade ?? undefined) as Server | undefined;
+		if (server) {
+			return { command: server.command, args: server.args ?? [], env: server.env ?? {} };
+		}
 	}
 	return undefined;
 }

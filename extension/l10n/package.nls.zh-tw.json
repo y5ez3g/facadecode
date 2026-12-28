@@ -30,6 +30,7 @@
 	"config.qoder.title": "Qoder",
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
+	"config.kimi.title": "Kimi Code",
 	"windowDisplayName": "Facade Code 視窗元件",
 	"windowDescription": "Facade Code 使用此元件來管理 Agent 終端機。",
 	"command.filter": "篩選 Agent…",

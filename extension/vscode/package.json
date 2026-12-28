@@ -480,6 +480,13 @@
 					"fontCharacter": "\\E00C"
 				}
 			},
+			"facade-cli-kimi": {
+				"description": "%config.kimi.title%",
+				"default": {
+					"fontPath": "./media/agent-icons.woff",
+					"fontCharacter": "\\E00D"
+				}
+			},
 			"facade-robot-red": {
 				"description": "%icon.robot%",
 				"default": {

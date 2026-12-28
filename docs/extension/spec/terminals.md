@@ -213,7 +213,8 @@ keeps the editor's own font and width, which may clip its title.
 
 The icon comes from the agent's CLI entry in this machine's settings file, read each time a tab opens: its `icon`,
 else its `type`, else the CLI's name. [VIEW-16](panel.md) owns what the icons are. On a tab it is a glyph Facade
-Extension contributes: a built-in's logo `facade-cli-<id>` in the theme's text color, or a robot
+Extension contributes: a built-in's logo `facade-cli-<id>` in the theme's text color, from the font
+`media/agent-icons.woff` (U+E001 to U+E00D, ending with `facade-cli-kimi` at U+E00D), or a robot
 `facade-robot-<color>` in its own colors, from the font `media/robots.woff` (U+E200 to U+E20F). Any other value shows
 the pearl robot, `facade-robot-pearl`. An open tab keeps the icon it opened with.
 

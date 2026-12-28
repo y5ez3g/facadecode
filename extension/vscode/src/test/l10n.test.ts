@@ -249,7 +249,7 @@ suite('Localization: every text in every language (DEV-18)', () => {
 });
 
 /** Names no language translates (DEV-20), and the built-in CLIs' product names. */
-const NAMES = ['Facade Code', 'Facade Framework', 'Facade Extension', 'CLI', 'YOLO', 'Claude Code', 'Codex', 'Antigravity', 'Muse Code', 'OpenCode', 'Pi'];
+const NAMES = ['Facade Code', 'Facade Framework', 'Facade Extension', 'CLI', 'YOLO', 'Claude Code', 'Codex', 'Antigravity', 'Muse Code', 'OpenCode', 'Pi', 'Kimi Code'];
 
 /**
  * Whether `text` says `name` as a word of its own: `Pi`, never the start of `Pick`. Only Latin letters and digits join a name, as a

@@ -374,7 +374,8 @@ The following dimensions apply to two-line cards.
 
 A built-in's maker avatar is a file of `media/agents`: `avatar-claude.png`, `avatar-codex.png`,
 `avatar-antigravity.png` (`agy`), `avatar-muse.png`, `avatar-opencode.png`, `avatar-pi.png`, `avatar-devin.png`,
-`avatar-grok.png`, `avatar-kiro.png` (`kiro-cli`), `avatar-qoder.png`, `avatar-omp.png` and `avatar-copilot.png`. A
+`avatar-grok.png`, `avatar-kiro.png` (`kiro-cli`), `avatar-qoder.png`, `avatar-omp.png`, `avatar-copilot.png` and
+`avatar-kimi.png`. A
 robot `facade-<color>` is `robot-<color>-face.svg` with `robot-eyes.svg` over it, for each of the 16 robots.
 
 The buttons on two-line cards use the editor’s `info` and `gear` icons. At rest they are in the quieter color, at 80% on a selected card; under the pointer or pressed, in

@@ -6,7 +6,7 @@ The register starts with the VS Code directory move. Earlier releases are in the
 
 | Version | Status | Changes |
 | --- | --- | --- |
-| [0.1.8](0.1.8.md) | In development | [FE-1](0.1.8.md#fe-1) Move the VS Code client into its own directory |
+| [0.1.8](0.1.8.md) | In development | [FE-1](0.1.8.md#fe-1) Move the VS Code client into its own directory; [FE-2](0.1.8.md#fe-2) Present Kimi Code in Facade Extension |
 
 ## Recording a change
 

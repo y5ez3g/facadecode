@@ -30,6 +30,7 @@
 	"config.qoder.title": "Qoder",
 	"config.omp.title": "Oh My Pi",
 	"config.copilot.title": "GitHub Copilot CLI",
+	"config.kimi.title": "Kimi Code",
 	"windowDisplayName": "Componente de ventana de Facade Code",
 	"windowDescription": "Facade Code usa este componente para administrar los terminales de los agentes.",
 	"command.filter": "Filtrar agentes...",

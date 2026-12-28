@@ -828,6 +828,18 @@ async function main(): Promise<void> {
 	};
 	let suiteFailure: unknown;
 	try {
+		// Kimi Code's New Agent row, icon and fake launch on the run-private overlay (START-67, SEC-48).
+		// All 13 built-ins point at the fake CLI so New Agent shows the whole built-in list with Kimi last.
+		if (!only || only === 'kimi') {
+			const userKimi = path.join(agentsHome, '.kimi-code');
+			for (const folder of ['sessions', 'credentials']) {
+				fs.mkdirSync(path.join(userKimi, folder), { recursive: true });
+				fs.writeFileSync(path.join(userKimi, folder, 'marker.txt'), 'keep');
+			}
+			const builtInFakes = Object.fromEntries(knownClis
+				.map(id => [id, { enabled: true, command: fake, env: { HOME: agentsHome, USERPROFILE: agentsHome, ...isolatedStorage } }]));
+			await run('kimi', repo, { FACADE_IT_CLI: 'kimi', FACADE_IT_JOURNEY: 'kimi' }, builtInFakes, terminalEnv({ FACADE_IT_AS: 'kimi' }));
+		}
 		// `custom` alone is the program's journey, without the built-ins' six
 		if (!only || only === 'journeys' || only === 'custom') {
 			// The journeys once for each built-in: those before it in the catalog turned off, so that it is the one preselected
