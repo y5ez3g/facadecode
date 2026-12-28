@@ -234,6 +234,49 @@ An island lists its child islands under `islands`. Each child must have a `does`
 | 0 | [base](base.md) | Provides shared data types, protocols, settings, paths, text for models and access to operating system services. | Makes policy decisions for other islands. | none |
 | 0 | [screen](screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. | Uses CLI-specific logic or performs I/O itself. | none |
 | 0 | [relay](relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
+
+The [kernel](kernel.md) crate has these child islands:
+
+- `kernel/runtime`: Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run.
+  - `kernel/runtime/agent`: Runs one task per agent. Each task manages the agent's terminal and screen, sends input to the CLI and determines the agent's state.
+    - `kernel/runtime/agent/actor`: Processes one agent's events in order and passes information between the components that handle them.
+    - `kernel/runtime/agent/enter`: Checks later screen frames to see whether the CLI accepted the text the person submitted with Enter.
+    - `kernel/runtime/agent/person`: Recognizes keystrokes from an attached terminal. Can briefly delay Enter to give the CLI time to display the preceding input.
+    - `kernel/runtime/agent/card`: Tracks the text the person enters in the input box so the agent's card can show the submitted line.
+    - `kernel/runtime/agent/typist`: Processes typing requests and messages one at a time and records the outcome of each delivery.
+    - `kernel/runtime/agent/terminal`: Reads from and writes to the terminal. Distinguishes output that was already available before a write from output that arrived later.
+    - `kernel/runtime/agent/screen`: Logs screen changes to disk and replays the log to restore the agent's screen.
+    - `kernel/runtime/agent/frames`: Captures one frame for all readers and reuses it until the screen changes.
+    - `kernel/runtime/agent/reading`: Reports the state of the input box to clients based on the last complete frame and subsequent edits.
+    - `kernel/runtime/agent/state`: Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery.
+    - `kernel/runtime/agent/glyph`: Picks the glyph that shows the agent's state.
+    - `kernel/runtime/agent/viewers`: Sends screen changes to viewers and a full frame to any viewer that missed output.
+    - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt.
+    - `kernel/runtime/agent/startup_window`: Limits how long a CLI or its relay may take to become ready.
+    - `kernel/runtime/agent/startup_diagnostic`: Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
+  - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
+    - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it.
+    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and project entries, and tracks the session the CLI reports.
+  - `kernel/runtime/events`: Sends each run's events to the daemon in order.
+  - `kernel/runtime/ledger`: Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon.
+  - `kernel/runtime/recovery`: Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds.
+  - `kernel/runtime/catalog`: Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests.
+- `kernel/interface`: Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs.
+  - `kernel/interface/catalog`: Defines `Cli`, `Profile` and `Driver`, loads registered CLIs and handles wrappers and version checks.
+  - `kernel/interface/entries`: Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch.
+  - `kernel/interface/arguments`: Parses CLI arguments and handles model and effort options.
+  - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
+  - `kernel/interface/launch`: Builds the launch command and prepares the file contents and launch notes for a start or resume.
+  - `kernel/interface/mcp`: Builds MCP server entries and helps the daemon match relays to managed runs.
+  - `kernel/interface/project`: Defines how to add, recognize and remove shared project entries, including entries from earlier versions.
+  - `kernel/interface/history`: Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes.
+  - `kernel/interface/hooks`: Builds hook commands for a CLI, interprets hook input and prepares hook output.
+  - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions.
+  - `kernel/interface/typing`: Encodes keys, pastes and parts of messages as terminal input.
+  - `kernel/interface/input_box`: Locates the input box where text appeared and reads its contents in later frames.
+  - `kernel/interface/reading`: Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits.
+  - `kernel/interface/config`: Locates and reads CLI settings files, merges settings and quotes shell arguments.
+  - `kernel/interface/rule_text`: Locates keys in a rule file for error messages.
 <!-- end generated: islands -->
 
 ### Rules

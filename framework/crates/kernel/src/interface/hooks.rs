@@ -169,6 +169,7 @@ pub enum HookArg<'a> {
 /// The `facade` program that hooks run, and the Facade home that their commands name.
 #[derive(Clone, Copy, Debug)]
 pub struct HookHost<'a> {
+    /// The path to the `facade` program.
     pub facade: &'a str,
     /// START-67: the home of the run. None writes the command as versions before 0.1.2 did, to
     /// recognize what they left in a project.

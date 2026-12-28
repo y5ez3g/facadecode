@@ -45,8 +45,11 @@ pub struct Settlement {
 /// Whether a paste may begin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasteDecision {
-    /// It may, and its delivery ends by `until`.
-    Granted { until: Instant },
+    /// The paste may begin.
+    Granted {
+        /// The deadline for completing delivery.
+        until: Instant,
+    },
     /// The message is not to be typed any more.
     Gone,
     /// Its beginning could not be recorded: nothing may be typed now, or a restart could type it
@@ -60,12 +63,17 @@ pub enum Outcome {
     /// The CLI took the submitted message out of its input.
     Typed,
     /// Not delivered: its recorded paste was never issued, so nothing reached the CLI.
-    Unissued { reason: DeliveryFailure },
-    /// Not delivered. `text_written` tracks the text that reached the terminal.
-    /// `enter_written` tracks the submission key and is None when the write outcome is unknown.
-    Failed {
+    Unissued {
+        /// Why the message was not delivered.
         reason: DeliveryFailure,
+    },
+    /// Delivery failed.
+    Failed {
+        /// Why the message was not delivered.
+        reason: DeliveryFailure,
+        /// How much of the text reached the terminal.
         text_written: TextWritten,
+        /// Whether the submission key reached the terminal, or `None` if unknown.
         enter_written: Option<bool>,
     },
 }

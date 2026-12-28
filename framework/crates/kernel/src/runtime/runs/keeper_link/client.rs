@@ -43,7 +43,7 @@ pub(super) enum CallError {
 }
 
 impl CallError {
-    pub fn uncertain(&self) -> bool {
+    pub(super) fn uncertain(&self) -> bool {
         matches!(self, Self::Unknown(_))
     }
 }
@@ -62,7 +62,7 @@ pub(super) enum ConnectError {
     Incompatible { pid: u32 },
 }
 impl ConnectError {
-    pub fn refusal(pid: u32) -> String {
+    pub(super) fn refusal(pid: u32) -> String {
         format!(
             "Keeper {pid} uses an incompatible Keeper API; stop that process and the running \
                  Facade Framework before switching versions"
@@ -364,7 +364,10 @@ impl Session {
 }
 
 impl KeeperClient {
-    pub async fn start(&self, args: &StartArgs) -> Result<(StartResult, PtyMaster), CallError> {
+    pub(super) async fn start(
+        &self,
+        args: &StartArgs,
+    ) -> Result<(StartResult, PtyMaster), CallError> {
         let reply = self
             .session
             .call::<AgentStart>(ExpectedReply::Start, args, None)
@@ -375,7 +378,7 @@ impl KeeperClient {
         Ok((process, terminal))
     }
 
-    pub async fn stop(
+    pub(super) async fn stop(
         &self,
         args: &StopArgs,
         attribution: Option<StopAccepted>,
@@ -386,7 +389,7 @@ impl KeeperClient {
         Ok(())
     }
 
-    pub async fn take_terminal(&self, args: &SyncArgs) -> Result<PtyMaster, ErrorBody> {
+    pub(super) async fn take_terminal(&self, args: &SyncArgs) -> Result<PtyMaster, ErrorBody> {
         let reply = self
             .session
             .call::<AgentSync>(ExpectedReply::SyncTakeBack, args, None)
@@ -397,26 +400,30 @@ impl KeeperClient {
         Ok(master)
     }
 
-    pub async fn give_terminal(&self, args: &SyncArgs, master: PtyMaster) -> Result<(), ErrorBody> {
+    pub(super) async fn give_terminal(
+        &self,
+        args: &SyncArgs,
+        master: PtyMaster,
+    ) -> Result<(), ErrorBody> {
         self.session
             .call::<AgentSync>(ExpectedReply::SyncAdopt, args, Some(master))
             .await?;
         Ok(())
     }
 
-    pub fn fence(&self) {
+    pub(super) fn fence(&self) {
         self.session.io.disconnect(None);
     }
 
-    pub fn closed(&self) -> watch::Receiver<bool> {
+    pub(super) fn closed(&self) -> watch::Receiver<bool> {
         self.session.io.closed.subscribe()
     }
 
-    pub fn deliver_exits(&self) {
+    pub(super) fn deliver_exits(&self) {
         self.session.io.exits.lock().unwrap().ready();
     }
 
-    pub fn ping(self: &Arc<Self>) {
+    pub(super) fn ping(self: &Arc<Self>) {
         let connection = Arc::clone(self);
         tokio::spawn(async move {
             test_points::gate_for_test("before-first-keeper-ping");
@@ -432,7 +439,7 @@ impl KeeperClient {
     }
 
     /// Connects to the keeper of the Facade home `home`, which must be the process `expected`.
-    pub async fn connect(
+    pub(super) async fn connect(
         home: &Path,
         expected: &ProcessIdentity,
         events: mpsc::UnboundedSender<RunEvent>,

@@ -12,14 +12,18 @@ use super::{
 };
 
 /// The recovered screen and its append log. An unreadable chain is preserved with no log.
-pub struct RecoveredScreen {
+pub(crate) struct RecoveredScreen {
     pub screen: Screen,
     pub log: Option<ScreenLog>,
 }
 
 /// Reads an ended screen without modifying checkpoint or log contents; blocks and takes no lock.
 /// `narrow` is the screen's width of an emoji with U+FE0F (TERM-45), here and below.
-pub fn load(dir: &Path, agent_id: &str, narrow: bool) -> io::Result<(Screen, Option<String>)> {
+pub(crate) fn load(
+    dir: &Path,
+    agent_id: &str,
+    narrow: bool,
+) -> io::Result<(Screen, Option<String>)> {
     read_saved(dir, agent_id, None, &|| {}, &open_log_file, false, narrow)
         .map(|saved| (saved.screen, saved.title))
 }
@@ -28,7 +32,7 @@ pub fn load(dir: &Path, agent_id: &str, narrow: bool) -> io::Result<(Screen, Opt
 /// counts columns (TERM-45). If `log_is_complete` is true, the previous daemon logged everything it
 /// read and new output can go into the same log. Otherwise, recovery starts a new log. Blocks
 /// without taking a lock.
-pub fn recover_screen(
+pub(crate) fn recover_screen(
     dir: &Path,
     agent_id: &str,
     rule: Option<&str>,
@@ -46,7 +50,7 @@ pub fn recover_screen(
 }
 
 /// Replays and publishes a combined generation for future appends; blocks and takes no lock.
-pub fn recover(
+pub(super) fn recover(
     dir: &Path,
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
@@ -64,7 +68,7 @@ pub fn recover(
 }
 
 /// Replays after clean handover and continues its log when whole; blocks and takes no lock.
-pub fn recover_after_clean_end(
+pub(super) fn recover_after_clean_end(
     dir: &Path,
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
@@ -97,7 +101,7 @@ pub fn recover_after_clean_end(
 
 /// Reads the final size from the usable record chain, without feeding output to an engine.
 /// This blocks on disk and takes no lock.
-pub fn saved_size(dir: &Path) -> (u16, u16) {
+pub(crate) fn saved_size(dir: &Path) -> (u16, u16) {
     let base = Generations::scan(dir).and_then(|found| choose_checkpoint(dir, &found));
     let Ok(Some((number, captured, _))) = base else {
         return FALLBACK_SIZE;

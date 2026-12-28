@@ -32,6 +32,7 @@ const MAX_RECOVERIES_IN_FLIGHT: usize = 16;
 /// The agents that the daemon's records know, for [`Recovery::recover`].
 #[derive(Clone, Debug, Default)]
 pub struct KnownAgents {
+    /// The agents whose records this build can read.
     pub readable: Vec<KnownAgent>,
     /// Those whose record this build cannot read.
     pub unreadable: HashSet<String>,
@@ -40,16 +41,23 @@ pub struct KnownAgents {
 /// An agent as its record has it.
 #[derive(Clone, Debug)]
 pub struct KnownAgent {
+    /// The agent's ID.
     pub id: String,
     /// The name of the CLI rule it was started by.
     pub rule: Option<String>,
+    /// The agent's working folder.
     pub cwd: String,
+    /// The recorded process ID for the run.
     pub pid: u32,
     /// When that process started, where the record has it.
     pub birth: Option<String>,
+    /// The process's exit details, if recorded.
     pub exit: Option<ProcessExit>,
+    /// The CLI's session ID, if recorded.
     pub session: Option<String>,
+    /// The agent's creation time in UTC, formatted according to ISO 8601.
     pub created_at: String,
+    /// The agent that started this one, if any.
     pub creator: Option<Stopper>,
     /// Whether the record says that its creator stopped the run.
     pub creator_stopped: bool,
@@ -183,14 +191,18 @@ pub struct Recovered {
 /// What a daemon learns of an agent it recovers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveredFacts {
+    /// The state of the agent's run.
     pub run: RecoveredRun,
+    /// The session update to apply to the agent's record, if any.
     pub session: SessionUpdate,
 }
 
 /// What a recovered agent's run is at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecoveredRun {
+    /// The keeper still holds the run and the daemon has no record of its exit.
     Running {
+        /// The process ID and start time for this run.
         process: ProcessIdentity,
         /// The daemon before started this run as a resume and ended before it saved it.
         unsaved_resume: bool,
@@ -214,6 +226,7 @@ pub struct SavedRun {
     pub launch_command: Option<String>,
     /// What its relays are known by.
     pub credential: Option<RunCredential>,
+    /// The startup slot reserved for the run, if it is still starting.
     pub slot: Option<StartSlot>,
 }
 
@@ -445,10 +458,12 @@ async fn replay_screen(
 }
 
 impl Recovered {
+    /// Returns the agent's ID.
     pub fn id(&self) -> &str {
         &self.start.id
     }
 
+    /// Returns the run state and session update for the recovered agent.
     pub fn facts(&self) -> &RecoveredFacts {
         &self.facts
     }

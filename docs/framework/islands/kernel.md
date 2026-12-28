@@ -86,32 +86,32 @@ It never does these:
 
 ### Children
 
-The kernel defines `catalog` and each module in layers 1 to 6 in a separate file at
-`framework/crates/kernel/src/interface/<child>.rs`. Other crates access their public items through
-`facade_kernel::interface::<child>::<name>`. The `framework/crates/kernel/src/runtime/` folder contains separate folders
-for `agent` and `runs`. Both modules are private to `runtime`. A module in a numbered layer may depend on `catalog` and
-on modules in lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct dependencies in
-production code, excluding `catalog`.
+The kernel has two child islands, `interface` and `runtime`. In `interface`, `catalog` and each module in layers 1 to 6
+have their own files at `framework/crates/kernel/src/interface/<child>.rs`. Other crates access public items through
+`facade_kernel::interface::<child>::<name>`. The two child islands of `runtime`, `agent` and `runs`, are private to
+`runtime`. Each has its own folder under `framework/crates/kernel/src/runtime/`. A module in a numbered layer may depend
+on `catalog` and on modules in lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct
+dependencies in production code, excluding `catalog`.
 
-| Layer | Child | Responsibility | Uses | Page |
-| --- | --- | --- | --- | --- |
-| Shared | `catalog` | Defines `Cli`, `Profile` and `Driver`, loads registered CLIs and handles launcher scripts and version checks | Rule types and driver traits only | [Interface](#interface), [drivers](drivers.md#a-clis-driver) |
-| 1 | `config` | Locates and reads CLI configuration files, merges settings and quotes shell arguments | — | [wiring](#wiring) |
-| 1 | `environment` | Filters inherited variables, sets up the run's environment and restores values for child runs | — | [sessions](#sessions), [wiring](#wiring) |
-| 1 | `reading` | Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits | — | [dialogs](#dialogs), [state](#state) |
-| 1 | `typing` | Encodes keys, pastes and parts of messages as terminal input | — | [Interface](#interface) |
-| 2 | `history` | Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes | `config` | [sessions](#sessions) |
-| 2 | `input_box` | Locates the input box where text appeared and reads its contents in later frames | `reading` | [input_box](#input_box) |
-| 3 | `session` | Interprets session reports, maintains the run's session file and looks up saved sessions | `history` | [sessions](#sessions) |
-| 4 | `arguments` | Parses CLI arguments and handles model and effort options | `config`, `session` | [command_line](#command_line) |
-| 4 | `hooks` | Builds hook commands for a CLI, interprets hook input and prepares hook output | `config`, `environment`, `session` | [sessions](#sessions), [wiring](#wiring) |
-| 4 | `mcp` | Builds MCP server entries and helps the daemon match relays to managed runs | `config`, `environment` | [wiring](#wiring) |
-| 5 | `entries` | Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch | `arguments`, `session` | [command_line](#command_line) |
-| 5 | `project` | Defines how to add, recognize and remove shared project entries, including entries from earlier versions | `config`, `environment`, `hooks`, `mcp` | [wiring](#wiring) |
-| 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `hooks`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
-| 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `hooks`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
-| 8 | `runtime::agent` | Holds a running agent's terminal, screen and state, and types into it | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
-| 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both `agent` and `runs` use the runtime's `RunId` and event stream. `agent` also uses the runtime's `Ledger` | `agent`, `history`, `launch`, `runs` | [runtime](kernel-runs.md#runtime) |
+| Layer | Child | Uses | Page |
+| --- | --- | --- | --- |
+| Shared | `catalog` | Rule types and driver traits only | [Interface](#interface), [drivers](drivers.md#a-clis-driver) |
+| 1 | `config` | — | [wiring](#wiring) |
+| 1 | `environment` | — | [sessions](#sessions), [wiring](#wiring) |
+| 1 | `reading` | — | [dialogs](#dialogs), [state](#state) |
+| 1 | `typing` | — | [Interface](#interface) |
+| 2 | `history` | `config` | [sessions](#sessions) |
+| 2 | `input_box` | `reading` | [input_box](#input_box) |
+| 3 | `session` | `history` | [sessions](#sessions) |
+| 4 | `arguments` | `config`, `session` | [command_line](#command_line) |
+| 4 | `hooks` | `config`, `environment`, `session` | [sessions](#sessions), [wiring](#wiring) |
+| 4 | `mcp` | `config`, `environment` | [wiring](#wiring) |
+| 5 | `entries` | `arguments` | [command_line](#command_line) |
+| 5 | `project` | `config`, `environment`, `hooks`, `mcp` | [wiring](#wiring) |
+| 6 | `launch` | `arguments`, `config`, `environment`, `hooks`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
+| 7 | `runtime::runs` | `arguments`, `entries`, `environment`, `history`, `hooks`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
+| 8 | `runtime::agent` | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
+| 9 | `runtime` | `agent`, `history`, `runs` | [runtime](kernel-runs.md#runtime) |
 
 Each `Cli` pairs a validated `Profile` with the CLI's `Driver`. Two rules govern how the modules share these
 definitions.
@@ -507,7 +507,7 @@ the native stores with shared helpers from the kernel's `history.rs`.
     - `environment::own_session_variable(cli)` returns the name of the variable that holds the CLI's current session ID. `Cli::run_start_output` reads that ID and passes it to the driver in `RunStart`.
     - `rules.background_job_variables()` returns the names of variables that identify background jobs. Hooks that run in background jobs do not report sessions.
   - The daemon and `runtime`:
-    - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. `WriteFailure::NotWritten` fails the start; `NotDurable` is logged.
+    - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. If the write fails, the start fails.
     - `runtime` reads the file with `read_session_file(catalog, path) -> SessionFile`. The possible results are `Session(id)`, `NoSession`, `Missing` and `Unreadable(why)`.
     - The store retains a session only if `Catalog::canonical_session_id(text)` returns its ID unchanged.
     - the kernel's `Cli::saved_sessions(folder: &Path, environment: &Env, arguments: &[String])
@@ -746,7 +746,7 @@ forms that earlier versions wrote for this Facade home: without the home, and in
 `facade_kernel::interface::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
 `project.rs` also holds the project's file check as a launch is composed (`check_entry`). A session-hook entry
 has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
-`config.rs` helps drivers find and read CLI configuration files and merge the run's settings with the person's settings.
+`config.rs` helps drivers find and read CLI settings files and merge the run's settings with the person's settings.
 If a server named `facade` does not belong to Facade Framework, `foreign_server` in `mcp.rs` formats the message
 explaining why the run cannot use Facade Framework tools. `Run::session_hook` builds the command for the CLI's
 session-start hook. Each driver handles its CLI's settings, plugins, server conflicts and import checks.

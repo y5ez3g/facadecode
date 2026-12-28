@@ -21,7 +21,9 @@ pub enum Event {
     /// the receipt is dropped, the session comes again only as the CLI's report is next read, which
     /// follows its output.
     SessionChanged {
+        /// The session ID, or `None` if the CLI no longer has a session.
         session: Option<String>,
+        /// The receipt to sign after saving the session change.
         receipt: Receipt,
     },
     /// The CLI reported the session that its record holds already, as after a resume.
@@ -34,7 +36,12 @@ pub enum Event {
     /// stopped by itself: what is still open then is settled as this exit is saved. The run is held
     /// until its receipt is signed. Where that is dropped, the run is held for as long as this
     /// daemon runs, and its exit is not reported again.
-    Exited { end: RunEnd, receipt: Receipt },
+    Exited {
+        /// The run's exit details and cause.
+        end: RunEnd,
+        /// The receipt to sign once the exit is saved.
+        receipt: Receipt,
+    },
     /// The ended run's last output was read, its last session was reported, the run is let go, and
     /// the files that only its CLI needed are deleted. This does not say that the last session was
     /// saved. Only the status can change after it.
@@ -44,7 +51,9 @@ pub enum Event {
 /// How a run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunEnd {
+    /// The process's exit details.
     pub exit: ProcessExit,
+    /// Whether the run exited on its own or was stopped, and by whom if known.
     pub cause: EndCause,
 }
 

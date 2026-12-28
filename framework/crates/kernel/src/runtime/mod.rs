@@ -1,6 +1,6 @@
-//! What runs the CLIs. The daemon reaches all of it through this module: a [`Runtime`] for its
-//! Facade home, an [`Agent`] for each agent, the [`Events`] each run reports, and the
-//! [`Ledger`] of the messages being delivered, which the daemon keeps.
+//! Manages agents and their CLI runs. A [`Runtime`] manages one Facade home. Each agent has an
+//! [`Agent`] handle and each run has its own stream of [`Events`]. The [`Ledger`] tracks messages
+//! during delivery.
 //!
 //! `runs` prepares a run, has the keeper start it and holds it until it is let go. `agent` holds a
 //! running CLI's terminal and screen, types into it and reads its state. This file joins them:
@@ -13,14 +13,9 @@
 //! agent can start as soon as there is a [`Runtime`]: that no client asks for one before the
 //! recovery is over is the daemon's part (ARCH-18).
 //!
-//! Nothing here writes a store. What has to be saved comes as an event with a [`Receipt`], or as
-//! the facts of a run that is not installed yet: [`Started`] and [`Recovered`] are saved first, then
-//! installed, then listed ([`Installed::mark_listed`]). A [`RunId`] tells one run of an agent from
-//! the next, and a call for a run that is over changes nothing.
-//!
-//! An error while a daemon starts ends the daemon, and is an [`anyhow::Error`]. A call fails with
-//! the [`ErrorBody`] its client gets, a message that is not taken with the [`DeliveryFailure`] its
-//! sender learns, and an environment that cannot be given with an [`EnvironmentError`].
+//! For both [`Started`] and [`Recovered`], the daemon saves the facts before installation. It then
+//! installs the run, lists the agent and calls [`Installed::mark_listed`]. A [`RunId`]
+//! distinguishes successive runs of the same agent. Calls for an ended run have no effect.
 //!
 //! [`Started`], [`PromptHold`] and [`Seat`] ask something of the keeper or of the agent as they are
 //! dropped: that happens within the daemon's tokio runtime.
@@ -122,6 +117,7 @@ impl fmt::Debug for Runtime {
 /// The keeper found as a daemon starts.
 #[derive(Clone, Debug)]
 pub struct Keeper {
+    /// The keeper's build ID.
     pub build: String,
     /// The agents whose runs it holds.
     pub agents: Vec<String>,
@@ -151,6 +147,7 @@ impl Connected {
         }
     }
 
+    /// Returns the keeper found at daemon startup, if any.
     pub fn keeper(&self) -> Option<&Keeper> {
         self.keeper.as_ref()
     }
@@ -175,6 +172,7 @@ impl Connected {
 
 /// The run request, terminal size and colors, and startup slot for a launch.
 pub struct LaunchRequest<'a> {
+    /// The request describing what to run.
     pub run: RunRequest<'a>,
     /// The size of the run's terminal.
     pub size: Size,
@@ -446,6 +444,7 @@ pub struct Started {
 
 /// What a daemon saves of a started run.
 pub struct StartedFacts {
+    /// The process ID and start time for this run.
     pub process: ProcessIdentity,
     /// The digest of the credential its relays give, where they give one.
     pub credential_digest: Option<[u8; 32]>,
@@ -481,6 +480,7 @@ enum RunOf {
 }
 
 impl Started {
+    /// Returns the facts that the daemon saves about the run.
     pub fn facts(&self) -> &StartedFacts {
         &self.facts
     }
@@ -608,6 +608,7 @@ pub struct Installed {
 }
 
 impl Installed {
+    /// Returns the installed agent.
     pub fn agent(&self) -> &Agent {
         &self.agent
     }
@@ -714,13 +715,16 @@ pub struct PendingMessage {
 pub enum StopBy {
     /// The agent's creator. The keeper notes this, so that a later daemon knows it too.
     Creator(Stopper),
+    /// Someone other than the agent's creator.
     Other(Stopper),
+    /// An unknown caller.
     Unknown,
 }
 
 /// How a stop found its run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stopped {
+    /// The process's exit details.
     pub exit: ProcessExit,
     /// The run had ended before the keeper was asked.
     pub already_ended: bool,
@@ -733,13 +737,17 @@ pub struct View {
     pub viewer: u64,
     /// The name others see it by.
     pub name: Option<String>,
+    /// The attachment type and machine ID for a terminal attached through Shell or VS Code.
     pub attachment: Option<AttachmentInfo>,
     /// Whether it also watches an ended run's screen.
     pub allow_ended: bool,
     /// Whether it is told as the agent starts and stops working.
     pub report_activity: bool,
+    /// The size of the viewer's terminal, if any.
     pub size: Option<Size>,
+    /// Whether redraws preserve the viewer's own scrollback.
     pub keep_scrollback: bool,
+    /// Whether the first redraw includes the agent's scrollback.
     pub include_scrollback: bool,
     /// Whether it learns the moment the run ends, before the last output.
     pub exit_notice: bool,
@@ -747,11 +755,13 @@ pub struct View {
 
 /// One viewer of an agent's screen.
 pub struct Viewer {
+    /// The viewer's initial snapshot of the agent's screen and process state.
     pub snapshot: ViewerSnapshot,
     /// What changes from then on.
     pub changes: ViewerReceiver,
     /// When the run ended, where the view asked for it.
     pub exit: Option<oneshot::Receiver<Instant>>,
+    /// The handle for resizing the view. Dropping it ends the view.
     pub seat: Seat,
 }
 
@@ -768,6 +778,7 @@ pub struct Seat {
 pub enum ResizeError {
     /// Nobody shows the screen any more.
     Gone,
+    /// The reason the agent refused the requested size.
     Refused(ErrorBody),
 }
 
@@ -873,6 +884,7 @@ impl Drop for PromptHold {
 }
 
 impl Agent {
+    /// Returns the agent's ID.
     pub fn id(&self) -> &str {
         self.handle.id()
     }
@@ -883,6 +895,7 @@ impl Agent {
         RunId(self.handle.run())
     }
 
+    /// Returns the agent's current status.
     pub fn status(&self) -> Status {
         self.handle.status()
     }

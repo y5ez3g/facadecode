@@ -1,3 +1,6 @@
+//! Checks whether the account has reached its `inotify` instance limit when a CLI misses its
+//! startup deadline on Linux.
+
 use tokio::task::JoinHandle;
 
 /// One diagnosis for a run whose native startup missed its deadline (START-44, START-46).

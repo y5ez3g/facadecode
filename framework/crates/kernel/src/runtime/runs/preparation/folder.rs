@@ -21,7 +21,7 @@ const KEPT: [&str; 4] = [SESSION_FILE, LAUNCH_NOTES, AUTOMATIC_TRUST, ENTRY_REFU
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
-pub struct RunFiles {
+pub(crate) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,
@@ -38,7 +38,7 @@ impl RunFiles {
     }
 
     /// The file of the run's launch notes, where it has a folder.
-    pub fn launch_notes(&self) -> Option<PathBuf> {
+    pub(crate) fn launch_notes(&self) -> Option<PathBuf> {
         let folder = self.folder.as_ref()?;
         Some(folder.join(LAUNCH_NOTES))
     }
@@ -156,7 +156,7 @@ pub(super) fn without_tools(why: &str) -> String {
 }
 
 /// Adds to the launch notes in `file` that the CLI took Facade's answer to its trust question.
-pub fn note_automatic_trust(file: &Path) -> io::Result<()> {
+pub(crate) fn note_automatic_trust(file: &Path) -> io::Result<()> {
     add_note(file, TRUSTED.into())
 }
 

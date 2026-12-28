@@ -1,9 +1,7 @@
-//! How Facade Framework runs a coding CLI. This crate holds the driver interface that each CLI's
-//! rule implements and the algorithms every CLI shares: finding the program, composing its
-//! command and environment, wiring its tools, reading its sessions, encoding typed input and
-//! reading its screen. It knows no CLI by name; the drivers crate supplies the drivers.
-//!
-//! Each module has its own source file. Its public items form its interface.
+//! Runs coding CLIs for Facade Framework. The `interface` module defines the rule file format, the
+//! driver interface and the algorithms shared by all CLIs. The `runtime` module runs agents.
+
+#![warn(missing_docs, unreachable_pub)]
 
 // The parts that run a CLI also build as a test target of their own (`tests/runtime.rs`), which
 // needs the drivers; there this crate goes by its outside name.

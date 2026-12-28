@@ -172,8 +172,11 @@ pub enum OverrideValues {
 /// value where it has one.
 #[derive(Debug, PartialEq)]
 pub struct Found {
+    /// The index of the option in the argument list.
     pub index: usize,
+    /// The number of arguments the option spans, including its values.
     pub span: usize,
+    /// The option's first value, if any.
     pub value: Option<String>,
 }
 
@@ -206,28 +209,52 @@ pub fn without_spans(
 /// spans, its key, and its value where its text holds `=`.
 #[derive(Debug, PartialEq)]
 pub struct Override {
+    /// The index of the override in the argument list.
     pub index: usize,
+    /// The number of arguments the override spans.
     pub span: usize,
+    /// The configuration key with leading and trailing whitespace removed.
     pub key: String,
+    /// The text after the first `=`, or `None` if the override contains no `=`.
     pub value: Option<String>,
 }
 
 /// The value of a CLI choice, as a literal option argument or as a configuration value.
 pub enum ChoiceValue {
+    /// The value of a CLI option.
     Option(String),
+    /// The value of a configuration override, exactly as written.
     Override(String),
 }
 
 /// An argument Facade Framework refuses in an entry's `args`.
 pub enum Refused {
-    /// An option Facade Framework sets or decides itself, as the grammar names it, or `--`.
-    Option { index: usize, option: String },
-    /// An option only a standalone launch takes, as the grammar names it.
-    Standalone { index: usize, option: String },
+    /// An option reserved for Facade Framework or the `--` marker that ends the list of options.
+    Option {
+        /// The argument's index.
+        index: usize,
+        /// The option name as written in the grammar, or `--`.
+        option: String,
+    },
+    /// An option the CLI accepts only in a standalone launch.
+    Standalone {
+        /// The argument's index.
+        index: usize,
+        /// The option name as written in the grammar.
+        option: String,
+    },
     /// A configuration key Facade Framework sets itself.
-    Key { index: usize, key: String },
+    Key {
+        /// The argument's index.
+        index: usize,
+        /// The configuration key.
+        key: String,
+    },
     /// An argument that is no option's value.
-    Positional { index: usize },
+    Positional {
+        /// The argument's index.
+        index: usize,
+    },
 }
 
 /// What the launch notes can disclose about an argument added by Facade Framework (SEC-23).

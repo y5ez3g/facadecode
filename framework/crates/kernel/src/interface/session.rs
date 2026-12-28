@@ -366,7 +366,10 @@ pub enum HookEvent<'a> {
     },
     /// The person submitted a prompt: `facade hook session-prompt <file> <cli>`. The driver answers
     /// with the session its input names, as the CLI wrote it.
-    Prompt { input: &'a Value },
+    Prompt {
+        /// The JSON payload from the prompt hook.
+        input: &'a Value,
+    },
     /// The CLI wants its title: `facade hook title`.
     Title {
         /// The raw input to the title hook.
@@ -409,6 +412,7 @@ pub enum SessionChange {
 /// A session as its CLI reported it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reported {
+    /// The CLI's ID for the session.
     pub id: String,
     /// Where the CLI keeps the session, an absolute path, if it says. Until this file exists the
     /// session is not saved.

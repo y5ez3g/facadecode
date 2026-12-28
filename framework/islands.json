@@ -56,73 +56,253 @@
 			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom.",
 			"uses": ["screen", "base"],
 			"tests_use": ["drivers"],
-			"gives": [
-				{
-					"to": ["daemon"],
-					"for": "Start, resume and stop agents, type into their terminals, deliver messages, display their screens and receive events from each run.",
-					"names": ["runtime"],
-					"promises": "Queuing a message does not confirm delivery. Before writing any part of the message, the typist records the start of the paste in the daemon's `Ledger`. Each delivery has a single final outcome. The daemon saves a run before installing it and lists it only after installation. `SessionChanged` and `Exited` events carry a `Receipt` for the daemon to sign after saving the change. The kernel holds the ended run until the daemon signs the exit receipt. `read_screen` returns the last lines of the agent's screen and scrollback together with the agent's status at the same instant. It returns the text and line count, indicates whether the lines come from the alternate screen and reports separately whether more content appears above them and whether the scrollback buffer has permanently discarded any rows.",
-					"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client. A failed delivery returns a `DeliveryFailure`. If `environment_for_child` cannot prepare a new agent's environment from the one its creator's CLI started with, it returns an `EnvironmentError`. If installation fails or the caller drops `Started` before installation, the kernel asks the keeper to stop the run."
-				},
-				{
-					"to": ["daemon"],
-					"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
-					"names": [
-						"interface::catalog::Catalog", "interface::catalog::Cli", "interface::entries",
-						"interface::history::SavedSession", "interface::launch::LaunchOrigin",
-						"interface::mcp::NativeRelayHost", "interface::mcp::RUN_CREDENTIAL_ARG"
+			"islands": {
+				"runtime": {
+					"does": "Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run.",
+					"never": "Bypasses `kernel/interface` to read a CLI's rule data or call its driver.",
+					"uses": ["kernel/interface", "screen", "base"],
+					"gives": [
+						{
+							"to": ["daemon"],
+							"for": "Start, resume and stop agents, type into their terminals, deliver messages, display their screens and receive events from each run.",
+							"names": ["runtime"],
+							"promises": "Queuing a message does not confirm delivery. Before writing any part of the message, the typist records the start of the paste in the daemon's `Ledger`. Each delivery has a single final outcome. The daemon saves a run before installing it and lists it only after installation. `SessionChanged` and `Exited` events carry a `Receipt` for the daemon to sign after saving the change. The kernel holds the ended run until the daemon signs the exit receipt. `read_screen` returns the last lines of the agent's screen and scrollback together with the agent's status at the same instant. It returns the text and line count, indicates whether the lines come from the alternate screen and reports separately whether more content appears above them and whether the scrollback buffer has permanently discarded any rows.",
+							"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client. A failed delivery returns a `DeliveryFailure`. If `environment_for_child` cannot prepare a new agent's environment from the one its creator's CLI started with, it returns an `EnvironmentError`. If installation fails or the caller drops `Started` before installation, the kernel asks the keeper to stop the run."
+						}
 					],
-					"promises": "`facade` installs the catalog once at startup, before the daemon uses it. Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. These queries leave the data unchanged.",
-					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
+					"islands": {
+						"agent": {
+							"does": "Runs one task per agent. Each task manages the agent's terminal and screen, sends input to the CLI and determines the agent's state.",
+							"never": "Decides when a run starts or ends, or accesses another agent directly.",
+							"uses": ["kernel/interface", "kernel/runtime/runs", "screen", "base"],
+							"islands": {
+								"actor": {
+									"does": "Processes one agent's events in order and passes information between the components that handle them."
+								},
+								"enter": {
+									"does": "Checks later screen frames to see whether the CLI accepted the text the person submitted with Enter."
+								},
+								"person": {
+									"does": "Recognizes keystrokes from an attached terminal. Can briefly delay Enter to give the CLI time to display the preceding input."
+								},
+								"card": {
+									"does": "Tracks the text the person enters in the input box so the agent's card can show the submitted line."
+								},
+								"typist": {
+									"does": "Processes typing requests and messages one at a time and records the outcome of each delivery."
+								},
+								"terminal": {
+									"does": "Reads from and writes to the terminal. Distinguishes output that was already available before a write from output that arrived later."
+								},
+								"screen": {
+									"does": "Logs screen changes to disk and replays the log to restore the agent's screen."
+								},
+								"frames": {
+									"does": "Captures one frame for all readers and reuses it until the screen changes."
+								},
+								"reading": {
+									"does": "Reports the state of the input box to clients based on the last complete frame and subsequent edits."
+								},
+								"state": {
+									"does": "Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery."
+								},
+								"glyph": {
+									"does": "Picks the glyph that shows the agent's state."
+								},
+								"viewers": {
+									"does": "Sends screen changes to viewers and a full frame to any viewer that missed output."
+								},
+								"readiness": {
+									"does": "Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt."
+								},
+								"startup_window": {
+									"does": "Limits how long a CLI or its relay may take to become ready."
+								},
+								"startup_diagnostic": {
+									"does": "Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
+								}
+							}
+						},
+						"runs": {
+							"does": "Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.",
+							"never": "Reads a screen or types into a terminal.",
+							"uses": ["kernel/interface", "base"],
+							"gives": [
+								{
+									"to": ["kernel/runtime/agent"],
+									"for": "Check whether the CLI received Facade Framework's tools and record when the CLI accepts an automatic answer to a workspace trust prompt.",
+									"names": ["runtime::runs::note_automatic_trust", "runtime::runs::ToolsGiven"],
+									"promises": "`note_automatic_trust` adds one entry to the run's launch notes.",
+									"on_error": "If `note_automatic_trust` fails, it returns the I/O error and leaves the existing launch notes unchanged."
+								}
+							],
+							"islands": {
+								"keeper_link": {
+									"does": "Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it."
+								},
+								"preparation": {
+									"does": "Chooses which session to resume, builds the launch command, writes the run's files and project entries, and tracks the session the CLI reports."
+								}
+							}
+						},
+						"events": {
+							"does": "Sends each run's events to the daemon in order."
+						},
+						"ledger": {
+							"does": "Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon."
+						},
+						"recovery": {
+							"does": "Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds."
+						},
+						"catalog": {
+							"does": "Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests."
+						}
+					}
 				},
-				{
-					"to": ["drivers"],
-					"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type.",
-					"names": [
-						"interface::catalog::Catalog", "interface::catalog::Env", "interface::catalog::Profile",
-						"interface::catalog::Program", "interface::catalog::Registration",
-						"interface::environment::Role", "interface::environment::RUN_FOLDER",
-						"interface::launch::FilePart", "interface::launch::GivenTools",
-						"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
-						"interface::launch::LaunchOrigin", "interface::launch::LaunchPlan",
-						"interface::launch::NoteAt", "interface::launch::Run", "interface::launch::RunServer",
-						"interface::project::Project", "interface::project::ProjectEntries",
-						"interface::project::ProjectEntry", "interface::project::RecoveredProject",
-						"interface::reading", "interface::session::HookEvent", "interface::session::HookOutcome",
-						"interface::session::Reported", "interface::session::RunStart",
-						"interface::session::Session", "interface::session::SessionChange",
-						"interface::session::SessionRule"
+				"interface": {
+					"does": "Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs.",
+					"never": "Starts a program, uses a terminal or keeps track of running agents.",
+					"uses": ["screen", "base"],
+					"gives": [
+						{
+							"to": ["daemon"],
+							"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
+							"names": [
+								"interface::catalog::Catalog", "interface::catalog::Cli", "interface::entries",
+								"interface::history::SavedSession", "interface::launch::LaunchOrigin",
+								"interface::mcp::NativeRelayHost", "interface::mcp::RUN_CREDENTIAL_ARG"
+							],
+							"promises": "`facade` installs the catalog once at startup, before the daemon uses it. Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. These queries leave the data unchanged.",
+							"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
+						},
+						{
+							"to": ["drivers"],
+							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type.",
+							"names": [
+								"interface::catalog::Catalog", "interface::catalog::Env",
+								"interface::catalog::Profile", "interface::catalog::Program",
+								"interface::catalog::Registration", "interface::environment::Role",
+								"interface::environment::RUN_FOLDER", "interface::launch::FilePart",
+								"interface::launch::GivenTools", "interface::launch::INSTRUCTIONS_FILE",
+								"interface::launch::Launch", "interface::launch::LaunchOrigin",
+								"interface::launch::LaunchPlan", "interface::launch::NoteAt",
+								"interface::launch::Run", "interface::launch::RunServer",
+								"interface::project::Project", "interface::project::ProjectEntries",
+								"interface::project::ProjectEntry", "interface::project::RecoveredProject",
+								"interface::reading", "interface::session::HookEvent",
+								"interface::session::HookOutcome", "interface::session::Reported",
+								"interface::session::RunStart", "interface::session::Session",
+								"interface::session::SessionChange", "interface::session::SessionRule"
+							],
+							"promises": "Every method in the five traits has a default implementation, so a rule file alone can define a CLI. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
+							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
+						},
+						{
+							"to": ["drivers"],
+							"for": "Use shared functions to read CLI settings and saved sessions, parse arguments and build MCP server entries and hook commands.",
+							"names": [
+								"interface::arguments", "interface::config", "interface::history",
+								"interface::hooks::hook_command", "interface::hooks::hook_command_words",
+								"interface::hooks::hook_transcript", "interface::hooks::HookArg",
+								"interface::hooks::HookHost", "interface::launch::toml_folder", "interface::mcp",
+								"interface::project::check_entry", "interface::project::shared_entry"
+							],
+							"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
+							"on_error": "A missing file is not an error. The readers treat CLI settings files they cannot read or parse as missing. If reading session history fails, the call returns an `ErrorBody` that identifies the affected path. The readers treat session history data as missing if it is invalid JSON or exceeds a size limit. If an entry cannot be added to a project file, `check_entry` returns the reason."
+						},
+						{
+							"to": ["facade"],
+							"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
+							"names": [
+								"interface::catalog::Catalog", "interface::catalog::Cli",
+								"interface::environment::leave_runs", "interface::environment::RUN_FOLDER",
+								"interface::hooks::HookRules", "interface::hooks::save_session",
+								"interface::launch::INSTRUCTIONS_FILE", "interface::session::run_folder",
+								"interface::session::SESSION_FILE", "interface::session::SessionChange"
+							],
+							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. Only `save_session` changes a file. It updates the session file in the run's folder.",
+							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
+						},
+						{
+							"to": ["kernel/runtime"],
+							"for": "Look up an agent's CLI and its saved sessions.",
+							"names": [
+								"interface::catalog::Catalog", "interface::catalog::Cli",
+								"interface::history::SavedSession"
+							],
+							"promises": "These lookups are read-only.",
+							"on_error": "`Catalog::cli` returns `None` if the program has no rule, the build lacks the rule or the rule cannot be read. `Cli::saved_session` returns `Ok(None)` if the ID is not canonical or no session matches. It returns an `ErrorBody` if the lookup fails."
+						},
+						{
+							"to": ["kernel/runtime/agent"],
+							"for": "Interpret a CLI's screen and reports, locate its input box and encode terminal input.",
+							"names": ["interface::input_box", "interface::reading", "interface::typing"],
+							"promises": "These operations use the data the caller supplies. With the `perf` feature enabled, `typing::console` can also read a setting from a file.",
+							"on_error": "These operations do not return errors. `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
+						},
+						{
+							"to": ["kernel/runtime/runs"],
+							"for": "Plan the launch command, files and project entries for a run. Track the session the CLI reports and identify what needs cleanup when the run ends.",
+							"names": [
+								"interface::arguments::check_managed_options",
+								"interface::arguments::replay_choices", "interface::catalog::direct_command",
+								"interface::entries::Entry", "interface::entries::LaunchOptions",
+								"interface::environment", "interface::hooks::HookHost", "interface::launch",
+								"interface::mcp::Relay", "interface::project", "interface::session"
+							],
+							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `end_run`, `retire_placed` and `write_session_file` can change files.",
+							"on_error": "If `plan` or `check` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
+						}
 					],
-					"promises": "Every method in the five traits has a default implementation, so a rule file alone can define a CLI. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
-					"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
-				},
-				{
-					"to": ["drivers"],
-					"for": "Use shared functions to read CLI settings and saved sessions, parse arguments and build MCP server entries and hook commands.",
-					"names": [
-						"interface::arguments", "interface::config", "interface::history",
-						"interface::hooks::hook_command", "interface::hooks::hook_command_words",
-						"interface::hooks::hook_transcript", "interface::hooks::HookArg",
-						"interface::hooks::HookHost", "interface::launch::toml_folder", "interface::mcp",
-						"interface::project::check_entry", "interface::project::shared_entry"
-					],
-					"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
-					"on_error": "A missing file is not an error. The readers treat CLI settings files they cannot read or parse as missing. If reading session history fails, the call returns an `ErrorBody` that identifies the affected path. The readers treat session history data as missing if it is invalid JSON or exceeds a size limit. If an entry cannot be added to a project file, `check_entry` returns the reason."
-				},
-				{
-					"to": ["facade"],
-					"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
-					"names": [
-						"interface::catalog::Catalog", "interface::catalog::Cli",
-						"interface::environment::leave_runs", "interface::environment::RUN_FOLDER",
-						"interface::hooks::HookRules", "interface::hooks::save_session",
-						"interface::launch::INSTRUCTIONS_FILE", "interface::session::run_folder",
-						"interface::session::SESSION_FILE", "interface::session::SessionChange"
-					],
-					"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. Only `save_session` changes a file. It updates the session file in the run's folder.",
-					"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
+					"islands": {
+						"catalog": {
+							"does": "Defines `Cli`, `Profile` and `Driver`, loads registered CLIs and handles wrappers and version checks."
+						},
+						"entries": {
+							"does": "Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch."
+						},
+						"arguments": {
+							"does": "Parses CLI arguments and handles model and effort options."
+						},
+						"environment": {
+							"does": "Filters inherited variables, sets up the run's environment and restores values for child runs."
+						},
+						"launch": {
+							"does": "Builds the launch command and prepares the file contents and launch notes for a start or resume."
+						},
+						"mcp": {
+							"does": "Builds MCP server entries and helps the daemon match relays to managed runs."
+						},
+						"project": {
+							"does": "Defines how to add, recognize and remove shared project entries, including entries from earlier versions."
+						},
+						"history": {
+							"does": "Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes."
+						},
+						"hooks": {
+							"does": "Builds hook commands for a CLI, interprets hook input and prepares hook output."
+						},
+						"session": {
+							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions."
+						},
+						"typing": {
+							"does": "Encodes keys, pastes and parts of messages as terminal input."
+						},
+						"input_box": {
+							"does": "Locates the input box where text appeared and reads its contents in later frames."
+						},
+						"reading": {
+							"does": "Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits."
+						},
+						"config": {
+							"does": "Locates and reads CLI settings files, merges settings and quotes shell arguments."
+						},
+						"rule_text": {
+							"does": "Locates keys in a rule file for error messages."
+						}
+					}
 				}
-			]
+			}
 		},
 		"keeper": {
 			"does": "Holds CLI processes and their terminals so agents can keep running while one daemon replaces another.",

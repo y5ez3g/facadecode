@@ -162,7 +162,7 @@ impl PreparedRun {
 /// How a run's CLI was given Facade Framework's tools.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ToolsGiven {
+pub(crate) enum ToolsGiven {
     /// Not given: the CLI has no rule, or its rule gives none.
     #[default]
     NotInjected,
@@ -183,7 +183,9 @@ pub(crate) struct StartedRun {
 /// The verifier saved with a run, tied to the process it was saved for.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RunCredential {
+    /// The SHA-256 digest of the run's credential.
     pub digest: [u8; 32],
+    /// The identity of the process for which the digest was saved.
     pub process: ProcessIdentity,
 }
 
@@ -231,6 +233,7 @@ impl fmt::Display for Busy {
 /// Why the environment of an agent's CLI cannot be given to another agent.
 #[derive(Debug)]
 pub enum EnvironmentError {
+    /// The agent's CLI is not running.
     NotRunning,
     /// The system will not say what the CLI started with.
     Unreadable(std::io::Error),
@@ -250,8 +253,11 @@ impl std::error::Error for EnvironmentError {}
 /// The installed run identified by a relay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunIdentity {
+    /// The agent's ID.
     pub agent_id: String,
+    /// The process ID and start time for this run.
     pub process: ProcessIdentity,
+    /// The ID that distinguishes this run from the agent's other runs.
     pub run: RunId,
 }
 
@@ -306,7 +312,7 @@ impl Runs {
     }
 
     /// Finds the keeper that started this daemon, waiting up to 10 seconds for it to accept.
-    pub async fn find_keeper_at_startup(
+    pub(crate) async fn find_keeper_at_startup(
         &self,
         startup: &facade_base::startup::DaemonProgress,
     ) -> anyhow::Result<FoundKeeper> {
@@ -315,24 +321,24 @@ impl Runs {
 
     /// Keeps the keeper link for the daemon's life, in a task of its own: hands the startup
     /// keeper every terminal it lacks first.
-    pub fn serve_keeper(&self) {
+    pub(crate) fn serve_keeper(&self) {
         self.link.serve();
     }
 
     /// Counts a start from now until its run is registered or it fails; the keeper link counts as
     /// busy meanwhile.
-    pub fn reserve_start(&self) -> Reservation {
+    pub(crate) fn reserve_start(&self) -> Reservation {
         self.link.reserve_start()
     }
 
     /// Takes out of `env` what a run of any CLI added for itself (START-57). Blocking.
-    pub fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
+    pub(crate) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
         self.preparation.restore_environment(env);
     }
 
     /// The environment that a launch by agent `id`, whose CLI is `cli`, starts with (START-41,
     /// START-57). Blocking.
-    pub fn environment_for_child(
+    pub(crate) fn environment_for_child(
         &self,
         id: &str,
         cli: Option<&Cli>,
@@ -344,7 +350,7 @@ impl Runs {
     }
 
     /// Refuses a version of the CLI in `found` that its driver does not support.
-    pub async fn check_version(
+    pub(crate) async fn check_version(
         &self,
         found: ResolvedProgram,
         left: Option<Duration>,
@@ -354,7 +360,7 @@ impl Runs {
 
     /// Which session a resume of agent `id` continues, of the one that its record holds.
     /// `last_command` started the agent's last run. Blocking.
-    pub fn session_to_resume<'a>(
+    pub(crate) fn session_to_resume<'a>(
         &self,
         id: &str,
         request: &RunRequest<'a>,
@@ -376,7 +382,11 @@ impl Runs {
     /// Writes the files of a composed run of agent `id`: its folder, in place of an earlier run's,
     /// then its entries in the project's files. A run whose tools entry cannot be added goes
     /// without the tools. Blocking.
-    pub fn write_files(&self, id: &str, prepared: &mut PreparedRun) -> Result<(), ErrorBody> {
+    pub(crate) fn write_files(
+        &self,
+        id: &str,
+        prepared: &mut PreparedRun,
+    ) -> Result<(), ErrorBody> {
         // Hooks and servers of earlier runs must not reach the new run's files.
         self.preparation.replace_folders(id, prepared)?;
         let cwd = Path::new(&prepared.launch.folder);
@@ -409,7 +419,7 @@ impl Runs {
     /// Takes back what [`Runs::write_files`] wrote for a run that did not start: its entries in the
     /// project's files, and the folder of an agent's `first` run. The folder of a resume keeps its
     /// session and launch notes, as its agent can be resumed again. Blocking.
-    pub fn take_back_files(&self, id: &str, first: bool) {
+    pub(crate) fn take_back_files(&self, id: &str, first: bool) {
         self.preparation.release_project_files(id);
         if first {
             self.preparation.remove_folders(id);
@@ -420,13 +430,13 @@ impl Runs {
 
     /// Deletes the files that only the running CLI needed, now that agent `id`'s run is over
     /// (START-55, START-56). Blocking.
-    pub fn retire_files(&self, id: &str) {
+    pub(crate) fn retire_files(&self, id: &str) {
         self.preparation.retire_run_files(id);
     }
 
     /// Has the keeper start run `number` of agent `id`, whose files are written, and registers it
     /// before returning. An exit reported meanwhile goes to `links`.
-    pub async fn start(
+    pub(crate) async fn start(
         &self,
         reservation: Reservation,
         id: &str,
@@ -456,18 +466,18 @@ impl Runs {
     }
 
     /// Run `number` of agent `id` is saved, installed and listed: its credential counts now.
-    pub fn installed(&self, id: &str, number: u64) {
+    pub(crate) fn installed(&self, id: &str, number: u64) {
         self.link.installed(id, number);
     }
 
     /// Whether an installed run that ended is still held, its exit being saved or its last output
     /// read.
-    pub fn holds_ended(&self) -> bool {
+    pub(crate) fn holds_ended(&self) -> bool {
         self.link.holds_ended()
     }
 
     /// Verifies a relay credential, waiting for its run to be installed if it is starting.
-    pub async fn verify_credential(
+    pub(crate) async fn verify_credential(
         &self,
         credential: &str,
     ) -> Result<Option<RunIdentity>, ErrorBody> {
@@ -476,7 +486,7 @@ impl Runs {
 
     /// Asks the keeper to stop agent `id`'s run, waiting up to 10 seconds for a ready keeper.
     /// Returns whether it was still running.
-    pub async fn stop(
+    pub(crate) async fn stop(
         &self,
         id: &str,
         run: u64,
@@ -487,20 +497,20 @@ impl Runs {
     }
 
     /// Whether the keeper could still be stopping this generation, including after a lost reply.
-    pub fn stop_in_progress(&self, id: &str, run: u64) -> bool {
+    pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
         self.link.stop_in_progress(id, run)
     }
 
-    pub fn confirm_stop(&self, stop: StopAccepted) {
+    pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
         self.link.confirm_stop(stop);
     }
 
-    pub fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
+    pub(crate) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
         self.link.creator_stopped(id, recovered)
     }
 
     /// Records a run's first exit and hands it to the run's [`ExitSink`] once no lock is held.
-    pub fn record_exit(&self, id: &str, exit: ProcessExit) {
+    pub(crate) fn record_exit(&self, id: &str, exit: ProcessExit) {
         match self.link.record_exit(id, exit) {
             RecordedExit::Unknown => facade_base::log::write(
                 "daemon",
@@ -513,7 +523,11 @@ impl Runs {
     }
 
     /// Waits until agent `id`'s ended run is let go of. Returns false where it is not by `deadline`.
-    pub async fn ended_run_released(&self, id: &str, deadline: tokio::time::Instant) -> bool {
+    pub(crate) async fn ended_run_released(
+        &self,
+        id: &str,
+        deadline: tokio::time::Instant,
+    ) -> bool {
         let released = self.link.ended_run_released(id, deadline).await;
         if released {
             self.preparation.release_project_files(id);
@@ -523,7 +537,7 @@ impl Runs {
 
     /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of the
     /// files in its project where it was the last run to use them. Reports whether it released a run.
-    pub fn release(&self, id: &str) -> bool {
+    pub(crate) fn release(&self, id: &str) -> bool {
         if !self.link.release(id) {
             return false;
         }
@@ -532,12 +546,12 @@ impl Runs {
     }
 
     /// Stops a run whose agent could not be listed or saved; it goes with its exit.
-    pub fn abandon(&self, id: &str) {
+    pub(crate) fn abandon(&self, id: &str) {
         self.link.abandon(id);
     }
 
     /// Agent `id` was removed: its run is let go of now if it ended, else when it ends.
-    pub fn remove(&self, id: &str) {
+    pub(crate) fn remove(&self, id: &str) {
         if self.link.remove(id) {
             self.preparation.release_project_files(id);
         }
@@ -545,33 +559,36 @@ impl Runs {
 
     /// Reads the session report for agent `id` once and compares the reported session ID with
     /// `recorded`.
-    pub async fn session_update(&self, id: &str, recorded: Option<&str>) -> SessionUpdate {
+    pub(crate) async fn session_update(&self, id: &str, recorded: Option<&str>) -> SessionUpdate {
         self.preparation.session_update(id, recorded).await
     }
 
     /// Notes recorded in the current run's private folder.
-    pub async fn launch_notes(&self, id: &str) -> Vec<String> {
+    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
         self.preparation.launch_notes(id).await
     }
 
     /// Finds the current run's session report path. Blocking.
-    pub fn session_report_path(&self, id: &str) -> Option<PathBuf> {
+    pub(crate) fn session_report_path(&self, id: &str) -> Option<PathBuf> {
         self.preparation.session_report_path(id)
     }
 
     /// Whether agent `id`'s CLI reports its session to its run folder.
-    pub fn captures(&self, id: &str) -> bool {
+    pub(crate) fn captures(&self, id: &str) -> bool {
         self.preparation.captures(id)
     }
 
     /// Deletes agent `id`'s run folders.
-    pub fn remove_folders(&self, id: &str) {
+    pub(crate) fn remove_folders(&self, id: &str) {
         self.preparation.remove_folders(id);
     }
 
     /// The environment agent `id`'s running CLI started with. `Ok(None)` where it is not running;
     /// an error where the system will not say. Blocking.
-    pub fn environment_of(&self, id: &str) -> std::io::Result<Option<BTreeMap<String, String>>> {
+    pub(crate) fn environment_of(
+        &self,
+        id: &str,
+    ) -> std::io::Result<Option<BTreeMap<String, String>>> {
         match self.link.running_process(id) {
             Some(process) => facade_base::process::environment(&process),
             None => Ok(None),
@@ -579,29 +596,32 @@ impl Runs {
     }
 
     /// Why the runs keep the daemon from exiting, if they do.
-    pub fn busy(&self) -> Option<Busy> {
+    pub(crate) fn busy(&self) -> Option<Busy> {
         self.link.busy()
     }
 
     /// The keeper's process ID and build.
-    pub fn keeper_info(&self) -> Option<KeeperInfo> {
+    pub(crate) fn keeper_info(&self) -> Option<KeeperInfo> {
         self.link.keeper_info()
     }
 
     /// The selected API version of the last keeper to reconcile with this daemon.
-    pub fn keeper_api_version(&self) -> Option<ApiVersion> {
+    pub(crate) fn keeper_api_version(&self) -> Option<ApiVersion> {
         self.link.keeper_api_version()
     }
 
     /// Recovery: takes back from the startup keeper the terminal of a run it holds.
-    pub async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
+    pub(crate) async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
         self.link.take_back(held).await
     }
 
     /// Recovery: registers a run taken back for a readable agent record, under run `number`, with
     /// `exit` where the record has one.
-    #[allow(clippy::too_many_arguments)]
-    pub fn register_recovered(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Recovery needs keeper, terminal and agent data"
+    )]
+    pub(crate) fn register_recovered(
         &self,
         held: &HeldAgent,
         master: &PtyMaster,
@@ -623,7 +643,7 @@ impl Runs {
     }
 
     /// Restores the saved verifier only for the active run recovered from this keeper entry.
-    pub fn restore_credential(
+    pub(crate) fn restore_credential(
         &self,
         held: &HeldAgent,
         number: u64,
@@ -634,7 +654,7 @@ impl Runs {
 
     /// Recovery: a run only the keeper holds is held as it is where its record cannot be read, and
     /// stopped where it has none.
-    pub async fn take_keeper_only(
+    pub(crate) async fn take_keeper_only(
         &self,
         held: HeldAgent,
         record: KeeperOnly,
@@ -643,17 +663,17 @@ impl Runs {
     }
 
     /// Recovery: deletes the run folders of agents not in `kept`. Blocking.
-    pub fn delete_folders_without_records(&self, kept: &HashSet<String>) {
+    pub(crate) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
         self.preparation.delete_folders_without_records(kept);
     }
 
     /// After recovery: retires what an earlier version placed, and puts back the project entry
     /// file, in each folder no run uses any more.
-    pub fn release_unused_project_files(&self) {
+    pub(crate) fn release_unused_project_files(&self) {
         self.preparation.release_unused_project_files();
     }
 
-    pub fn project_restore_warnings(&self) -> Vec<String> {
+    pub(crate) fn project_restore_warnings(&self) -> Vec<String> {
         self.preparation.project_restore_warnings()
     }
 }

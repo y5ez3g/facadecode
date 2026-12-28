@@ -32,7 +32,7 @@ pub(super) enum StopState {
 }
 
 impl StopState {
-    pub fn from_holder(stopping: bool, stopped_by: Option<Stopper>) -> Self {
+    pub(super) fn from_holder(stopping: bool, stopped_by: Option<Stopper>) -> Self {
         if stopping {
             Self::Confirmed(stopped_by)
         } else {
@@ -81,7 +81,7 @@ pub(super) struct Reconciliation {
 }
 
 impl RunRegistry {
-    pub fn begin(
+    pub(super) fn begin(
         &self,
         id: &str,
         number: u64,
@@ -99,13 +99,13 @@ impl RunRegistry {
         );
     }
 
-    pub fn cancel(&self, id: &str) {
+    pub(super) fn cancel(&self, id: &str) {
         if self.pending.lock().unwrap().remove(id).is_some() {
             self.changed.notify_waiters();
         }
     }
 
-    pub fn register(&self, id: &str, mut run: Run) {
+    pub(super) fn register(&self, id: &str, mut run: Run) {
         {
             let mut runs = self.runs.lock().unwrap();
             if let Some(start) = self.pending.lock().unwrap().remove(id) {
@@ -116,12 +116,12 @@ impl RunRegistry {
         self.changed.notify_waiters();
     }
 
-    pub fn recovered(&self, id: &str, run: Run) {
+    pub(super) fn recovered(&self, id: &str, run: Run) {
         self.runs.lock().unwrap().insert(id.into(), run);
         self.changed.notify_waiters();
     }
 
-    pub fn installed(&self, id: &str, number: u64) {
+    pub(super) fn installed(&self, id: &str, number: u64) {
         if let Some(run) = self.runs.lock().unwrap().get_mut(id)
             && run.number == number
         {
@@ -130,13 +130,13 @@ impl RunRegistry {
         self.changed.notify_waiters();
     }
 
-    pub fn holds_ended(&self) -> bool {
+    pub(super) fn holds_ended(&self) -> bool {
         let runs = self.runs.lock().unwrap();
         runs.values()
             .any(|run| run.role == RunRole::Agent && run.installed && run.exit.is_some())
     }
 
-    pub async fn verify_credential(
+    pub(super) async fn verify_credential(
         &self,
         credential: &str,
         timeout: Duration,
@@ -198,7 +198,7 @@ impl RunRegistry {
             })
     }
 
-    pub fn restore_credential(
+    pub(super) fn restore_credential(
         &self,
         held: &HeldAgent,
         number: u64,
@@ -221,13 +221,13 @@ impl RunRegistry {
         true
     }
 
-    pub fn process(&self, id: &str) -> Option<ProcessIdentity> {
+    pub(super) fn process(&self, id: &str) -> Option<ProcessIdentity> {
         let runs = self.runs.lock().unwrap();
         let run = runs.get(id)?;
         run.exit.is_none().then(|| run.identity.clone())
     }
 
-    pub fn identity(&self, id: &str) -> Option<ProcessIdentity> {
+    pub(super) fn identity(&self, id: &str) -> Option<ProcessIdentity> {
         self.runs
             .lock()
             .unwrap()
@@ -235,7 +235,7 @@ impl RunRegistry {
             .map(|run| run.identity.clone())
     }
 
-    pub fn request_stop(
+    pub(super) fn request_stop(
         &self,
         id: &str,
         number: u64,
@@ -262,7 +262,7 @@ impl RunRegistry {
         Ok(Some(request))
     }
 
-    pub fn stop_refused(&self, id: &str, number: u64) {
+    pub(super) fn stop_refused(&self, id: &str, number: u64) {
         if let Some(run) = self.runs.lock().unwrap().get_mut(id)
             && run.number == number
             && matches!(run.stop, StopState::Requested)
@@ -271,7 +271,7 @@ impl RunRegistry {
         }
     }
 
-    pub fn stop_in_progress(&self, id: &str, number: u64) -> bool {
+    pub(super) fn stop_in_progress(&self, id: &str, number: u64) -> bool {
         self.runs
             .lock()
             .unwrap()
@@ -279,7 +279,7 @@ impl RunRegistry {
             .is_some_and(|run| run.number == number && !matches!(run.stop, StopState::None))
     }
 
-    pub fn confirm_stop(&self, stop: StopAccepted) {
+    pub(super) fn confirm_stop(&self, stop: StopAccepted) {
         if let Some(run) = self.runs.lock().unwrap().get_mut(&stop.id)
             && run.number == stop.run
             && run.exit.is_none()
@@ -293,7 +293,7 @@ impl RunRegistry {
         }
     }
 
-    pub fn exit(&self, id: &str, exit: ProcessExit) -> RecordedExit {
+    pub(super) fn exit(&self, id: &str, exit: ProcessExit) -> RecordedExit {
         let (outcome, delivery) = {
             let mut runs = self.runs.lock().unwrap();
             match runs.get_mut(id) {
@@ -358,7 +358,7 @@ impl RunRegistry {
         outcome
     }
 
-    pub fn release(&self, id: &str) -> bool {
+    pub(super) fn release(&self, id: &str) -> bool {
         let removed = {
             let mut runs = self.runs.lock().unwrap();
             if runs.get(id).is_some_and(|run| run.exit.is_some()) {
@@ -372,7 +372,7 @@ impl RunRegistry {
         removed
     }
 
-    pub fn abandon(&self, id: &str) -> bool {
+    pub(super) fn abandon(&self, id: &str) -> bool {
         let found = {
             let mut runs = self.runs.lock().unwrap();
             match runs.get_mut(id) {
@@ -391,7 +391,7 @@ impl RunRegistry {
         found
     }
 
-    pub fn remove(&self, id: &str) -> bool {
+    pub(super) fn remove(&self, id: &str) -> bool {
         {
             let mut runs = self.runs.lock().unwrap();
             if let Some(run) = runs.get_mut(id) {
@@ -401,7 +401,7 @@ impl RunRegistry {
         self.release(id)
     }
 
-    pub async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {
+    pub(super) async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {
         loop {
             let changed = self.changed.notified();
             if !self.runs.lock().unwrap().contains_key(id) {
@@ -413,7 +413,7 @@ impl RunRegistry {
         }
     }
 
-    pub fn needs_keeper(&self) -> bool {
+    pub(super) fn needs_keeper(&self) -> bool {
         self.runs
             .lock()
             .unwrap()
@@ -421,7 +421,7 @@ impl RunRegistry {
             .any(|run| run.exit.is_none())
     }
 
-    pub fn busy(&self) -> Option<Busy> {
+    pub(super) fn busy(&self) -> Option<Busy> {
         let runs = self.runs.lock().unwrap();
         if let Some((id, _)) = runs
             .iter()
@@ -438,7 +438,7 @@ impl RunRegistry {
         None
     }
 
-    pub fn reconcile(
+    pub(super) fn reconcile(
         &self,
         keeper: u32,
         inventory: &[HeldAgent],
@@ -483,7 +483,7 @@ impl RunRegistry {
         Ok(plan)
     }
 
-    pub fn missing(
+    pub(super) fn missing(
         &self,
         inventory: &[HeldAgent],
     ) -> Result<Vec<(SyncArgs, PtyMaster, Option<StopAccepted>)>, ErrorBody> {

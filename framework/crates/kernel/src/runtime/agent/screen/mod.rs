@@ -22,7 +22,7 @@ pub(crate) use codec::Checkpoint;
 use codec::*;
 use disk::*;
 use recovery::recover;
-pub use recovery::{load, recover_screen, saved_size};
+pub(crate) use recovery::{load, recover_screen, saved_size};
 
 /// The most bytes one feed takes; used to bound a complete disk record.
 pub(crate) const MAX_FEED_BYTES: usize = 64 * 1024;
@@ -36,11 +36,11 @@ static SCREEN_WRITERS: Writers = Writers::new();
 pub(crate) type Written = Result<io::Result<Cleanup>, tokio::task::JoinError>;
 
 /// Number of checkpoints being prepared or written, read without waiting or taking a lock.
-pub fn screen_writes() -> usize {
+pub(crate) fn screen_writes() -> usize {
     SCREEN_WRITERS.active()
 }
 
-pub fn stop_optional_checkpoints() {
+pub(crate) fn stop_optional_checkpoints() {
     SCREEN_WRITERS.stop_optional();
 }
 
@@ -54,7 +54,7 @@ fn warn(text: &str) {
 }
 
 /// Appends records and owns the pending checkpoint; all synchronous methods may touch disk.
-pub struct ScreenLog {
+pub(crate) struct ScreenLog {
     dir: PathBuf,
     agent_id: String,
     generation: u64,
@@ -362,7 +362,7 @@ impl ScreenLog {
 
 /// Whether the screen of an agent whose CLI `rule` names counts columns as that CLI does on this
 /// system (TERM-45).
-pub fn narrows_selector(rule: Option<&str>) -> bool {
+pub(super) fn narrows_selector(rule: Option<&str>) -> bool {
     facade_base::system::SYSTEM == facade_base::system::System::Windows
         && crate::runtime::catalog::cli_if_valid(rule)
             .is_some_and(facade_kernel::interface::reading::narrow_selector)

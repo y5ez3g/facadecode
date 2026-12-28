@@ -20,8 +20,11 @@ const MAX_VIEWER_OUTPUT_BYTES: usize = 1024 * 1024;
 pub enum ViewerChange {
     /// A full redraw after missed output, a resize, or a return to the main screen.
     Redraw {
+        /// The terminal output needed to redraw the screen.
         bytes: Vec<u8>,
+        /// The screen's width in columns.
         cols: u16,
+        /// The screen's height in rows.
         rows: u16,
     },
     /// Terminal output since the previous change.
@@ -36,11 +39,18 @@ pub enum ViewerChange {
 
 /// A viewer's initial screen, size, process state and requested activity, captured together.
 pub struct ViewerSnapshot {
+    /// The terminal output needed to draw the initial screen.
     pub redraw: Vec<u8>,
+    /// The screen's width in columns.
     pub cols: u16,
+    /// The screen's height in rows.
     pub rows: u16,
+    /// The process's exit details, if available.
     pub exit: Option<ProcessExit>,
+    /// Whether the run's process is still running or has ended.
     pub process: ProcessState,
+    /// Whether the agent is starting or working, or `None` if the viewer did not request activity
+    /// updates.
     pub working: Option<bool>,
     /// TERM-45: how the screen that drew `redraw` counts columns.
     pub narrow_selector: bool,
@@ -404,7 +414,7 @@ impl Viewer {
 }
 
 /// The sending side of a viewer queue, accounting for bytes until reception.
-pub struct ViewerSender {
+pub(crate) struct ViewerSender {
     queue: mpsc::UnboundedSender<ViewerChange>,
     queued_bytes: Arc<AtomicUsize>,
     stalled: watch::Sender<bool>,
@@ -465,7 +475,7 @@ impl ViewerReceiver {
 }
 
 /// Creates one byte-counted queue and its disconnect watch.
-pub fn viewer_channel() -> (ViewerSender, ViewerReceiver) {
+pub(crate) fn viewer_channel() -> (ViewerSender, ViewerReceiver) {
     let (queue, receiver) = mpsc::unbounded_channel();
     let (stalled, watch) = watch::channel(false);
     let queued_bytes = Arc::new(AtomicUsize::new(0));
@@ -484,7 +494,8 @@ pub fn viewer_channel() -> (ViewerSender, ViewerReceiver) {
 }
 
 /// Creates a viewer queue with an independent signal for the watched run's exit.
-pub fn viewer_channel_with_exit() -> (ViewerSender, ViewerReceiver, oneshot::Receiver<Instant>) {
+pub(crate) fn viewer_channel_with_exit()
+-> (ViewerSender, ViewerReceiver, oneshot::Receiver<Instant>) {
     let (mut tx, rx) = viewer_channel();
     let (signal, exit) = oneshot::channel();
     tx.exit_signal = Some(signal);

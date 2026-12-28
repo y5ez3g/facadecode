@@ -281,8 +281,11 @@ impl fmt::Debug for Relay<'_> {
 /// launcher of it.
 #[derive(Clone)]
 pub struct ServerEntry<'a> {
+    /// The program to start.
     pub program: &'a str,
+    /// The arguments to pass to the program.
     pub args: Vec<String>,
+    /// The environment variables to set, as name and value pairs.
     pub env: Vec<(&'a str, &'a str)>,
 }
 

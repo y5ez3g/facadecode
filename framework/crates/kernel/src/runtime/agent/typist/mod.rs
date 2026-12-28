@@ -344,7 +344,7 @@ impl Typing {
 
 /// A delivery and its submission, owned by the actor's typist.
 #[derive(Debug)]
-pub struct MessageTyping {
+pub(crate) struct MessageTyping {
     number: u64,
     text: String,
     submission: Box<Submission>,
@@ -367,7 +367,7 @@ struct Retracted {
 
 impl MessageTyping {
     /// Keeps a message until its deadline; does not wait or take locks.
-    pub fn new(
+    pub(crate) fn new(
         text: String,
         number: u64,
         deadline: Instant,
@@ -385,7 +385,7 @@ impl MessageTyping {
     }
 
     /// Keeps a first prompt, which goes ahead of waiting messages; no I/O or locks.
-    pub fn start_prompt(
+    pub(crate) fn start_prompt(
         text: String,
         number: u64,
         deadline: Instant,

@@ -52,22 +52,22 @@ use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-pub use frames::release_view_storage;
+pub(crate) use frames::release_view_storage;
 use screen::{ScreenLog, narrows_selector};
-pub use screen::{recover_screen, saved_size, screen_writes, stop_optional_checkpoints};
-pub use state::{Kept, instant_of};
-pub use typist::{MessageTyping, Typing};
+pub(crate) use screen::{recover_screen, saved_size, screen_writes, stop_optional_checkpoints};
+pub(crate) use state::{Kept, instant_of};
+pub(crate) use typist::MessageTyping;
+pub use typist::Typing;
 use viewers::ViewerSender;
-pub use viewers::{
-    ViewerChange, ViewerReceiver, ViewerSnapshot, viewer_channel, viewer_channel_with_exit,
-};
+pub use viewers::{ViewerChange, ViewerReceiver, ViewerSnapshot};
+pub(crate) use viewers::{viewer_channel, viewer_channel_with_exit};
 
 /// Rows of scrollback each agent's screen keeps.
 const SCROLLBACK_ROWS: usize = 10_000;
 /// The room of an agent's command channel.
-pub const MAX_QUEUED_COMMANDS: usize = 1024;
+pub(crate) const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
-pub const FIRST_RUN: u64 = 1;
+pub(crate) const FIRST_RUN: u64 = 1;
 
 /// A launch's place among those its machine starts at once (START-63). Dropping it gives the place
 /// back, which the actor does once the CLI's startup settles.
@@ -104,13 +104,15 @@ const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
 /// What was said to an agent, and who said it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Submission {
+    /// The submitted text.
     pub text: String,
+    /// The person or agent who submitted the text.
     pub sender: Sender,
 }
 
 /// Input for an agent's terminal.
 #[derive(Debug)]
-pub enum Input {
+pub(crate) enum Input {
     /// Keys from an attached terminal, written as they come.
     Raw(Vec<u8>),
     /// Program input with a receipt once it reaches the terminal.
@@ -126,7 +128,7 @@ impl Input {
 
     /// The most bytes this input writes into the terminal, as the `console` takes them where the
     /// CLI reads console input records.
-    pub fn most_bytes(
+    pub(crate) fn most_bytes(
         &self,
         console: Option<facade_kernel::interface::typing::ConsoleTyping>,
     ) -> usize {
@@ -141,13 +143,20 @@ impl Input {
 /// The status and the current terminal facts, taken at one moment.
 #[derive(Clone, Debug)]
 pub struct Inspection {
+    /// The agent's status.
     pub status: Status,
+    /// The state of the message input as shown on the CLI's screen.
     pub input: InputInfo,
+    /// The colors the screen returns in response to terminal color queries.
     pub colors: TerminalColors,
     /// Whether the session the CLI reports is followed.
     pub session_tracking: bool,
+    /// The names supplied by attached viewers. Empty after the run ends.
     pub viewers: Vec<String>,
+    /// The attachment type and machine ID for each terminal attached through Shell or VS Code.
+    /// Empty after the run ends.
     pub attachments: Vec<AttachmentInfo>,
+    /// The launch command shown to the person, if known.
     pub launch_command: Option<String>,
 }
 
@@ -156,7 +165,7 @@ type InputReply = oneshot::Sender<Result<(), InputRejection>>;
 
 /// Why input was not taken.
 #[derive(Debug)]
-pub enum InputRejection {
+pub(crate) enum InputRejection {
     /// The run the input was for ended.
     AgentExited,
     /// The waiting input is full, or a resize waits to take effect: the input comes back, to send
@@ -168,7 +177,7 @@ pub enum InputRejection {
 }
 
 /// What the actor is asked to do.
-pub enum AgentCommand {
+pub(crate) enum AgentCommand {
     /// Takes input for run `run`, at most [`MAX_INPUT_BYTES`]. Input for any other run is refused
     /// as ended.
     WriteInput {
@@ -299,7 +308,7 @@ pub enum AgentCommand {
 }
 
 /// What an actor starts from.
-pub struct ActorStart {
+pub(crate) struct ActorStart {
     /// The agent's ID, which names it in the log and in its screen's files.
     pub id: String,
     pub status: Status,
@@ -324,7 +333,7 @@ pub struct ActorStart {
 }
 
 /// What an agent's state starts from.
-pub struct StateStart {
+pub(crate) struct StateStart {
     /// The run's launch notes, for a note once the CLI took an answer to its startup trust question.
     pub trust_note: Option<PathBuf>,
     /// A configuration file that names a Facade server, for connection diagnostics.
@@ -343,7 +352,7 @@ pub struct StateStart {
 }
 
 /// What an agent's screen starts from.
-pub enum ScreenStart {
+pub(crate) enum ScreenStart {
     /// An empty screen in this folder: its first checkpoint and log are written before any output
     /// is read.
     New(PathBuf),
@@ -361,7 +370,7 @@ pub enum ScreenStart {
 /// Starts the agent's actor at run [`FIRST_RUN`]. The actor reports events through `events`. The
 /// caller creates `rx` and `tx` before starting or recovering the CLI so the channel can queue an
 /// exit notification until the actor starts.
-pub fn spawn(
+pub(crate) fn spawn(
     start: ActorStart,
     rx: mpsc::Receiver<AgentCommand>,
     tx: mpsc::Sender<AgentCommand>,
@@ -408,20 +417,31 @@ pub fn spawn(
 pub struct Status {
     /// The run this is about: the last one installed.
     pub run: RunId,
+    /// Whether the run's process is still running or has ended.
     pub process: ProcessState,
+    /// The process ID for this run, if known.
     pub pid: Option<u32>,
+    /// The process's exit details, if available.
     pub exit: Option<ProcessExit>,
+    /// The terminal's width in columns, if known.
     pub cols: Option<u16>,
+    /// The terminal's height in rows, if known.
     pub rows: Option<u16>,
     /// The CLI's session, once it is saved.
     pub session: Option<String>,
+    /// The agent's current state.
     pub state: ManagedAgentState,
+    /// Additional details about the agent's state, if available.
     pub state_detail: Option<StateDetail>,
+    /// The latest submission through the agent's terminal, if any.
     pub said: Option<Said>,
+    /// The availability of Facade Framework's tools to the CLI.
     pub tools_state: ToolsState,
+    /// Why the CLI cannot use the tools, if known.
     pub tools_reason: Option<ToolsReason>,
     /// The full title the CLI gave its terminal.
     pub title: Option<String>,
+    /// The agent's current wait or error, if any, and a count of changes to that status.
     pub incident: Incident,
 }
 
@@ -474,6 +494,7 @@ impl Record {
 pub enum Trouble {
     /// It waits for the person: `Unknown` where nothing says for what.
     Waiting(WaitKind),
+    /// The agent is in the Error state.
     Error,
 }
 
@@ -498,7 +519,9 @@ impl Trouble {
 /// its kind, even where nobody saw the agent do well between them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Incident {
+    /// The number of times `trouble` has changed, including changes to or from `None`.
     pub number: u64,
+    /// The current wait or error, if any.
     pub trouble: Option<Trouble>,
 }
 
@@ -547,7 +570,7 @@ impl Drop for Refusal {
 
 /// The way to an agent's actor.
 #[derive(Clone)]
-pub struct AgentHandle {
+pub(crate) struct AgentHandle {
     id: String,
     commands: mpsc::Sender<AgentCommand>,
     shared: Arc<Shared>,
@@ -559,23 +582,23 @@ pub struct AgentHandle {
 }
 
 impl AgentHandle {
-    pub fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         &self.id
     }
 
     /// A copy of the agent's status.
-    pub fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         self.shared.record.lock().unwrap().status.clone()
     }
 
     /// The status, noted as shown to clients now (MSG-48).
-    pub fn mark_status_shown(&self) -> Status {
+    pub(crate) fn mark_status_shown(&self) -> Status {
         self.shared.show()
     }
 
     /// LIFE-10: from now on run `run` takes no input, also from senders that wait for room. None
     /// where it is not the installed run or has ended.
-    pub fn refuse_input(&self, run: u64) -> Option<Refusal> {
+    pub(crate) fn refuse_input(&self, run: u64) -> Option<Refusal> {
         {
             let mut record = self.shared.record.lock().unwrap();
             let status = &record.status;
@@ -595,43 +618,43 @@ impl AgentHandle {
     }
 
     /// The run that input sent now is for.
-    pub fn run(&self) -> u64 {
+    pub(crate) fn run(&self) -> u64 {
         self.shared.run.load(Ordering::SeqCst)
     }
 
     /// The run's exit, once it is known.
-    pub fn exit(&self) -> watch::Receiver<Option<ProcessExit>> {
+    pub(crate) fn exit(&self) -> watch::Receiver<Option<ProcessExit>> {
         self.exit.clone()
     }
 
     /// Becomes true once viewers were told the exit, after the run's last output.
-    pub fn settled(&self) -> watch::Receiver<bool> {
+    pub(crate) fn settled(&self) -> watch::Receiver<bool> {
         self.settled.clone()
     }
 
     /// Marked changed each time the agent's terminal gives output: its CLI works.
-    pub fn output_seen(&self) -> watch::Receiver<()> {
+    pub(crate) fn output_seen(&self) -> watch::Receiver<()> {
         self.output.clone()
     }
 
     /// Fires when input reached the terminal, a size input waited for was applied, or the run
     /// ended: a sender refused for room may try again.
-    pub fn input_room_changed(&self) -> Arc<Notify> {
+    pub(crate) fn input_room_changed(&self) -> Arc<Notify> {
         self.room.clone()
     }
 
     /// Whether no actor takes commands any more.
-    pub fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.commands.is_closed()
     }
 
     /// The actor's command channel, for whoever reports a run's exit to it.
-    pub fn mailbox(&self) -> mpsc::Sender<AgentCommand> {
+    pub(crate) fn mailbox(&self) -> mpsc::Sender<AgentCommand> {
         self.commands.clone()
     }
 
     /// START-46: A refused stop restores the actual relay reading of this run.
-    pub fn clear_tools_stop(&self, run: u64) {
+    pub(crate) fn clear_tools_stop(&self, run: u64) {
         self.tools.send_if_modified(|tools| {
             if tools.run != run || !tools.accepting || !tools.stopping {
                 return false;
@@ -642,7 +665,11 @@ impl AgentHandle {
     }
 
     /// Counts one verified connection to the installed run until the guard is dropped.
-    pub fn hold_tools_connection(&self, run: u64, stage: ToolsStage) -> Option<ToolsConnection> {
+    pub(crate) fn hold_tools_connection(
+        &self,
+        run: u64,
+        stage: ToolsStage,
+    ) -> Option<ToolsConnection> {
         self.tools
             .send_if_modified(|connections| {
                 if connections.run != run || !connections.accepting {
@@ -659,7 +686,7 @@ impl AgentHandle {
     }
 
     #[cfg(test)]
-    pub fn tools_connected(&self) -> ToolsConnection {
+    pub(crate) fn tools_connected(&self) -> ToolsConnection {
         self.hold_tools_connection(self.run(), ToolsStage::Listed)
             .expect("the test's run accepts tool connections")
     }
@@ -667,14 +694,14 @@ impl AgentHandle {
     /// START-46: whether the tools keep the last relay's reading until the run ends, as during a
     /// stop.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn holds_tools_to_the_end(&self) -> bool {
+    pub(crate) fn holds_tools_to_the_end(&self) -> bool {
         let held = self.tools.borrow().held;
         held.is_some_and(|held| held.until.is_none())
     }
 
     /// Records when the live run's first relay connected, which a verified relay learns once it
     /// is bound to the run; later relays of the same run keep the first time.
-    pub fn note_relay_connected(&self, run: u64, at: Instant) {
+    pub(crate) fn note_relay_connected(&self, run: u64, at: Instant) {
         self.tools.send_if_modified(|connections| {
             if connections.run != run
                 || !connections.accepting
@@ -688,7 +715,7 @@ impl AgentHandle {
     }
 
     /// Sends `command` to the actor, waiting for room. False where no actor takes it.
-    pub async fn send(&self, command: AgentCommand) -> bool {
+    pub(crate) async fn send(&self, command: AgentCommand) -> bool {
         self.commands.send(command).await.is_ok()
     }
 }
@@ -696,7 +723,9 @@ impl AgentHandle {
 /// What the agent's CLI has completed with the Facade Framework server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolsStage {
+    /// The CLI has initialized the connection.
     Initialized,
+    /// The CLI has listed the tools.
     Listed,
     /// Live presence inferred from a reconnect or verified call.
     AssumedListed,
@@ -816,22 +845,22 @@ impl Drop for ToolsConnection {
 }
 
 /// `framework/screens/`: one folder per agent, made and deleted here.
-pub struct Screens {
+pub(crate) struct Screens {
     folder: PathBuf,
 }
 
 impl Screens {
-    pub fn new(folder: PathBuf) -> Screens {
+    pub(crate) fn new(folder: PathBuf) -> Screens {
         Screens { folder }
     }
 
     /// The folder of agent `id`'s screen.
-    pub fn folder(&self, id: &str) -> PathBuf {
+    pub(crate) fn folder(&self, id: &str) -> PathBuf {
         self.folder.join(id)
     }
 
     /// Deletes agent `id`'s screen folder; one already gone is fine. Blocks.
-    pub fn remove(&self, id: &str) -> std::io::Result<()> {
+    pub(crate) fn remove(&self, id: &str) -> std::io::Result<()> {
         match std::fs::remove_dir_all(self.folder(id)) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
             _ => Ok(()),
@@ -839,7 +868,7 @@ impl Screens {
     }
 
     /// Deletes the screen folders of agents not in `kept`, as recovery finds them. Blocks.
-    pub fn delete_without_records(&self, kept: &HashSet<String>) {
+    pub(crate) fn delete_without_records(&self, kept: &HashSet<String>) {
         let entries = match std::fs::read_dir(&self.folder) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,

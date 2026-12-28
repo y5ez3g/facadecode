@@ -2,9 +2,10 @@
 //! registers each CLI's JSON file and driver type. The catalog loads each registration on first
 //! use and caches the result.
 //!
-//! Other crates can read the eight required sections through [`Cli::profile`]. Only the kernel
-//! can access the driver through [`Cli`]. The [`Program`] trait lets drivers identify the native
-//! command behind a launcher script and check the CLI's version.
+//! Other crates can read the eight required sections of a CLI's rule file through [`Cli::profile`].
+//! Only code in `interface` can access the [`Driver`] implementation through [`Cli`]. The
+//! [`Program`] trait lets drivers identify the native command a wrapper runs and check the CLI's
+//! version.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -258,8 +259,8 @@ impl<T> Driver for T where
 
 /// What a CLI's driver knows of its program.
 pub trait Program {
-    /// The native command that the launcher script `file` runs, where the CLI can start without
-    /// the script.
+    /// Returns the native command that the wrapper `file` runs if the CLI can start without the
+    /// wrapper.
     fn native_command(&self, _file: &Path, _env: &Env, _cwd: &Path) -> Option<Vec<String>> {
         None
     }

@@ -89,6 +89,7 @@ const INVISIBLE: [RangeInclusive<char>; 21] = [
 pub enum Kind {
     /// An entry that uses the selected built-in CLI and its driver.
     BuiltIn(&'static Cli),
+    /// A `custom` entry for a program with no CLI rule.
     Program,
 }
 
@@ -131,8 +132,11 @@ pub struct Entry {
     pub args: Vec<String>,
     /// `env` in file order: a value to set, or None to unset.
     pub env: Vec<(String, Option<String>)>,
+    /// The default model if neither the launch request nor the CLI arguments specify one.
     pub model: Option<String>,
+    /// The default effort if neither the launch request nor the CLI arguments specify one.
     pub effort: Option<String>,
+    /// Whether the entry is enabled for starting agents.
     pub enabled: bool,
     /// Every mistake in it, with the setting path and its place in the file.
     pub problems: Vec<String>,
@@ -144,8 +148,11 @@ pub struct Entry {
 /// A launch's replayable CLI arguments and the model and effort they select when known.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LaunchOptions {
+    /// The CLI arguments in launch order.
     pub args: Vec<String>,
+    /// The selected model, if known.
     pub model: Option<String>,
+    /// The selected effort, if known.
     pub effort: Option<String>,
 }
 

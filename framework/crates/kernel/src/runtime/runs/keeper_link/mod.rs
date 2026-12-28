@@ -94,7 +94,7 @@ pub(crate) struct Reservation {
 
 impl Reservation {
     /// Waits for readiness, asking the link to start a keeper if absent. Holds no lock while waiting.
-    pub async fn wait_for_keeper(&self) -> Result<(), ErrorBody> {
+    pub(crate) async fn wait_for_keeper(&self) -> Result<(), ErrorBody> {
         let keeper = self.link.wait_ready(true).await.ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,

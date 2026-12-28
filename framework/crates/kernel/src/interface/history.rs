@@ -34,9 +34,13 @@ const TAIL_BYTES: u64 = 64 * 1024;
 /// A resumable session that its CLI has saved in the selected folder's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSession {
+    /// The CLI's ID for the session.
     pub id: String,
+    /// The folder whose history contains the session.
     pub folder: PathBuf,
+    /// The session name, or a preview if the session has no name. `None` if neither is available.
     pub title: Option<String>,
+    /// The time the session last changed, if known.
     pub modified_at: Option<SystemTime>,
 }
 

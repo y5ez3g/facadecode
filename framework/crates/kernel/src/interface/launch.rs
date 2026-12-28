@@ -325,7 +325,9 @@ pub trait Launch {
 /// Who requested a launch, including one that reopens a native session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchOrigin {
+    /// A person using Shell or VS Code.
     Person,
+    /// An agent using an MCP tool.
     Agent,
 }
 
@@ -452,7 +454,9 @@ impl fmt::Debug for Run<'_> {
 /// the [`CommandLine`] returned by [`plan`].
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct LaunchPlan {
+    /// The arguments that the driver adds.
     pub args: Arguments,
+    /// The environment variables that the driver sets.
     pub env: RunVariables,
     /// Files in the run's folder.
     pub files: Vec<RunFile>,
@@ -543,6 +547,7 @@ pub struct RunFile {
     pub part: FilePart,
     /// The file's path in the run's folder.
     pub name: String,
+    /// The file's contents.
     pub text: String,
 }
 
@@ -625,9 +630,11 @@ impl RunServer {
 pub struct CommandLine {
     /// The program, then its arguments.
     pub command: Vec<String>,
+    /// The environment variables to set for the run.
     pub env: RunVariables,
     /// The files of the run's folder: each one's path there, and its text.
     pub files: Vec<(String, String)>,
+    /// The entries shared by runs in the same project.
     pub entries: ProjectEntries,
     /// Whether the CLI reports its session to the run's session file, or starts in `new_session`.
     pub captures: bool,
@@ -635,6 +642,7 @@ pub struct CommandLine {
     /// picked and gave it, or, for a CLI whose session is captured at launch, the one the person's
     /// words name. The run's session file records it from the start.
     pub new_session: Option<String>,
+    /// How the CLI gets Facade Framework's tools or why it runs without them.
     pub tools: GivenTools,
     /// Whether the relay configuration that the command loads holds the run's credential.
     pub uses_run_credential: bool,

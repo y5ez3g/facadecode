@@ -95,6 +95,7 @@ pub enum SessionUpdate {
     Unchanged,
     /// The CLI has no session any more.
     Cleared,
+    /// The session ID reported by the CLI when it differs from the recorded ID.
     Changed(String),
 }
 

@@ -31,7 +31,7 @@ use crate::runtime::catalog;
 use crate::runtime::runs::RunRequest;
 
 pub(super) use folder::RunFiles;
-pub use folder::note_automatic_trust;
+pub(crate) use folder::note_automatic_trust;
 pub use program::{CheckedProgram, ProgramRequest, ResolvedProgram};
 pub use session::SessionUpdate;
 pub(crate) use session::{FirstRead, Follower, SessionReport};

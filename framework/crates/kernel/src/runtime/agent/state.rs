@@ -32,7 +32,7 @@ const WORDS_CHARS: usize = 2048;
 
 /// Facts saved alongside a screen; the JSON names are part of recovery's file format.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Kept {
+pub(crate) struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reported: Option<EvidenceState>,
     #[serde(default)]
@@ -77,14 +77,14 @@ impl Kept {
     }
 
     /// Initial facts for a run, before its CLI has drawn or reported anything.
-    pub fn new_run(tools: ToolsGiven) -> Kept {
+    pub(crate) fn new_run(tools: ToolsGiven) -> Kept {
         Self {
             tools,
             ..Default::default()
         }
     }
 
-    pub fn awaiting_startup(&self) -> bool {
+    pub(crate) fn awaiting_startup(&self) -> bool {
         !self.shown
             || (self.tools == ToolsGiven::Injected && !self.tools_listed && !self.tools_not_started)
     }
@@ -381,9 +381,8 @@ impl StateTracker {
         if matches!(&event, StatusEvent::Report(_) | StatusEvent::Reset) {
             self.question_frame_open_at_report = sync_open;
         }
-        // MSG-48. A CLI that Facade Framework started has no shell to go back to, so the mark is part
-        // of what it draws, as Devin does with each message in its conversation. A custom program can
-        // be a shell.
+        // MSG-48. A CLI started under its own rule can draw a shell prompt mark itself. Ignore the
+        // mark for that CLI. A custom program may be a shell that has regained control.
         if event == StatusEvent::ShellPrompt && self.cli.is_some() {
             return;
         }
@@ -1050,7 +1049,7 @@ pub(super) fn state_file(folder: &Path) -> PathBuf {
 impl Kept {
     /// Reads the agent's saved state from its screen folder. Returns the defaults if the file is
     /// missing or unreadable. Logs a warning only if the file is unreadable.
-    pub fn read(folder: &Path) -> Kept {
+    pub(crate) fn read(folder: &Path) -> Kept {
         let file = state_file(folder);
         let loaded = std::fs::read(&file)
             .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other));
@@ -1111,7 +1110,7 @@ pub(crate) async fn keep(file: PathBuf, mut changes: watch::Receiver<Kept>) {
 }
 
 /// Converts wall time to an instant, clamping future and unrepresentable times to now.
-pub fn instant_of(at: SystemTime) -> Instant {
+pub(crate) fn instant_of(at: SystemTime) -> Instant {
     let current = Instant::now();
     let age = SystemTime::now()
         .duration_since(at)
