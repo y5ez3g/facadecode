@@ -1,15 +1,17 @@
-//! The private request stream carried by an authenticated SSH login.
+//! Saves connections in one or both directions. Installs and revokes their SSH keys. Exchanges
+//! private requests and replies with the other machine over an authenticated SSH session.
 
 use std::io::{self, BufRead, Write};
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, ensure};
 use facade_base::api_v1::daemon::{
-    ConnectedParams, MachineList, MachineRemove, MachineRemoveArgs, MachineRemoveResult,
-    RemovalScope, RemovalStatus, RemovalStep, RemovalThere, RemovalThereStatus, SshTransport,
+    ConnectedMachine, ConnectedParams, MachineList, MachineRemove, MachineRemoveArgs,
+    MachineRemoveResult, RemovalScope, RemovalStatus, RemovalStep, RemovalThere,
+    RemovalThereStatus, SshTransport,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
@@ -18,19 +20,27 @@ use facade_base::paths;
 use facade_base::ssh::{
     self, AuthorizationChange, AuthorizationFile, DedicatedIdentity, HostTrust,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
-use super::{
-    Bootstrap, Caller, DAEMON_SSH_LIMIT, HelperUnavailable, LoginChallenge, RevocationFailure,
-    SshSession, ask_for_permission, batch_serve, bootstrap_ssh, is_full_id, one_way_note,
-    print_logout_cleanup, print_trust, protected_login, proved_serve, read_bootstrap_line,
-    reconnect_tip, removed_route, revoke_key, revoke_key_with_permission, save_ssh, saved_login,
+use super::connection::{is_full_id, print_logout_cleanup, print_trust, save_ssh};
+use super::login::{
+    Bootstrap, Caller, HelperUnavailable, LoginChallenge, SshSession, batch_serve, bootstrap_ssh,
+    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, saved_login,
     ssh_destination, ssh_reason,
 };
-
 use crate::arguments::SshTarget;
 use crate::daemon_client::{connect_or_start, connect_or_start_for_ssh};
+use crate::errors::repair_command;
 use crate::output::{println_or_end, single_line};
+
+/// How long the daemon's whole exchange with another machine may take (SEC-36, SEC-37).
+const DAEMON_SSH_LIMIT: Duration = Duration::from_secs(120);
+
+pub(super) enum RevocationFailure {
+    Elevate(PathBuf),
+    Other(anyhow::Error),
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Greeting {
@@ -1267,6 +1277,73 @@ fn removal_there(
         }
     }
     there
+}
+
+fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
+    let file = ssh::authorization_file().map_err(RevocationFailure::Other)?;
+    file.revoke_peer(machine_id).map_err(|error| {
+        if let Some(elevation) = error.downcast_ref::<ssh::AdministratorRequiredError>() {
+            RevocationFailure::Elevate(elevation.path().to_owned())
+        } else {
+            RevocationFailure::Other(error)
+        }
+    })
+}
+
+/// SEC-33: revokes the lines this machine keeps for `machine_id`, asking Windows for administrator
+/// permission where the Administrators file needs it (SEC-47).
+pub(super) fn revoke_key_with_permission(machine_id: &str) -> Result<bool, RevocationFailure> {
+    match revoke_key(machine_id) {
+        Err(RevocationFailure::Elevate(path)) => {
+            ask_for_permission(&path);
+            ssh::KeyEdit::remove(machine_id)
+                .map_err(RevocationFailure::Other)?
+                .apply_elevated()
+                .ok_or(RevocationFailure::Elevate(path))
+        }
+        result => result,
+    }
+}
+
+/// Says why Windows is about to ask, on the standard error, which the background connection also
+/// passes on.
+fn ask_for_permission(path: &Path) {
+    eprintln!(
+        "Asking Windows for administrator permission to edit {}.",
+        path.display()
+    );
+}
+
+/// SEC-36: the daemon finished the route operation before its Administrators file refused it.
+fn removed_route(error: &anyhow::Error) -> Option<MachineRemoveResult> {
+    let error = error.downcast_ref::<facade_base::api_v1::ErrorBody>()?;
+    if error.data.reason != "unavailable" {
+        return None;
+    }
+    let removed = error.data.details.as_ref()?.get("removed")?;
+    MachineRemoveResult::deserialize(removed).ok()
+}
+
+/// Says that without `--bidirectional` the other machine reaches this one only over an open
+/// connection, and how to keep one open.
+fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
+    let prefix = ["facade", "machine", "connect"];
+    let mut words = prefix.map(str::to_owned).to_vec();
+    if let Some(home) = &target.home {
+        words.extend(["--home".into(), home.clone()]);
+    }
+    words.extend(target.ssh_args.iter().cloned());
+    let command = repair_command(&words).unwrap_or_else(|words| {
+        format!(
+            "facade machine connect with these arguments, one per line:\n  {}",
+            words[prefix.len()..].join("\n  ")
+        )
+    });
+    format!(
+        "Note: {} has no saved connection back to this machine. Its agents can reach agents here \
+         only while a connection is open.\n  Tip: To keep a connection open, run: {command}",
+        display_name(&machine.name)
+    )
 }
 
 #[cfg(test)]

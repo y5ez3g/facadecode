@@ -5,8 +5,9 @@ use std::time::SystemTime;
 use anyhow::Context as _;
 use facade_base::address::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs, MachineRename,
-    MachineRenameArgs, MachineState, RemovalScope, RemovalStatus, RemovalThereStatus,
+    ConnectionKind, MachineConnection, MachineInfo, MachineList, MachineQuery, MachineRemove,
+    MachineRemoveArgs, MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState,
+    RemovalScope, RemovalStatus, RemovalThereStatus, SshTransport,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
@@ -15,13 +16,10 @@ use facade_base::model::terminal::display_name;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
+use super::admin::{RevocationFailure, revoke_key_with_permission};
+use super::login::{machine_command_tip, saved_login, ssh_reason};
 use crate::errors::{about_machine, repair_command};
 use crate::output::{println_or_end, single_line, table};
-
-use super::{
-    RevocationFailure, machine_command_tip, print_removed, report_unrevoked,
-    revoke_key_with_permission, saved_login, saved_ssh, ssh_reason,
-};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
     let listed = daemon.call::<MachineList>(NoArgs {})?;
@@ -490,6 +488,59 @@ fn diagnostic(machine: &MachineInfo, id: &str) -> Option<String> {
     }
 }
 
+fn saved_ssh<'a>(
+    connections: &'a [MachineConnection],
+    local_id: &str,
+    machine_id: &str,
+) -> Option<&'a SshTransport> {
+    connections
+        .iter()
+        .filter(|connection| {
+            connection.kind == ConnectionKind::Saved
+                && connection.initiator_machine_id == local_id
+                && connection.machine_id == machine_id
+        })
+        .find_map(|connection| connection.transport.as_ref())
+}
+
+fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
+    let name = display_name(removed.name.as_deref().unwrap_or(given));
+    // SEC-36: a machine known here without a saved connection still has its SSH authorization
+    // revoked; the daemon then returns no transport.
+    if removed.transport.is_some() {
+        println_or_end!("Removed the saved connection to {name}.");
+    } else {
+        println_or_end!("No saved connection to {name} was found.");
+    }
+    if let Some(via) = &removed.via {
+        println_or_end!("{name} is still reachable via {}.", display_name(via));
+    }
+    name
+}
+
+fn report_unrevoked(failure: RevocationFailure, name: &str, local_name: &str, machine_id: &str) {
+    let (detail, tip) = match failure {
+        RevocationFailure::Elevate(path) => (
+            format!(
+                "writing {} requires an Administrator terminal",
+                path.display()
+            ),
+            Some(format!(
+                "  Tip: Please run 'facade machine remove --bidirectional {machine_id}' again in an \
+                 Administrator terminal."
+            )),
+        ),
+        RevocationFailure::Other(error) => (format!("{error:#}"), None),
+    };
+    eprintln!(
+        "Error: Could not revoke SSH authorization for {name} on {local_name}: {}.",
+        single_line(&detail).trim_end_matches('.')
+    );
+    if let Some(tip) = tip {
+        eprintln!("{tip}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use facade_base::ssh;
@@ -497,7 +548,7 @@ mod tests {
     use std::path::Path;
 
     use crate::arguments::SshTarget;
-    use crate::machine::{reconnect_tip, ssh_failure};
+    use crate::machine::login::{reconnect_tip, ssh_failure};
 
     const FACADE_OPTIONS: [&str; 6] = [
         "BatchMode",
