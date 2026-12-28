@@ -52,6 +52,18 @@ scripts/test-all.sh               # Windows의 PowerShell에서: scripts\test-al
 
 `scripts/test-all.sh`는 격리된 임시 디렉터리에서 테스트 모음을 실행합니다. 테스트가 실패하거나, 격리된 홈 디렉터리에 쓰기가 발생하거나, 실행이 끝난 뒤 프로세스가 남으면 스크립트가 실패로 종료됩니다. 커밋별 빌드 확인과 스트레스 테스트를 비롯한 다른 검사는 [Framework 테스트](../../framework/quality/testing.md#commands)를 참조하세요.
 
+#### CLI 추가
+
+`framework/crates/drivers/src/<cli>/`에 드라이버를 작성합니다. 빌드할 때 CLI가 자동으로 등록됩니다.
+
+1. `<cli>.json`에 [규칙](../../framework/spec/interfaces/cli-rule-format.md)을 작성합니다. JSON으로 표현할 수 없는 동작만 Rust로 구현합니다.
+2. `mod.rs`에서 `Driver`를 정의하고 `Program`, `Tools`, `Reading`을 구현합니다. `Tools`는 `tools.rs`로 분리해도 됩니다. 반드시 구현해야 하는 메서드는 `Launch::prepare`와 `Session::history`뿐입니다.
+3. 개인 정보를 제거한 터미널 기록을 `framework/crates/drivers/tests/cases/<cli>/`에 넣습니다. 배포하는 CLI마다 `input/`에 재생 가능한 화면이 하나 이상 있어야 합니다. 기본적으로 `expect`가 `interaction`일 때만 입력 대기로 간주합니다. 테스트에서는 화면 배치, 알림, 글자 스타일도 바꿔 봅니다.
+
+재생 테스트는 CLI가 입력을 기다리는지와 화면이 `controls`, `notices`, `lists` 중 하나의 패턴과 일치하는지를 따로 확인합니다. `dialogs/` 기록에서는 두 검사의 기댓값이 모두 기본적으로 `hold` 값입니다. 각각 `wait`와 `controls`로 지정할 수도 있습니다.
+
+[전체 절차, 예제 및 테스트 명령(영어)](../../../CONTRIBUTING.md#adding-a-cli)을 참조하세요.
+
 ### Facade Extension
 
 `extension/.nvmrc`에 지정된 버전인 Node 24를 설치합니다.

@@ -84,9 +84,11 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      `pub(super) struct Driver` so the build script can register the type. Put `#[derive(Deserialize)]` and
      `#[serde(deny_unknown_fields)]` immediately above the struct, in that order. Declare each additional Rust file as a
      private module, for example `mod launch;`.
-   - In `mod.rs`, implement `Program`, `Tools` and `Reading` for `Driver`. Use an empty `impl` for any of these
-     traits whose defaults meet the CLI's needs.
+   - Implement `Program`, `Tools` and `Reading` for `Driver` in `mod.rs`. You can put `Tools` in a separate
+     [`tools.rs`](framework/crates/drivers/src/muse/tools.rs) file. Use an empty `impl` where the defaults suffice.
      - `Program` identifies the native command behind a wrapper and checks the CLI's version.
+       If the default program is missing from `PATH`, the kernel calls `Program::installed`.
+       Implement it to look in the CLI's own installation folder.
      - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. It
        identifies shared project entries during recovery, explains in the daemon log why a relay joined as a Guest and
        cleans up shared files that earlier versions installed. By default, a relay without a run credential does not
@@ -120,19 +122,20 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      [an example](framework/crates/drivers/tests/cases/claude/dialogs/claude-2.1.348-chrome-120x30.json). Keep the
      terminal size and encode the CLI's UTF-8 output from startup through the last complete draw as the JSON string
      `output`. Set `hold` to `true` for a dialog and `false` for an ordinary screen. The test replays the output in a
-     fresh terminal and checks the rule's `controls` and `notices` on their own, then the complete wait check. Both
-     must give `hold`. Where a dialog is known only by `menus` or `sign_in`, add `"controls": false`. To check what
-     the dialog waits for, add `wait` with its `wait_kind`. Include an ordinary screen to guard against false matches.
+     fresh terminal. It checks for a match in `controls`, `notices` or `lists` separately from the full wait check.
+     Both checks default to `hold`. If only `menus` or `sign_in` identifies the dialog, add `"controls": false`.
+     Use `wait` to specify whether the CLI is waiting or what it waits for, such as `"question"`.
+     Include an ordinary screen to guard against false matches.
    - `input/`: lists of screens, each with a `label` and either its `rows` or the `output` that draws it over the
      screen before it. The replay test rejects empty lists and files that do not follow this format. For each CLI that
      ships, include at least one screen here that the test can decode and check. Test-only CLIs such as `fake` need no
      recordings in `input/`. Say with `expect` what the message box holds: `usable`, `draft`, `interaction` or
-     `unknown`. The tests check that exactly the `interaction` screens read as a wait, as recorded and under changes of
-     layout, color and width. These fields are optional:
+     `unknown`. By default, only `interaction` means the CLI is waiting. The tests also vary the layout, notices
+     and text styling. These fields are optional:
      - `wait` says whether the screen waits, `true` or `false`, or what it waits for, such as `"question"`. It takes
        precedence over `expect`.
-     - `controls` says whether the screen shows one of the rule's `controls` or `notices`. It is checked apart from
-       the wait.
+     - `controls` says whether the screen matches a pattern in `controls`, `notices` or `lists`.
+       The test checks this separately from the wait.
      - In a file whose name ends in `-platforms.json`, screens whose labels are the same up to the first `/` are from
        one terminal. `learns_box` is `true` on a one-row draft from which the test learns the message box, and
        `shown` is the line the box shows where that is not the text typed (MSG-60, MSG-61).
