@@ -40,7 +40,7 @@ fn stop_confirms_each_explicit_target_once() {
         said(&home.run_facade(&["stop", "nobody"])),
         (
             String::new(),
-            "Error: No active agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n".into(),
+            "Error: No agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n".into(),
             Some(1)
         )
     );
@@ -166,7 +166,7 @@ fn stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests
         (
             format!("Stopping Pixel ({}).\n", first.address),
             format!(
-                "Error: No active agent or guest matches \"nobody\".\n\
+                "Error: No agent or guest matches \"nobody\".\n\
                  Error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade Framework.\n  \
                  Tip: Run 'facade list' to check running agents and connected guests.\n"
             ),

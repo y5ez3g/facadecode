@@ -9,6 +9,7 @@ use facade_base::api_v1::{
     NoArgs, Size,
     daemon::{self as wire, Caller},
 };
+use facade_base::files::check_folder;
 use facade_base::model::agent::{HowEnded, ManagedAgent, is_session_id};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::terminal::TerminalColors;
@@ -600,7 +601,13 @@ impl Control {
                         false,
                         &mut self.network.agent_addresses()?,
                     )?;
-                    lookup(key, &Reach::from(caller), OperationTarget::Resume, &cards)
+                    lookup(
+                        input,
+                        key,
+                        &Reach::from(caller),
+                        OperationTarget::Resume,
+                        &cards,
+                    )
                 }
                 _ => {
                     self.network
@@ -645,7 +652,7 @@ impl Control {
                 } else {
                     let reach = Reach::from(caller);
                     let key = AgentKey::Name(input);
-                    lookup_matches(key, &reach, OperationTarget::Resume, holders.iter())
+                    lookup_matches(input, key, &reach, OperationTarget::Resume, holders.iter())
                 }
             }
             (agent, _) => agent,
@@ -675,10 +682,7 @@ impl Control {
                 })
                 .collect();
             if matches.len() > 1 {
-                let mut error = ErrorBody::new(
-                    Reason::AmbiguousReference,
-                    format!("{input} matches multiple saved sessions"),
-                );
+                let mut error = several_sessions(input);
                 for (_, item) in matches {
                     error.data.candidates.push(item.address.clone());
                     error.data.sessions.push(session_match(item));
@@ -695,10 +699,11 @@ impl Control {
         };
         let agent = match (agent, candidate) {
             (Ok(agent), Some(session)) => {
-                let mut error = ErrorBody::new(
-                    Reason::AmbiguousReference,
-                    format!("{input} matches both an agent and a saved session"),
-                );
+                let mut error = agent_and_session(input);
+                error.data.agents = (self.records.agent(&agent.agent_id))
+                    .and_then(|agent| self.network.agent_label(&agent).ok())
+                    .into_iter()
+                    .collect();
                 error.data.sessions.push(session_match(&session));
                 error.data.candidates = vec![self.network.agent_address(&agent)?, session.address];
                 return Err(error);
@@ -826,6 +831,7 @@ impl Control {
             .trim_matches(facade_base::model::space::is_space);
         let syntax = parse_agent_address(input)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let mut records = Vec::new();
         let agent = match self.resume_key(syntax, id)? {
             AgentKey::Number(agent_id) => Ok(AgentRef {
                 agent_id: agent_id.into(),
@@ -835,8 +841,14 @@ impl Control {
                 self.network
                     .open_route(id, caller, RemoteStart::WakeOrInstall)
                     .await?;
-                let records = self.network.query_agents(caller, id, false).await?.agents;
-                lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
+                records = self.network.query_agents(caller, id, false).await?.agents;
+                lookup(
+                    input,
+                    key,
+                    &Reach::from(caller),
+                    OperationTarget::Resume,
+                    &records,
+                )
             }
         };
         if let Err(error) = &agent
@@ -890,11 +902,13 @@ impl Control {
             })
             .collect();
         if sessions.len() > 1 || (agent.is_ok() && !sessions.is_empty()) {
-            let mut error = ErrorBody::new(
-                Reason::AmbiguousReference,
-                format!("{input} matches multiple resume targets"),
-            );
+            let mut error = match &agent {
+                Ok(_) => agent_and_session(input),
+                Err(_) => several_sessions(input),
+            };
             if let Ok(agent) = agent {
+                let labels = records.iter().map(|record| record.label());
+                error.data.agents = labels.filter(|label| label.reference == agent).collect();
                 error
                     .data
                     .candidates
@@ -1066,7 +1080,8 @@ impl Control {
     ) -> Result<ManagedAgent, ErrorBody> {
         let id = agent.id().to_string();
         let unavailable = |message: String| ErrorBody::new(Reason::Unavailable, message);
-        let busy = || unavailable(format!("Agent {id} is running or already resuming"));
+        let busy =
+            || (self.network).agent_refusal(agent, Reason::Unavailable, "is already running.");
         let (mut when_called, mut then) = agent.installed_record();
         // SHELL-14: a resume right after an accepted stop waits until that stop settles.
         if then.process == ProcessState::Running
@@ -1111,12 +1126,7 @@ impl Control {
         let _session_claim = (info.session.as_deref())
             .map(|session| self.claim_session(&id, rule_name, session, true))
             .transpose()?;
-        if !Path::new(&info.cwd).is_dir() {
-            return Err(unavailable(format!(
-                "The folder {} no longer exists",
-                info.cwd
-            )));
-        }
+        blocking_in_place(|| check_folder(Path::new(&info.cwd))).map_err(unavailable)?;
         // A resume is a new launch: YOLO and the entry come from the settings file as it is now,
         // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16).
         let settings = launch::read_settings()?;
@@ -1128,7 +1138,7 @@ impl Control {
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
-        let entry = launch::resume_entry(&settings, cli, &info.cli, &info.cwd, &args.env)?;
+        let entry = launch::resume_entry(&settings, cli, &info.cli, &args.env)?;
         let want = ProgramRequest {
             entry: &entry,
             options,
@@ -1293,6 +1303,16 @@ fn matching_sessions<'a>(
 
 fn matches_session(session: &str, query: &str) -> bool {
     session == query || (query.len() == 8 && session.starts_with(query))
+}
+
+fn several_sessions(input: &str) -> ErrorBody {
+    let message = format!("More than one saved session matches {input:?}.");
+    ErrorBody::new(Reason::AmbiguousReference, message)
+}
+
+fn agent_and_session(input: &str) -> ErrorBody {
+    let message = format!("An agent and a saved session both match {input:?}.");
+    ErrorBody::new(Reason::AmbiguousReference, message)
 }
 
 fn session_match(candidate: &ResumeCandidate) -> SessionMatch {

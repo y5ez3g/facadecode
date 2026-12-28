@@ -38,19 +38,9 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
     let mut fields = object(value_of(&error.data));
     let mut reason = fields.remove("reason").unwrap_or(Value::Null);
     let mut code = error.code;
-    if matches!(
-        error.data.reason,
-        Reason::NotFound | Reason::InvalidArgument
-    ) && error.data.entry.is_none()
-        && (error.message.starts_with("No CLI ")
-            || error.message.starts_with("Choose a CLI by name."))
-    {
+    if error.data.available_clis.is_some() {
         reason = value_of(Reason::InvalidArgument);
         code = -32602;
-        fields.insert(
-            "available_clis".into(),
-            value_of(&error.data.available_clis),
-        );
     }
     if let Some(Value::Object(details)) = fields.remove("unavailable") {
         fields.extend(details);

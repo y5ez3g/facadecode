@@ -399,11 +399,17 @@ fn grok_refuses_a_start_that_does_not_name_its_session() {
         .output()
         .unwrap();
     assert!(!output.status.success(), "{}", stdout(&output));
+    let machine = facade_base::address::default_machine_name(
+        &facade_base::system::hostname().unwrap_or_default(),
+    );
     assert_eq!(
         stderr(&output),
-        "Error: Grok Build does not report which session --continue opens, so Facade Framework \
-         could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, or \
-         run 'facade resume' to choose a saved session.\n"
+        format!(
+            "Error: Could not start \"grok\" on {machine}. Grok Build does not report which session \
+             --continue opens, so Facade Framework would not be able to resume this agent later.\n  \
+             Tip: Use '--resume <session ID>' to name the session, or run 'facade resume' to choose a \
+             saved session.\n"
+        )
     );
     assert!(!args.exists());
 }

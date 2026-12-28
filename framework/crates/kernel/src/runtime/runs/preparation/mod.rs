@@ -96,7 +96,7 @@ impl Preparation {
         last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
         let report = self.session_report_path(id);
-        session::to_resume(id, request, last_command, report.as_deref())
+        session::to_resume(request, last_command, report.as_deref())
     }
 
     /// Composes a run of agent `id`: its tools, command line, environment and files. Writes

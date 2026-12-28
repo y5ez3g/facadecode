@@ -147,7 +147,7 @@ fn msg_7_11_12_a_message_is_typed_into_its_recipient_s_input_under_a_header_nami
         assert_eq!(error_reason(&failure), "not_found", "{failure}");
         assert_eq!(
             failure["error"]["message"],
-            format!("No agent {missing:?} was found")
+            format!("No agent or guest matches {missing:?}.")
         );
     }
     home.run_facade_ok(&["stop", &bob_address]);

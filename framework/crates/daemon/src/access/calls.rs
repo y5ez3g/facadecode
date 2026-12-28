@@ -1069,7 +1069,39 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::test_support::{FIVE_SECONDS, control, pixel};
+    use crate::test_support::{
+        FIVE_SECONDS, MACHINE, access, add_earlier_start, control, pixel, repeated_start,
+    };
+
+    /// DAPI-28. A daemon that has decided to exit refuses a repeated start whose agent it would find.
+    /// The client must not take this refusal as proof that no agent started.
+    #[tokio::test]
+    async fn a_repeated_start_is_unavailable_while_the_daemon_shuts_down() {
+        let folder = TestFolder::new("repeated-start-exiting");
+        let access = access(&folder);
+        add_earlier_start(&access.records);
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        let repeat = || {
+            access.run_api_call(
+                &caller,
+                wire::DaemonCall::AgentStart(repeated_start(&folder)),
+                WhenFull::Refuse,
+                Cancel::default(),
+                None,
+                CallStatus::default(),
+            )
+        };
+        let found: wire::StartResult = serde_json::from_value(repeat().await.unwrap()).unwrap();
+        assert!(found.repeated);
+        assert_eq!(found.agent.reference.agent_id, "a1");
+
+        access.records.lifecycle().decide_to_exit();
+        let refused = repeat().await.unwrap_err();
+        assert_eq!(refused.message, "Facade Framework is shutting down");
+        assert_eq!(refused.data.reason, "unavailable");
+    }
 
     /// `older_lines` means more lines are available above the ones returned. Only `trimmed`
     /// indicates that the screen has discarded rows.

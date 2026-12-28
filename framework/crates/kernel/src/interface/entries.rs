@@ -14,11 +14,12 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use facade_base::files::check_folder;
 use facade_base::model::error::{ErrorBody, ProgramNotOnPath, Reason};
 use facade_base::model::space::is_space;
 use facade_base::programs::{direct_command, on_path, program_of, runnable};
 use facade_base::settings::{Json, Member, Node, Settings};
-use facade_base::system::{env_var, same_variable};
+use facade_base::system::{LoginPath, env_var, same_variable};
 use regex::{Captures, Regex};
 
 use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE};
@@ -193,12 +194,7 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Option<&'a Entry> {
 
 /// Selects a configured CLI and checks its settings in the incoming environment.
 /// Program discovery happens separately once the working folder and entry environment are ready.
-pub fn select<'a>(
-    entries: &'a [Entry],
-    name: &str,
-    folder: &Path,
-    env: &Env,
-) -> Result<&'a Entry, ErrorBody> {
+pub fn select<'a>(entries: &'a [Entry], name: &str, env: &Env) -> Result<&'a Entry, ErrorBody> {
     if !name.is_empty()
         && let Some(entry) = find(entries, name)
     {
@@ -219,24 +215,10 @@ pub fn select<'a>(
         }
         return Ok(entry);
     }
-    let listed: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry.listed(env))
-        .map(|entry| entry.name.as_str())
-        .collect();
-    let listed = if listed.is_empty() {
-        "none".into()
-    } else {
-        listed.join(", ")
-    };
-    let folder = folder.display();
     let message = if name.is_empty() {
-        format!("Choose a CLI by name. Configured CLIs at {folder}: {listed}.")
+        "Choose a CLI by name.".to_owned()
     } else {
-        format!(
-            "No CLI {} is configured at {folder}; the CLIs there are {listed}.",
-            quoted(name)
-        )
+        format!("CLI {} is not configured.", quoted(name))
     };
     Err(ErrorBody::new(Reason::NotFound, message))
 }
@@ -268,13 +250,6 @@ impl Entry {
             (true, Some(Kind::BuiltIn(cli))) => cli.display_name(),
             _ => &self.name,
         }
-    }
-
-    /// Whether it appears among the CLIs a start can pick, when started with `env` (SET-7, SET-9,
-    /// SET-13, SET-14). `enabled: false` hides it, except when it has problems: those are shown,
-    /// not hidden.
-    pub fn listed(&self, env: &Env) -> bool {
-        self.enabled || !self.problems_with(env).is_empty()
     }
 
     /// Its problems when started with `env` (SET-10, SET-5, SET-9, SET-13, SET-17, SEC-45): the ones
@@ -314,9 +289,9 @@ impl Entry {
         &self,
         folder: &Path,
         env: &Env,
-        login_shell: Option<&str>,
+        login: Option<&LoginPath>,
     ) -> Result<Vec<String>, ErrorBody> {
-        let file = self.find_program(folder, env, login_shell)?;
+        let file = self.find_program(folder, env, login)?;
         Ok(match self.cli() {
             Some(cli) => cli.command(&file, env, folder),
             None => direct_command(&file, env, folder),
@@ -544,28 +519,23 @@ impl Entry {
     }
 
     /// Finds the program using `folder` as the working folder and `env` as the entry's effective
-    /// environment. If `PATH` in `env` came from a login shell without a terminal, `login_shell`
-    /// supplies a hint naming the file that shell reads. The error includes this hint if the
-    /// program is missing from `PATH`.
+    /// environment. If `PATH` in `env` came from a login shell without a terminal, `login`
+    /// describes what that shell reads. If the program is missing from `PATH`, the error includes
+    /// this explanation and says where to add the program's folder.
     pub fn find_program(
         &self,
         folder: &Path,
         env: &Env,
-        login_shell: Option<&str>,
+        login: Option<&LoginPath>,
     ) -> Result<PathBuf, ErrorBody> {
-        if !folder.is_dir() {
-            let message = format!("Folder {} is unavailable", folder.display());
-            return Err(ErrorBody::new(Reason::Unavailable, message));
-        }
-        let path = env_var(env, "PATH");
+        check_folder(folder).map_err(|why| ErrorBody::new(Reason::Unavailable, why))?;
         let setting = self.program_setting();
-        let searched = match login_shell {
-            None => format!("the terminal's PATH in {}", folder.display()),
-            Some(_) => format!("the login shell's PATH in {}", folder.display()),
+        let refused = |problem: String| {
+            let problem = located(self.program_location.as_deref(), problem);
+            self.error(Reason::NotFound, problem)
         };
-        // The program looked for on the PATH, where it is not there.
-        let mut missing = None;
-        let found = match self.program.as_deref() {
+        let path = env_var(env, "PATH");
+        let (program, missing) = match self.program.as_deref() {
             Some(command)
                 if command.contains('/')
                     || command.contains(std::path::MAIN_SEPARATOR)
@@ -573,49 +543,56 @@ impl Entry {
             {
                 let file = PathBuf::from(program_of(command, env, &folder.to_string_lossy()));
                 if runnable(&file) {
-                    Ok(file)
-                } else {
-                    Err(format!(
-                        "{setting} is {}, and {} is not a program that can be run",
-                        quoted(command),
-                        file.display()
-                    ))
+                    return Ok(file);
                 }
+                let file = file.display();
+                return Err(refused(format!(
+                    "{setting} points to {file}, which cannot be run."
+                )));
             }
-            Some(command) => on_path(command, path, folder).ok_or_else(|| {
-                missing = Some(command);
-                format!(
-                    "{setting} is set to {}, which was not found on {searched}",
-                    quoted(command)
+            Some(command) => {
+                if let Some(file) = on_path(command, path, folder) {
+                    return Ok(file);
+                }
+                let named = quoted(command);
+                (
+                    command,
+                    format!("{setting} is set to {named}, which was not found on"),
                 )
-            }),
+            }
             None => {
                 let program = self
                     .cli()
                     .map_or("", |cli| cli.profile().program.name.as_str());
-                on_path(program, path, folder)
-                    .or_else(|| self.cli()?.driver().installed(env))
-                    .ok_or_else(|| {
-                        missing = Some(program);
-                        format!(
-                            "{program} was not found on {searched}, and {setting} does not specify \
-                             its location"
-                        )
-                    })
+                if let Some(file) =
+                    on_path(program, path, folder).or_else(|| self.cli()?.driver().installed(env))
+                {
+                    return Ok(file);
+                }
+                (program, format!("{program} was not found on"))
             }
         };
-        found.map_err(|problem| {
-            let mut problem = located(self.program_location.as_deref(), problem);
-            if let (Some(_), Some(login_shell)) = (missing, login_shell) {
-                problem = format!("{problem}. {login_shell}");
-            }
-            let mut error = self.error(Reason::NotFound, problem);
-            error.data.program_not_on_path = missing.map(|program| ProgramNotOnPath {
-                program: program.to_owned(),
-                login_shell: login_shell.map(str::to_owned),
-            });
-            error
-        })
+        let tip = |path: &str| {
+            format!(
+                "\n  Tip: If {program} is installed, add its folder to {path} or set {setting} in \
+                 facade.json to the full path of the executable."
+            )
+        };
+        let login_shell = login.map(|login| {
+            let tip = tip(&format!("PATH in {}", login.configuration));
+            format!("{}{tip}", login.explanation)
+        });
+        let mut error = refused(match &login_shell {
+            Some(login_shell) => format!("{missing} PATH. {login_shell}"),
+            // The place in the settings file already says what to change.
+            None if self.program.is_some() => format!("{missing} the terminal's PATH."),
+            None => format!("{missing} the terminal's PATH.{}", tip("PATH")),
+        });
+        error.data.program_not_on_path = Some(ProgramNotOnPath {
+            program: program.to_owned(),
+            login_shell,
+        });
+        Err(error)
     }
 
     fn error(&self, reason: Reason, problem: String) -> ErrorBody {

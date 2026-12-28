@@ -298,20 +298,31 @@ impl Typing {
             .sum()
     }
 
+    /// Why the call stopped, `why` as a whole sentence, and what of it reached the terminal.
     fn interruption(&self, why: &str, partial: bool) -> ErrorBody {
-        if self.completed == 0 && !partial {
-            return ErrorBody::new(Reason::Ended, format!("{why}; nothing was typed"));
-        }
         let done = self.completed;
+        if done == 0 && !partial {
+            return nothing_typed(why);
+        }
         let interrupted =
-            |detail: &str| ErrorBody::new(Reason::PartialInput, format!("{why}; {detail}"));
+            |detail: &str| ErrorBody::new(Reason::PartialInput, format!("{why} {detail}"));
+        let received = |total: usize, what: &str| {
+            let next = if partial {
+                " and part of the next one"
+            } else {
+                ""
+            };
+            interrupted(&format!(
+                "The terminal received {done} of {total} {what}{next}."
+            ))
+        };
         match self.kind {
             CallKind::Text => {
                 let (detail, written) = if done == 0 {
-                    ("part of the text was typed", TextWritten::Partial)
+                    ("Only part of the text was typed.", TextWritten::Partial)
                 } else {
                     (
-                        "the text was typed, but Enter was not pressed",
+                        "The text was typed, but Enter was not pressed.",
                         TextWritten::Full,
                     )
                 };
@@ -321,25 +332,17 @@ impl Typing {
                 error
             }
             CallKind::Keys(total) => {
-                let detail = if partial {
-                    format!("{done} of {total} keys were pressed, plus part of the next key")
-                } else {
-                    format!("{done} of {total} keys were pressed")
-                };
-                let mut error = interrupted(&detail);
+                let mut error = received(total, "key presses");
                 error.data.keys_sent = Some(done as u32);
                 error
             }
-            CallKind::Sequence(total) => {
-                let detail = if partial {
-                    format!("{done} of {total} input steps were written, plus part of the next")
-                } else {
-                    format!("{done} of {total} input steps were written")
-                };
-                ErrorBody::new(Reason::PartialInput, format!("{why}. {detail}."))
-            }
+            CallKind::Sequence(total) => received(total, "input steps"),
         }
     }
+}
+
+fn nothing_typed(why: &str) -> ErrorBody {
+    ErrorBody::new(Reason::Ended, format!("{why} Nothing was typed."))
 }
 
 /// A delivery and its submission, owned by the actor's typist.
@@ -879,8 +882,7 @@ impl Typist {
             let _ = call.answer.map(|a| a.send(response));
         }
         for call in self.calls.drain(..) {
-            let error = ErrorBody::new(Reason::Ended, format!("{why}; nothing was typed"));
-            let _ = call.answer.map(|a| a.send(Err(error)));
+            let _ = call.answer.map(|a| a.send(Err(nothing_typed(why))));
         }
         if let Some(batch) = self.batch.take().filter(|batch| !batch.messages.is_empty()) {
             let (text_written, enter_written) = self.delivery_progress(&batch, written);
@@ -1901,7 +1903,7 @@ mod tests {
         typist.push(Typing::text("cut".into(), true, Sender::person()).unwrap());
         terminal.step(&mut typist, now, ANY);
         terminal.write_all();
-        typist.fail_all(terminal.written as u64, "the agent ended");
+        typist.fail_all(terminal.written as u64, "The agent stopped.");
         assert_eq!(
             typist.take_submitted(),
             None,
@@ -2066,12 +2068,12 @@ mod tests {
                 now = terminal.step(&mut typist, now, ANY).expect("a pause");
                 terminal.step(&mut typist, now, ANY);
             }
-            typist.fail_all((terminal.queued.len() - short) as u64, "#a3 ended");
+            typist.fail_all((terminal.queued.len() - short) as u64, "Agent a3 stopped.");
             assert_eq!(
                 facts(waiting_answer.try_recv().unwrap()),
                 Err((
                     Reason::Ended,
-                    "#a3 ended; nothing was typed".into(),
+                    "Agent a3 stopped. Nothing was typed.".into(),
                     None,
                     None,
                     None
@@ -2081,7 +2083,7 @@ mod tests {
             facts(answer.try_recv().unwrap())
         };
         let failed = |typed: &str, text_written: TextWritten| {
-            let message = format!("#a3 ended; {typed}");
+            let message = format!("Agent a3 stopped. {typed}");
             Err(match text_written {
                 TextWritten::None => (Reason::Ended, message, None, None, None),
                 written => (
@@ -2096,7 +2098,7 @@ mod tests {
         let pressed = |typed: &str, keys_sent: u32| {
             Err((
                 Reason::PartialInput,
-                format!("#a3 ended; {typed}"),
+                format!("Agent a3 stopped. {typed}"),
                 None,
                 None,
                 Some(keys_sent),
@@ -2106,23 +2108,23 @@ mod tests {
         let text = || Typing::text("hello".into(), true, Sender::person()).unwrap();
         assert_eq!(
             stopped(text(), 0, 17),
-            failed("nothing was typed", TextWritten::None)
+            failed("Nothing was typed.", TextWritten::None)
         );
         assert_eq!(
             stopped(text(), 0, 14),
-            failed("part of the text was typed", TextWritten::Partial)
+            failed("Only part of the text was typed.", TextWritten::Partial)
         );
         assert_eq!(
             stopped(text(), 0, 0),
             failed(
-                "the text was typed, but Enter was not pressed",
+                "The text was typed, but Enter was not pressed.",
                 TextWritten::Full
             )
         );
         assert_eq!(
             stopped(text(), 1, 1),
             failed(
-                "the text was typed, but Enter was not pressed",
+                "The text was typed, but Enter was not pressed.",
                 TextWritten::Full
             )
         );
@@ -2131,23 +2133,26 @@ mod tests {
         let keys = || Typing::keys(&names(&["Up", "Escape", "Down", "Enter"])).unwrap();
         assert_eq!(
             stopped(keys(), 0, 4),
-            failed("nothing was typed", TextWritten::None)
+            failed("Nothing was typed.", TextWritten::None)
         );
         assert_eq!(
             stopped(keys(), 0, 2),
-            pressed("0 of 4 keys were pressed, plus part of the next key", 0)
+            pressed(
+                "The terminal received 0 of 4 key presses and part of the next one.",
+                0
+            )
         );
         assert_eq!(
             stopped(keys(), 0, 1),
-            pressed("1 of 4 keys were pressed", 1)
+            pressed("The terminal received 1 of 4 key presses.", 1)
         );
         assert_eq!(
             stopped(keys(), 0, 0),
-            pressed("2 of 4 keys were pressed", 2)
+            pressed("The terminal received 2 of 4 key presses.", 2)
         );
         assert_eq!(
             stopped(keys(), 1, 1),
-            pressed("3 of 4 keys were pressed", 3)
+            pressed("The terminal received 3 of 4 key presses.", 3)
         );
     }
 
@@ -4008,7 +4013,8 @@ mod tests {
             }
             let (item, id) = message(&s.post, "📨 later", s.start + Duration::from_secs(30));
             s.typist.deliver(item);
-            s.typist.fail_all(s.term.written as u64, "#a3 ended");
+            s.typist
+                .fail_all(s.term.written as u64, "Agent a3 stopped.");
             assert_eq!(s.result(), failed(DeliveryFailure::Ended, amount, enter));
             assert_eq!(
                 became(&s.post, id),

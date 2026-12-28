@@ -12,6 +12,8 @@ use super::{is_machine_name, short_machine_id};
 /// A spelling to match as both a name and, where applicable, an ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MachineSelector<'a> {
+    /// The selector as it was written.
+    pub text: &'a str,
     name: Option<&'a str>,
     id: Option<&'a str>,
 }
@@ -114,6 +116,7 @@ pub fn parse_machine_selector(input: &str) -> Result<MachineSelector<'_>, Addres
             return Err(AddressError::InvalidMachine);
         }
         return Ok(MachineSelector {
+            text: input,
             name: None,
             id: Some(id),
         });
@@ -127,7 +130,11 @@ pub fn parse_machine_selector(input: &str) -> Result<MachineSelector<'_>, Addres
     if name.is_none() && id.is_none() {
         return Err(AddressError::InvalidMachine);
     }
-    Ok(MachineSelector { name, id })
+    Ok(MachineSelector {
+        text: input,
+        name,
+        id,
+    })
 }
 
 pub fn parse_agent_address(input: &str) -> Result<AgentAddress<'_>, AddressError> {

@@ -54,13 +54,50 @@ fn key_strings(arguments: &Map<String, Value>) -> Vec<String> {
 }
 
 /// What input that did not all go in answers: cut off partway, or refused with nothing typed.
-pub(super) fn input_failure(error: &ErrorBody, agent: &str) -> Value {
+pub(super) fn input_failure(error: &ErrorBody) -> Value {
     let mut refusal = envelope::daemon_refusal(error);
     if error.data.reason == "partial_input" {
-        refusal["message"] = json!(format!(
-            "{}; only part of the input reached {agent}. Use read_screen before typing again",
-            error.message
-        ));
+        // Versions 0.1.0 and 0.1.1 omit the final period.
+        let message = error.message.trim_end_matches('.');
+        refusal["message"] = json!(format!("{message}. Use read_screen before typing again."));
     }
     refusal
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::api_v1::ErrorData;
+
+    use super::*;
+
+    /// After partial input, the advice to use `read_screen` starts a new sentence even when the
+    /// agent's machine runs 0.1.0 or 0.1.1. If nothing was typed, the original message stays
+    /// unchanged.
+    #[test]
+    fn partial_input_says_to_read_the_screen() {
+        let said = |reason: &str, message: &str| {
+            let refusal = input_failure(&ErrorBody {
+                code: -32000,
+                message: message.into(),
+                data: ErrorData {
+                    reason: reason.into(),
+                    details: None,
+                },
+            });
+            refusal["message"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            said(
+                "partial_input",
+                "Agent a3 stopped. Only part of the text was typed."
+            ),
+            "Agent a3 stopped. Only part of the text was typed. Use read_screen before typing again."
+        );
+        assert_eq!(
+            said("partial_input", "a3 ended; part of the text was typed"),
+            "a3 ended; part of the text was typed. Use read_screen before typing again."
+        );
+        let nothing = "Agent a3 stopped. Nothing was typed.";
+        assert_eq!(said("ended", nothing), nothing);
+    }
 }

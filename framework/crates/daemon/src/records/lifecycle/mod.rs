@@ -182,6 +182,12 @@ impl Lifecycle {
         })
     }
 
+    /// Makes [`Self::begin`] refuse all work, as it does once the daemon decided to exit. For tests.
+    #[cfg(test)]
+    pub(crate) fn decide_to_exit(&self) {
+        self.counts.lock().unwrap().exiting = true;
+    }
+
     fn count(&self, work: Work) -> usize {
         self.counts.lock().unwrap().of(work)
     }
@@ -383,7 +389,7 @@ mod tests {
             0,
             "the count ends with the work"
         );
-        lifecycle.counts.lock().unwrap().exiting = true;
+        lifecycle.decide_to_exit();
         for work in Work::ALL {
             assert!(
                 lifecycle.begin(work).is_none(),

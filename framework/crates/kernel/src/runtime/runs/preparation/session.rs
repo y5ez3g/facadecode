@@ -18,12 +18,11 @@ use crate::runtime::runs::RunRequest;
 
 const READ_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Which session the resume `request` of agent `id` continues, of the one that the agent's record
-/// holds. None where the CLI begins a new one: it takes the ID that Facade Framework picks for a
-/// new session, and it never saved the one it has, so there is nothing to continue (LIFE-24).
-/// `last_command` started the agent's last run, and `report` is that run's session file. Blocking.
+/// Which session the resume `request` continues, of the one that the agent's record holds. None
+/// where the CLI begins a new one: it takes the ID that Facade Framework picks for a new session,
+/// and it never saved the one it has, so there is nothing to continue (LIFE-24). `last_command`
+/// started the agent's last run, and `report` is that run's session file. Blocking.
 pub(super) fn to_resume<'a>(
-    id: &str,
     request: &RunRequest<'a>,
     last_command: Option<&str>,
     report: Option<&Path>,
@@ -55,16 +54,14 @@ pub(super) fn to_resume<'a>(
         unconfirmed,
         saved: &saved,
     };
-    let why = match cli.session_to_resume(&last)? {
-        Resume::Continue(session) => return Ok(Some(session)),
-        Resume::New => return Ok(None),
-        Resume::NoSession if request.session.is_some() || reported_unsaved => {
-            "has no session to resume yet; the CLI has not saved one, which can happen before its \
-             first turn"
+    match cli.session_to_resume(&last)? {
+        Resume::Continue(session) => Ok(Some(session)),
+        Resume::New => Ok(None),
+        Resume::NoSession => {
+            let message = "This agent has no saved session to resume.";
+            Err(ErrorBody::new(Reason::Unavailable, message))
         }
-        Resume::NoSession => "has no recorded session to resume",
-    };
-    Err(ErrorBody::new(Reason::Unavailable, format!("{id} {why}")))
+    }
 }
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as

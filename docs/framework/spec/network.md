@@ -189,8 +189,8 @@ flowchart TD
     minutes, and its 30-second idle countdown starts when the session closes.
 52. **NET-52** A resume still finds a saved session or an ended agent whose CLI is not on the PATH, and fails
     with `program_not_on_path`. Where that PATH came from the login shell, as for a resume from another machine,
-    the error names the file that shell reads; the Shell prints "Could not resume NAME. PROGRAM was not found on
-    PATH." and that advice.
+    the error names the file that shell reads. The Shell prints "Could not resume NAME." followed by the
+    daemon's error message.
 53. **NET-53** A stamped build's saved Unix command login sends the bootstrap in a bounded SSH exec command.
     Its first stdin carries the expected machine ID, machine hello and initial table. An exact build match starts
     serving immediately. The accepting Shell relays the early table after checking the expected machine ID.
@@ -287,7 +287,7 @@ its way of opening above.
 | `facade status AGENT` | lookup, then the agent's machine | wake; no install | none | as the wake | `framework/crates/daemon/src/access/calls.rs` `Access::agent_operation()` |
 | `facade list` | every known machine, probed; records from the awake ones | probe | records 10 s; probes: no overall limit | asleep: left out without a warning. Unreachable, missing, newer: "Warning: Could not get results from machine "X": " and the reason, then the tip "Run 'facade machine list' to check the connection status." Older: listed | `framework/crates/daemon/src/network/directory.rs` `Network::list_scoped_agents()`, `framework/crates/facade/src/commands.rs` `report_machines()` |
 | `facade list --local` | none | none | — | — | `framework/crates/daemon/src/network/directory.rs` `Network::query_scoped_agents()` |
-| `facade list --machine X` | X | wake; no install | waking: none; records 10 s, then an error | asleep: woken. Unreachable: "Could not connect to machine "X": " and the reason. Missing: the NET-11 sentence. Older: listed. Newer: an error | `framework/crates/daemon/src/network/directory.rs` `Network::list_scoped_agents()`, `framework/crates/facade/src/errors.rs` `query_failed()` |
+| `facade list --machine X` | X | wake; no install | waking: none; records 10 s, then an error | asleep: woken. If the machine is unreachable, the error names it and explains why the connection failed. Missing: the NET-11 sentence. Older: listed. Newer: an error | `framework/crates/daemon/src/network/directory.rs` `Network::list_scoped_agents()`, `framework/crates/facade/src/errors.rs` `query_failed()` |
 | `facade start CLI`, `start -d CLI` | none | none | — | — | `framework/crates/facade/src/commands.rs` `start()` |
 | `facade start --machine X CLI`, with or without `-d` | X, along the route | direct route: full wake, installs or upgrades X. Through another machine: every machine only wakes | waking: none; the forwarded start: none from the Shell | asleep: woken. Unreachable: SSH's message. A login that needs a person: "SSH requires a response in the terminal." with the add command. Missing, direct: installed; a failed install ends with "To install Facade Framework B manually on X, run:" and the command. Missing, through another machine: the NET-11 sentence. Older: upgraded when direct, also over an open session; a failed upgrade fails the start with the install's error while the open session keeps serving (NET-49); used as it is through another machine. Newer: refused. Without `-d` the Shell then attaches | `framework/crates/daemon/src/control/start.rs` `Control::start()`, `framework/crates/daemon/src/network/connections/wake.rs` `Connections::open_route()` |
 | `facade start --machine X` without a CLI | X | wake, to list X's CLIs | 10 s once awake | "Could not list the CLIs on "X": " and the reason, or as `list --machine` | `framework/crates/daemon/src/access/calls.rs` `Access::cli_list_request()`, `framework/crates/facade/src/errors.rs` `cli_list_failed()` |

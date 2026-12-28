@@ -19,7 +19,7 @@ use crate::access::mcp::envelope;
 use crate::access::mcp::schema::{Problems, optional, text};
 use crate::access::mcp::verified_tools::ToolReply;
 use crate::access::mcp::{ActorIdentity, Relay, ToolCall};
-use crate::bus::{SEND_BEFORE_DEADLINE, SendControl, SendTurn};
+use crate::bus::{SendControl, SendTurn};
 use crate::records::time_limits;
 
 /// Refuses a message's text as Facade Framework would before keeping it.
@@ -97,12 +97,20 @@ pub(super) async fn send_verified(
         Err(error) if cancel.is_requested() && error.data.reason == "cancelled" => {
             ToolReply::Cancelled
         }
-        Err(error)
-            if error.data.reason == "unavailable" && error.message == SEND_BEFORE_DEADLINE =>
-        {
-            send_before_deadline().into()
-        }
+        Err(error) if expired_unsent(&error) => send_before_deadline().into(),
         Err(error) => send_failure(&error).into(),
+    }
+}
+
+/// Whether the delivery deadline passed before the message was sent. Versions 0.1.0 and 0.1.1
+/// return `unavailable` for several failures, so only the exact wording identifies this timeout.
+fn expired_unsent(error: &api_v1::ErrorBody) -> bool {
+    match error.data.reason.as_str() {
+        "timeout" => true,
+        "unavailable" => {
+            error.message == "The delivery deadline passed before the message was sent."
+        }
+        _ => false,
     }
 }
 
@@ -195,4 +203,32 @@ fn delivery_failed(sent: &SendResult) -> Value {
     let mut failure = envelope::failure(&reason, words);
     failure["data"] = json!({ "id": sent.id });
     failure
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The MCP server distinguishes a timeout before sending from a lost connection even when the
+    /// recipient's machine reports `unavailable` for both, as in versions 0.1.0 and 0.1.1.
+    #[test]
+    fn a_send_that_expired_unsent_is_a_timeout_from_every_supported_version() {
+        let expired = |reason: &str, message: &str| {
+            expired_unsent(&api_v1::ErrorBody {
+                code: -32000,
+                message: message.into(),
+                data: api_v1::ErrorData {
+                    reason: reason.into(),
+                    details: None,
+                },
+            })
+        };
+        let words = "The delivery deadline passed before the message was sent.";
+        assert!(expired("timeout", words));
+        assert!(expired("unavailable", words));
+        assert!(!expired(
+            "unavailable",
+            "gpu: The machine session closed. The result is unknown."
+        ));
+    }
 }

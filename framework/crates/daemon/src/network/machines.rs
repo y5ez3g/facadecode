@@ -395,28 +395,17 @@ impl Network {
                     .then(|| offline_machine(identity))
             }));
         }
-        match found.len() {
-            0 => Err(ErrorBody::new(
-                Reason::NotFound,
-                "No machine matches that address",
-            )),
-            1 => Ok(found.remove(0)),
-            _ => {
-                let mut error = ErrorBody::new(
-                    Reason::AmbiguousReference,
-                    "Multiple machines match that address",
-                );
-                for machine in found {
-                    if let Ok(selector) = machine_address_part(&machine.machine_id, &visible) {
-                        error.data.candidates.push(selector);
-                    }
-                    let mut row = machine_query_result(machine, MachineQueryStatus::Unavailable);
-                    project_machine_query(&mut row, &visible);
-                    error.data.machines.push(row);
-                }
-                Err(error)
-            }
+        if found.len() == 1 {
+            return Ok(found.remove(0));
         }
+        let matched: Vec<_> = found.iter().map(|machine| &*machine.machine_id).collect();
+        let mut error = not_one_machine(selector, &matched, &visible);
+        for machine in found {
+            let mut row = machine_query_result(machine, MachineQueryStatus::Unavailable);
+            project_machine_query(&mut row, &visible);
+            error.data.machines.push(row);
+        }
+        Err(error)
     }
 
     /// Opens the route to `machine_id`. Only what makes an agent run there, a start or a resume onto
@@ -567,7 +556,7 @@ impl Network {
         if id == self.records.machine_id() {
             return Err(self.machine_failure(
                 &id,
-                ErrorBody::invalid_argument("Cannot remove the local machine"),
+                ErrorBody::invalid_argument(format!("Cannot remove the local machine {name:?}.")),
             ));
         }
         Ok((id, name, known))
@@ -600,7 +589,7 @@ impl Network {
                 machine_id,
                 ErrorBody::new(
                     Reason::NotFound,
-                    "This machine has no saved connection to remove",
+                    format!("{name} has no saved SSH connection to remove."),
                 ),
             ));
         }
@@ -748,6 +737,25 @@ pub(crate) fn machine_address_part(
             format!("{error}; use the CLI command 'facade machine rename <MACHINE> <NAME>' to assign a unique machine name"),
         )
     })
+}
+
+/// The refusal of `selector`, which matches none of the `visible` machines or the several with the
+/// IDs in `matched`.
+pub(crate) fn not_one_machine(
+    selector: MachineSelector<'_>,
+    matched: &[&str],
+    visible: &[MachineIdentity],
+) -> ErrorBody {
+    if matched.is_empty() {
+        let message = facade_base::texts::no_machine(selector.text);
+        return ErrorBody::new(Reason::NotFound, message);
+    }
+    let message = format!("More than one machine matches {:?}.", selector.text);
+    let mut error = ErrorBody::new(Reason::AmbiguousReference, message);
+    error.data.candidates = (matched.iter())
+        .filter_map(|machine_id| machine_address_part(machine_id, visible).ok())
+        .collect();
+    error
 }
 
 pub(super) fn identities(rows: &[wire::MachineInfo]) -> Vec<MachineIdentity> {

@@ -745,7 +745,7 @@ impl Peer {
                     let _ = changes.send(Err(wire::unavailable(
                         machine,
                         ExecutionOutcome::OutcomeUnknown,
-                        "The subscription ended when the machine session closed.",
+                        "The machine session closed.",
                     )));
                 }
             }

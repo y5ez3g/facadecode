@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use facade_base::api_v1::daemon::ConnectedMachine;
+use facade_base::api_v1::daemon::{ConnectedMachine, StartArgs};
 use facade_base::model::agent::{ManagedAgent, ManagedAgentState, ToolsState};
 use facade_base::model::message::{Delivery, DeliveryStatus, Message, TextWritten};
 use facade_base::process::{ProcessExit, ProcessState};
@@ -15,6 +15,7 @@ use facade_kernel::runtime::{DaemonEnd, DrainedRun, Recovery};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
+use crate::access::Access;
 use crate::bus::Bus;
 use crate::control::{Control, RecoveryProgress};
 use crate::network::Network;
@@ -59,6 +60,37 @@ pub(crate) fn control_of(
     let (runtime, recovery) = unconnected(folder, held).open(Arc::new(bus.delivery_handle()));
     let control = Control::new(records, network, bus, runtime, None);
     (Arc::new(control), recovery)
+}
+
+/// Creates the request handlers for an empty Facade home in `folder`.
+pub(crate) fn access(folder: &Path) -> Arc<Access> {
+    let (records, network) = home_of("access-fixture");
+    let (control, _recovery) = control_of(folder, records.clone(), network.clone());
+    let bus = Arc::new(Bus::new(records.clone(), network.clone()));
+    Arc::new(Access::new(records, network, bus, control))
+}
+
+/// Adds agent #a1, which request `r1` from the command line started earlier. It has no run.
+pub(crate) fn add_earlier_start(records: &Records) {
+    let saved = AgentRecord {
+        request_id: Some("r1".into()),
+        start_machine_id: MACHINE.into(),
+        created_at: facade_base::time::iso_now(),
+        ..record("a1")
+    };
+    records.store().insert(&saved).unwrap();
+    let info = agent("a1", "Pixel", None, "a1", true);
+    let started = records.for_record(info, "claude".into());
+    records.list([started], None, || ());
+}
+
+/// The arguments of request `r1`, sent again from the command line in `folder`.
+pub(crate) fn repeated_start(folder: &Path) -> StartArgs {
+    let args = serde_json::json!({
+        "cli": "claude", "size": { "cols": 80, "rows": 24 }, "request_id": "r1",
+        "folder": folder, "env": { "PATH": "" },
+    });
+    serde_json::from_value(args).unwrap()
 }
 
 /// Creates an empty in-memory store and a network with no connections for the machine named `name`.

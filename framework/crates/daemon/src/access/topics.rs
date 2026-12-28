@@ -324,10 +324,7 @@ impl Access {
         let stalled = feed.stalled();
         let ended = drawn.process == ProcessState::Ended || drawn.exit.is_some();
         if ended && !args.allow_ended {
-            return Err(ErrorBody::new(
-                Reason::Ended,
-                format!("{address} has already stopped"),
-            ));
+            return Err((self.network).agent_refusal(agent, Reason::Ended, "has stopped."));
         }
         let snapshot = wire::ScreenSnapshot {
             reference: api::wire_ref(&reference),

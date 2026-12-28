@@ -63,9 +63,11 @@ fn dapi_22_life_24_27_28_net_52_start_59_a_resume_from_another_machine_says_its_
     )
     .unwrap();
     let login_advice = |message: &str| {
-        message.contains("was not found on the login shell's PATH in ")
-            && message.contains("Facade Framework reads PATH from ")
-            && message.contains(" as a login shell without a terminal")
+        message.contains(
+            "is set to \"no-such-cli\", which was not found on PATH. Facade Framework reads PATH \
+             from ",
+        ) && message.contains(" as a login shell without a terminal")
+            && message.contains("\n  Tip: If no-such-cli is installed, add its folder to PATH in ")
     };
 
     let saved = connect(&local).call(
@@ -92,11 +94,8 @@ fn dapi_22_life_24_27_28_net_52_start_59_a_resume_from_another_machine_says_its_
     let said = stderr(&agent);
     assert_eq!(agent.status.code(), Some(1), "{said}");
     assert!(
-        said.starts_with(&format!(
-            "Error: Could not resume Ada ({}). no-such-cli was not found on PATH. Facade Framework \
-             reads PATH from ",
-            ada.address
-        )) && said.contains(" as a login shell without a terminal"),
+        said.starts_with(&format!("Error: Could not resume Ada ({}). ", ada.address))
+            && login_advice(&said),
         "{said}"
     );
 }
@@ -849,10 +848,12 @@ fn life_33_start_folder_uses_the_remote_login_folder_and_requires_absolute_paths
     assert_eq!(missing.status.code(), Some(1), "{said}");
     #[cfg(unix)]
     assert!(
-        said.contains(
-            "Could not start \"gone\" on second. no-such-cli was not found on PATH. Facade \
-             Framework reads PATH from "
-        ) && said.contains(" as a login shell without a terminal"),
+        said.starts_with("Error: Could not start \"gone\" on second. ")
+            && said.contains(
+                "clis.gone.program is set to \"no-such-cli\", which was not found on PATH. Facade \
+                 Framework reads PATH from "
+            )
+            && said.contains(" as a login shell without a terminal"),
         "{said}"
     );
     std::fs::remove_file(second.path.join("facade.json")).unwrap();
@@ -882,7 +883,7 @@ fn life_33_start_folder_uses_the_remote_login_folder_and_requires_absolute_paths
         first.run_facade(&["start", "-d", "--machine", "second", "--workdir", ".", fake]);
     assert_eq!(ambiguous.status.code(), Some(1), "{}", stderr(&ambiguous));
     assert!(
-        stderr(&ambiguous).contains("More than one machine is named"),
+        stderr(&ambiguous).starts_with("Error: More than one machine matches \"second\".\n"),
         "{}",
         stderr(&ambiguous)
     );
@@ -949,6 +950,41 @@ fn dapi_40_net_21_raw_input_on_a_cut_peer_link_reports_unknown_and_arrives_once(
     assert_eq!(
         std::fs::read(&keys).unwrap(),
         format!("{bytes}{next}\r").as_bytes()
+    );
+}
+
+/// NET-21: a start whose link breaks before the answer may have begun, so the command does not say
+/// that it could not start the agent.
+#[test]
+fn net_21_a_start_over_a_cut_link_is_not_called_failed() {
+    let origin = TestHome::new("start-cut-origin");
+    let peer = TestHome::new("start-cut-peer");
+    name_machine(&origin, "origin");
+    let peer_id = name_machine(&peer, "peer");
+    let link = ObservedMachineLink::bridge(&origin, &peer, None, Some("agent.start"));
+    wait_for_route(&origin, &peer_id, &[&peer_id]);
+    let starting = origin
+        .command(&test_binaries().facade)
+        .args(["start", "-d", "--machine", "peer", "fake"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    observed_frame(&link.from_front, "the forwarded start", |frame| {
+        forwards_call(frame, "agent.start")
+    });
+    drop(link);
+    let output = starting.wait_with_output().unwrap();
+    assert_eq!(
+        (stdout(&output), stderr(&output), output.status.code()),
+        (
+            String::new(),
+            "Error: peer: The machine session closed. The result is unknown.\n  \
+             Tip: Run 'facade machine list' to check the connection status.\n"
+                .into(),
+            Some(1),
+        )
     );
 }
 

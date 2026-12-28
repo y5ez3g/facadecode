@@ -53,7 +53,7 @@ impl Actor {
         self.record_state();
         self.publish();
         self.viewers.note_exit(Instant::now());
-        self.stop_input(&format!("{} ended", self.id));
+        self.stop_input(&format!("Agent {} stopped.", self.id));
         self.readiness.end();
         self.ready_at = None;
         (self.start_prompt_bytes, self.prompt_ready) = (None, None);
@@ -97,7 +97,7 @@ impl Actor {
             .tools
             .send_replace(ToolsConnections::new(run, false));
         self.links.shared.run.store(run, Ordering::SeqCst);
-        self.stop_input(&format!("{} is resuming", self.id));
+        self.stop_input(&format!("Agent {} is resuming.", self.id));
         self.pending_size = None;
         self.links.room.notify_waiters();
         self.next_run = Some((run, Size { cols, rows }));
@@ -457,7 +457,10 @@ mod tests {
         let cut_off = answered(typing).await.unwrap_err();
         assert_eq!(
             (cut_off.data.reason, cut_off.message.as_str()),
-            (Reason::PartialInput, "a1 ended; part of the text was typed")
+            (
+                Reason::PartialInput,
+                "Agent a1 stopped. Only part of the text was typed."
+            )
         );
         assert_eq!(
             (cut_off.data.text_written, cut_off.data.enter_written),
@@ -466,7 +469,7 @@ mod tests {
         let waited = answered(waiting).await.unwrap_err();
         assert_eq!(
             (waited.data.reason, waited.message.as_str()),
-            (Reason::Ended, "a1 ended; nothing was typed")
+            (Reason::Ended, "Agent a1 stopped. Nothing was typed.")
         );
         let refused = harness
             .type_call(Typing::keys(&["z".into()]).unwrap())

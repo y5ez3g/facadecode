@@ -157,7 +157,7 @@ impl Network {
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let reach = Reach::from(caller);
         let resolve = |key: AgentKey<'_>, rows: &[LookupCandidate]| {
-            lookup::lookup(key, &reach, operation, rows)
+            lookup::lookup(&input, key, &reach, operation, rows)
         };
         match parsed {
             AgentAddress::Local(key) => {
@@ -230,6 +230,7 @@ impl Network {
                     return Err(error);
                 }
                 lookup::lookup_matches(
+                    &input,
                     AgentKey::Name(&input),
                     &reach,
                     operation,
@@ -646,8 +647,7 @@ impl Network {
     ) -> Result<AgentHandle, ErrorBody> {
         let Some(agent) = self.records.agent(&reference.agent_id) else {
             let address = self.agent_address(reference)?;
-            let mut error =
-                ErrorBody::new(Reason::NotFound, format!("No agent matches {address:?}"));
+            let mut error = lookup::no_agent(&address);
             if !matches!(caller, Caller::Agent { .. }) {
                 error.data.record_removal =
                     blocking_in_place(|| self.records.store().removal_cause(&reference.agent_id))
@@ -669,7 +669,8 @@ impl Network {
             return Err(Reach::refusal(&reference.agent_id));
         }
         lookup::lookup(
-            facade_base::address::AgentKey::Number(&reference.agent_id),
+            &reference.agent_id,
+            AgentKey::Number(&reference.agent_id),
             &reach,
             operation,
             &[self.lookup_candidate(&agent)?],
@@ -825,6 +826,24 @@ impl Network {
         Ok(agent_label_of(info, address, agent.rule().is_some()))
     }
 
+    /// Refuses an operation on `agent`, which the caller may operate on: its name and address, then
+    /// `why`, the rest of the sentence.
+    pub(crate) fn agent_refusal(
+        &self,
+        agent: &AgentHandle,
+        reason: Reason,
+        why: &str,
+    ) -> ErrorBody {
+        let label = match self.agent_label(agent) {
+            Ok(label) => label,
+            Err(error) => return error,
+        };
+        let agent = lookup::display_agent(&label.name, &label.address);
+        let mut error = ErrorBody::new(reason, format!("{agent} {why}"));
+        error.data.agents.push(label);
+        error
+    }
+
     /// Adds evidence about an agent which the caller was already authorized to operate on.
     pub(crate) fn with_agent_error(&self, agent: &AgentHandle, mut error: ErrorBody) -> ErrorBody {
         if error.data.agents.is_empty()
@@ -852,6 +871,10 @@ impl Network {
         for label in &mut data.agents {
             if let Ok(address) = self.agent_address(&label.reference) {
                 let original = std::mem::replace(&mut label.address, address);
+                if original != label.address {
+                    error.message =
+                        relabeled(&error.message, &label.name, &original, &label.address);
+                }
                 projected.insert(original, &label.address);
             }
         }
@@ -868,6 +891,20 @@ impl Network {
             }
         }
         error
+    }
+}
+
+/// Replaces the address `theirs` with `ours` in the label of agent `name`. A refusal has the label
+/// at its start or names the agent that has a session open. The same text elsewhere in `message`,
+/// such as in a path, stays unchanged.
+fn relabeled(message: &str, name: &str, theirs: &str, ours: &str) -> String {
+    if message == lookup::session_open_in(name, theirs) {
+        return lookup::session_open_in(name, ours);
+    }
+    let [theirs, ours] = [theirs, ours].map(|address| lookup::display_agent(name, address));
+    match message.strip_prefix(&theirs) {
+        Some(why) => format!("{ours}{why}"),
+        None => message.to_owned(),
     }
 }
 
@@ -942,18 +979,34 @@ fn name_unsearched(
         .iter()
         .filter(|machine| machine.state != MachineState::Online)
         .collect();
-    let unsearched: Vec<_> = skipped
+    let (sleeping, unreachable): (Vec<&MachineQueryResult>, Vec<_>) = skipped
         .iter()
-        .map(|machine| facade_base::texts::Unsearched {
-            name: &machine.name,
-            sleeping: machine.state == MachineState::Sleeping,
-            error: machine.error.as_deref().or(machine.ssh_error.as_deref()),
-        })
-        .collect();
-    if let Some(sentence) = facade_base::texts::unsearched_machines(input, &unsearched) {
-        error.message = format!("{}. {sentence}", error.message);
-        error.data.machines = skipped.into_iter().cloned().collect();
+        .partition(|machine| machine.state == MachineState::Sleeping);
+    let sleeping: Vec<_> = sleeping.iter().map(|machine| &*machine.name).collect();
+    let left_asleep = match sleeping[..] {
+        [] => None,
+        [machine] => Some(format!(
+            "{machine} is sleeping and was not searched; use {input}@{machine} to target it"
+        )),
+        [first, .., last] => Some(format!(
+            "{} and {last} are sleeping and were not searched; use a machine-qualified address, \
+             e.g. {input}@{first}",
+            sleeping[..sleeping.len() - 1].join(", ")
+        )),
+    };
+    if let Some(left_asleep) = left_asleep {
+        error.message += &format!(
+            " {left_asleep}, or run 'facade resume' to list resumable agents and sessions there."
+        );
     }
+    for machine in unreachable {
+        let reason = (machine.error.as_deref())
+            .or(machine.ssh_error.as_deref())
+            .unwrap_or("it could not be reached");
+        let reason = reason.trim_end_matches('.');
+        error.message += &format!(" {} could not be searched: {reason}.", machine.name);
+    }
+    error.data.machines = skipped.into_iter().cloned().collect();
     error
 }
 
@@ -963,30 +1016,30 @@ fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
         .filter(|machine| {
             machine.state == MachineState::Online && machine.status != MachineQueryStatus::Answered
         })
-        .map(|machine| MachineIdentity {
-            machine_id: machine.machine_id.clone(),
-            name: machine.name.clone(),
-        })
         .collect();
     if unanswered.is_empty() {
         return None;
     }
-    let mut error = ErrorBody::new(
-        Reason::Unavailable,
-        format!(
-            "Could not complete the lookup on {}",
-            unanswered
-                .iter()
-                .map(|machine| machine.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    );
+    let names: Vec<_> = unanswered.iter().map(|machine| &*machine.name).collect();
+    let mut message = format!("Could not complete the lookup on {}.", names.join(", "));
+    for reason in unanswered
+        .iter()
+        .filter_map(|machine| machine.error.as_deref())
+    {
+        message += &format!(" {}.", reason.trim_end_matches('.'));
+    }
+    let mut error = ErrorBody::new(Reason::Unavailable, message);
     error.data.unavailable = Some(facade_base::model::machine::Unavailable {
         execution: facade_base::model::machine::ExecutionOutcome::NotExecuted,
         machine: None,
         matches: Vec::new(),
-        unanswered,
+        unanswered: unanswered
+            .into_iter()
+            .map(|machine| MachineIdentity {
+                machine_id: machine.machine_id.clone(),
+                name: machine.name.clone(),
+            })
+            .collect(),
     });
     error.data.machines = machines
         .iter()
@@ -1074,6 +1127,25 @@ mod tests {
     use crate::test_support::{MACHINE, control_of, holder_with_records};
     use facade_base::test_support::TestFolder;
 
+    /// Only the address in the agent's label changes. The same text in the agent's name or in a path
+    /// stays unchanged.
+    #[test]
+    fn a_remote_refusal_changes_the_address_and_no_name() {
+        for name in ["Nova", "Nova (a3@gpu)"] {
+            let converted = |refusal: &str| relabeled(refusal, name, "a3@gpu", "a3@gpu-2");
+            assert_eq!(
+                converted(&format!("{name} (a3@gpu) cannot use /work/Nova (a3@gpu).")),
+                format!("{name} (a3@gpu-2) cannot use /work/Nova (a3@gpu).")
+            );
+            assert_eq!(
+                converted(&format!("This session is already open in {name} (a3@gpu).")),
+                format!("This session is already open in {name} (a3@gpu-2).")
+            );
+            let only_a_path = "The folder /work/Nova (a3@gpu) does not exist.";
+            assert_eq!(converted(only_a_path), only_a_path);
+        }
+    }
+
     /// DAPI-11, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
     /// the store connection mutex inside the projection, after the machine scope is resolved.
     #[tokio::test]
@@ -1138,6 +1210,7 @@ mod tests {
             assert_eq!(lookup.agents.len(), count);
             if count > 0 {
                 let found = lookup::lookup(
+                    "Worker 1",
                     AgentKey::Name("Worker 1"),
                     &Reach::All,
                     OperationTarget::Inspect,
@@ -1169,6 +1242,7 @@ mod tests {
                     .await
                     .unwrap();
                 let error = lookup::lookup(
+                    "Worker 2",
                     AgentKey::Name("Worker 2"),
                     &Reach::from(&caller),
                     OperationTarget::Inspect,
@@ -1266,10 +1340,10 @@ mod tests {
             ssh_error: None,
             error: None,
         };
-        let not_found = || ErrorBody::new(Reason::NotFound, "No agent \"Later\" was found");
+        let not_found = || lookup::no_agent("Later");
         let awake = [row("devbox", MachineState::Online)];
         let error = name_unsearched(not_found(), "Later", &awake);
-        assert_eq!(error.message, "No agent \"Later\" was found");
+        assert_eq!(error.message, "No agent or guest matches \"Later\".");
         assert!(error.data.machines.is_empty());
 
         let one = [
@@ -1279,9 +1353,9 @@ mod tests {
         let error = name_unsearched(not_found(), "Later", &one);
         assert_eq!(
             error.message,
-            "No agent \"Later\" was found. ssh-us is sleeping and was not searched; use \
+            "No agent or guest matches \"Later\". ssh-us is sleeping and was not searched; use \
              Later@ssh-us to target it, or run 'facade resume' to list resumable agents and \
-             sessions there"
+             sessions there."
         );
         assert_eq!(error.data.machines.len(), 1);
 
@@ -1295,7 +1369,7 @@ mod tests {
             error.message.ends_with(
                 "ssh-us, ssh-eu and ssh-asia are sleeping and were not searched; use a \
                  machine-qualified address, e.g. Later@ssh-us, or run 'facade resume' to list \
-                 resumable agents and sessions there"
+                 resumable agents and sessions there."
             ),
             "{}",
             error.message
@@ -1306,8 +1380,8 @@ mod tests {
         let error = name_unsearched(not_found(), "us-pi", &[relayed]);
         assert_eq!(
             error.message,
-            "No agent \"Later\" was found. ssh-us could not be searched: Could not reach \
-             laptop: it is not connected"
+            "No agent or guest matches \"Later\". ssh-us could not be searched: Could not reach \
+             laptop: it is not connected."
         );
         assert_eq!(error.data.machines.len(), 1);
 
@@ -1316,7 +1390,7 @@ mod tests {
         assert!(
             error
                 .message
-                .ends_with("ssh-us could not be searched: it could not be reached"),
+                .ends_with("ssh-us could not be searched: it could not be reached."),
             "{}",
             error.message
         );
@@ -1372,7 +1446,7 @@ mod tests {
                     .into(),
             ),
         };
-        let not_found = ErrorBody::new(Reason::NotFound, "No agent \"mix-eu\" was found");
+        let not_found = lookup::no_agent("mix-eu");
         let wire = api::project_error(name_unsearched(not_found, "mix-eu", &[newer]));
         assert_eq!(wire.data.reason, "not_found");
         let machines = &wire.data.details.as_ref().expect("details")["machines"];

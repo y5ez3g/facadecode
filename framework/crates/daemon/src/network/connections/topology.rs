@@ -739,10 +739,11 @@ fn describe_path(source: &str, route: &[String], boot: &str) -> String {
 }
 
 fn conflicted(Conflict { machine_id, paths }: Conflict) -> ErrorBody {
+    let short = facade_base::address::short_machine_id(&machine_id);
     let mut error = wire::error(
         "machine_id_conflict",
         format!(
-            "Machine ID {machine_id} is used by two running daemons. Data folders: {} and {}. Use a new, empty Facade Framework data folder on the copied machine.",
+            "Two running machines share the ID {short}: {} and {}. Use a new, empty Facade Framework data folder for the copied installation.",
             paths[0], paths[1],
         ),
     );

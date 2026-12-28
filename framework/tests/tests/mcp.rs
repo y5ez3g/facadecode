@@ -270,9 +270,8 @@ fn mcp_9_mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
             message,
             format!(
                 "{}:1:{column}: clis.missing.program is set to \"missing-mcp-path-program\", which \
-                 was not found on the terminal's PATH in {}\nAvailable CLIs: {start_available}.",
+                 was not found on the terminal's PATH.\nAvailable CLIs: {start_available}.",
                 file.display(),
-                home.project.display(),
             )
         );
     }
@@ -732,7 +731,7 @@ fn mcp_13_term_10_12_a_long_screen_is_complete_and_inline() {
         no_terminal["message"]
             .as_str()
             .unwrap()
-            .contains("guest with no terminal"),
+            .ends_with(" is a guest and has no terminal."),
         "{no_terminal}"
     );
 
@@ -1144,15 +1143,12 @@ fn each_tool_responds_as_recorded(through: Through) {
         "start_agent",
         json!({ "name": "other", "cli": "fake", "window": "terminal" }),
     );
-    let names = facade_drivers::test_support::names(|_| true).join(", ");
-    golden.placeholders.push((names, "<configured CLIs>"));
     golden.call(
         &mut ada,
         "start_agent of a CLI that is not configured",
         "start_agent",
         json!({ "name": "other", "cli": "nope", "folder": cwd }),
     );
-    golden.placeholders.pop();
 
     let sent = golden.call(
         &mut ada,

@@ -276,8 +276,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.
-  `system::login_shell` names the shell that reads it, and `system::login_path_hint` says which
-  file zsh or bash reads for its PATH as a login shell without a terminal and which it skips.
+  `system::login_shell` identifies the shell that supplies the login environment. When zsh or bash
+  runs as a login shell without a terminal, `system::login_path` identifies which file it reads for
+  `PATH`, which it skips and where to add a program's folder.
 - `model` groups shared runtime and stored data for agents, machines, messages, terminals and
   errors. `model::agent` provides shared agent identity and session validation.
   `model::machine::is_full_id(id)` checks whether `id` is a full machine ID.
@@ -306,11 +307,13 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   command that needs no quoting.
 - `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`, `make_private` (Unix modes; nothing
   on Windows, where files inherit their folder's access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`,
-  `valid_folder_name` for one path component on the running machine. `replace_private_file(path, write)` calls `write`
-  to fill a private temporary file in the destination folder, then renames it to `path`. If the contents need to be
-  synced to disk, `write` must do so before it returns. `read_small(path, limit)`, `metadata`, `if_present`,
-  `directory_entries` and `open_database` include the path in any `ReadError` they return. `open_database` opens SQLite
-  databases in read-only mode. `file_url` converts a `file:` URL to an absolute path.
+  `valid_folder_name` for one path component on the running machine. `check_folder(folder)` checks that `folder` exists
+  and is a directory. It distinguishes a missing path, a path that is not a directory and a failure to read the path's
+  metadata. `replace_private_file(path, write)` calls `write` to fill a private temporary file in the destination
+  folder, then renames it to `path`. If the contents need to be synced to disk, `write` must do so before it returns.
+  `read_small(path, limit)`, `metadata`, `if_present`, `directory_entries` and `open_database` include the path in any
+  `ReadError` they return. `open_database` opens SQLite databases in read-only mode. `file_url` converts a `file:` URL
+  to an absolute path.
 - `jsonc::{read, parse, parse_strict}` read JSON with comments, and `jsonc::merge` merges JSON values.
   `jsonl::read(path, tail)` reads records from a file with one JSON object per line.
 - `settings::{read, settings_file, shown, location_in, Settings, SourceLocation}`. The settings path
@@ -520,10 +523,9 @@ messages the daemon and the Shell share.
   number. It answers a message without an address in its terminal. It omits `reply_to` for a new message and ends its
   turn when it needs a reply, which arrives as input. It does not wait inside a turn. Required replies remain pending
   until they arrive. The managed instructions end with the run's reach under its saved YOLO setting, address, creator,
-  folder and machine. `unsearched_machines(input, machines)` is the sentence a lookup of `input` alone adds for the
-  machines it did not search, each an `Unsearched` that is sleeping or unreachable with its reason, or "it could not be
-  reached" without one. The daemon's not-found error and Shell's both use it, so a person and a model read the same
-  words.
+  folder and machine. `no_machine(given)` formats the daemon's error message when no machine matches `given`. The Shell
+  compares the daemon's reply with that text to choose a tip. The daemon and the Shell both use
+  `save_unconfirmed(recipient)` when they cannot confirm whether a message was saved.
 - **Never keeps** a text used only by tests.
 - **Input:** the daemon supplies `ManagedRun` from the agent's run. The CLI's rule selects MCP
   `initialize`, a run hook, an extension or a CLI-specific file to deliver the managed instructions.

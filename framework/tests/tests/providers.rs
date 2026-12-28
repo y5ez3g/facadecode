@@ -1210,11 +1210,8 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
             refused["error"]["data"]["reason"], "unavailable",
             "{refused}"
         );
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("the CLI has not saved one"),
+        assert_eq!(
+            refused["error"]["message"], "This agent has no saved session to resume.",
             "{refused}"
         );
         assert_eq!(stand.row_of(&agent), ended);

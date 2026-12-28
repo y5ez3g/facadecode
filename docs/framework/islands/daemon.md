@@ -168,10 +168,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   once more. It waits at most once per connection (START-4). A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
-- The MCP envelope formats recognized missing-program login-shell advice on its cloned error only
-  (MCP-6). The existing reason, structured hint and full message suffix must agree before the message
-  and `login_shell` detail both use direct advice. It preserves the configuration and availability
-  facts and reads no shell or files; unmatched text and the daemon API remain unchanged.
+- The daemon writes each refusal once, where it rejects the request. Each message explains the
+  failure on its own. The Shell, the Facade Extension and models receive the same wording, except
+  that models receive only the cause of an SSH failure (SEC-13). For refusals about an agent,
+  `Network::agent_refusal` puts the agent's name and address first.
 - The daemon uses two Tokio workers for asynchronous work on all platforms. Its blocking pool
   has up to 64 threads and returns idle threads after one second.
 - The daemon's SQLite connection uses WAL, full synchronization and a shared 2,000 KiB page-cache

@@ -33,8 +33,8 @@ use crate::records::{api, log};
 fn upgrading() -> ErrorBody {
     api::error(
         Reason::Upgrading.as_str(),
-        "A newer Facade Framework version is taking over; the request was not executed. Retry \
-         after the service responds again",
+        "A newer version of Facade Framework is taking over. The request did not run. Try again \
+         once the service responds.",
     )
 }
 

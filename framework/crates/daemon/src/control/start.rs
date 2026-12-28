@@ -27,7 +27,7 @@ use crate::bus::pending_message;
 use crate::control::launch::{self, Configured, StartRequest};
 use crate::control::startup_slots::{StartupSlot, StartupWait};
 use crate::control::{Control, locations};
-use crate::network::{CallContext, CallProgress, sender_from};
+use crate::network::{CallContext, CallProgress, sender_from, session_open_in};
 use crate::records::api::decode_value;
 use crate::records::{
     AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, StartKey, Work, api, log,
@@ -362,6 +362,9 @@ impl Control {
         let from = origin.sender.from.clone();
         let under_way = {
             let mut starting = self.starting.lock().unwrap();
+            // If a handover cut off a start, the Shell repeats it and takes some reasons for a
+            // refusal as proof that no agent started (`DaemonClient::call_reporting_start`). Before
+            // this check, a start from a terminal must not give any of those reasons.
             if let Some(answer) = starting.get(&key) {
                 Err(answer.clone())
             } else if let Some(answer) = self.started_before(&key)? {
@@ -396,7 +399,7 @@ impl Control {
             Ok(answer) => answer.clone().expect("an answered start"),
             Err(_) => Err(ErrorBody::new(
                 Reason::Internal,
-                "The original start ended without a result. Check the destination's agent list before starting another agent",
+                facade_base::texts::START_WITHOUT_RESULT,
             )),
         };
         if let Ok(answer) = &answer {
@@ -903,29 +906,15 @@ impl Control {
             }
         };
         let in_use = |owner: &str| {
-            let message = if show_owner {
-                let reference = AgentRef {
-                    agent_id: owner.to_owned(),
-                    machine_id: self.records.machine_id().to_owned(),
-                };
-                let address = self.network.agent_address(&reference).unwrap_or_else(|_| {
-                    facade_base::address::format_agent_address(
-                        &reference.agent_id,
-                        &facade_base::address::full_machine_id(&reference.machine_id),
-                    )
-                });
-                format!(
-                    "{rule} session {session} is in use by {address}; stop that agent before resuming the session"
-                )
-            } else {
-                format!("{rule} session {session} is already in use")
+            let owner = (self.records.agent(owner))
+                .filter(|_| show_owner)
+                .and_then(|owner| self.network.agent_label(&owner).ok());
+            let Some(owner) = owner else {
+                return ErrorBody::refused("This session is already open in another agent.");
             };
-            let error = ErrorBody::refused(message);
-            if show_owner && let Some(agent) = self.records.agent(owner) {
-                self.network.with_agent_error(&agent, error)
-            } else {
-                error
-            }
+            let mut error = ErrorBody::refused(session_open_in(&owner.name, &owner.address));
+            error.data.agents.push(owner);
+            error
         };
         if let Some(owner) = claimed_by {
             return Err(in_use(&owner));
@@ -1026,4 +1015,73 @@ fn not_listed(id: &str) -> ErrorBody {
     facade_base::test_points::mark_for_test("refused-mcp-hello");
     let message = format!("The agent this client acts for, {id}, is not listed");
     ErrorBody::new(Reason::NotFound, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::test_support::TestFolder;
+
+    use super::*;
+    use crate::records::api::Cancel;
+    use crate::test_support::{MACHINE, add_earlier_start, control, repeated_start};
+
+    /// Creates a `Control` for which request `r1` from the command line already started agent #a1.
+    async fn control_after_a_start(folder: &Path) -> Arc<Control> {
+        let control = control(folder).await;
+        add_earlier_start(&control.records);
+        control
+    }
+
+    /// Sends request `r1` again.
+    async fn repeat(control: &Arc<Control>, folder: &Path) -> Result<wire::StartResult, ErrorBody> {
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        let context = CallContext {
+            cancel: Cancel::default(),
+            deadline: None,
+            incoming: None,
+            progress: None,
+        };
+        control
+            .start(&caller, repeated_start(folder), context)
+            .await
+    }
+
+    /// DAPI-28. The client must not take this refusal as proof that no agent started.
+    #[tokio::test]
+    async fn a_repeated_start_is_an_internal_error_if_the_records_cannot_be_read() {
+        let folder = TestFolder::new("repeated-start-unread");
+        let control = control_after_a_start(&folder).await;
+        let answer = repeat(&control, &folder).await.unwrap();
+        assert!(answer.repeated);
+        assert_eq!(answer.agent.reference.agent_id, "a1");
+
+        let store = control.records.store();
+        store.damage("ALTER TABLE agents RENAME TO lost");
+        let error = repeat(&control, &folder).await.unwrap_err();
+        assert!(
+            error.message.starts_with("could not read a repeated start"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.data.reason, Reason::Internal);
+    }
+
+    /// DAPI-28. The daemon found the agent of the first request, so the client must not take this
+    /// refusal as proof that no agent started.
+    #[tokio::test]
+    async fn a_repeated_start_is_an_internal_error_if_its_agent_cannot_be_described() {
+        let folder = TestFolder::new("repeated-start-undescribed");
+        let control = control_after_a_start(&folder).await;
+        let store = control.records.store();
+        store.damage("ALTER TABLE agents RENAME COLUMN session_name TO lost");
+        let error = repeat(&control, &folder).await.unwrap_err();
+        assert!(
+            (error.message).starts_with("could not read the launch details of a1"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.data.reason, Reason::Internal);
+    }
 }

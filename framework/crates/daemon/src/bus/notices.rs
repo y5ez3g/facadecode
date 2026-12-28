@@ -13,7 +13,6 @@ use facade_base::model::message::{
     Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, FACADE, Message, Sender, TextWritten,
     UNCONFIRMED_SUBMISSION, input_facts, is_unconfirmed_submission,
 };
-use facade_base::model::terminal::display_name;
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::test_points::gate_for_test;
 use tokio::sync::{mpsc, watch};
@@ -25,6 +24,7 @@ use crate::bus::messages::{
     Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled, stored_message,
 };
 use crate::bus::result_waits::start_key;
+use crate::network::display_agent;
 use crate::records::{AgentHandle, Work, api, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
@@ -357,7 +357,7 @@ impl Bus {
 
     fn notice_agent(&self, agent: &wire::AgentRef, name: &str) -> Result<String, ErrorBody> {
         let address = self.network.agent_address(&api::agent_ref(agent.clone()))?;
-        Ok(format!("{} ({address})", display_name(name)))
+        Ok(display_agent(name, &address))
     }
 
     fn check_notice(

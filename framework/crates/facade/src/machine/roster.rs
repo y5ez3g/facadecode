@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 use super::admin::{RevocationFailure, revoke_key_with_permission};
 use super::login::{machine_command_tip, saved_login, ssh_reason};
-use crate::errors::{about_machine, repair_command};
+use crate::errors::{Problem, cause, machine_failed, repair_command};
 use crate::output::{println_or_end, single_line, table};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
@@ -204,8 +204,8 @@ pub(super) fn remove_both(daemon: &mut DaemonClient, machine: String) -> anyhow:
                         .map(|row| row.short_id)
                         .collect();
                     Err(anyhow::anyhow!(
-                        "More than one machine matches \"{}\".\n  Tip: Use a full machine ID from 'facade machine list': {}.",
-                        display_name(&machine),
+                        "{}\n  Tip: Use a full machine ID from 'facade machine list': {}.",
+                        cause(&error),
                         ids.join(", ")
                     ))
                 }
@@ -364,26 +364,13 @@ fn edit_error(
         return error;
     };
     let machines = candidates(body);
-    let name = display_name(machines.first().map_or(given, |row| &row.name));
-    match (body.data.reason.as_str(), body.message.as_str()) {
-        ("invalid_argument", "Cannot remove the local machine") => {
-            anyhow::anyhow!("Cannot remove the local machine \"{name}\".")
-        }
-        ("not_found", "This machine has no saved connection to remove") => {
-            anyhow::anyhow!("{name} has no saved SSH connection to remove.")
-        }
-        ("not_found", "No machine matches that address") => anyhow::anyhow!(
-            "No machine matches \"{name}\".\n  Tip: Run 'facade machine list' to find a machine."
-        ),
-        ("ambiguous_reference", _) if !machines.is_empty() => {
+    match body.data.reason.as_str() {
+        // The command line checked the name, so what a removal refuses is this machine.
+        "invalid_argument" if new_name.is_none() => Problem::Operation(body.message.clone()).into(),
+        "ambiguous_reference" if !machines.is_empty() => {
             use std::fmt::Write as _;
 
-            let given_display = display_name(given);
-            let mut message = if machines.iter().all(|row| row.name == given) {
-                format!("More than one machine is named \"{given_display}\".")
-            } else {
-                format!("More than one machine matches \"{given_display}\".")
-            };
+            let mut message = body.message.clone();
             let local_id = &daemon.hello_result.machine_id;
             let mut example = None;
             for row in &machines {
@@ -411,7 +398,7 @@ fn edit_error(
             }
             anyhow::anyhow!(message)
         }
-        _ => about_machine(given, error),
+        _ => machine_failed(given, error),
     }
 }
 

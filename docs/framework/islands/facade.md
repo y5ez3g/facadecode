@@ -118,11 +118,10 @@ handler. The commands in `machine/` are an exception. They open their own connec
 `daemon_client.rs` prints project restore warnings from the local Terminal hello to standard error (SHELL-7, DAPI-8).
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
 stable reference to Attach. `arguments.rs` owns command parsing, `help.rs` owns the examples and groups, `output.rs` prints
-results and formats tables, and `errors.rs` adds Shell guidance to Facade Framework's diagnostics. It takes a start's
-missing program from the error's `program_not_on_path` and the advice for a machine it could not reach from
-`unreached`.
-An explicit configured path that cannot run is described as unable to run, preserving the distinction
-from a program missing on PATH.
+results and formats tables, and `errors.rs` adds Shell guidance to Facade Framework's diagnostics. The Shell prints
+the daemon's message unchanged. For start failures, it adds `Could not start "<CLI>" on <machine>.` before the
+message unless the CLI is not configured, no machine matches the name or the agent may already have started. It uses
+`unreached` to suggest what to do when a machine cannot be reached.
 
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.
@@ -135,8 +134,7 @@ daemon to wake each saved machine; it lists CLIs for each machine that answered 
 not. An awake machine has 10 seconds to list its CLIs, so one that went silent with its session still open shows
 that the request timed out, and the others are listed. When the services are asleep,
 `facade start --help` reads the committed machine name with `facade_daemon::saved::machine_name`.
-When a name or number alone matches nothing, the error adds `unsearched_machines`'s sentence for the sleeping
-and unreachable machines in its `machines` detail. Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
+Agent status uses the normal connection and Facade Framework routes that query. The caller can cancel an
 Attach reconnect while the socket opens or while Facade Framework answers hello.
 
 The Terminal client offers its supported daemon API versions in `hello` and uses the selected version for

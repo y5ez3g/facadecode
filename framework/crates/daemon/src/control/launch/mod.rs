@@ -94,11 +94,11 @@ pub(super) fn configure(
 ) -> Result<Configured, ErrorBody> {
     let entries = entries::read(catalog(), settings);
     let folder = Path::new(folder);
-    let entry = entries::select(&entries, &args.cli, folder, &args.env).map_err(|error| {
+    let entry = entries::select(&entries, &args.cli, &args.env).map_err(|error| {
         let available = available_clis(&entries, &args.env, folder);
         let mut error = with_available_clis(error, &available);
         if error.data.reason == Reason::NotFound && error.data.entry.is_none() {
-            error.data.available_clis = available;
+            error.data.available_clis = Some(available);
         }
         error
     })?;
@@ -195,14 +195,13 @@ fn by_entry(mut error: ErrorBody, entry: &Entry) -> ErrorBody {
     error
 }
 
-/// The entry with which an agent of `built_in` that ran entry `cli` resumes in `cwd` with `env`
+/// The entry with which an agent of `built_in` that ran entry `cli` resumes with `env`
 /// (SET-16, LIFE-25). Refused where `settings`, as they are now, no longer have it, its settings
 /// stop it or it runs another CLI now.
 pub(super) fn resume_entry(
     settings: &Settings,
     built_in: &'static Cli,
     cli: &str,
-    cwd: &str,
     env: &BTreeMap<String, String>,
 ) -> Result<Entry, ErrorBody> {
     let all = entries::read(catalog(), settings);
@@ -217,7 +216,7 @@ pub(super) fn resume_entry(
         );
         return Err(ErrorBody::new(Reason::Unavailable, message));
     }
-    let entry = entries::select(&all, cli, Path::new(cwd), env)?;
+    let entry = entries::select(&all, cli, env)?;
     let runs_now = entry.cli();
     if runs_now.is_none_or(|now| now.name() != built_in.name()) {
         let now = runs_now.map_or("a program", Cli::display_name);

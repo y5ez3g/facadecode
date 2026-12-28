@@ -23,7 +23,7 @@ use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
 
 use super::login::{SshSession, check_interrupted, ssh_destination, ssh_failure};
 use crate::arguments::SshTarget;
-use crate::errors::{self, Problem, ServeFailure, about_connection};
+use crate::errors::{self, Problem, ServeFailure, machine_failed};
 
 struct MachinePrelude {
     id: u64,
@@ -237,7 +237,7 @@ pub(super) fn relay_machine(
                 kind,
                 expected_machine_id: expected_machine_id.clone(),
             })
-            .map_err(|error| about_connection(given, error))?;
+            .map_err(|error| machine_failed(given, error))?;
         if let Some(expected) = &expected_machine_id {
             anyhow::ensure!(
                 authorized.expected_machine_id.as_ref() == Some(expected),
@@ -279,7 +279,7 @@ pub(super) fn relay_machine(
     let result = (|| -> anyhow::Result<bool> {
         let connected = forward_hello(&mut from_daemon, &mut to_ssh);
         drop(handshake_end);
-        let Some(connected) = connected.map_err(|error| about_connection(&destination, error))?
+        let Some(connected) = connected.map_err(|error| machine_failed(&destination, error))?
         else {
             return Ok(false);
         };

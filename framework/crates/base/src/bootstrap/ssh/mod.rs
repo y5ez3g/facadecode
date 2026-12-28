@@ -79,7 +79,9 @@ pub enum SshArgumentError {
     Home,
     /// The local or remote build ID is invalid.
     Version,
-    /// The remote machine did not report its Facade home or build in the expected format.
+    /// The remote machine did not report its Facade home or build in the expected format. The Shell
+    /// matches the daemon's message against this exact text to identify a problem with the remote
+    /// machine's response.
     Probe,
 }
 
@@ -95,7 +97,9 @@ impl fmt::Display for SshArgumentError {
             Self::RemoteCommand => "a remote command cannot be included in the SSH arguments",
             Self::Home => return fmt::Display::fmt(&HomePathError, f),
             Self::Version => "expected a stable Facade Framework build ID",
-            Self::Probe => "expected a home and build report from the remote Facade Framework probe",
+            Self::Probe => {
+                "The remote shell prints text at startup, which prevents the connection. Edit its startup files so they produce no output when SSH runs a command."
+            }
         })
     }
 }

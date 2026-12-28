@@ -108,7 +108,7 @@ impl Actor {
             }
             TerminalEvent::WriteFailed(err) => {
                 self.stop_input(&format!(
-                    "{}'s terminal stopped accepting input: {err}",
+                    "Could not write to agent {}'s terminal: {err}.",
                     self.id
                 ));
             }
@@ -129,7 +129,7 @@ impl Actor {
             self.terminal.detach();
         }
         self.stop_input(&format!(
-            "{}'s terminal stopped returning output: {error}",
+            "Could not read from agent {}'s terminal: {error}.",
             self.id
         ));
         if self.drain_deadline.is_some() {
@@ -1033,10 +1033,9 @@ mod tests {
                 actor.take_terminal(TerminalEvent::WriteFailed(error));
                 let answer = result.try_recv().unwrap().unwrap_err();
                 assert_eq!(answer.data.reason, Reason::Ended);
-                assert!(
-                    answer.message.ends_with("; nothing was typed"),
-                    "{}",
-                    answer.message
+                assert_eq!(
+                    answer.message,
+                    "Could not write to agent a1's terminal: broken pipe. Nothing was typed."
                 );
                 assert_eq!(actor.terminal.written(), written);
                 let receipt = settled.borrow();

@@ -234,12 +234,9 @@ pub(super) fn bootstrap_ssh(
         let Some(line) = read_bootstrap_line(output)? else {
             return Ok(None);
         };
-        let parse_error = |error| {
+        let parse_error = |error: ssh::SshArgumentError| {
             if error == ssh::SshArgumentError::Probe {
-                Problem::StartupPrints {
-                    destination: display_name(destination),
-                }
-                .into()
+                Problem::Operation(error.to_string()).into()
             } else {
                 anyhow::Error::new(error).context(format!(
                     "Invalid Facade Framework startup response from {}",

@@ -68,9 +68,9 @@ impl Launch for Driver {
         let names_none = value.and_then(uuid).is_none();
         (OPENS_SESSION.contains(&option) && names_none).then(|| {
             Setting::Refused(format!(
-                "Grok Build does not report which session {option} opens, so Facade Framework \
-                 could not resume this agent. Use '--resume <session ID>' to name the session, or \
-                 run 'facade resume' to choose a saved session."
+                "Grok Build does not report which session {option} opens, so Facade Framework would \
+                 not be able to resume this agent later.\n  Tip: Use '--resume <session ID>' to name \
+                 the session, or run 'facade resume' to choose a saved session."
             ))
         })
     }
@@ -392,8 +392,8 @@ mod tests {
                 refusal.message,
                 format!(
                     "Grok Build does not report which session {option} opens, so Facade Framework \
-                     could not resume this agent. Use '--resume <session ID>' to name the session, \
-                     or run 'facade resume' to choose a saved session."
+                     would not be able to resume this agent later.\n  Tip: Use '--resume <session \
+                     ID>' to name the session, or run 'facade resume' to choose a saved session."
                 )
             );
         }

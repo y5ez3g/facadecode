@@ -855,8 +855,9 @@ fn an_entry_s_args_are_merged_as_their_cli_reads_them() {
     assert_eq!(prompt, Some("--settings={\"a\": 1}"), "{claude:?}");
 }
 
-/// MCP names an entry's setting and lookup directory (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45). Shell names the
-/// machine and program, distinguishing a PATH search from an explicit path.
+/// The error names the entry's setting, the program and whose PATH was searched, or the file that
+/// cannot run (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45). The Shell says what it could
+/// not start, then prints the same words.
 #[test]
 fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
     let home = TestHome::new("configprogram");
@@ -888,38 +889,29 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
     let said = [
         (
             "oc",
-            format!(
-                "opencode was not found on the terminal's PATH in {folder}, and clis.oc.program \
-                 does not specify its location"
-            ),
-            "opencode was not found on PATH.".to_string(),
+            "opencode was not found on the terminal's PATH.\n  Tip: If opencode is installed, add \
+             its folder to PATH or set clis.oc.program in facade.json to the full path of the \
+             executable."
+                .to_string(),
         ),
         (
             "named",
-            format!(
-                "clis.named.command is set to \"no-such-cli\", which was not found on the \
-                 terminal's PATH in {folder}"
-            ),
-            "no-such-cli was not found on PATH.".to_string(),
+            "clis.named.command is set to \"no-such-cli\", which was not found on the terminal's \
+             PATH."
+                .to_string(),
         ),
         (
             "canonical",
-            format!(
-                "clis.canonical.program is set to \"no-such-cli\", which was not found on the \
-                 terminal's PATH in {folder}"
-            ),
-            "no-such-cli was not found on PATH.".to_string(),
+            "clis.canonical.program is set to \"no-such-cli\", which was not found on the \
+             terminal's PATH."
+                .to_string(),
         ),
         (
             "gone",
-            format!(
-                "clis.gone.command is \"/nope/facade-fakecli\", and {gone} is not a program that \
-                 can be run"
-            ),
-            format!("{gone} cannot be run."),
+            format!("clis.gone.command points to {gone}, which cannot be run."),
         ),
     ];
-    for (cli, problem, shell_detail) in said {
+    for (cli, problem) in said {
         let start = json!({ "name": "w", "cli": cli, "folder": folder });
         let mcp = ada.call("start_agent", start);
         assert_eq!(mcp["reason"], "not_found", "{mcp}");
@@ -929,7 +921,10 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
             (stdout(&refused), stderr(&refused), refused.status.code()),
             (
                 String::new(),
-                format!("Error: Could not start {cli:?} on {machine}. {shell_detail}\n"),
+                format!(
+                    "Error: Could not start {cli:?} on {machine}. {}\n",
+                    mcp["message"].as_str().unwrap()
+                ),
                 Some(1),
             ),
             "{cli}"
@@ -1637,14 +1632,11 @@ fn a_program_or_folder_that_cannot_be_used_is_refused_and_a_relative_folder_too(
         "not_found",
         "a CLI's program missing from PATH"
     );
-    let said = "facade-fakecli was not found on the terminal's PATH in ";
-    assert!(
-        missing["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.starts_with(said)
-                && message.ends_with(
-                    ", and clis.fake.program does not specify its location\nAvailable CLIs: sh."
-                )),
+    assert_eq!(
+        missing["error"]["message"],
+        "facade-fakecli was not found on the terminal's PATH.\n  Tip: If facade-fakecli is \
+         installed, add its folder to PATH or set clis.fake.program in facade.json to the full \
+         path of the executable.\nAvailable CLIs: sh.",
         "{missing}"
     );
     let unknown = start(
@@ -1668,7 +1660,7 @@ fn a_program_or_folder_that_cannot_be_used_is_refused_and_a_relative_folder_too(
         no_folder.as_str(),
         &home.path_with_test_programs(),
     );
-    let gone = format!("The folder {no_folder} does not exist");
+    let gone = format!("The folder {no_folder} does not exist.");
     for refused in [program, named] {
         assert_eq!(
             (error_reason(&refused), refused["error"]["message"].as_str()),

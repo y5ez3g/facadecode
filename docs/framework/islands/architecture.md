@@ -347,7 +347,7 @@ The [base](base.md) crate has these child islands:
   - `base/bootstrap/install`: Installs each build of Facade Framework in its own folder and selects the build the launchers run.
   - `base/bootstrap/service`: Manages the keeper and daemon locks for each Facade home, starts the service processes and records each startup attempt.
 - `base/settings`: Reads `facade.json` and reports any problems it finds. Creates the file from a template if it is missing.
-- `base/texts`: Provides instructions and tool definitions for models and the warnings that the Shell and MCP share.
+- `base/texts`: Provides instructions and MCP tool definitions for models. Also defines messages that the daemon and the Shell share.
 - `base/platform`: Provides access to files, processes, sockets, terminals and other operating system services. Identifies this build. Acts like `libc`.
   - `base/platform/terminal_lines`: Sends and receives keeper protocol lines that can carry a terminal. Sets the maximum length of a protocol line.
   - `base/platform/console`: Reads keystrokes, mouse events and window size changes from the person's terminal while it displays an agent.

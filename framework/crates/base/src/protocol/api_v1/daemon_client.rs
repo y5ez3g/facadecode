@@ -239,8 +239,24 @@ impl DaemonClient {
         if !(repeats && matches!(&result, Err(error) if error.is::<CutOffError>())) {
             return result;
         }
-        self.connect_again()?;
-        self.exchange_reporting(methods::CALL, &params, &mut report)
+        // The first request may have started the agent. If the start names no machine, some refusals
+        // of the repeated request show that it did not. After any other failure, the outcome is
+        // unknown.
+        let names_machine = params.args.pointer("/scope/machine").is_some();
+        loop {
+            if self.connect_again().is_err() {
+                return Err(CutOffError.into());
+            }
+            let answer = self
+                .ask(methods::CALL, &params, None)
+                .and_then(|id| self.answer_reporting(id, None, &mut report));
+            match answer {
+                Ok(started) => return Ok(started),
+                Err(error) if upgrading(&error) => {}
+                Err(error) if !names_machine && rules_out_start(&error) => return Err(error),
+                Err(_) => return Err(CutOffError.into()),
+            }
+        }
     }
 
     /// Starts a call without waiting, returning its connection-local request ID.
@@ -624,6 +640,19 @@ pub fn upgrading(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ErrorBody>()
         .is_some_and(|error| error.data.reason == "upgrading")
+}
+
+/// Whether `error`, a daemon's refusal of a repeated start that names no machine, shows that the
+/// first request started no agent. A daemon refuses for these reasons only after it found no agent
+/// for the request ID. It can refuse for other reasons while that agent is running, for example
+/// when it cannot read its records, is shutting down or finds the arguments invalid.
+fn rules_out_start(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<ErrorBody>().is_some_and(|refusal| {
+        matches!(
+            refusal.data.reason.as_str(),
+            "configuration_invalid" | "not_found" | "unsupported" | "worktree_failed"
+        )
+    })
 }
 
 /// The transport failures worth another try: the daemon is not there yet, or went away.

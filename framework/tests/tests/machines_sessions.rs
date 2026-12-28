@@ -182,11 +182,11 @@ fn dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_wa
     );
     let stopped_error = stderr(&stopped);
     assert!(
-        stopped_error.starts_with("Error: Could not connect to machine \"gpu\": ")
-            && stopped_error
-                .contains("Could not connect to gpu at gpu: SSH authentication failed.")
-            && stopped_error
-                .ends_with("  Tip: Run 'facade machine list' to check the connection status.\n"),
+        stopped_error.starts_with(
+            "Error: Could not stop agents on gpu. Could not connect to gpu at gpu: SSH \
+             authentication failed."
+        ) && stopped_error
+            .ends_with("  Tip: Run 'facade machine list' to check the connection status.\n"),
         "{stopped_error}"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}no-start\n"));

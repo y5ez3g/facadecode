@@ -71,9 +71,8 @@ pub(crate) fn start(
     let (cols, rows) = terminal.size;
     let folder_is_default = workdir.is_none();
     let selected = machine.clone();
-    let (machine, folder) = start_folder(client, machine, workdir).map_err(|error| {
-        errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
-    })?;
+    let (machine, folder) = start_folder(client, machine, workdir)
+        .map_err(|error| errors::start_failed(cli, selected.as_deref(), error))?;
     let args = StartArgs {
         cli: cli.clone(),
         args: args.to_vec(),
@@ -93,9 +92,7 @@ pub(crate) fn start(
     let requested = facade_base::perf_now!();
     let started = client
         .call_reporting_start::<AgentStart>(args, waiting_to_start)
-        .map_err(|error| {
-            errors::start_failed(cli, selected.as_deref(), worktree.as_deref(), error)
-        })?;
+        .map_err(|error| errors::start_failed(cli, selected.as_deref(), error))?;
     facade_base::perf_mark_at!(
         requested,
         "c4.shell.request",
@@ -674,7 +671,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     let machine_failures = machines
         .iter()
         .filter(|machine| errors::machine_query_unanswered(machine))
-        .map(|machine| errors::machine_query_failed(machine).into());
+        .map(|machine| errors::machine_stop_failed(machine).into());
     let mut failed = false;
     let mut follow_ups = Vec::new();
     for error in target_failures.chain(machine_failures) {

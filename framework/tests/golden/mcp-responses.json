@@ -426,7 +426,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No CLI \"nope\" is configured at <test>/project; the CLIs there are <configured CLIs>.\nAvailable CLIs: fake."
+      "message": "CLI \"nope\" is not configured.\nAvailable CLIs: fake."
     }
   },
   "send_message": {
@@ -469,7 +469,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No agent matches \"a99@golden-host\""
+      "message": "No agent or guest matches \"a99@golden-host\"."
     }
   },
   "send_message to the retired human recipient": {
@@ -483,7 +483,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No agent \"#human\" was found"
+      "message": "No agent or guest matches \"#human\"."
     }
   },
   "read_messages with nothing new": {
@@ -629,7 +629,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No agent matches \"a99@golden-host\""
+      "message": "No agent or guest matches \"a99@golden-host\"."
     }
   },
   "type_text with empty text and enter": {
@@ -826,7 +826,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No agent matches \"a99@golden-host\""
+      "message": "No agent or guest matches \"a99@golden-host\"."
     }
   },
   "stop_agent": {
@@ -854,7 +854,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No agent matches \"a99@golden-host\""
+      "message": "No agent or guest matches \"a99@golden-host\"."
     }
   },
   "stop_agent of a stopped agent": {
@@ -867,7 +867,7 @@
     "response": {
       "status": "failure",
       "reason": "ended",
-      "message": "Agent a3@golden-host has ended"
+      "message": "helper (a3@golden-host) is already stopped."
     }
   },
   "type_text of a stopped agent": {
@@ -881,7 +881,7 @@
     "response": {
       "status": "failure",
       "reason": "ended",
-      "message": "Agent a3@golden-host has ended"
+      "message": "helper (a3@golden-host) has stopped and cannot accept input."
     }
   },
   "press_keys of a stopped agent": {
@@ -897,7 +897,7 @@
     "response": {
       "status": "failure",
       "reason": "ended",
-      "message": "Agent a3@golden-host has ended"
+      "message": "helper (a3@golden-host) has stopped and cannot accept input."
     }
   },
   "read_screen of a stopped agent": {

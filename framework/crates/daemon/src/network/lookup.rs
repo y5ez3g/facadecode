@@ -18,6 +18,7 @@ use facade_base::model::agent::AgentRef;
 use facade_base::model::agent::AgentState;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
 
 use crate::records::trimmed;
@@ -68,6 +69,25 @@ impl Reach {
             ),
         )
     }
+}
+
+/// An agent as messages name it: its name, then the address to use for it.
+pub(crate) fn display_agent(name: &str, address: &str) -> String {
+    format!("{} ({address})", display_name(name))
+}
+
+/// The refusal of a CLI session that the agent `name` at `address` has open.
+pub(crate) fn session_open_in(name: &str, address: &str) -> String {
+    let agent = display_agent(name, address);
+    format!("This session is already open in {agent}.")
+}
+
+/// The refusal of a name or an address, as it was given, that matches no agent within reach.
+pub(super) fn no_agent(input: &str) -> ErrorBody {
+    ErrorBody::new(
+        Reason::NotFound,
+        format!("No agent or guest matches {input:?}."),
+    )
 }
 
 /// The complete reference of an agent record's tree root.
@@ -141,6 +161,7 @@ impl LookupCandidate {
 }
 
 impl OperationTarget {
+    /// Why the operation refuses `candidate`: the reason and the end of a sentence about it.
     fn rejection(self, candidate: &LookupCandidate) -> Option<(Reason, &'static str)> {
         use OperationTarget::*;
 
@@ -149,48 +170,48 @@ impl OperationTarget {
             return match self {
                 Inspect | Rename => None,
                 Send { .. } if info.state == AgentState::Online => None,
-                Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages")),
+                Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages.")),
                 Type | Resize | Attach { .. } | ReadScreen => {
-                    Some((Reason::Unsupported, "is a guest with no terminal"))
+                    Some((Reason::Unsupported, "is a guest and has no terminal."))
                 }
                 Stop => Some((
                     Reason::Unsupported,
-                    "is a guest and cannot be stopped by Facade Framework",
+                    "is a guest and cannot be stopped by Facade Framework.",
                 )),
-                Remove => Some((Reason::Unsupported, "is a guest and cannot be removed")),
-                Resume => Some((Reason::Unsupported, "is a guest and cannot be resumed")),
+                Remove => Some((Reason::Unsupported, "is a guest and cannot be removed.")),
+                Resume => Some((
+                    Reason::Unsupported,
+                    "is a guest and cannot be resumed by Facade Framework.",
+                )),
             };
         }
 
+        let ended = info.process == ProcessState::Ended;
         match self {
-            Send { .. } | Type | Attach { shell: true, .. } if candidate.stop_pending => {
-                Some((Reason::Ended, "has ended"))
+            Send { .. } if ended || candidate.stop_pending => {
+                Some((Reason::Ended, "has stopped and cannot receive messages."))
             }
-            Send { .. }
-            | Type
-            | Resize
+            Type if ended || candidate.stop_pending => {
+                Some((Reason::Ended, "has stopped and cannot accept input."))
+            }
+            Attach { shell: true, .. } if candidate.stop_pending => {
+                Some((Reason::Ended, "has stopped."))
+            }
+            Resize
             | Attach {
                 allow_ended: false, ..
-            }
-            | Stop
-                if info.process == ProcessState::Ended =>
-            {
-                Some((Reason::Ended, "has ended"))
-            }
+            } if ended => Some((Reason::Ended, "has stopped.")),
+            Stop if ended => Some((Reason::Ended, "is already stopped.")),
             Send { .. } if !candidate.has_rule => Some((
                 Reason::Unsupported,
-                "is a custom program and cannot receive messages",
+                "is a custom program and cannot receive messages.",
             )),
             Resume if !candidate.has_rule => Some((
                 Reason::Unsupported,
-                "is a custom program and cannot be resumed",
+                "is a custom program and cannot be resumed.",
             )),
-            Resume
-                if info.process == ProcessState::Ended
-                    && info.session.is_none()
-                    && !candidate.renews =>
-            {
-                Some((Reason::Unavailable, "has no recorded session to resume"))
+            Resume if ended && info.session.is_none() && !candidate.renews => {
+                Some((Reason::Unavailable, "has no saved session to resume."))
             }
             _ => None,
         }
@@ -198,14 +219,17 @@ impl OperationTarget {
 }
 
 /// Looks up a parsed number or literal name using the same reach and capability checks for any
-/// caller. The parent supplies the records of the selected, reachable machines.
+/// caller. The parent supplies the records of the selected, reachable machines. Refusals quote
+/// `input`, the address as the caller gave it.
 pub(crate) fn lookup(
+    input: &str,
     key: AgentKey<'_>,
     reach: &Reach,
     operation: OperationTarget,
     agents: &[LookupCandidate],
 ) -> Result<AgentRef, ErrorBody> {
     lookup_matches(
+        input,
         key,
         reach,
         operation,
@@ -215,6 +239,7 @@ pub(crate) fn lookup(
 
 /// Chooses among the matches from all interpretations of a selector.
 pub(crate) fn lookup_matches<'a>(
+    input: &str,
     key: AgentKey<'_>,
     reach: &Reach,
     operation: OperationTarget,
@@ -260,7 +285,6 @@ pub(crate) fn lookup_matches<'a>(
     if matches!(key, AgentKey::Name(_)) && usable.values().any(|candidate| candidate.running()) {
         usable.retain(|_, candidate| candidate.running());
     }
-    let (AgentKey::Number(input) | AgentKey::Name(input)) = key;
     match usable.len() {
         1 => Ok(usable.into_keys().next().expect("one matching agent")),
         0 => {
@@ -268,11 +292,9 @@ pub(crate) fn lookup_matches<'a>(
             rejected.sort_unstable_by_key(|(candidate, reason, _)| {
                 (*reason != Reason::Ended, &candidate.info.address)
             });
-            if let Some((candidate, reason, message)) = rejected.first() {
-                let mut error = ErrorBody::new(
-                    *reason,
-                    format!("Agent {} {message}", candidate.info.address),
-                );
+            if let Some((candidate, reason, why)) = rejected.first() {
+                let agent = display_agent(&candidate.info.name, &candidate.info.address);
+                let mut error = ErrorBody::new(*reason, format!("{agent} {why}"));
                 error.data.agents.push(candidate.label());
                 return Err(error);
             }
@@ -282,23 +304,16 @@ pub(crate) fn lookup_matches<'a>(
                     "That agent is outside your creation tree",
                 ));
             }
-            Err(ErrorBody::new(
-                Reason::NotFound,
-                format!("No agent {input:?} was found"),
-            ))
+            Err(no_agent(input))
         }
         _ => {
             let mut labels: Vec<_> = usable.into_values().map(LookupCandidate::label).collect();
             labels.sort_unstable_by(|a, b| a.address.cmp(&b.address));
-            let addresses: Vec<_> = labels.iter().map(|label| label.address.clone()).collect();
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
-                format!(
-                    "{input:?} matches multiple agents; use one of these addresses: {}",
-                    addresses.join(", ")
-                ),
+                format!("More than one agent or guest matches {input:?}."),
             );
-            error.data.candidates = addresses;
+            error.data.candidates = labels.iter().map(|label| label.address.clone()).collect();
             error.data.agents = labels;
             Err(error)
         }
@@ -384,7 +399,8 @@ mod tests {
             stop_pending: false,
         };
         let candidates: Vec<_> = agents.iter().map(candidate).collect();
-        let found = lookup(key, reach, OperationTarget::Inspect, &candidates)?;
+        let (AgentKey::Number(input) | AgentKey::Name(input)) = key;
+        let found = lookup(input, key, reach, OperationTarget::Inspect, &candidates)?;
         Ok(found.agent_id)
     }
 
@@ -466,10 +482,15 @@ mod tests {
         );
         let unknown = named(AgentKey::Name("Fay"), &cy).expect_err("not found");
         assert_eq!(unknown.data.reason, Reason::NotFound);
+        assert_eq!(unknown.message, "No agent or guest matches \"Fay\".");
 
         assert_eq!(named(AgentKey::Name("Dan"), &Reach::All).unwrap(), "a4");
         let ambiguous = named(AgentKey::Name("Bea"), &Reach::All).expect_err("ambiguous");
         assert_eq!(ambiguous.data.reason, Reason::AmbiguousReference);
         assert_eq!(ambiguous.data.candidates, ["a2", "a6"]);
+        assert_eq!(
+            ambiguous.message,
+            "More than one agent or guest matches \"Bea\"."
+        );
     }
 }

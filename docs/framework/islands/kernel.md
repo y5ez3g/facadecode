@@ -171,12 +171,12 @@ delegates CLI-specific operations to methods on `Driver`.
   names the entry's `program` field and asks to remove `command`, keeping `program`. Its existing source location
   precedes the field path when available. `Entry::find_program` uses the entry's effective environment and working
   folder to find the program. `Entry::command` returns the command to start it. If the environment came from a login
-  shell, both methods accept a hint naming the file that shell reads. They include the hint in the error if the program
-  is missing from `PATH`. Both methods put the missing program's name in the `program_not_on_path` field of that error.
-  If the driver rejects the CLI's version, `Entry::check_version` returns an error with the driver's reason.
-  `Entry::launch_options` returns the literal arguments to save and replay, with their model and effort when known.
-  Those values are separate from what a run adds for YOLO, session reporting and MCP. `Entry::choice_refusal` names
-  every unsupported choice in MCP or command-line wording.
+  shell, both methods accept a `LoginPath`. If the program is missing from `PATH`, the error names the file the login
+  shell reads and explains where to add the program's folder. Both methods put the missing program's name in the
+  `program_not_on_path` field of that error. If the driver rejects the CLI's version, `Entry::check_version` returns an
+  error with the driver's reason. `Entry::launch_options` returns the literal arguments to save and replay, with their
+  model and effort when known. Those values are separate from what a run adds for YOLO, session reporting and MCP.
+  `Entry::choice_refusal` names every unsupported choice in MCP or command-line wording.
 - `Catalog::project_host(guest)` and `Cli::guest_warning(project, home)`: the managed CLI whose project relay can join
   as a Guest beside its run (Oh My Pi), and the warning the daemon logs for such a Guest.
 - `Cli::instructs_by_hook()` identifies the CLIs whose managed runs get their instructions from a hook, extension or
@@ -303,7 +303,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `entries::read(catalog: &'static Catalog, settings: &Settings) -> Vec<Entry>` returns built-ins with valid rules
       in display order, followed by built-ins with invalid rules and then added CLIs in file order.
     - `entries::find(entries, name) -> Option<&Entry>` looks for an entry whose key matches `name` exactly.
-    - `entries::select(entries, name, folder, env) -> Result<&Entry, ErrorBody>` selects the entry for a start request.
+    - `entries::select(entries, name, env) -> Result<&Entry, ErrorBody>` selects the entry for a start request.
       It returns an error if the entry is unknown, invalid or disabled.
 
     The daemon reads the fields of an `Entry`, such as `name`, `enabled`, `program`, `args`, `env` and `problems`, and
@@ -315,9 +315,9 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `launch_options(model, effort, args)`;
     - `environment(env)`, which fills each `${env:NAME}` from the start's environment;
     - `problems_with(env)`;
-    - `find_program(folder, env, login_shell)`.
+    - `find_program(folder, env, login)`.
 
-    Before each start or resume, `runtime` calls `command(folder, env, login_shell)` to get the command that starts the
+    Before each start or resume, `runtime` calls `command(folder, env, login)` to get the command that starts the
     CLI. It then calls `check_version(command, words, ask)`. The CLI's driver rejects unsupported versions (START-68).
     The driver can use the `ask` callback to run a command, for example to get the CLI's version.
 

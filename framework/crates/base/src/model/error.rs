@@ -92,9 +92,9 @@ pub struct ErrorData {
     /// Saved sessions matching the requested ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<SessionMatch>,
-    /// CLIs that can start here when the requested CLI is not configured.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub available_clis: Vec<String>,
+    /// CLIs that can start here, present where the requested CLI is not configured or was not named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available_clis: Option<Vec<String>>,
 }
 
 /// A start's program that is not on the PATH it was looked for on.
@@ -207,7 +207,7 @@ impl ErrorBody {
             stop_pending: false,
             machines: Vec::new(),
             sessions: Vec::new(),
-            available_clis: Vec::new(),
+            available_clis: None,
         });
         let code = if reason == Reason::InvalidArgument {
             INVALID_PARAMS

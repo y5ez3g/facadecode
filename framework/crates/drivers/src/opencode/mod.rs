@@ -528,7 +528,7 @@ mod tests {
             ("PATH".into(), empty.to_str().unwrap().into()),
         ]);
         let defaults = entries("{}");
-        let opencode = select(&defaults, "opencode", &home, &env).unwrap();
+        let opencode = select(&defaults, "opencode", &env).unwrap();
         let missing = opencode.find_program(&home, &env, None).unwrap_err();
         assert_eq!(missing.data.reason, Reason::NotFound);
         assert!(
@@ -550,7 +550,7 @@ mod tests {
             opencode.find_program(&home, &env, None).unwrap(),
             bin.join("opencode")
         );
-        let codex = select(&defaults, "codex", &home, &env).unwrap();
+        let codex = select(&defaults, "codex", &env).unwrap();
         let other = codex.find_program(&home, &env, None).unwrap_err();
         assert_eq!(other.data.reason, Reason::NotFound);
 

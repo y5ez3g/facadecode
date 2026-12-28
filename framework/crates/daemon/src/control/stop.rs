@@ -105,11 +105,8 @@ impl Control {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
         })?;
         let Some((ticket, accepted, new)) = agent.accept_stop(stopper(caller)) else {
-            let address = self.network.agent_address(&agent.info().reference())?;
-            return Err(ErrorBody::new(
-                Reason::Ended,
-                format!("{address} has already stopped"),
-            ));
+            let why = "is already stopped.";
+            return Err(self.network.agent_refusal(agent, Reason::Ended, why));
         };
         if !new {
             if let Some(Err(error)) = ticket.answer() {

@@ -9,9 +9,7 @@ mod delivery;
 mod notices;
 mod result_waits;
 
-pub(crate) use delivery::{
-    SEND_BEFORE_DEADLINE, SendControl, SendOrder, SendTurn, missing_reply_inbox, pending_message,
-};
+pub(crate) use delivery::{SendControl, SendOrder, SendTurn, missing_reply_inbox, pending_message};
 pub(crate) use messages::{InboxRead, InboxSelection, read_before_deadline, render_start_result};
 pub(crate) use notices::NoticeArgs;
 

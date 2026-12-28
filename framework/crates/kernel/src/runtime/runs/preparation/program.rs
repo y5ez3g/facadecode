@@ -52,10 +52,13 @@ impl ProgramRequest<'_> {
     /// command to start it. This call blocks.
     pub fn command(&self) -> Result<Vec<String>, ErrorBody> {
         let env = self.entry.environment(self.env);
-        let login_shell = (self.from_login_shell)
-            .then(|| login_shell_hint(self.env))
-            .flatten();
-        (self.entry).command(Path::new(self.folder), &env, login_shell.as_deref())
+        // A CLI set up in `~/.zshrc` or `~/.bashrc` runs in a terminal but not with the PATH of a
+        // login shell, so its refusal says what that shell reads. Windows has no login shell.
+        let login = (self.from_login_shell)
+            .then(facade_base::system::login_shell)
+            .flatten()
+            .map(|shell| facade_base::system::login_path(&shell, self.env));
+        (self.entry).command(Path::new(self.folder), &env, login.as_ref())
     }
 
     /// Builds a [`ResolvedProgram`] from this request and the `command` returned by
@@ -128,14 +131,6 @@ fn answer(
         return None;
     }
     String::from_utf8(output).ok()
-}
-
-/// What this machine's login shell reads for its `PATH`, where `env` came from it: a CLI set up in
-/// `~/.zshrc` or `~/.bashrc` runs in a terminal but not there. None on Windows, which has no login
-/// shell.
-fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
-    let shell = facade_base::system::login_shell()?;
-    Some(facade_base::system::login_path_hint(&shell, env))
 }
 
 impl ResolvedProgram {

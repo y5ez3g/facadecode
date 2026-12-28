@@ -28,6 +28,7 @@ use crate::access::mcp::{
 };
 use crate::bus::{InboxRead, SendTurn, read_before_deadline};
 use crate::control::launch_environment;
+use crate::network::not_one_machine;
 use crate::records::api;
 use crate::records::api::decode_value;
 
@@ -402,7 +403,7 @@ async fn type_into(
     });
     match result!(daemon_call(relay, actor, op, Some(deadline)).await, Typed) {
         Ok(_) => envelope::success(json!({})),
-        Err(error) => terminal_tools::input_failure(&error, &agent),
+        Err(error) => terminal_tools::input_failure(&error),
     }
 }
 
@@ -578,29 +579,65 @@ fn message_reference(
     let machine_id = match address.machine {
         None => local.to_string(),
         Some(selector) => {
-            let mut matched = machines.iter().filter(|machine| selector.matches(machine));
-            match (matched.next(), matched.next()) {
-                (Some(machine), None) => machine.machine_id.clone(),
-                (None, _) => {
-                    return Err(ErrorBody::invalid_argument(format!(
-                        "No machine matches the address of {}",
-                        address.message_id
-                    )));
-                }
-                _ => {
-                    return Err(ErrorBody::new(
-                        Reason::AmbiguousReference,
-                        format!(
-                            "Multiple machines match the address of {}; use the full machine ID",
-                            address.message_id,
-                        ),
-                    ));
-                }
-            }
+            let matched: Vec<_> = (machines.iter())
+                .filter(|machine| selector.matches(machine))
+                .map(|machine| &*machine.machine_id)
+                .collect();
+            let [machine_id] = matched[..] else {
+                // The machine selector is part of the message ID argument, so omit the list of
+                // candidate machines.
+                let refusal = not_one_machine(selector, &matched, machines).message;
+                return Err(if matched.is_empty() {
+                    ErrorBody::invalid_argument(refusal)
+                } else {
+                    let message = format!("{refusal} Use the full machine ID.");
+                    ErrorBody::new(Reason::AmbiguousReference, message)
+                });
+            };
+            machine_id.to_owned()
         }
     };
     Ok(MessageRef {
         machine_id,
         message_id: address.message_id.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// If the machine selector in a message ID matches no machine, the error is `invalid_argument`.
+    /// Multiple matches give `ambiguous_reference`. Neither error lists candidates.
+    #[test]
+    fn a_message_id_on_an_unknown_or_ambiguous_machine_is_refused() {
+        let machine = |machine_id: &str| MachineIdentity {
+            machine_id: machine_id.into(),
+            name: "gpu".into(),
+        };
+        let machines = [
+            machine("00000000-0000-4000-8000-000000000001"),
+            machine("00000000-0000-4000-8000-000000000002"),
+        ];
+        let refused = |machines: &[MachineIdentity]| {
+            let address = address::parse_message_address("m7@gpu").unwrap();
+            let error = message_reference("here", machines, address).unwrap_err();
+            assert!(error.data.candidates.is_empty(), "{error:?}");
+            (error.data.reason, error.message)
+        };
+        assert_eq!(
+            refused(&[]),
+            (
+                Reason::InvalidArgument,
+                "No machine matches \"gpu\".".into()
+            )
+        );
+        assert_eq!(
+            refused(&machines),
+            (
+                Reason::AmbiguousReference,
+                "More than one machine matches \"gpu\". Use the full machine ID.".into()
+            )
+        );
+    }
 }

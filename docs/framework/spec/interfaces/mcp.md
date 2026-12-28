@@ -64,11 +64,6 @@ managed agent whose run started the relay, or a Guest that the connection become
    server or to run `facade stop AGENT` followed by `facade resume -d AGENT`. The daemon
    includes a reload command only if it can trace the relay through the expected process chain to a managed run
    and the CLI defines a command. For Qoder, the command is `/mcp reload` (SEC-25).
-   For `not_found` with a program-not-on-PATH detail, MCP presents recognized login-shell advice as a
-   direct action. It converts the message and its existing `login_shell` text together only when the
-   complete hint matches the message suffix before any Available CLIs line. It retains the setting,
-   program, source location, folder, available list and shell facts; unmatched advice stays unchanged.
-   The daemon API and Shell keep their original text and separate Tip line.
 7. **MCP-7** The relay gives each call a request ID made of its process and the call's ID, so a call it repeats to
    a new daemon joins the original start or send. Tools take no request ID from the model.
 8. **MCP-8** `start_agent` returns at launch with `data.id` (the address), `name`, `folder` and `machine_id`, and

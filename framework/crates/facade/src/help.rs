@@ -41,8 +41,7 @@ the model, reasoning level, and prompt.
 Run 'facade status' to see the CLIs you can start."#,
     usage: r#"Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]..."#,
     examples: r#"  facade start codex
-  facade start grok
-  facade start kiro-cli
+  facade start claude
   facade start -d -n Nova codex --model gpt-6.2-sol
   facade start --machine devbox --workdir /work/app -d codex"#,
     details: r#"Arguments

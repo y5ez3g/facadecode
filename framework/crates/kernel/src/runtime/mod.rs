@@ -1094,7 +1094,8 @@ impl Agent {
             match taken.map_err(|_| ErrorBody::agent_unavailable(id))? {
                 Ok(()) => return Ok(()),
                 Err(InputRejection::AgentExited) => {
-                    return Err(ErrorBody::new(Reason::Ended, format!("{id} ended")));
+                    let message = format!("Agent {id} stopped. Nothing was typed.");
+                    return Err(ErrorBody::new(Reason::Ended, message));
                 }
                 Err(InputRejection::Backpressured(back)) => input = back,
                 Err(InputRejection::TooLarge(bytes)) => {

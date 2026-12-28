@@ -1117,7 +1117,7 @@ pub fn runs_its_name_on_path(cli: &str) -> TestFolder {
 pub fn program_on_path(cli: &str, settings: &str, folder: &Path) -> Result<PathBuf, Reason> {
     let env = BTreeMap::from([("PATH".into(), folder.to_str().unwrap().into())]);
     let entries = entries(settings);
-    let selected = select(&entries, cli, folder, &env).map_err(|error| error.data.reason)?;
+    let selected = select(&entries, cli, &env).map_err(|error| error.data.reason)?;
     assert_eq!(selected.name, cli);
     (selected.find_program(folder, &env, None)).map_err(|error| error.data.reason)
 }

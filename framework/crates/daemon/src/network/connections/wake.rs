@@ -160,11 +160,11 @@ impl Connections {
                 passing_through(start)
             };
             if let Err(error) = self.open_saved_hop(first, first_start, caller).await {
-                return Err(if route.len() > 1 {
-                    through_saved_hop(identity, first, error)
-                } else {
-                    error
-                });
+                if route.len() == 1 {
+                    return Err(error);
+                }
+                let hop = self.0.state.lock().unwrap().identity(first);
+                return Err(through_saved_hop(identity, &self.named(hop).name, error));
             }
             if route.len() == 1 {
                 return Ok(());
@@ -231,27 +231,22 @@ fn no_saved_connection(machine: MachineIdentity) -> ErrorBody {
     error
 }
 
-/// The error for a machine reached through another machine whose own saved connection failed.
-/// It names both, since only the first hop broke.
+/// The error for a machine reached through another machine, `hop`, whose own saved connection
+/// failed or needs an SSH login. It names both, since only the first hop broke.
 fn through_saved_hop(machine: MachineIdentity, hop: &str, mut error: ErrorBody) -> ErrorBody {
-    if error.data.reason != "unavailable" {
+    let failed = error.data.reason == "unavailable";
+    if !failed && error.data.reason != "ssh_interaction_required" {
         return error;
     }
-    let hop = error
-        .data
-        .details
-        .as_ref()
-        .and_then(|details| details.get("machine"))
-        .and_then(|value| serde_json::from_value::<MachineIdentity>(value.clone()).ok())
-        .filter(|identity| identity.machine_id == hop)
-        .map_or_else(|| hop.to_owned(), |identity| identity.name);
     error.message = format!(
         "Could not reach {} through {hop}: {}",
         machine.name,
         error.message.trim_end()
     );
-    wire::detail(&mut error, "machine", json!(machine));
-    wire::detail(&mut error, "unreached", json!(Unreached::SavedHop));
+    if failed {
+        wire::detail(&mut error, "machine", json!(machine));
+        wire::detail(&mut error, "unreached", json!(Unreached::SavedHop));
+    }
     error
 }
 
@@ -269,7 +264,7 @@ mod tests {
         };
         let unsaved = no_saved_connection(machine("laptop"));
         let first_hop = wire::unavailable(machine("middle"), ExecutionOutcome::NotExecuted, "");
-        let through = through_saved_hop(machine("provider"), "middle-id", first_hop);
+        let through = through_saved_hop(machine("provider"), "middle", first_hop);
         for (error, unreached) in [
             (unsaved, Unreached::NoSavedConnection),
             (through, Unreached::SavedHop),
@@ -284,5 +279,14 @@ mod tests {
                 projected.message
             );
         }
+        let login = wire::error("ssh_interaction_required", "SSH authentication failed.");
+        let login = through_saved_hop(machine("provider"), "middle", login);
+        assert_eq!(
+            crate::records::api::project_error(crate::records::api::received_error(login)),
+            wire::error(
+                "ssh_interaction_required",
+                "Could not reach provider through middle: SSH authentication failed."
+            )
+        );
     }
 }

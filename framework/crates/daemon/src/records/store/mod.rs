@@ -844,6 +844,12 @@ impl Store {
             .unwrap();
     }
 
+    /// Damages the store with `sql` so that later reads fail. For tests.
+    #[cfg(test)]
+    pub(crate) fn damage(&self, sql: &str) {
+        self.connection.lock().unwrap().execute_batch(sql).unwrap();
+    }
+
     /// A store in memory, as an empty `facade.db` starts, for tests that need no file.
     #[cfg(test)]
     pub(crate) fn in_memory() -> Arc<Store> {

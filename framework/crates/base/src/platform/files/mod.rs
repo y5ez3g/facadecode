@@ -1,5 +1,5 @@
-//! Creates private files and folders, reads small files, lists folder contents, compares paths and
-//! saves changes to disk. Opens SQLite databases in read-only mode.
+//! Creates private files and folders, checks that a folder exists, reads small files, lists folder
+//! contents, compares paths and saves changes to disk. Opens SQLite databases in read-only mode.
 
 #[cfg(windows)]
 mod windows;
@@ -8,7 +8,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -40,6 +40,19 @@ pub fn valid_folder_name(name: &str) -> bool {
     }
     #[cfg(unix)]
     true
+}
+
+/// Checks that `folder` exists and is a directory. Returns an explanation if the check fails.
+pub fn check_folder(folder: &Path) -> Result<(), String> {
+    let shown = folder.display();
+    match std::fs::metadata(folder) {
+        Ok(found) if found.is_dir() => Ok(()),
+        Ok(_) => Err(format!("{shown} is not a folder.")),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            Err(format!("The folder {shown} does not exist."))
+        }
+        Err(error) => Err(format!("Could not read the folder {shown}: {error}")),
+    }
 }
 
 /// Opens `path` for writing, empty, made private where it is new.

@@ -725,7 +725,7 @@
 					"uses": ["base/model", "base/platform"]
 				},
 				"texts": {
-					"does": "Provides instructions and tool definitions for models and the warnings that the Shell and MCP share.",
+					"does": "Provides instructions and MCP tool definitions for models. Also defines messages that the daemon and the Shell share.",
 					"never": "Decides when to display or send the text it provides.",
 					"uses": ["base/model"]
 				},

@@ -30,6 +30,7 @@ use facade_base::model::message::{
 };
 use facade_base::ssh::RemoteStart;
 use facade_base::test_points::gate_for_test;
+use facade_base::texts::save_unconfirmed;
 use facade_base::{
     model::agent::AgentRef, model::machine::ExecutionOutcome, model::message::MessageRef,
 };
@@ -43,7 +44,7 @@ use crate::bus::messages::{
     render_start_result,
 };
 use crate::bus::result_waits::reply_key;
-use crate::network::{Forwarded, OperationTarget, Reach, sender_from};
+use crate::network::{Forwarded, OperationTarget, Reach, display_agent, sender_from};
 use crate::records::api::{Cancel, decode_value};
 use crate::records::{
     AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, api, log, time_limits,
@@ -269,6 +270,13 @@ impl Bus {
         }
     }
 
+    /// The address that answers the command-line message `message_id` in an inbox here.
+    fn command_reply_address(&self, message_id: &str) -> String {
+        let here = self.records.machine_id();
+        let machine = (self.network.machine_address_part(here)).unwrap_or_else(|_| here.to_owned());
+        addresses::format_command_reply_address(message_id, &machine)
+    }
+
     /// MSG-11: New messages use the fixed sender-label heading.
     fn message_text(&self, message: &Message) -> String {
         if message.from == FACADE {
@@ -283,12 +291,7 @@ impl Bus {
         }
         let sender = if message.from == "command_line" {
             if message.command_line_reply {
-                let machine = self
-                    .network
-                    .machine_address_part(self.records.machine_id())
-                    .unwrap_or_else(|_| self.records.machine_id().to_owned());
-                let address =
-                    addresses::format_command_reply_address(&message.message_id, &machine);
+                let address = self.command_reply_address(&message.message_id);
                 format!("{COMMAND_LINE_LABEL} ({address})")
             } else {
                 COMMAND_LINE_LABEL.to_string()
@@ -304,15 +307,10 @@ impl Bus {
             let address = self.network.agent_address(&from).unwrap_or_else(|_| {
                 addresses::format_agent_address(&from.agent_id, &from.machine_id)
             });
-            message.from_name.as_ref().map_or_else(
-                || address.clone(),
-                |name| {
-                    format!(
-                        "{} ({address})",
-                        facade_base::model::terminal::display_name(name)
-                    )
-                },
-            )
+            message
+                .from_name
+                .as_ref()
+                .map_or_else(|| address.clone(), |name| display_agent(name, &address))
         };
         let reply = message
             .reply_to
@@ -565,9 +563,13 @@ impl Bus {
             (route.recipient, sender, replay)
         };
         let until = due.instant;
+        // Taken now: once the link is down, the machine may be known only by its ID.
+        let address =
+            (self.network.agent_address(&recipient)).unwrap_or_else(|_| recipient.exact_address());
+        let unconfirmed = || outcome_unknown(save_unconfirmed(&address));
         let command_wait = if command_request && !forwarded {
             if replay {
-                return Err(send_unconfirmed());
+                return Err(unconfirmed());
             }
             send_time_left(until)?;
             Some(self.command_replies.begin(
@@ -590,19 +592,19 @@ impl Bus {
             let routed = tokio::select! {
                 biased;
                 () = cancel.requested() => {
-                    return Err(if replay { send_unconfirmed() } else { send_cancelled_before_save() });
+                    return Err(if replay { unconfirmed() } else { send_cancelled_before_save() });
                 }
                 result = tokio::time::timeout_at(due.instant, route) => result,
             };
             match routed {
                 Ok(Ok(())) => {}
-                _ if replay => return Err(send_unconfirmed()),
+                _ if replay => return Err(unconfirmed()),
                 Ok(Err(error)) => return Err(error),
                 Err(_) => return Err(send_before_deadline()),
             }
             if cancel.is_requested() {
                 if replay {
-                    return Err(send_unconfirmed());
+                    return Err(unconfirmed());
                 }
                 return Err(ErrorBody::new(
                     Reason::Cancelled,
@@ -623,13 +625,11 @@ impl Bus {
             };
             let delivering = async {
                 let left = send_time_left(until)
-                    .map_err(|error| if replay { send_unconfirmed() } else { error })?;
+                    .map_err(|error| if replay { unconfirmed() } else { error })?;
                 let mut response = forward(left, sender.from_name.clone()).await;
                 if retry
                     && response.as_ref().is_err_and(|error| {
-                        error.data.unavailable.as_ref().is_some_and(|unavailable| {
-                            unavailable.execution == ExecutionOutcome::OutcomeUnknown
-                        })
+                        execution(error) == Some(ExecutionOutcome::OutcomeUnknown)
                     })
                     && let Ok(Ok(())) = tokio::time::timeout_at(
                         due.instant,
@@ -649,21 +649,17 @@ impl Bus {
                     }
                 }
                 response.map_err(|error| {
-                    if replay
-                        && error.data.unavailable.as_ref().is_some_and(|unavailable| {
-                            unavailable.execution == ExecutionOutcome::NotExecuted
-                        })
-                    {
-                        send_unconfirmed()
-                    } else {
-                        error
+                    if replay && execution(&error) == Some(ExecutionOutcome::NotExecuted) {
+                        // An earlier attempt may have saved it.
+                        return unconfirmed();
                     }
+                    reworded(error, unconfirmed)
                 })
             };
             let mut result: wire::SendResult = tokio::select! {
                 biased;
                 result = delivering => decode_value(result?)?,
-                () = cancel.requested() => return Err(send_unconfirmed()),
+                () = cancel.requested() => return Err(unconfirmed()),
             };
             if let Some(label) = &mut result.recipient {
                 if label.reference != api::wire_ref(&recipient) {
@@ -832,10 +828,16 @@ impl Bus {
                 answer,
                 until,
             );
+            let unconfirmed = || {
+                let address = self.command_reply_address(&original.message_id);
+                outcome_unknown(format!(
+                    "Could not confirm that the reply reached {address}."
+                ))
+            };
             let response = tokio::select! {
                 biased;
-                response = sending => response,
-                () = cancel.requested() => Err(send_unconfirmed()),
+                response = sending => response.map_err(|error| reworded(error, unconfirmed)),
+                () = cancel.requested() => Err(unconfirmed()),
             };
             self.result_waits.release(&owed_reply);
             decode_value::<facade_base::api_v1::EmptyResult>(response?)?;
@@ -1111,24 +1113,8 @@ impl Bus {
             }
         };
         if to.exit().is_some() || to.pending_stop(to.run()).is_some() {
-            let error = ErrorBody::new(
-                Reason::Ended,
-                format!(
-                    "{} has ended and cannot receive messages",
-                    self.network.agent_address(recipient)?
-                ),
-            );
-            return Err(self.network.with_agent_error(&to, error));
-        }
-        if !args.allow_unsupported_receipt && !to.is_guest() && to.rule().is_none() {
-            let error = ErrorBody::new(
-                Reason::Unsupported,
-                format!(
-                    "{} is a custom program and cannot receive messages",
-                    to.info().name
-                ),
-            );
-            return Err(self.network.with_agent_error(&to, error));
+            let why = "has stopped and cannot receive messages.";
+            return Err(self.network.agent_refusal(&to, Reason::Ended, why));
         }
         let turn = match (binding.is_none(), relay.as_deref()) {
             (true, Some(relay)) => Some(
@@ -1778,11 +1764,24 @@ async fn finish_command_send(
     Ok(result)
 }
 
-fn send_unconfirmed() -> ErrorBody {
-    let mut error = ErrorBody::new(
-        Reason::Unavailable,
-        "Delivery is unconfirmed; resend only after confirming that the message did not arrive",
-    );
+/// Whether the request that failed with `error` ran, where it says so.
+fn execution(error: &ErrorBody) -> Option<ExecutionOutcome> {
+    Some(error.data.unavailable.as_ref()?.execution)
+}
+
+/// `error`, saying what `unconfirmed` says where the request may have run.
+fn reworded(error: ErrorBody, unconfirmed: impl FnOnce() -> ErrorBody) -> ErrorBody {
+    match execution(&error) {
+        Some(ExecutionOutcome::OutcomeUnknown) => ErrorBody {
+            message: unconfirmed().message,
+            ..error
+        },
+        _ => error,
+    }
+}
+
+fn outcome_unknown(message: String) -> ErrorBody {
+    let mut error = ErrorBody::new(Reason::Unavailable, message);
     error.data.unavailable = Some(facade_base::model::machine::Unavailable {
         execution: ExecutionOutcome::OutcomeUnknown,
         machine: None,
@@ -1792,17 +1791,39 @@ fn send_unconfirmed() -> ErrorBody {
     error
 }
 
-pub(crate) const SEND_BEFORE_DEADLINE: &str =
-    "The delivery deadline passed before the message was sent.";
-
 fn send_before_deadline() -> ErrorBody {
-    ErrorBody::new(Reason::Unavailable, SEND_BEFORE_DEADLINE)
+    ErrorBody::new(
+        Reason::OperationTimeout,
+        "The delivery deadline passed before the message was sent.",
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, messages::RESPONSE_GRACE, terminal_send_window, wire::SendWait};
+    use super::{
+        Duration, ExecutionOutcome, messages::RESPONSE_GRACE, outcome_unknown, reworded,
+        save_unconfirmed, terminal_send_window, wire::SendWait,
+    };
     use facade_base::model::message::{MAX_MESSAGE_CHARS, MAX_MESSAGE_LINES};
+
+    /// A send that never left says so and can be repeated. One that may have arrived names the
+    /// recipient to ask.
+    #[test]
+    fn a_send_over_a_broken_link_says_whether_it_may_have_arrived() {
+        let unsent = "gpu: The machine session closed. The request did not run.";
+        for (execution, said) in [
+            (ExecutionOutcome::NotExecuted, unsent.to_string()),
+            (ExecutionOutcome::OutcomeUnknown, save_unconfirmed("a3@gpu")),
+        ] {
+            let mut error = outcome_unknown(unsent.into());
+            error.data.unavailable.as_mut().unwrap().execution = execution;
+            let told = reworded(error.clone(), || {
+                outcome_unknown(save_unconfirmed("a3@gpu"))
+            });
+            assert_eq!(told.message, said);
+            assert_eq!(told.data, error.data, "{said}");
+        }
+    }
 
     #[test]
     fn a_terminal_delivery_or_reply_wait_keeps_time_to_settle_and_send_its_receipt() {

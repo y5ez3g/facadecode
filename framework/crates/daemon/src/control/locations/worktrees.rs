@@ -20,9 +20,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use facade_base::files::{folder_key, real_path};
+use facade_base::files::{check_folder, folder_key, real_path};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::{Kept, LocationKind, WorkingLocation, location_id};
+use facade_base::task::blocking_in_place;
 
 /// The longest a question to Git may take.
 const READ_LIMIT: Duration = Duration::from_secs(10);
@@ -191,6 +192,9 @@ fn parse_checkouts(porcelain: &str) -> Vec<Checkout> {
     checkouts
 }
 
+/// How Git's refusal of a branch name ends.
+const REFUSED_NAME: &str = "is not a valid branch name";
+
 /// Why Git gave no answer.
 #[derive(Debug)]
 enum GitError {
@@ -258,7 +262,12 @@ impl<'a> Git<'a> {
         }
         let said = String::from_utf8_lossy(&output.stderr);
         let said = said.trim();
-        if said.contains("not a git repository") {
+        // Git quotes a refused branch name in full, and a line of the name can look like this error.
+        if !said.ends_with(REFUSED_NAME)
+            && said
+                .lines()
+                .any(|line| line.starts_with("fatal: not a git repository"))
+        {
             Err(GitError::NotARepository)
         } else {
             Err(GitError::Failed(
@@ -293,9 +302,8 @@ impl<'a> Git<'a> {
 
     async fn require_new_branch(self, branch: &str) -> Result<(), ErrorBody> {
         if self.has_branch(branch).await {
-            return Err(ErrorBody::invalid_argument(format!(
-                "Branch {branch} already exists; use a new branch name"
-            )));
+            let why = format!("branch {branch:?} already exists. Use a new branch name.");
+            return Err(not_created(Reason::InvalidArgument, &why));
         }
         Ok(())
     }
@@ -336,12 +344,25 @@ fn worktree_failed(message: String) -> ErrorBody {
     ErrorBody::new(Reason::WorktreeFailed, message)
 }
 
+/// Refuses a worktree before anything has changed. `why` is the rest of the sentence.
+fn not_created(reason: Reason, why: &str) -> ErrorBody {
+    let message = format!("The worktree was not created because {why}");
+    ErrorBody::new(reason, message)
+}
+
+/// Builds a worktree error that names `source` and explains why the Git query failed.
+fn unanswered(reason: Reason, source: &Path, error: &GitError) -> ErrorBody {
+    let shown = source.display();
+    let message = format!("Could not create a worktree from {shown}: {error}");
+    ErrorBody::new(reason, message)
+}
+
 /// Checks the selected folder on the running machine. Git is only needed for a new worktree.
 pub(in crate::control) async fn preflight(
     source: &Path,
     branch: Option<&str>,
 ) -> Result<(), ErrorBody> {
-    check_source_folder(source).await?;
+    check_source_folder(source)?;
     if let Some(branch) = branch {
         let repository = Repository::read(source).await?;
         let destination = repository.destination(branch).await?;
@@ -356,7 +377,7 @@ pub(in crate::control) async fn create_worktree(
     branch: &str,
     creations: &Creations,
 ) -> Result<WorkingLocation, ErrorBody> {
-    check_source_folder(source).await?;
+    check_source_folder(source)?;
     let repository = Repository::read(source).await?;
     let destination = repository.destination(branch).await?;
     let _turn = creations.wait_turn(&repository.parent).await?;
@@ -364,20 +385,8 @@ pub(in crate::control) async fn create_worktree(
     add_worktree(repository.git, branch, &destination).await
 }
 
-async fn check_source_folder(source: &Path) -> Result<(), ErrorBody> {
-    let shown = source.display();
-    match tokio::fs::metadata(source).await {
-        Ok(metadata) if metadata.is_dir() => Ok(()),
-        Ok(_) => Err(ErrorBody::invalid_argument(format!(
-            "{shown} is not a folder"
-        ))),
-        Err(error) if error.kind() == ErrorKind::NotFound => Err(ErrorBody::invalid_argument(
-            format!("The folder {shown} does not exist"),
-        )),
-        Err(error) => Err(ErrorBody::invalid_argument(format!(
-            "Could not read the folder {shown}: {error}"
-        ))),
-    }
+fn check_source_folder(source: &Path) -> Result<(), ErrorBody> {
+    blocking_in_place(|| check_folder(source)).map_err(ErrorBody::invalid_argument)
 }
 
 /// The source checkout and the paths Git already has registered in its repository.
@@ -391,22 +400,18 @@ struct Repository<'a> {
 impl<'a> Repository<'a> {
     async fn read(source: &'a Path) -> Result<Self, ErrorBody> {
         let shown = source.display();
-        let outside = || ErrorBody::invalid_argument(format!("{shown} is not in a Git repository"));
+        let refused = |why: String| not_created(Reason::InvalidArgument, &why);
+        let outside = || refused(format!("{shown} is not in a Git repository."));
         let git = Git::in_folder(source);
         let checkouts = match git.checkouts().await {
             Ok(checkouts) => checkouts,
             Err(GitError::NotARepository) => return Err(outside()),
-            Err(error) => {
-                return Err(worktree_failed(format!(
-                    "Could not create a worktree from {shown}: {error}"
-                )));
-            }
+            Err(error) => return Err(unanswered(Reason::WorktreeFailed, source, &error)),
         };
         let main = checkouts.first().ok_or_else(outside)?;
         if !git.has_commits().await {
-            return Err(ErrorBody::invalid_argument(format!(
-                "{shown} has no commits yet"
-            )));
+            let why = format!("the current branch in {shown} has no commits yet.");
+            return Err(refused(why));
         }
         Ok(Self {
             git,
@@ -419,17 +424,22 @@ impl<'a> Repository<'a> {
     }
 
     async fn destination(&self, branch: &str) -> Result<PathBuf, ErrorBody> {
-        let name = self
+        let checked = self
             .git
             .run(&["check-ref-format", "--branch", branch], READ_LIMIT)
-            .await
-            .map_err(|error| {
-                ErrorBody::invalid_argument(format!("Invalid branch name {branch:?}: {error}"))
-            })?;
-        if name.lines().next() != Some(branch) {
-            return Err(ErrorBody::invalid_argument(format!(
-                "{branch:?} must be the literal name of the new branch"
-            )));
+            .await;
+        // Git also accepts a spelling such as `@{-1}`, and prints the name it stands for.
+        let valid = match checked {
+            Ok(name) => name.lines().next() == Some(branch),
+            Err(GitError::Failed(why)) if why.ends_with(REFUSED_NAME) => false,
+            Err(error) => {
+                let source = self.git.folder;
+                return Err(unanswered(Reason::InvalidArgument, source, &error));
+            }
+        };
+        if !valid {
+            let why = format!("{branch:?} is not a valid Git branch name.");
+            return Err(not_created(Reason::InvalidArgument, &why));
         }
         let destination = self.parent.join(branch);
         if !branch.split('/').all(facade_base::files::valid_folder_name) {
@@ -467,7 +477,8 @@ impl<'a> Repository<'a> {
             match tokio::fs::metadata(parent).await {
                 Ok(metadata) if metadata.is_dir() => break,
                 Ok(_) => {
-                    return Err(worktree_failed(format!("{shown} is not a folder")));
+                    let why = format!("{shown} is not a folder.");
+                    return Err(not_created(Reason::WorktreeFailed, &why));
                 }
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => {
@@ -683,7 +694,8 @@ mod tests {
             (again.data.reason, again.message.as_str()),
             (
                 Reason::InvalidArgument,
-                "Branch review-api already exists; use a new branch name"
+                "The worktree was not created because branch \"review-api\" already exists. Use a new \
+                 branch name."
             )
         );
         std::fs::create_dir(root.join("app.worktrees/taken")).unwrap();
@@ -694,18 +706,46 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(refused.message, taken.message);
-        let refused = create_worktree(&repo, "bad..name", &creations)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            (refused.data.reason, refused.data.kept),
-            (Reason::InvalidArgument, None)
+        // Git quotes the name in its error. No name must look like Git's error about a repository.
+        for name in [
+            "bad..name",
+            "not a git repository",
+            "x\nfatal: not a git repository",
+        ] {
+            let refused = create_worktree(&repo, name, &creations).await.unwrap_err();
+            assert_eq!(
+                (refused.data.reason, refused.data.kept),
+                (Reason::InvalidArgument, None)
+            );
+            assert_eq!(
+                refused.message,
+                format!(
+                    "The worktree was not created because {name:?} is not a valid Git branch name."
+                )
+            );
+        }
+        // If Git cannot check the branch name, report the failure without calling the name invalid.
+        let gone = root.join("gone");
+        let repository = Repository {
+            git: Git::in_folder(&gone),
+            parent: root.join("gone.worktrees"),
+            registered: Vec::new(),
+        };
+        let unchecked = repository.destination("x").await.unwrap_err();
+        assert_eq!(unchecked.data.reason, Reason::InvalidArgument);
+        let expected = format!("Could not create a worktree from {}: ", gone.display());
+        assert!(
+            unchecked.message.starts_with(&expected),
+            "{}",
+            unchecked.message
         );
         let plain = root.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
         let outside = create_worktree(&plain, "x", &creations).await.unwrap_err();
         assert!(
-            outside.message.ends_with("is not in a Git repository"),
+            outside
+                .message
+                .ends_with("plain is not in a Git repository."),
             "{}",
             outside.message
         );
@@ -722,7 +762,7 @@ mod tests {
         );
         let unborn = create_worktree(&empty, "x", &creations).await.unwrap_err();
         assert!(
-            unborn.message.ends_with("has no commits yet"),
+            unborn.message.ends_with("empty has no commits yet."),
             "{}",
             unborn.message
         );

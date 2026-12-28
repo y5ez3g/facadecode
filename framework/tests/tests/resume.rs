@@ -619,6 +619,63 @@ fn life_24_start_24_50_resume_refuses_a_running_agent_one_without_a_rule_and_one
     );
 }
 
+/// LIFE-24. If the working folder is missing, a resume fails with the same message as a start in
+/// that folder, before it reads `facade.json`. The agent's record stays unchanged. Once the folder
+/// exists again, the agent resumes in its session.
+#[test]
+fn life_24_a_resume_without_its_folder_says_so_and_changes_nothing() {
+    let home = TestHome::new("resume-no-folder");
+    let folder = home.folder().join("gone");
+    std::fs::create_dir(&folder).unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("PATH", home.path_with_test_programs())
+        .env("FAKECLI_SESSION", FIRST)
+        .args(["start", "-d", "--name", "mover", "--workdir"])
+        .arg(&folder)
+        .arg("fake")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    assert!(records_session(&home, "mover", Some(FIRST)));
+    let id = inspected_agent(&home, "mover")["reference"]["agent_id"].clone();
+    let stopped = connect(&home).call_ok(
+        "agent.stop",
+        json!({ "selection": { "kind": "targets", "targets": [id] } }),
+    );
+    assert_eq!(stopped["items"][0]["status"], "stopped", "{stopped}");
+    let ended = inspected_agent(&home, "mover");
+    assert!(
+        wait_until(secs(10), || std::fs::remove_dir_all(&folder).is_ok()),
+        "{} is still in use",
+        folder.display()
+    );
+    let settings = home.path.join("facade.json");
+    let template = std::fs::read(&settings).unwrap();
+    std::fs::write(&settings, "{").unwrap();
+    let refused = resume(&home, "mover");
+    std::fs::write(&settings, template).unwrap();
+    assert_eq!(
+        (refused.status.code(), stderr(&refused)),
+        (
+            Some(1),
+            format!(
+                "Error: The folder {} does not exist.\n",
+                ended["cwd"].as_str().unwrap()
+            )
+        )
+    );
+    assert_eq!(inspected_agent(&home, "mover"), ended);
+
+    // The refused resume must not keep its claim on the session.
+    std::fs::create_dir(&folder).unwrap();
+    let resumed = resume(&home, "mover");
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    assert!(records_session(&home, "mover", Some(FIRST)));
+    assert_eq!(inspected_agent(&home, "mover")["process"], "running");
+}
+
 #[test]
 fn start_17_a_hook_from_an_earlier_run_cannot_reach_the_resumed_run() {
     let home = TestHome::new("latehook");
