@@ -475,9 +475,9 @@ fn service_command(
     // On macOS the keeper is started as its own responsible process (START-66).
     #[cfg(target_os = "macos")]
     let own = match service {
-        Service::Keeper => Some(crate::bootstrap::service::responsibility::OwnStart::new(
-            program, &args, &env,
-        )?),
+        Service::Keeper => {
+            crate::bootstrap::service::responsibility::OwnStart::new(program, &args, &env)?
+        }
         Service::Daemon => None,
     };
     let mut command = Command::new(program);

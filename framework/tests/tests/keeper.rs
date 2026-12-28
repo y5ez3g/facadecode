@@ -726,6 +726,36 @@ fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
     );
 }
 
+/// START-66. The keeper starts even if either private call is missing. Without
+/// `responsibility_spawnattrs_setdisclaim`, the keeper, daemon and CLI inherit the starter's
+/// responsible process. If only `responsibility_get_pid_responsible_for_pid` is missing, macOS
+/// holds the keeper responsible for all three.
+#[cfg(target_os = "macos")]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test faults of debug builds")]
+fn on_macos_the_keeper_starts_without_a_missing_private_call() {
+    use facade_base::test_support::responsible_for;
+    let starter = responsible_for(std::process::id()).expect("macOS says who answers for the test");
+    for (missing, inherited) in [
+        ("responsibility_spawnattrs_setdisclaim", true),
+        ("responsibility_get_pid_responsible_for_pid", false),
+    ] {
+        let home = TestHome::new("nocall");
+        home.fault(&format!("no-{missing}"), "");
+        let agent = home.start_fake("w1");
+        let keeper = home.lock_record("keeper").expect("a running keeper").0;
+        let daemon = home.lock_record("daemon").expect("a running daemon").0;
+        let expected = if inherited { starter } else { keeper as u32 };
+        for (role, pid) in [("keeper", keeper), ("daemon", daemon), ("CLI", agent.pid)] {
+            assert_eq!(
+                responsible_for(pid as u32),
+                Some(expected),
+                "the {role}'s responsible process without {missing}"
+            );
+        }
+    }
+}
+
 /// A CLI stopped with SIGSTOP has not ended: it stays running, and once continued, a stop ends it
 /// as Facade Framework's stop.
 #[cfg(unix)]

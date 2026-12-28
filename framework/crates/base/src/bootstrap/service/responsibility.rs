@@ -6,9 +6,10 @@
 //!
 //! macOS offers this only as the private `responsibility_spawnattrs_setdisclaim`, which Chromium
 //! and Electron also call. launchd jobs are their own responsible process too, but they get neither
-//! the starter's descriptors nor its environment, which the startup handshake needs. Both calls
-//! here are looked up when used, and a start that macOS did not make responsible for itself fails
-//! with an error rather than passing on the starter's responsibility unnoticed.
+//! the starter's descriptors nor its environment, which the startup handshake needs. The starter
+//! looks up both calls here at runtime. If either is unavailable, it still starts the keeper and
+//! skips the check. If both are available and macOS does not identify a running keeper as its own
+//! responsible process, the starter stops the keeper and reports an error.
 
 use std::ffi::{CStr, CString, OsString, c_char, c_int, c_void};
 use std::io;
@@ -21,8 +22,8 @@ type ResponsibleFor = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 const SET_DISCLAIM: &CStr = c"responsibility_spawnattrs_setdisclaim";
 const RESPONSIBLE_FOR: &CStr = c"responsibility_get_pid_responsible_for_pid";
 
-/// The start error where the keeper's ability to request folder access for itself cannot be
-/// verified (START-66), including preparation before spawn: the cause, then what to do.
+/// The startup error shown when Facade Framework cannot verify that the keeper can request folder
+/// access for itself (START-66). It explains the cause and what to do next.
 const NOT_OWN: &str = "Facade Framework could not verify that the keeper can request folder access \
                        for itself on macOS. Startup was stopped.\n  Tip: Please update Facade \
                        Framework. If you already have the latest version, report this error to \
@@ -39,10 +40,14 @@ pub(crate) fn responsible_for(pid: u32) -> Option<u32> {
     u32::try_from(responsible).ok().filter(|&found| found > 0)
 }
 
-/// Fails unless macOS holds the keeper `child`, which this process started and has not waited
-/// for, responsible for itself. A keeper that has ended already passes: macOS no longer says who
-/// was responsible for it, and its start fails on its own.
+/// Checks that macOS holds the keeper `child` responsible for itself. The caller must have started
+/// `child` and must not have waited for it yet. Skips the check if either private call is
+/// unavailable. If macOS reports no responsible process and the keeper has already exited, the
+/// check succeeds because startup fails separately.
 pub(super) fn check_own(child: u32) -> anyhow::Result<()> {
+    if lookup(SET_DISCLAIM).is_none() || lookup(RESPONSIBLE_FOR).is_none() {
+        return Ok(());
+    }
     match responsible_for(child) {
         Some(found) if found == child => Ok(()),
         None if ended(child) => Ok(()),
@@ -85,13 +90,17 @@ unsafe impl Send for OwnStart {}
 unsafe impl Sync for OwnStart {}
 
 impl OwnStart {
-    /// Prepares `program` with `args` after its own name and exactly the environment `env`.
+    /// Prepares `program` to run with its own name followed by `args` and with exactly the
+    /// environment in `env`. Returns `Ok(None)` if `responsibility_spawnattrs_setdisclaim` is
+    /// unavailable.
     pub(super) fn new(
         program: &Path,
         args: &[OsString],
         env: &[(OsString, OsString)],
-    ) -> io::Result<Self> {
-        let disclaim = lookup(SET_DISCLAIM).ok_or_else(|| io::Error::other(NOT_OWN))?;
+    ) -> io::Result<Option<Self>> {
+        let Some(disclaim) = lookup(SET_DISCLAIM) else {
+            return Ok(None);
+        };
         let program = c_string(program.as_os_str().as_bytes())?;
         let mut owned_args = vec![program.clone()];
         for arg in args {
@@ -123,7 +132,7 @@ impl OwnStart {
         let set: SetDisclaim = unsafe { std::mem::transmute::<*mut c_void, SetDisclaim>(disclaim) };
         // SAFETY: the attributes are initialized; 1 asks for the program to be its own responsible.
         spawn_result(unsafe { set(&mut start.attributes, 1) })?;
-        Ok(start)
+        Ok(Some(start))
     }
 
     /// Replaces the calling process with the prepared program, responsible for itself, and returns
@@ -155,7 +164,12 @@ impl Drop for OwnStart {
     }
 }
 
+/// Returns the address of the private function `name`, or `None` if macOS does not provide it.
 fn lookup(name: &CStr) -> Option<*mut c_void> {
+    #[cfg(debug_assertions)]
+    if crate::platform::test_points::failing_for_test(&format!("no-{}", name.to_string_lossy())) {
+        return None;
+    }
     // SAFETY: dlsym only reads the symbol tables of the loaded images.
     let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!symbol.is_null()).then_some(symbol)
@@ -196,7 +210,9 @@ mod tests {
         let shell = Path::new("/bin/sh");
         let env = vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
         let args = [OsString::from("-c"), OsString::from("sleep 5")];
-        let start = OwnStart::new(shell, &args, &env).expect("the call exists on this macOS");
+        let start = OwnStart::new(shell, &args, &env)
+            .expect("the start is prepared")
+            .expect("the call exists on this macOS");
         let mut command = Command::new(shell);
         // SAFETY: OwnStart::exec is async-signal-safe.
         unsafe {

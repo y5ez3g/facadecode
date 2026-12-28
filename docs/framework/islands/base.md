@@ -443,10 +443,11 @@ Installs Facade Framework's programs, starts the keeper and the daemon, and conn
 `framework/crates/base/src/bootstrap/`.
 - **Owns** `framework/bin/` (`install/`) and the commands that run the published installer (`installer/`). It
   manages service locks, service processes and startup attempts (`service/`, `service/startup/`). It starts
-  the keeper and the daemon from the installed programs (`start/`). On macOS, it starts the keeper as its own
-  responsible process and verifies that macOS assigned it that role (`service/responsibility.rs`). On
-  Windows, it can start both services in the person's desktop session (`start/desktop.rs`). It also manages
-  SSH arguments, keys and subprocess I/O (`ssh/`).
+  the keeper and the daemon from the installed programs (`start/`). On macOS, it uses a private call to make the
+  keeper responsible for itself when that call is available. It checks the result only if macOS also provides
+  the call that identifies the responsible process (`service/responsibility.rs`). On Windows, it can start both
+  services in the person's desktop session (`start/desktop.rs`). It also manages SSH arguments, keys and
+  subprocess I/O (`ssh/`).
 - **Order:** `start` uses `install` and `service`. `install` uses `service`. `ssh` uses `installer`. These
   are the only dependencies among the five parts of `bootstrap`.
 - **Keeps:** on Unix the home, `framework/` and `framework/logs/` must be this user's, or a service refuses to

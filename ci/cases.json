@@ -2706,7 +2706,7 @@
       "stage": "native",
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
-        "framework/tests/tests/keeper.rs:835",
+        "framework/tests/tests/keeper.rs:865",
         "framework/tests/tests/recovery.rs:142"
       ]
     },
