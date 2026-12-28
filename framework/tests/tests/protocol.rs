@@ -436,8 +436,8 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     let roster = relay.call("list_agents", json!({}));
     assert_eq!(roster["status"], "success", "{roster}");
 
-    // START-46, LIFE-12: once for the run, though a second relay connected, the log says when its
-    // first relay connected and when its tools were listed; then who stopped it.
+    // START-46, LIFE-12. Even if a second relay connects, the daemon logs the first connection and
+    // the time the tools became ready only once each. It then logs who stopped the run.
     home.run_facade_ok(&["stop", "ada"]);
     let stopped = format!("#command_line stopped #{}", ada.id);
     assert!(wait_until(LOADED_TIMEOUT, || log()
@@ -446,8 +446,8 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     let lines = log();
     let count = |what: &str| lines.iter().filter(|line| line.contains(what)).count();
     let connected = format!("#{}: its Facade server connected ", ada.id);
-    let listed = format!("#{}: its Facade tools were listed, ready to use, ", ada.id);
-    assert_eq!((count(&connected), count(&listed)), (1, 1), "{lines:#?}");
+    let ready = format!("#{}: its Facade Framework tools were ready to use ", ada.id);
+    assert_eq!((count(&connected), count(&ready)), (1, 1), "{lines:#?}");
     assert!(
         lines
             .iter()

@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 
 use crate::access::calls::CallResult;
 use crate::access::mcp::{
-    AcquirePresence, CatalogEvent, InboxAnswer, InboxOutput, Initialization, PresenceStage, Relay,
+    AcquirePresence, InboxAnswer, InboxOutput, Relay, RelayEvent, VerifiedRun,
 };
 use crate::bus::{InboxRead, SendControl};
 use crate::records::api::Cancel;
@@ -77,23 +77,14 @@ pub(in crate::access) type DiscoverClis = Box<
         + Sync,
 >;
 
-/// The instructions for the verified run and its prepared initialize lease.
-pub(in crate::access) type ManagedInstructions = Box<
+/// Verifies the relay's managed run without registering a Guest. Returns the run's instructions on
+/// `initialize` and prepares a lease if the event shows that the tools are ready.
+pub(in crate::access) type VerifyRun = Box<
     dyn for<'a> Fn(
             Option<&'a str>,
             Option<&'a Value>,
-        ) -> ActorFuture<'a, Result<Initialization, ErrorBody>>
-        + Send
-        + Sync,
->;
-
-/// Prepares catalog presence for a verified run without joining a Guest.
-pub(in crate::access) type Ready = Box<
-    dyn for<'a> Fn(
-            Option<&'a str>,
-            Option<&'a Value>,
-            CatalogEvent,
-        ) -> ActorFuture<'a, anyhow::Result<Option<AcquirePresence>>>
+            RelayEvent,
+        ) -> ActorFuture<'a, Result<VerifiedRun, ErrorBody>>
         + Send
         + Sync,
 >;
@@ -102,8 +93,7 @@ pub(in crate::access) struct ActorServices {
     pub(in crate::access) authenticate: Authenticate,
     pub(in crate::access) call: ActorCall,
     pub(in crate::access) read_inbox: ReadInbox,
-    pub(in crate::access) managed_instructions: ManagedInstructions,
-    pub(in crate::access) ready: Ready,
+    pub(in crate::access) verify_run: VerifyRun,
 }
 
 pub(super) struct Verified {
@@ -132,14 +122,14 @@ impl Verified {
         relay: &Relay,
         client_name: Option<&str>,
         meta: Option<&Value>,
-    ) -> Result<Initialization, ErrorBody> {
+    ) -> Result<VerifiedRun, ErrorBody> {
         {
             let mut connection = self.connection.lock().await;
             if connection.actor.is_none() {
                 connection.client_name = client_name.map(str::to_string);
             }
         }
-        (self.services.managed_instructions)(credential(relay), meta).await
+        (self.services.verify_run)(credential(relay), meta, RelayEvent::Initialized).await
     }
 
     pub(super) async fn actor(
@@ -160,7 +150,7 @@ impl Verified {
             (self.services.authenticate)(credential, meta, connection.client_name.as_deref())
                 .await?;
         if let Some(acquire) = acquire {
-            relay.acquire_presence(PresenceStage::Authenticated, acquire);
+            relay.renew_presence(acquire);
         }
         connection.actor = Some(identity.clone());
         Ok(identity)
@@ -169,11 +159,11 @@ impl Verified {
     pub(super) async fn prepare_presence(
         &self,
         relay: &Relay,
-        event: CatalogEvent,
+        event: RelayEvent,
         meta: Option<&Value>,
     ) -> Option<AcquirePresence> {
-        match (self.services.ready)(credential(relay), meta, event).await {
-            Ok(acquire) => acquire,
+        match (self.services.verify_run)(credential(relay), meta, event).await {
+            Ok(run) => run.acquire,
             // The callback can inspect private run material. Keep it out of logs.
             Err(_) => {
                 facade_base::log::write(

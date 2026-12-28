@@ -36,7 +36,7 @@ pub(super) use inbox_page::project_inbox;
 pub(super) use replies::{InboxAnswer, InboxOutput};
 pub(super) use verified::{
     ActorCall, ActorFuture, ActorIdentity, ActorServices, Authenticate, AuthenticatedActor,
-    DiscoverClis, ManagedInstructions, ReadInbox, Ready,
+    DiscoverClis, ReadInbox, VerifyRun,
 };
 
 pub(super) type PresenceLease = Box<dyn Send + Sync>;
@@ -44,15 +44,26 @@ pub(super) type PresenceLease = Box<dyn Send + Sync>;
 /// Grants a prepared lease while the relay is open. Preparation does any verification and I/O.
 pub(super) type AcquirePresence = Box<dyn FnOnce() -> Option<PresenceLease> + Send>;
 
-pub(super) struct Initialization {
-    pub(super) instructions: Option<String>,
-    pub(super) acquire: Option<AcquirePresence>,
+/// An event on a relay connection that can show that the run's tools are ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RelayEvent {
+    /// The client initialized the relay connection.
+    Initialized,
+    /// The client requested the tool list.
+    Listed,
+    /// The relay reconnected to the daemon. The client may still have the tool list from the
+    /// previous connection.
+    Reconnected,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum CatalogEvent {
-    Listed,
-    Reconnect,
+/// The instructions and lease callback for a verified managed run. A Guest receives neither.
+#[derive(Default)]
+pub(super) struct VerifiedRun {
+    /// The run's instructions for the reply to `initialize`.
+    pub(super) instructions: Option<String>,
+    /// The callback for acquiring a lease, present only when the event shows that the run's tools
+    /// are ready.
+    pub(super) acquire: Option<AcquirePresence>,
 }
 
 /// The version of the relay contract this daemon speaks, as a relay's hello names it.
@@ -115,21 +126,16 @@ pub(super) struct Relay {
     /// Request IDs not yet answered. Message calls can receive cancellations.
     requests: in_flight::Requests,
     send_order: Arc<SendOrder>,
-    /// The leases held by the open transport. Closing takes the entire value.
+    /// The open connection's lease and record of whether the client requested the tool list.
+    /// Closing the connection removes both.
     presence: Mutex<Option<Presence>>,
 }
 
 #[derive(Default)]
 struct Presence {
-    initialized: Option<PresenceLease>,
-    listed: Option<PresenceLease>,
+    lease: Option<PresenceLease>,
+    /// Whether the client requested the tool list on this connection.
     catalog_seen: bool,
-}
-
-enum PresenceStage {
-    Initialized,
-    Listed,
-    Authenticated,
 }
 
 impl Relay {
@@ -212,55 +218,49 @@ impl Relay {
         Some(serde_json::from_slice(&reply.into_line()).unwrap())
     }
 
-    /// Holds verified catalog presence until the relay's connection ends. A reconnect holds the
-    /// initializer's place, so the client's own later `tools/list` still takes the catalog's.
-    pub(super) async fn hold_verified_presence(&self, event: CatalogEvent, meta: Option<&Value>) {
-        let stage = match event {
-            CatalogEvent::Listed => PresenceStage::Listed,
-            CatalogEvent::Reconnect => PresenceStage::Initialized,
-        };
+    /// Holds verified catalog presence until the relay's connection ends.
+    pub(super) async fn hold_verified_presence(&self, event: RelayEvent, meta: Option<&Value>) {
         {
             let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(open) = presence.as_mut() else {
                 return;
             };
-            let held = match event {
-                CatalogEvent::Listed => {
-                    open.catalog_seen = true;
-                    &open.listed
-                }
-                CatalogEvent::Reconnect => &open.initialized,
-            };
-            if held.is_some() {
+            open.catalog_seen |= event == RelayEvent::Listed;
+            if open.lease.is_some() {
                 return;
             }
         }
         if let Some(acquire) = self.verified.prepare_presence(self, event, meta).await {
-            self.acquire_presence(stage, acquire);
+            self.acquire_presence(acquire);
         }
     }
 
-    fn acquire_presence(&self, stage: PresenceStage, acquire: AcquirePresence) {
+    /// Acquires the prepared lease if the connection is still open and has no lease.
+    fn acquire_presence(&self, acquire: AcquirePresence) {
         let mut presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(open) = presence.as_mut() else {
-            return;
-        };
-        let held = match stage {
-            PresenceStage::Initialized => &mut open.initialized,
-            PresenceStage::Listed => &mut open.listed,
-            // A client can keep its catalog across a daemon change. Only the first verified
-            // call after reconnect can renew that presence when the hello had no session proof.
-            PresenceStage::Authenticated if open.catalog_seen || self.reconnect() => {
-                &mut open.listed
-            }
-            PresenceStage::Authenticated => return,
-        };
-        if held.is_none() {
-            *held = acquire();
+        if let Some(open) = presence.as_mut()
+            && open.lease.is_none()
+        {
+            open.lease = acquire();
         }
     }
 
-    /// Prevents further acquisition and releases both leases outside the lock.
+    /// Acquires the lease prepared by a verified tool call if the client requested the tool list or
+    /// the relay reconnected. The client can keep its list across a daemon replacement. If the
+    /// relay's `hello` did not prove which session it serves, the first verified call after
+    /// reconnection can restore the lease.
+    fn renew_presence(&self, acquire: AcquirePresence) {
+        let listed = {
+            let presence = self.presence.lock().unwrap_or_else(PoisonError::into_inner);
+            presence.as_ref().is_some_and(|open| open.catalog_seen)
+        };
+        if listed || self.reconnect() {
+            self.acquire_presence(acquire);
+        }
+    }
+
+    /// Prevents the connection from acquiring another lease and releases the current lease outside
+    /// the lock.
     pub(super) fn close_presence(&self) {
         let held = self
             .presence
@@ -397,17 +397,7 @@ impl Relay {
             read_inbox: Box::new(|_, _, _, _| {
                 Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
             }),
-            managed_instructions: Box::new(|_, _| {
-                Box::pin(async {
-                    Ok(Initialization {
-                        instructions: None,
-                        acquire: None,
-                    })
-                })
-            }),
-            ready: Box::new(|_, _, _| {
-                Box::pin(async { anyhow::bail!("unit tests have no daemon") })
-            }),
+            verify_run: Box::new(|_, _, _| Box::pin(async { Ok(VerifiedRun::default()) })),
         };
         Relay::of_verified(hello, 7, "1".to_string(), services)
     }
@@ -422,98 +412,81 @@ mod tests {
 
     #[tokio::test]
     async fn a_later_verified_actor_can_hold_tools_after_the_relay_serves_its_catalog() {
-        let mut relay = Relay::for_test();
-        relay.verified.services.ready = Box::new(|_, _, _| Box::pin(async { Ok(None) }));
+        let relay = Relay::for_test();
         let lease = Arc::new(());
         let acquire = || {
             let lease = lease.clone();
             Box::new(move || -> Option<PresenceLease> { Some(Box::new(lease)) })
         };
-        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        relay.renew_presence(acquire());
         assert_eq!(Arc::strong_count(&lease), 1);
 
-        relay
-            .hold_verified_presence(CatalogEvent::Listed, None)
-            .await;
-        relay.acquire_presence(PresenceStage::Authenticated, acquire());
-        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        relay.hold_verified_presence(RelayEvent::Listed, None).await;
+        relay.renew_presence(acquire());
+        relay.renew_presence(acquire());
         assert_eq!(Arc::strong_count(&lease), 2);
 
         relay.close_presence();
-        relay.acquire_presence(PresenceStage::Authenticated, acquire());
+        relay.renew_presence(acquire());
         assert_eq!(Arc::strong_count(&lease), 1);
     }
 
-    /// A deferred catalog's client can list its tools only after the relay reconnected to a
-    /// replacement daemon. That listing must still reach the daemon as the catalog.
+    /// START-46. A relay acquires one lease on the run at the first event that shows the tools are
+    /// ready. For a CLI that defers requesting the tool list, that event can be `initialize`.
     #[tokio::test]
-    async fn a_listing_after_a_reconnect_still_holds_the_catalog() {
-        let mut relay = Relay::for_test();
-        relay.hello.reconnect = true;
-        let lease = Arc::new(());
-        let events = Arc::new(Mutex::new(Vec::new()));
-        relay.verified.services.ready = {
-            let (lease, events) = (lease.clone(), events.clone());
-            Box::new(move |_, _, event| {
-                events
-                    .lock()
-                    .unwrap()
-                    .push(matches!(event, CatalogEvent::Listed));
-                let lease = lease.clone();
-                Box::pin(async move {
-                    Ok(Some(
-                        Box::new(move || -> Option<PresenceLease> { Some(Box::new(lease)) })
-                            as AcquirePresence,
-                    ))
+    async fn a_relay_holds_one_lease_from_the_first_event_that_shows_its_tools() {
+        for first in [
+            RelayEvent::Initialized,
+            RelayEvent::Listed,
+            RelayEvent::Reconnected,
+        ] {
+            let mut relay = Relay::for_test();
+            relay.hello.reconnect = first == RelayEvent::Reconnected;
+            let lease = Arc::new(());
+            let events = Arc::new(Mutex::new(Vec::new()));
+            relay.verified.services.verify_run = {
+                let (lease, events) = (lease.clone(), events.clone());
+                Box::new(move |_, _, event| {
+                    events.lock().unwrap().push(event);
+                    let lease = lease.clone();
+                    Box::pin(async move {
+                        Ok(VerifiedRun {
+                            instructions: None,
+                            acquire: Some(Box::new(move || Some(Box::new(lease)))),
+                        })
+                    })
                 })
-            })
-        };
-        // The test and the callback each keep one.
-        assert_eq!(Arc::strong_count(&lease), 2);
-        relay
-            .hold_verified_presence(CatalogEvent::Reconnect, None)
-            .await;
-        relay
-            .hold_verified_presence(CatalogEvent::Listed, None)
-            .await;
-        assert_eq!(
-            *events.lock().unwrap(),
-            [false, true],
-            "the listing is offered as the catalog"
-        );
-        assert_eq!(
-            Arc::strong_count(&lease),
-            4,
-            "the reconnect and the listing each hold a lease"
-        );
-        relay
-            .hold_verified_presence(CatalogEvent::Listed, None)
-            .await;
-        assert_eq!(
-            Arc::strong_count(&lease),
-            4,
-            "a second listing adds nothing"
-        );
-        relay.close_presence();
-        assert_eq!(Arc::strong_count(&lease), 2);
+            };
+            // The test and the callback each keep one.
+            assert_eq!(Arc::strong_count(&lease), 2);
+            if first == RelayEvent::Initialized {
+                let line = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+                let request = lines::prepare(&relay, line, Instant::now()).unwrap();
+                lines::respond(&relay, request, None).await.unwrap();
+            } else {
+                relay.hold_verified_presence(first, None).await;
+            }
+            assert_eq!(Arc::strong_count(&lease), 3, "{first:?}");
+            relay.hold_verified_presence(RelayEvent::Listed, None).await;
+            assert_eq!(Arc::strong_count(&lease), 3, "a later listing adds nothing");
+            assert_eq!(*events.lock().unwrap(), [first]);
+            relay.close_presence();
+            assert_eq!(Arc::strong_count(&lease), 2);
+        }
     }
 
     #[tokio::test]
     async fn a_verified_call_renews_catalog_presence_after_reconnect() {
         let mut relay = Relay::for_test();
         relay.hello.reconnect = true;
-        relay.verified.services.ready = Box::new(|_, _, _| Box::pin(async { Ok(None) }));
         let lease = Arc::new(());
         relay
-            .hold_verified_presence(CatalogEvent::Reconnect, None)
+            .hold_verified_presence(RelayEvent::Reconnected, None)
             .await;
         assert_eq!(Arc::strong_count(&lease), 1);
 
         let proof = lease.clone();
-        relay.acquire_presence(
-            PresenceStage::Authenticated,
-            Box::new(move || Some(Box::new(proof))),
-        );
+        relay.renew_presence(Box::new(move || Some(Box::new(proof))));
         assert_eq!(Arc::strong_count(&lease), 2);
         relay.close_presence();
         assert_eq!(Arc::strong_count(&lease), 1);

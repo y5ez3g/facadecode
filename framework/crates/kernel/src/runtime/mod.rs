@@ -72,7 +72,7 @@ use runs::{
 
 pub use agent::{
     Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, ToolsConnection,
-    ToolsStage, Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
+    Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
 };
 pub use events::{EndCause, Event, Events, Receipt, RunEnd, RunId};
 pub use recovery::{
@@ -1196,11 +1196,11 @@ impl Agent {
         self.handle.note_relay_connected(run.0, at);
     }
 
-    /// Counts a verified connection of run `run`'s tools until it is dropped. None where the run is
-    /// not running.
+    /// Counts a verified relay connection toward tool readiness for `run` until the returned guard
+    /// is dropped. Returns `None` if `run` is no longer active.
     #[must_use = "the connection counts until this is dropped"]
-    pub fn hold_tools_connection(&self, run: RunId, stage: ToolsStage) -> Option<ToolsConnection> {
-        self.handle.hold_tools_connection(run.0, stage)
+    pub fn hold_tools_connection(&self, run: RunId) -> Option<ToolsConnection> {
+        self.handle.hold_tools_connection(run.0)
     }
 
     /// The environment the running CLI started with, as it is: what its own launch added is still in

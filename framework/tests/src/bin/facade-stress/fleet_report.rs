@@ -572,7 +572,10 @@ fn read_log(
         let logged = &mut agents[subject].logged;
         if let Some(value) = between(message, "its Facade server connected ", " seconds") {
             logged.server_seconds = value.parse().ok();
-        } else if let Some(value) = between(message, "ready to use, ", " seconds") {
+        } else if let Some(value) = between(message, "ready to use ", " seconds")
+            // Facade Framework 0.1.1 and earlier included a comma here.
+            .or_else(|| between(message, "ready to use, ", " seconds"))
+        {
             logged.ready_seconds = value.parse().ok();
         } else if let Some((_, after)) = message.split_once("was not delivered")
             && message.contains("'s start prompt, m")

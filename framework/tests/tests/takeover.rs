@@ -1633,7 +1633,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             run(name)
         );
         if *cli == "devin" {
-            // Devin listed its tools before the takeover. Its reconnect keeps them available.
+            // Devin's tools are available again once the relay reconnects.
             assert!(
                 wait_until(secs(30), || run(name)["tools_state"] == "available"),
                 "after reconnect: {}",

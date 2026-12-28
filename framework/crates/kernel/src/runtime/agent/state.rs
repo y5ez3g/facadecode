@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
 use super::startup::{StartupOutput, StartupWindow};
-use super::{STATE_HOLD, Submission, ToolsConnections, ToolsStage};
+use super::{STATE_HOLD, Submission, ToolsConnections};
 use crate::runtime::runs::ToolsGiven;
 
 const SAID_CHARS: usize = 1024;
@@ -53,8 +53,8 @@ pub(crate) struct Kept {
     tools: ToolsGiven,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tools_not_started: bool,
-    /// The CLI listed this run's tools. A CLI that defers its catalog lists them once per session,
-    /// so a live initializer of this run then counts as listed, as after daemon replacement.
+    /// Whether this run's tools have ever been ready. A replacement daemon uses this flag to decide
+    /// whether the run still needs a startup slot (START-63).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tools_listed: bool,
     /// MSG-41. The box of the last message delivered, for a replacement daemon (MSG-33). A
@@ -189,15 +189,17 @@ pub(crate) struct StateTracker {
     /// The update already open at the question report cannot settle it.
     question_frame_open_at_report: bool,
     connection: Connection,
-    /// START-46: When the kept stage of the last relay to disconnect stops counting.
+    /// When the hold on the previous tool state expires after the last verified relay disconnects
+    /// (START-46).
     tools_hold_ends: Option<Instant>,
     started: Instant,
     native_startup: StartupWindow,
     tools_startup: StartupWindow,
     startup_output: StartupOutput,
-    /// The daemon logged when this run's first relay connected, and when its tools were listed.
+    /// Whether the daemon has logged the first relay connection for this run. `logged_ready` tracks
+    /// the separate entry for when the tools became ready.
     logged_connect: bool,
-    logged_listed: bool,
+    logged_ready: bool,
     end: Option<Option<HowEnded>>,
     saved: Kept,
 }
@@ -226,14 +228,10 @@ impl StateTracker {
         let turn = Turn::from(current);
         let held_until = self.progress.advance(turn, now, viewing, &mut self.saved);
         let start_deadline = self.native_startup.deadline();
-        let tools_pending = self.tools_hold_start(tools);
+        let tools_pending = tools == ToolsState::Connecting;
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
-        let tools_deadline = match self.connection {
-            Connection::Pending if tools_pending && !self.question.pauses_start => {
-                Some(self.tools_startup.deadline())
-            }
-            _ => None,
-        };
+        let tools_deadline =
+            (tools_pending && !self.question.pauses_start).then(|| self.tools_startup.deadline());
         reading.wake = [
             held_until,
             (starting && !self.question.pauses_start).then_some(start_deadline),
@@ -322,7 +320,7 @@ impl StateTracker {
             tools_startup: StartupWindow::new(started),
             startup_output: StartupOutput::default(),
             logged_connect: false,
-            logged_listed: false,
+            logged_ready: false,
             end: None,
         };
         // A frame that a synchronized update still holds open says nothing yet.
@@ -406,7 +404,7 @@ impl StateTracker {
             return false;
         }
         let (tools, _) = self.tool_reading(now);
-        tools != ToolsState::Unavailable && !self.tools_hold_start(tools)
+        !matches!(tools, ToolsState::Unavailable | ToolsState::Connecting)
     }
 
     /// Whether the current evidence comes from a report that is still in effect.
@@ -629,9 +627,10 @@ impl StateTracker {
         self.saved.tools_not_started = true;
     }
 
-    /// Reads the live stages and the retained proof of a verified connection for this run. Returns
-    /// the daemon log's words, once per run, for when its first relay connected and when its tools
-    /// were listed, each in seconds since its CLI started (START-46).
+    /// Updates the tool state from the current connections and the record of earlier connections.
+    /// Returns one log line for the first relay connection and one for the first time the tools
+    /// were ready. Each gives the elapsed time in seconds since the CLI started and appears only
+    /// once per run (START-46).
     pub(super) fn tools_connections(&mut self, connections: ToolsConnections) -> Vec<String> {
         let since = |at: Instant| at.saturating_duration_since(self.started).as_secs_f64();
         let mut lines = Vec::new();
@@ -645,28 +644,23 @@ impl StateTracker {
                 since(at)
             ));
         }
-        if let Some(at) = connections.listed_at
-            && !std::mem::replace(&mut self.logged_listed, true)
+        if let Some(at) = connections.ready_at
+            && !std::mem::replace(&mut self.logged_ready, true)
         {
             lines.push(format!(
-                "its Facade tools were listed, ready to use, {:.1} seconds after its CLI started",
+                "its Facade Framework tools were ready to use {:.1} seconds after its CLI started",
                 since(at)
             ));
         }
-        // START-46: Keep the last relay's stage after it disconnects, for 2 seconds or, during a
-        // stop, until the run ends.
-        let (initialized, listed) = match connections.held.map(|held| held.stage) {
-            Some(ToolsStage::Initialized) => (1, 0),
-            Some(ToolsStage::Listed | ToolsStage::AssumedListed) => (0, 1),
-            None => (connections.initialized, connections.listed),
-        };
+        // START-46. After the last verified relay disconnects, keep the previous tool state for up
+        // to two seconds. If a stop is already in progress or begins during that time, keep the
+        // state until the run ends.
+        let open = connections.open > 0 || connections.held.is_some();
         self.tools_hold_ends = connections.held.and_then(|held| held.until);
-        self.saved.tools_listed |= listed > 0;
-        self.connection = if listed > 0 || (initialized > 0 && self.saved.tools_listed) {
-            Connection::Listed
-        } else if initialized > 0 {
-            Connection::Initialized
-        } else if connections.verified {
+        self.saved.tools_listed |= open;
+        self.connection = if open {
+            Connection::Open
+        } else if connections.ready_at.is_some() {
             Connection::Lost
         } else {
             Connection::Pending
@@ -676,9 +670,10 @@ impl StateTracker {
 
     #[cfg(test)]
     fn tools_connection(&mut self, open: bool) {
+        let ready = open || !matches!(self.connection, Connection::Pending);
         self.tools_connections(ToolsConnections {
-            listed: usize::from(open),
-            verified: open || !matches!(self.connection, Connection::Pending),
+            open: usize::from(open),
+            ready_at: ready.then(Instant::now),
             ..ToolsConnections::new(super::FIRST_RUN, true)
         });
     }
@@ -698,8 +693,7 @@ impl StateTracker {
                 _ => self.connection,
             };
             match connection {
-                Connection::Listed => return (ToolsState::Available, None),
-                Connection::Initialized => return (ToolsState::Connecting, None),
+                Connection::Open => return (ToolsState::Available, None),
                 Connection::Lost => Some(ToolsReason::Disconnected),
                 Connection::Pending if self.question.pauses_start => None,
                 Connection::Pending if self.saved.tools_not_started => {
@@ -717,16 +711,12 @@ impl StateTracker {
         }
     }
 
-    fn tools_hold_start(&self, tools: ToolsState) -> bool {
-        tools == ToolsState::Connecting && !matches!(self.connection, Connection::Initialized)
-    }
-
     /// START-63: a person can answer a known startup question without holding up other starts.
     pub(super) fn startup_settled(&self, reading: &StateReading) -> bool {
         match reading.state {
             ManagedAgentState::Starting => false,
             ManagedAgentState::Idle | ManagedAgentState::Working | ManagedAgentState::JustDone => {
-                !self.tools_hold_start(reading.tools)
+                reading.tools != ToolsState::Connecting
             }
             _ => true,
         }
@@ -786,8 +776,7 @@ struct Question {
 #[derive(Clone, Copy)]
 enum Connection {
     Pending,
-    Initialized,
-    Listed,
+    Open,
     Lost,
 }
 
@@ -1062,7 +1051,7 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 #[cfg(test)]
 mod tests {
     use crate::runtime::agent::startup::START_TIMEOUT;
-    use crate::runtime::agent::{FIRST_RUN, STATE_HOLD, ToolsStage};
+    use crate::runtime::agent::{FIRST_RUN, STATE_HOLD};
     use facade_base::model::message::{HUMAN, Sender};
 
     /// Grok Build: its MCP client replaces its first connection as it opens the session,
@@ -1580,67 +1569,26 @@ mod tests {
         assert_eq!(reason(&mut muse), Some(StateReason::Unrecognized));
     }
 
-    /// Devin lists its tools once per session, so its relay's reconnect to a replacement daemon
-    /// is a live initializer of the run.
-    fn devin_after_replacement(kept: Kept, started: Instant) -> StateTracker {
-        let mut devin = StateTracker::new(
-            crate::runtime::catalog::cli_if_valid(Some("devin")),
-            started,
-            kept,
-            None,
-            None,
-        );
-        devin.evidence.screen_shows(Some(CliState::Idle));
-        devin.recovered(started + START_TIMEOUT * 10);
-        devin.tools_connections(ToolsConnections {
-            initialized: 1,
-            verified: true,
-            ..ToolsConnections::new(crate::runtime::agent::FIRST_RUN, true)
-        });
-        devin
-    }
-
+    /// START-63. A replacement daemon counts this run as still starting until the CLI has shown a
+    /// state and the tools have been ready at least once.
     #[test]
-    fn a_deferred_catalog_listed_before_daemon_replacement_is_available_after_the_reconnect() {
-        let started = Instant::now();
-        let mut before = StateTracker::new(
-            crate::runtime::catalog::cli_if_valid(Some("devin")),
-            started,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        before.evidence.screen_shows(Some(CliState::Idle));
-        before.tools_connection(true);
-        assert_eq!(
-            before.read(started, Viewing::Unwatched).tools,
-            ToolsState::Available
-        );
-
+    fn a_replacement_daemon_knows_that_a_run_s_tools_were_ready() {
+        let now = Instant::now();
+        let mut agent = tracker(Some("codex"), now);
+        agent.restarted(now, ToolsGiven::Injected);
+        agent.take(vec![report("state=idle")]);
         // The facts travel through the run's state file to the replacement daemon.
-        let file = serde_json::to_vec(&before.kept()).unwrap();
-        let mut after = devin_after_replacement(serde_json::from_slice(&file).unwrap(), started);
-        let later = started + START_TIMEOUT * 12;
-        let reading = after.read(later, Viewing::Unwatched);
-        assert_eq!(
-            (reading.state, reading.tools, reading.tools_reason),
-            (ManagedAgentState::Idle, ToolsState::Available, None)
-        );
-    }
-
-    #[test]
-    fn a_deferred_catalog_never_listed_keeps_waiting_after_daemon_replacement() {
-        let started = Instant::now();
-        // A state file written before this fact existed has no `tools_listed`.
-        let file = serde_json::to_vec(&Kept::new_run(ToolsGiven::Injected)).unwrap();
-        assert!(!String::from_utf8_lossy(&file).contains("tools_listed"));
-        let mut after = devin_after_replacement(serde_json::from_slice(&file).unwrap(), started);
-        let later = started + START_TIMEOUT * 12;
-        let reading = after.read(later, Viewing::Unwatched);
-        assert_eq!(
-            (reading.tools, reading.tools_reason),
-            (ToolsState::Connecting, None)
-        );
+        let kept = |agent: &mut StateTracker| -> Kept {
+            agent.read(now, Viewing::Unwatched);
+            serde_json::from_slice(&serde_json::to_vec(&agent.kept()).unwrap()).unwrap()
+        };
+        assert!(kept(&mut agent).awaiting_startup());
+        agent.tools_connection(true);
+        agent.tools_connection(false);
+        assert!(!kept(&mut agent).awaiting_startup());
+        // Versions 0.1.0 and 0.1.1 also read and write this field, so its name must not change.
+        let file = serde_json::to_value(agent.kept()).unwrap();
+        assert_eq!(file["tools_listed"], true);
     }
 
     /// START-46: Each disconnect of the last relay keeps the tools' reading for two seconds, and a
@@ -1658,8 +1606,8 @@ mod tests {
         agent.evidence.screen_shows(Some(CliState::Working));
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
         let closed = started + START_TIMEOUT * 2;
-        connections.connect(ToolsStage::Listed);
-        connections.disconnect(ToolsStage::Listed, closed);
+        connections.connect();
+        connections.disconnect(closed);
         // A watch can deliver the list and disconnect together when the actor is busy.
         agent.tools_connections(connections);
         let reading = agent.read(closed, Viewing::Unwatched);
@@ -1673,7 +1621,7 @@ mod tests {
         );
 
         let replaced = closed + Duration::from_millis(100);
-        connections.connect(ToolsStage::Listed);
+        connections.connect();
         agent.tools_connections(connections);
         let reading = agent.read(replaced, Viewing::Unwatched);
         assert_eq!(
@@ -1681,7 +1629,7 @@ mod tests {
             (ManagedAgentState::Working, ToolsState::Available, None)
         );
 
-        connections.disconnect(ToolsStage::Listed, replaced);
+        connections.disconnect(replaced);
         agent.tools_connections(connections);
         let ends = replaced + STATE_HOLD;
         let reading = agent.read(ends - Duration::from_millis(1), Viewing::Unwatched);
@@ -1722,9 +1670,9 @@ mod tests {
         );
         agent.evidence.screen_shows(Some(CliState::Idle));
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.connect(ToolsStage::Listed);
+        connections.connect();
         let closed = started + Duration::from_secs(4);
-        connections.disconnect(ToolsStage::Listed, closed);
+        connections.disconnect(closed);
         agent.tools_connections(connections);
         let reading = agent.read(closed + STATE_HOLD, Viewing::Unwatched);
         assert_eq!(
@@ -1738,8 +1686,9 @@ mod tests {
     }
 
     /// START-46: a88, an OpenCode run among 50 CLIs started at once on six cores, showed its input
-    /// and reported Idle, and its tools had not connected 30 seconds after its start. The daemon log
-    /// says once why it is in Error, and once each when its relay connected and its tools were listed.
+    /// and reported Idle, and its tools had not connected 30 seconds after its start. The daemon
+    /// logs the reason for the agent's Error state, the time of the first relay connection and the
+    /// time the tools became ready, each only once.
     #[test]
     fn a_ready_cli_whose_tools_miss_the_start_bound_logs_why_it_is_in_error() {
         let started = Instant::now();
@@ -1775,7 +1724,6 @@ mod tests {
         );
 
         let connected = ToolsConnections {
-            verified: true,
             connected_at: Some(started + Duration::from_millis(34_250)),
             ..ToolsConnections::new(crate::runtime::agent::FIRST_RUN, true)
         };
@@ -1783,17 +1731,17 @@ mod tests {
             a88.tools_connections(connected),
             ["its Facade server connected 34.2 seconds after its CLI started"]
         );
-        let listed = ToolsConnections {
-            listed: 1,
-            listed_at: Some(started + Duration::from_millis(36_000)),
+        let ready = ToolsConnections {
+            open: 1,
+            ready_at: Some(started + Duration::from_millis(36_000)),
             ..connected
         };
         assert_eq!(
-            a88.tools_connections(listed),
-            ["its Facade tools were listed, ready to use, 36.0 seconds after its CLI started"]
+            a88.tools_connections(ready),
+            ["its Facade Framework tools were ready to use 36.0 seconds after its CLI started"]
         );
         assert!(
-            a88.tools_connections(listed).is_empty(),
+            a88.tools_connections(ready).is_empty(),
             "a reconnect is not logged again"
         );
         assert_eq!(
@@ -1941,8 +1889,8 @@ mod tests {
         let first_bound = start + START_TIMEOUT;
         let closed = first_bound - Duration::from_secs(3);
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.connect(ToolsStage::Listed);
-        connections.disconnect(ToolsStage::Listed, closed);
+        connections.connect();
+        connections.disconnect(closed);
         agent.tools_connections(connections);
         let reading = agent.read(closed, Viewing::Unwatched);
         assert_eq!(
@@ -2001,37 +1949,6 @@ mod tests {
         }
     }
 
-    /// START-46: A relay that had initialized keeps that reading even if a later relay lists tools.
-    #[test]
-    fn start_46_a_stopping_run_keeps_an_initialized_relay_reading() {
-        let now = Instant::now();
-        let mut agent = tracker(Some("codex"), now);
-        agent.restarted(now, ToolsGiven::Injected);
-        agent.take(vec![report("state=idle")]);
-        let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.connect(ToolsStage::Initialized);
-        agent.tools_connections(connections);
-        assert_eq!(
-            agent.read(now, Viewing::Unwatched).tools,
-            ToolsState::Connecting
-        );
-
-        connections.stopping = true;
-        connections.disconnect(ToolsStage::Initialized, now);
-        agent.tools_connections(connections);
-        assert_eq!(
-            agent.read(now, Viewing::Unwatched).tools,
-            ToolsState::Connecting
-        );
-
-        connections.connect(ToolsStage::Listed);
-        agent.tools_connections(connections);
-        assert_eq!(
-            agent.read(now, Viewing::Unwatched).tools,
-            ToolsState::Connecting
-        );
-    }
-
     /// START-46: A stop that begins within the two seconds keeps the reading until the run ends, and
     /// a refused one gives back the actual reading. A stop that begins after them changes nothing.
     #[test]
@@ -2043,8 +1960,8 @@ mod tests {
         agent.take(vec![report("state=idle")]);
         let disconnected = || {
             let mut connections = ToolsConnections::new(FIRST_RUN, true);
-            connections.connect(ToolsStage::Listed);
-            connections.disconnect(ToolsStage::Listed, now);
+            connections.connect();
+            connections.disconnect(now);
             connections
         };
 

@@ -373,28 +373,24 @@ validated process brings a run's tools online. The daemon rechecks the run for e
 A waiting inbox read ends with its bound run, and Post checks the bound actor while it settles
 the available page. When a run ends, the daemon releases its tools readiness guard.
 
-One table defines the eight tools served by `tools/list` and dispatched by `tools/call`. The
-catalog is sent as shipped, and a verified connection reports tools ready when it serves the list.
-If the catalog was already served when a tool call verifies the managed run, the same connection
-keeps that run's tools ready until the connection ends.
-When a CLI defers its tool catalog, the holder tracks a live, verified initializer independently of
-the verified catalog response. Both refer to the current installed run and end with their relay connection.
-A reconnect or a tool-call routing connection supplies no catalog evidence for that CLI. A verified
-reconnect counts as a live initializer. The run's saved state records whether the CLI listed its
-tools, and such a CLI lists them once per session. After Daemon replacement the reconnect therefore
-reports tools available when the run had listed them, and otherwise waits for `tools/list`.
-The tools use the same targets, machine routing and operation requirements as other daemon clients. `list_agents`
-wakes the reachable machines without installing and adds available CLI names on answered ones within the roster
-deadline. The roster answers two seconds before the tool's time with the machines that answered. Waking stops one
-second before that, leaving awake machines time to send their records; a machine still waking is reported as not
-answering in time.
-Local managed discovery uses the verified run environment and working directory. Guest discovery and remote
-discovery use the target login context. On Unix, `control/launch/login_inventory.rs` shares one in-memory
-login environment and home per executing daemon. The first lookup waits for a shared login read. Later lookups
-use the snapshot and start at most one background refresh, on the first lookup at least one second after a
-read completes. A failed read retains the last good snapshot and supplies the existing lookup error until a read
-succeeds. Each CLI lookup checks current settings and executable files. Windows uses the daemon's environment.
-Launch and resume resolve their own context. Local Guest start validates its authenticated relay environment.
+One table defines the eight tools served by `tools/list` and dispatched by `tools/call`. The catalog is sent as shipped,
+and a verified connection reports tools ready when it serves the list. If the catalog was already served when a tool
+call verifies the managed run, the same connection keeps that run's tools ready until the connection ends. A CLI whose
+rule sets `tools.deferred_tool_list` to `true` requests the tool list only when the model first needs a tool. The daemon
+marks the tools as available when the verified relay answers `initialize`. For every CLI, a replacement daemon marks the
+tools as available as soon as it verifies the relay's new connection. The relay holds one lease on the current run until
+the connection closes. Each tool call holds a separate lease until the call ends. The tools use the same targets,
+machine routing and operation requirements as other daemon clients. `list_agents` wakes the reachable machines without
+installing and adds available CLI names on answered ones within the roster deadline. The roster answers two seconds
+before the tool's time with the machines that answered. Waking stops one second before that, leaving awake machines time
+to send their records; a machine still waking is reported as not answering in time. Local managed discovery uses the
+verified run environment and working directory. Guest discovery and remote discovery use the target login context. On
+Unix, `control/launch/login_inventory.rs` shares one in-memory login environment and home per executing daemon. The
+first lookup waits for a shared login read. Later lookups use the snapshot and start at most one background refresh, on
+the first lookup at least one second after a read completes. A failed read retains the last good snapshot and supplies
+the existing lookup error until a read succeeds. Each CLI lookup checks current settings and executable files. Windows
+uses the daemon's environment. Launch and resume resolve their own context. Local Guest start validates its
+authenticated relay environment.
 
 `start_agent` returns the agent's address, name, folder and machine ID. If the first prompt fails
 while the caller's inbox is available, the notice uses the message number reserved by the daemon's

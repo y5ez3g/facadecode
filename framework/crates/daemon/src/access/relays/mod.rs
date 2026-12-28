@@ -23,8 +23,8 @@ use tokio::sync::watch;
 
 use crate::access::Access;
 use crate::access::mcp::{
-    self, AcquirePresence, ActorIdentity, ActorServices, CatalogEvent, DiscoverClis, InboxAnswer,
-    InboxOutput, Initialization, Relay, RelayHelloParams,
+    self, AcquirePresence, ActorIdentity, ActorServices, DiscoverClis, InboxAnswer, InboxOutput,
+    Relay, RelayEvent, RelayHelloParams, VerifiedRun,
 };
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::bus::{InboxRead, InboxSelection, missing_reply_inbox, render_start_result};
@@ -32,7 +32,7 @@ use crate::control::{GuestJoin, RelayProcess};
 use crate::network::agent_caller;
 use crate::records::api::Cancel;
 use crate::records::{AgentHandle, RelayLink, api, catalog, log};
-use facade_kernel::runtime::{RunId, RunIdentity, ToolsStage};
+use facade_kernel::runtime::{RunId, RunIdentity};
 
 struct RelayEvidence {
     process: RelayProcess,
@@ -199,7 +199,7 @@ impl Access {
             let relay = relay.clone();
             tokio::spawn(async move {
                 relay
-                    .hold_verified_presence(CatalogEvent::Reconnect, None)
+                    .hold_verified_presence(RelayEvent::Reconnected, None)
                     .await;
             });
         }
@@ -244,14 +244,8 @@ impl Access {
                                     generation,
                                 }) => {
                                     let acquire =
-                                        (!deferred_tool_list(&current.handle)).then(|| {
-                                            prepare_tool_presence(
-                                                current.handle.clone(),
-                                                generation,
-                                                ToolsStage::AssumedListed,
-                                            )
-                                        });
-                                    (current, acquire)
+                                        prepare_tool_presence(current.handle.clone(), generation);
+                                    (current, Some(acquire))
                                 }
                                 RelayRole::AwaitingSession => return Err(native_session_mismatch()),
                                 RelayRole::MissingNativeBinding(cli) => {
@@ -342,12 +336,7 @@ impl Access {
                             }
                             return result;
                         };
-                        let tools = if deferred_tool_list(&handle) {
-                            None
-                        } else {
-                            handle.hold_tools_connection(run, ToolsStage::AssumedListed)
-                        };
-                        let Some(tools) = tools else {
+                        let Some(tools) = handle.hold_tools_connection(run) else {
                             return calling.await;
                         };
                         tokio::pin!(calling);
@@ -398,51 +387,7 @@ impl Access {
                 })
             })
         };
-        let managed_instructions: mcp::ManagedInstructions = {
-            let access = self.clone();
-            let evidence = evidence.clone();
-            Box::new(move |credential, meta| {
-                let (access, evidence) = (access.clone(), evidence.clone());
-                Box::pin(async move {
-                    let role = {
-                        let _authenticating = evidence.authenticating.lock().await;
-                        access.relay_run(&evidence, credential, meta).await?
-                    };
-                    let RelayRole::Managed(ManagedRun {
-                        current: CurrentActor { handle, info },
-                        generation,
-                    }) = role
-                    else {
-                        return Ok(Initialization {
-                            instructions: None,
-                            acquire: None,
-                        });
-                    };
-                    let (instructions, handle) = if crate::records::cli_if_valid(handle.rule())
-                        .is_some_and(Cli::instructs_by_hook)
-                    {
-                        // MCP-2, START-5: The run's own channel supplies its instructions.
-                        (Some(String::new()), handle)
-                    } else {
-                        let instructions = blocking_in_place(|| {
-                            access.control.instructions_for_current_run(&info)
-                        })?;
-                        let current = evidence
-                            .bound_actor()?
-                            .current(&access, &evidence.process)?;
-                        (Some(instructions), current.handle)
-                    };
-                    let acquire = deferred_tool_list(&handle).then(|| {
-                        prepare_tool_presence(handle, generation, ToolsStage::Initialized)
-                    });
-                    Ok(Initialization {
-                        instructions,
-                        acquire,
-                    })
-                })
-            })
-        };
-        let ready: mcp::Ready = {
+        let verify_run: mcp::VerifyRun = {
             let access = self.clone();
             Box::new(move |credential, meta, event| {
                 let (access, evidence) = (access.clone(), evidence.clone());
@@ -452,23 +397,36 @@ impl Access {
                         access.relay_run(&evidence, credential, meta).await?
                     };
                     let RelayRole::Managed(ManagedRun {
-                        current: CurrentActor { handle, .. },
+                        current: CurrentActor { mut handle, info },
                         generation,
                     }) = role
                     else {
-                        return Ok(None);
+                        return Ok(VerifiedRun::default());
                     };
-                    // A relay can reconnect before a CLI that defers its catalog has listed its
-                    // tools. Its reconnect is a live initializer; the run's state knows whether
-                    // the CLI listed them.
-                    let stage = match event {
-                        CatalogEvent::Listed => ToolsStage::Listed,
-                        CatalogEvent::Reconnect if deferred_tool_list(&handle) => {
-                            ToolsStage::Initialized
-                        }
-                        CatalogEvent::Reconnect => ToolsStage::AssumedListed,
+                    let cli = crate::records::cli_if_valid(handle.rule());
+                    let initialized = event == RelayEvent::Initialized;
+                    let instructions = if !initialized {
+                        None
+                    } else if cli.is_some_and(Cli::instructs_by_hook) {
+                        // MCP-2, START-5: The run's own channel supplies its instructions.
+                        Some(String::new())
+                    } else {
+                        let instructions = blocking_in_place(|| {
+                            access.control.instructions_for_current_run(&info)
+                        })?;
+                        let current = evidence
+                            .bound_actor()?
+                            .current(&access, &evidence.process)?;
+                        handle = current.handle;
+                        Some(instructions)
                     };
-                    Ok(Some(prepare_tool_presence(handle, generation, stage)))
+                    // START-46. For a CLI that defers requesting the tool list, the tools count as
+                    // available when the relay answers `initialize`.
+                    let ready = !initialized || cli.is_some_and(Cli::defers_tool_list);
+                    Ok(VerifiedRun {
+                        instructions,
+                        acquire: ready.then(|| prepare_tool_presence(handle, generation)),
+                    })
                 })
             })
         };
@@ -476,8 +434,7 @@ impl Access {
             authenticate,
             call,
             read_inbox,
-            managed_instructions,
-            ready,
+            verify_run,
         };
         Relay::of_verified(hello, pid, birth, services).with_cli_discovery(discover_clis)
     }
@@ -864,14 +821,10 @@ impl Access {
     }
 }
 
-fn deferred_tool_list(agent: &AgentHandle) -> bool {
-    crate::records::cli_if_valid(agent.rule()).is_some_and(Cli::defers_tool_list)
-}
-
-fn prepare_tool_presence(agent: AgentHandle, run: RunId, stage: ToolsStage) -> AcquirePresence {
+fn prepare_tool_presence(agent: AgentHandle, run: RunId) -> AcquirePresence {
     Box::new(move || {
         agent
-            .hold_tools_connection(run, stage)
+            .hold_tools_connection(run)
             .map(|connection| Box::new(connection) as mcp::PresenceLease)
     })
 }

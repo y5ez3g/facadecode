@@ -7,8 +7,7 @@ use serde_json::{Value, json, value::RawValue};
 
 use crate::access::mcp::replies::{ReplyTarget, tool_result};
 use crate::access::mcp::{
-    CatalogEvent, Initialization, PresenceStage, Relay, TOOLS, Tool, ToolCall, ToolEntry,
-    verified_tools,
+    Relay, RelayEvent, TOOLS, Tool, ToolCall, ToolEntry, VerifiedRun, verified_tools,
 };
 use crate::access::server::Outbox;
 use crate::bus::SendTurn;
@@ -314,7 +313,7 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
         .into_iter()
         .find(|known| Some(*known) == asked)
         .unwrap_or(MCP_VERSIONS[0]);
-    let Initialization {
+    let VerifiedRun {
         instructions,
         acquire,
     } = relay
@@ -339,7 +338,7 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
         "instructions": instructions,
     });
     if let Some(acquire) = acquire {
-        relay.acquire_presence(PresenceStage::Initialized, acquire);
+        relay.acquire_presence(acquire);
     }
     Ok(reply)
 }
@@ -350,9 +349,7 @@ async fn list_tools(relay: &Relay, meta: Option<&Value>) -> Value {
     facade_base::test_points::gate_for_test("mcp-before-tools-list");
     let tools: Vec<&Value> = TOOLS.iter().map(|entry| &entry.definition).collect();
     let catalog = json!({ "tools": tools });
-    relay
-        .hold_verified_presence(CatalogEvent::Listed, meta)
-        .await;
+    relay.hold_verified_presence(RelayEvent::Listed, meta).await;
     catalog
 }
 

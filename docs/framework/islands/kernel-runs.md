@@ -119,8 +119,9 @@ A run reports five events:
     cancelled. `read_screen(lines)`, `inspect()` and `attach(View) -> Viewer` read the screen. A `Viewer` has a
     snapshot, the changes and a `Seat`, which resizes and, when dropped, leaves.
   - `Agent::status()` is a copy. `mark_status_shown()` also notes what clients see (MSG-48). `input_run()` is the run
-    that input goes to. `is_unavailable()` says that the agent's actor stopped by itself.
-    `hold_tools_connection(run, stage)` counts a verified relay until its `ToolsConnection` is dropped.
+    that input goes to. `is_unavailable()` says that the agent's actor stopped by itself. `hold_tools_connection(run)`
+    counts one verified relay connection toward the run's tool readiness. Dropping the returned `ToolsConnection`
+    removes that connection from the count.
   - `Agent::environment()`, `environment_for_child()`, `saved_session(..)` and `launch_notes()` read the run's process
     and files. `environment_for_child()` gives a launch by the agent its CLI's environment without what the agent's own
     launch added. `Runtime::restore_environment(env)` takes that out of an environment that comes from a shell inside a

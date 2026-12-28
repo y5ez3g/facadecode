@@ -268,7 +268,8 @@ pub(crate) enum AgentCommand {
     },
     /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`]
     /// and reserves room for the prompt's rendered text.
-    /// The ready signal follows settled tools or a live initializer of this run (START-42).
+    /// The actor delays the ready signal for the start prompt only while the run's `tools_state` is
+    /// `connecting` (START-42).
     AwaitPrompt {
         text: String,
         ready: oneshot::Sender<()>,
@@ -654,30 +655,26 @@ impl AgentHandle {
         });
     }
 
-    /// Counts one verified connection to the installed run until the guard is dropped.
-    pub(crate) fn hold_tools_connection(
-        &self,
-        run: u64,
-        stage: ToolsStage,
-    ) -> Option<ToolsConnection> {
+    /// Counts one verified relay connection toward the installed run's tool readiness until the
+    /// returned guard is dropped.
+    pub(crate) fn hold_tools_connection(&self, run: u64) -> Option<ToolsConnection> {
         self.tools
             .send_if_modified(|connections| {
                 if connections.run != run || !connections.accepting {
                     return false;
                 }
-                connections.connect(stage);
+                connections.connect();
                 true
             })
             .then(|| ToolsConnection {
                 tools: self.tools.clone(),
                 run,
-                stage,
             })
     }
 
     #[cfg(test)]
     pub(crate) fn tools_connected(&self) -> ToolsConnection {
-        self.hold_tools_connection(self.run(), ToolsStage::Listed)
+        self.hold_tools_connection(self.run())
             .expect("the test's run accepts tool connections")
     }
 
@@ -710,26 +707,15 @@ impl AgentHandle {
     }
 }
 
-/// What the agent's CLI has completed with the Facade Framework server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolsStage {
-    /// The CLI has initialized the connection.
-    Initialized,
-    /// The CLI has listed the tools.
-    Listed,
-    /// Live presence inferred from a reconnect or verified call.
-    AssumedListed,
-}
-
 /// How long to keep Working after work stops, or a published Idle or Just finished when the state
 /// becomes Unknown (MSG-48). The same interval covers a temporary loss of the last verified relay
 /// while the run is active (START-46).
 const STATE_HOLD: Duration = Duration::from_secs(2);
 
-/// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
+/// The period during which the run keeps its previous tool state after the last verified relay
+/// disconnects (START-46).
 #[derive(Clone, Copy)]
 struct Held {
-    stage: ToolsStage,
     /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.
     until: Option<Instant>,
 }
@@ -739,17 +725,16 @@ struct ToolsConnections {
     run: u64,
     /// Only a live, installed run accepts new leases.
     accepting: bool,
-    initialized: usize,
-    listed: usize,
-    /// Keeps proof of a connection even if it closed before the actor read the watch.
-    verified: bool,
+    /// The number of open connections on which the run's tools are ready.
+    open: usize,
     /// A stop of this run began.
     stopping: bool,
     held: Option<Held>,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
-    /// When this run's tools were first listed: verified and usable.
-    listed_at: Option<Instant>,
+    /// When the run's tools first became ready. This timestamp records that they were ready even if
+    /// the connection closed before the actor read the watch.
+    ready_at: Option<Instant>,
 }
 
 impl ToolsConnections {
@@ -757,35 +742,30 @@ impl ToolsConnections {
         Self {
             run,
             accepting,
-            initialized: 0,
-            listed: 0,
-            verified: false,
+            open: 0,
             stopping: false,
             held: None,
             connected_at: None,
-            listed_at: None,
+            ready_at: None,
         }
     }
 
-    fn connect(&mut self, stage: ToolsStage) {
-        *self.count(stage) += 1;
-        self.verified = true;
+    fn connect(&mut self) {
+        self.open += 1;
         // A reconnect ends a two-second hold, not a stop's.
         if self.held.is_some_and(|held| held.until.is_some()) {
             self.held = None;
         }
-        if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
-            self.listed_at.get_or_insert_with(Instant::now);
-        }
+        self.ready_at.get_or_insert_with(Instant::now);
     }
 
-    fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
-        *self.count(stage) -= 1;
-        if !self.accepting || self.listed != 0 || self.initialized != 0 {
+    fn disconnect(&mut self, now: Instant) {
+        self.open -= 1;
+        if !self.accepting || self.open != 0 {
             return;
         }
         let until = (!self.stopping).then_some(now + STATE_HOLD);
-        self.held.get_or_insert(Held { stage, until });
+        self.held.get_or_insert(Held { until });
     }
 
     /// A stop that begins while a hold lasts keeps it until the run ends.
@@ -805,21 +785,13 @@ impl ToolsConnections {
             self.held = None;
         }
     }
-
-    fn count(&mut self, stage: ToolsStage) -> &mut usize {
-        match stage {
-            ToolsStage::Initialized => &mut self.initialized,
-            ToolsStage::Listed | ToolsStage::AssumedListed => &mut self.listed,
-        }
-    }
 }
 
-/// One open connection at a verified stage of an agent's run.
+/// A guard that counts one verified relay connection toward tool readiness for an agent's run.
 #[must_use = "the connection counts until this is dropped"]
 pub struct ToolsConnection {
     tools: Arc<watch::Sender<ToolsConnections>>,
     run: u64,
-    stage: ToolsStage,
 }
 
 impl Drop for ToolsConnection {
@@ -828,7 +800,7 @@ impl Drop for ToolsConnection {
             if connections.run != self.run {
                 return false;
             }
-            connections.disconnect(self.stage, Instant::now());
+            connections.disconnect(Instant::now());
             true
         });
     }

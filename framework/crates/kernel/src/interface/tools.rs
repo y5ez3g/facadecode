@@ -31,7 +31,9 @@ pub struct ToolsRule {
     /// Whether the CLI gets the managed instructions through its own channel.
     #[serde(default)]
     pub(crate) managed_instructions_from_hook: bool,
-    /// Whether the CLI starts the relay at startup and lists its tools only on the first turn.
+    /// Whether the CLI starts the relay at launch and defers requesting the tool list until the
+    /// model first needs a Facade Framework tool. If so, Facade Framework treats the tools as
+    /// available as soon as the relay answers `initialize` (START-46).
     #[serde(default)]
     pub(crate) deferred_tool_list: bool,
     /// What a person types in the CLI to reload its MCP servers.
@@ -596,7 +598,9 @@ impl Cli {
         self.profile().tools.managed_instructions_from_hook
     }
 
-    /// Whether the CLI starts the relay at startup and lists its tools only on the first turn.
+    /// Whether the CLI starts the relay at launch and defers requesting the tool list until the
+    /// model first needs a Facade Framework tool. If so, Facade Framework treats the tools as
+    /// available as soon as the relay answers `initialize` (START-46).
     pub fn defers_tool_list(&self) -> bool {
         self.profile().tools.deferred_tool_list
     }

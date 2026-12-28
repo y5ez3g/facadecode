@@ -157,9 +157,9 @@ pub struct ManagedAgent {
 pub enum ToolsState {
     /// The CLI was not given the tools: it has no rule, or its rule does not give them.
     NotInjected,
-    /// The CLI was given the tools, and its server has not answered the CLI's `tools/list` yet.
+    /// The CLI is waiting for its Facade Framework tools to become available (START-46).
     Connecting,
-    /// The CLI's server answered its `tools/list` and holds a connection.
+    /// The CLI can use its Facade Framework tools (START-46).
     Available,
     /// The CLI was given the tools but cannot use them; `tools_reason` says why.
     Unavailable,

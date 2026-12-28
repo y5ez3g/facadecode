@@ -15,13 +15,10 @@ use crate::runtime::agent::typist::Typing;
 const ERASE_SAVED_LINES: &[u8] = b"\x1b[3J";
 
 impl Actor {
-    /// Releases the first prompt after tools settle or while a live initializer awaits discovery.
+    /// Whether the start prompt can enter the delivery queue. It waits only while `tools_state` is
+    /// `connecting` (START-42).
     pub(super) fn start_prompt_ready(&self) -> bool {
-        if self.links.shared.record.lock().unwrap().status.tools_state != ToolsState::Connecting {
-            return true;
-        }
-        let connections = *self.links.tools_connections.borrow();
-        connections.run == self.run && connections.accepting && connections.initialized > 0
+        self.links.shared.record.lock().unwrap().status.tools_state != ToolsState::Connecting
     }
 
     /// MSG-28. The CLI is starting, shows that it still prepares its start, or its start still holds
@@ -219,17 +216,18 @@ mod tests {
     use crate::runtime::agent::typist::{MessageTyping, Typist};
     use crate::runtime::agent::{
         ActorStart, AgentCommand, ESCAPE_DELAY, FIRST_RUN, Input, MAX_QUEUED_COMMANDS, ScreenStart,
-        StateStart, Submission, ToolsConnection, ToolsConnections, ToolsStage,
-        screen as screen_log, spawn,
+        StateStart, Submission, ToolsConnection, ToolsConnections, screen as screen_log, spawn,
     };
     use crate::runtime::events::{Reporter, RunId};
     use crate::runtime::ledger::Ledger;
     use crate::runtime::runs::ToolsGiven;
     use crate::runtime::test_support::ledger::{Messages, message, messages, number, post_new};
 
+    /// START-42. The current run's tools can release the start prompt before the CLI shows a state.
+    /// Another run's tools cannot.
     #[tokio::test(start_paused = true)]
-    async fn start_42_a_live_initializer_releases_the_prompt_without_a_screen_state() {
-        let home = facade_base::test_support::TestFolder::new("prompt-initializer");
+    async fn start_42_ready_tools_release_the_prompt_without_a_screen_state() {
+        let home = facade_base::test_support::TestFolder::new("prompt-ready-tools");
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor(&home, &messages).await;
         actor
@@ -237,17 +235,15 @@ mod tests {
             .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
         actor.record_state();
         assert!(!actor.start_prompt_ready());
-        let mut connection = ToolsConnections::new(actor.run, true);
-        connection.initialized = 1;
-        actor.links.tools.send_replace(connection);
+        let mut connections = ToolsConnections::new(actor.run + 1, true);
+        connections.connect();
+        actor.links.tools.send_replace(connections);
+        actor.record_state();
+        assert!(!actor.start_prompt_ready(), "the tools of another run");
+        connections.run = actor.run;
+        actor.links.tools.send_replace(connections);
+        actor.record_state();
         assert!(actor.start_prompt_ready());
-        connection.accepting = false;
-        actor.links.tools.send_replace(connection);
-        assert!(!actor.start_prompt_ready());
-        connection.accepting = true;
-        connection.run += 1;
-        actor.links.tools.send_replace(connection);
-        assert!(!actor.start_prompt_ready());
     }
 
     #[tokio::test(start_paused = true)]
@@ -331,10 +327,7 @@ mod tests {
         );
         assert!(actor.screen_status_at.is_some());
 
-        actor.links.tools.send_modify(|connections| {
-            connections.verified = true;
-            connections.listed = 1;
-        });
+        actor.links.tools.send_modify(ToolsConnections::connect);
         // START-42, START-46: the tools watch wakes the actor before the screen timer.
         actor.links.tools_connections.changed().await.unwrap();
         actor.state_changed = true;
@@ -370,21 +363,17 @@ mod tests {
         assert!(actor.screen_status_at.is_none());
     }
 
-    async fn actor_with_listed_tools(folder: &Path) -> (Actor, TestCli, ToolsConnection) {
+    async fn actor_with_ready_tools(folder: &Path) -> (Actor, TestCli, ToolsConnection) {
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(folder, &messages).await;
         actor
             .state
             .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
         read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        actor
-            .links
-            .tools
-            .send_modify(|tools| tools.connect(ToolsStage::Listed));
+        actor.links.tools.send_modify(ToolsConnections::connect);
         let relay = ToolsConnection {
             tools: actor.links.tools.clone(),
             run: actor.run,
-            stage: ToolsStage::Listed,
         };
         actor.publish_state();
         assert_eq!(
@@ -400,7 +389,7 @@ mod tests {
         use facade_base::model::agent::HowEnded;
 
         let home = facade_base::test_support::TestFolder::new("stopping-run-tools");
-        let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
+        let (mut actor, _cli, relay) = actor_with_ready_tools(&home).await;
         let before = actor.links.shared.record.lock().unwrap().status.state;
         assert_ne!(before, ManagedAgentState::Error);
         let mut events = reports(&mut actor);
@@ -453,7 +442,7 @@ mod tests {
         // The clock moves only when the test advances it.
         let (keep_clock, blocked) = hold_clock();
         let home = facade_base::test_support::TestFolder::new("live-run-tools-lost");
-        let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
+        let (mut actor, _cli, relay) = actor_with_ready_tools(&home).await;
         let before = actor.links.shared.record.lock().unwrap().status.state;
         let mut events = reports(&mut actor);
         let closed = Instant::now();
@@ -487,10 +476,7 @@ mod tests {
         let home = facade_base::test_support::TestFolder::new("grok-preparing-screen");
         let (messages, _) = messages();
         let (mut actor, mut cli) = starting_grok(&home, &messages).await;
-        actor.links.tools.send_modify(|connections| {
-            connections.verified = true;
-            connections.listed = 1;
-        });
+        actor.links.tools.send_modify(ToolsConnections::connect);
         let frame = grok_startup_frame("   ⠋ Starting session… 0.1s");
         read_output(&mut actor, &mut cli, frame.as_bytes()).await;
         actor.end_turn().await;

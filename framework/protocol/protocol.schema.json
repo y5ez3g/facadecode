@@ -7050,12 +7050,12 @@
         {
           "type": "string",
           "const": "connecting",
-          "description": "The CLI was given the tools, and its server has not answered the CLI's `tools/list` yet."
+          "description": "The CLI is waiting for its Facade Framework tools to become available (START-46)."
         },
         {
           "type": "string",
           "const": "available",
-          "description": "The CLI's server answered its `tools/list` and holds a connection."
+          "description": "The CLI can use its Facade Framework tools (START-46)."
         },
         {
           "type": "string",

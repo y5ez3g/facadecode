@@ -1142,6 +1142,34 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     assert!(!copy.exists());
 }
 
+/// START-42, START-46. Devin requests the tool list only when a turn needs it. While the test
+/// delays the reply to `tools/list`, the tools show as `available` and Devin receives its start
+/// prompt.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses the daemon's debug-only test gate"
+)]
+fn devin_s_tools_are_available_before_it_lists_them() {
+    const LIST: &str = "mcp-before-tools-list";
+    let stand = Stand::new(&DEVIN, "tools-before-list");
+    stand.home.start_facade_with(&[("FACADE_TEST_GATES", LIST)]);
+    stand.start(None, Some("say hi"), (120, 30));
+    stand.home.wait_for_gate(LIST);
+    stand.reads("ada", "tools_state", "available");
+    assert!(
+        wait_until(secs(30), || !stand.home.submitted_messages().is_empty()),
+        "{}\n{}",
+        stand.home.screen("ada"),
+        stand.home.daemon_log()
+    );
+    assert_eq!(
+        stand.home.submitted_messages(),
+        ["📨 Message m1 from command line\nsay hi"]
+    );
+    stand.home.release_gate(LIST);
+}
+
 #[test]
 fn devin_asks_with_yolo_off() {
     asks_with_yolo_off(&DEVIN);

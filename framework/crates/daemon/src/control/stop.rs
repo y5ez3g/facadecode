@@ -735,7 +735,6 @@ mod tests {
     use facade_base::process::ProcessState;
     use facade_base::terminal::test_terminal;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::ToolsStage;
     use facade_kernel::runtime::test_support::{
         connect_keeper, holds_tools_to_the_end, report_exit, resume_on,
     };
@@ -762,7 +761,7 @@ mod tests {
         let control = control(&folder).await;
         let (agent, _cli) = pixel(&control, None, true).await;
         let runs = agent.runs().unwrap();
-        let mut relay = runs.hold_tools_connection(runs.input_run(), ToolsStage::Listed);
+        let mut relay = runs.hold_tools_connection(runs.input_run());
         assert!(relay.is_some());
         reads_tools(&agent, ToolsState::Available).await;
 

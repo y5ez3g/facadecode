@@ -169,8 +169,9 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
   - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
     viewers were told the exit after the run's last output. `mark_status_shown()` also notes the state that clients see
     (MSG-48). `send(AgentCommand)` addresses the actor. `refuse_input(run) -> Option<Refusal>` keeps a run from taking
-    input until the `Refusal` drops (LIFE-10). `hold_tools_connection(run: u64, stage: ToolsStage) ->
-    Option<ToolsConnection>` counts a verified connection for the current installed run until its guard drops.
+    input until the `Refusal` drops (LIFE-10). `hold_tools_connection(run: u64) -> Option<ToolsConnection>` counts one
+    verified relay connection toward the current run's tool readiness. Dropping the guard removes that connection from
+    the count.
   - `Status::incident` numbers what a run needs someone for: a wait for the person or an error. The number tells one
     trouble from the next of its kind. The daemon times it for the creator's notice (MSG-24).
   - `AgentCommand` includes `WriteInput` and `ResizeTerminal`, `AttachViewer`, `ResizeViewer` and `RemoveViewer`,
@@ -272,8 +273,7 @@ manages `framework/screens/`, which contains one folder per agent.
     by the 150-second cap. A recognized startup question pauses the timers. An answer starts
     a new window (START-45).
   - The actor drops the launch's `StartSlot`, which gives its place back, when the run reaches readiness, needs the
-    person, errors or ends (START-63). Readiness can include an authenticated initializer of a CLI that defers listing
-    its tools.
+    person, errors or ends (START-63).
   - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor publishes the startup
     Error and the tool state at the deadline (START-44, START-46). It checks inotify capacity in the background and adds
     the result to the existing detail text while the same run still has that startup error. Each failing run confirms
@@ -283,17 +283,14 @@ manages `framework/screens/`, which contains one folder per agent.
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
-  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds
-    (START-46), so a CLI that exits by itself ends without showing Error. The connection watch keeps the
-    disconnected stage and the hold's end even if the actor misses an intermediate snapshot, and the actor
-    checks again at that end. A relay that connects within the two seconds ends the hold. A stop that has
-    begun, or that begins within the two seconds, keeps the reading until the run ends, and a refused stop
-    gives back the actual reading. The hold applies independently of the startup deadline and the daemon
-    does not renew it on recovery.
-  - For a CLI that defers its tool catalog, a live authenticated initializer keeps the tools `Connecting`
-    without adding a startup overlay or tools timeout. Native startup keeps its own deadline. The initial
-    prompt enters the delivery queue when this run accepts an initialized relay, independently of
-    the panel state. The typist checks whether it can write the prompt safely (MSG-33).
+  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds (START-46), so a CLI
+    that exits by itself ends without showing Error. The connection watch records the disconnect and the time the hold
+    expires, even if the actor misses an intermediate update. The actor checks again when the hold expires. A relay that
+    connects within the two seconds ends the hold. A stop that has begun, or that begins within the two seconds, keeps
+    the reading until the run ends, and a refused stop gives back the actual reading. The hold applies independently of
+    the startup deadline and the daemon does not renew it on recovery.
+  - The start prompt enters the delivery queue as soon as `tools_state` is no longer `connecting`, regardless of what
+    the screen shows (START-42). The typist checks whether it can safely write the prompt (MSG-33).
   - Only `keep` writes the state file, through a private temporary file and a rename. What the screen shows is read again, never kept.
   - The state file keeps who asked for the stop beside `stopped`, so the next daemon still names them (LIFE-15). A
     file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
