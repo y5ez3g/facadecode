@@ -142,7 +142,7 @@ Rust regular expressions.
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
 | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
-| `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
+| `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for, and `drawn_background_cursor` for a CLI that hides and parks the terminal cursor and draws a background caret cell (TERM-56) |
 | `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, visible controls and placeholders for a pasted message, and whether on Windows the paste goes as key-down records |
 | `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), for `launch` the options a start may hold only with a session ID (`needs_id`), and how the CLI takes a start prompt (`prompt`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
@@ -275,6 +275,10 @@ read every rule file, so a release never carries one that fails its checks.
 - A rule's `cli` is its file's name, and no two rules share a program.
 - Grok Build, Kiro and Qoder use `grok`, `kiro-cli` and `qoder` as their built-in keys and programs.
 - GitHub Copilot CLI uses `copilot` as its built-in key and program.
+- Kimi Code uses `kimi` as its built-in key and program, and reports its state with native OSC 7501
+  when `PI_PROGRAM_STATUS=1` is set in `launch.env` (its rule sets neither `status` nor `status_glyph`).
+  It hides and parks the terminal cursor and draws its caret as a background-colored space, which its
+  rule reads with `drawn_background_cursor` (TERM-56).
 - A rule file is checked as it is read. If any file fails, every rule name fails in `find`. A
   start selects a configured entry. An entry with the `custom` type supplies its own program.
 - No CLI name appears outside rules: what differs by CLI is in a rule file or behind a rules
@@ -391,7 +395,7 @@ a folder (`sessions.rs` and `sessions/history/`).
     head and tail windows, so later output does not hide a saved rename.
     Muse Code looks up an individual session's first prompt in its transcript when the index has
     no displayable title for it. The saved-session catalog reads the index.
-  - A session ID uses the CLI's native spelling. UUIDs are lowercase. OpenCode uses `ses_` followed by 1 to 64 letters and digits, Kiro V3 uses `sess_` followed by a lowercase UUID, and Devin names a session with lowercase words joined by hyphens, such as `pickled-fighter`, at most 64 characters.
+  - A session ID uses the CLI's native spelling. UUIDs are lowercase. OpenCode uses `ses_` followed by 1 to 64 letters and digits, Kiro V3 uses `sess_` followed by a lowercase UUID, Kimi Code uses `session_` followed by a UUID in lowercase (`session_<uuid>`), and Devin names a session with lowercase words joined by hyphens, such as `pickled-fighter`, at most 64 characters.
   - A session counts only once it is saved. If the file names a path that does not exist yet, it reads as no session, so a session the CLI has not saved cannot be resumed. This holds for every CLI.
   - A write goes to a temporary file that only its owner can read (base's `files::private_options`). The file is synced, then renamed over the session file, so a reader sees the old file or the new one, never part of either; the folder is synced through `files::sync_folder`.
   - On Windows a session variable's name is compared without case.
@@ -401,7 +405,7 @@ a folder (`sessions.rs` and `sessions/history/`).
 - **Interface:**
   - `facade hook` (`hooks.rs`):
     - `session_from_hook(input) -> Option<Option<Reported>>` reads a `SessionStart` hook's `session_id` and `transcript_path`. `session_from_title(input)` reads the `conversation_id` in Antigravity's title input. For both, `Some(None)` means no session is selected and `None` means leave the file alone.
-    - `session_from_prompt(cli, input) -> Option<Reported>` reads the main conversation's ID and transcript path from Qoder's `UserPromptSubmit` hook.
+    - `session_from_prompt(cli, input) -> Option<Reported>` reads the main conversation's ID and transcript path from Qoder's `UserPromptSubmit` hook. For Kimi it reads `session_id` from `UserPromptSubmit` (ignoring subagent payloads with `agent_id` and accepting steer prompts where `is_steer` is true), with `saved_in` from `transcript_path` when that is an absolute path and `None` otherwise, since Kimi's payload names none.
     - The reported session is then written with `write_session_file`.
     - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` checks the file name it is given.
     - `session_variable(cli)` finds the hook's own session.
@@ -419,8 +423,17 @@ a folder (`sessions.rs` and `sessions/history/`).
       id: &str, report: Option<&Path>) -> Result<Option<SavedSession>, ErrorBody>` finds the full
       canonical ID in the same native history. The daemon supplies the run's launch context and
       optional session report file on the machine that holds the record. A matching report can
-      locate the original Claude Code, Codex, Pi, Qoder or Oh My Pi transcript. The same native eligibility checks
+      locate the original Claude Code, Codex, Pi, Qoder or Oh My Pi transcript (Kimi's reports carry no
+      transcript path, so its history lookup uses the launch context). The same native eligibility checks
       apply, and the supplied launch context is used when the report cannot locate a session.
+    - Kimi history reads `$KIMI_CODE_HOME` or `~/.kimi-code` (START-67). Each `session_index.jsonl` row names
+      `sessionId` and `sessionDir`; the session's `state.json` supplies `id`, `cwd`, `title`, `lastPrompt`,
+      `createdAt` and `updatedAt` (epoch milliseconds) and `archived`. When `session_index.jsonl` is absent, the
+      reader scans `sessions/<workDirKey>/<sessionId>/state.json` instead. Only unarchived sessions whose
+      `state.json` ID is a canonical `session_<uuid>` matching the requested ID, if any, and whose `cwd` matches
+      the selected folder are returned. Malformed index lines, missing or oversized `state.json` files and
+      unreadable or mismatched records are skipped. `title` gives the display title, falling back to
+      `lastPrompt`, and `modified_at` is `updatedAt`, else `createdAt`.
     - Copilot uses `--config-dir`, `COPILOT_HOME` or the default `.copilot` directory in that
       order. The session directory and `workspace.yaml` must agree on the exact UUID, the
       workspace must match the launch folder, and the journal must show a persisted visible
@@ -448,9 +461,9 @@ session. It also defines the formats of Facade Framework's hooks.
   - Managed wiring puts `ManagedServer.args` into the run's MCP server arguments. The daemon
     supplies `--run-credential` with the token for that run. The wiring's debug output omits the
     command, environment and file contents.
-  - Managed instructions reach Muse Code through the run's own SessionStart hook, Pi through
-    its run extension, and Antigravity through its PreInvocation hook. Other managed clients
-    receive instructions from the MCP server. The Pi run extension registers its tools with
+  - Managed instructions reach Muse Code and Kimi Code through the runs' SessionStart hooks,
+    Pi through its run extension, and Antigravity through its PreInvocation hook. Other managed
+    clients receive instructions from the MCP server. The Pi run extension registers its tools with
     deferred exposure. The person's Pi configuration governs exposure for their own entries.
   - Facade Framework reads and changes only entries it wrote. A server is Facade Framework's when its program is `facade-mcp`, whatever its
     arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it starts with Facade Framework's
@@ -516,6 +529,25 @@ session. It also defines the formats of Facade Framework's hooks.
   - The daemon writes managed settings into the run's folder and retires the private Antigravity
     plugin with its run. Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1
     placed after the last run that uses it.
+  - Kimi runs read a private home overlay at `<run>/kimi-home` through `KIMI_CODE_HOME` (START-67).
+    Its `mcp.json` merges the person's user `mcpServers` with `facade` (`deferred: false`, the run's
+    `--run-credential` arguments, only `FACADE_HOME` in `env` and no `type`); `config.toml` keeps the
+    person's TOML settings, appends entries to `[[hooks]]` (two `SessionStart` entries for session reporting
+    and managed instructions, and one `UserPromptSubmit` entry for `facade hook session-prompt <file> kimi`),
+    adds `mcp__facade__*` to `permission.rules`, sets `[mcp].startup_wait_ms = 8000` and
+    sets `default_permission_mode = "manual"` when YOLO is off; `tui.toml` pins `tui_mode = "fullscreen"`
+    and `cache_expiry_hint = false` and sets `[upgrade].auto_install = false`. Because Kimi never shows
+    the model MCP server instructions, the instructions `SessionStart` hook runs
+    `facade hook instructions kimi` over `<run>/instructions.md` (`run_start_output` returns
+    `hookSpecificOutput.additionalContext`). `CommandLine::links` lists the `sessions` and `credentials`
+    links into `kimi-home` so preparation creates them before writing the overlay; `session_index.jsonl`
+    and `database/` are not linked because `--session` resume rebuilds the derived index from `sessions`.
+    Invalid source TOML or JSON and conflicting `facade` entries give `Tools::NotGiven` without touching the
+    person's files. The original `KIMI_CODE_HOME` travels in a private restoration variable and both
+    START-57 cleanup paths restore it before a nested launch. Because Kimi's `SessionStart` fires late for `/new`
+    (first prompt of the new session) and fires for `/fork` with the fork's ID while the TUI stays in the
+    original session, the `UserPromptSubmit` hook re-reports the active `session_id` on every prompt and
+    corrects the session file at the next prompt (START-67).
   - `remove_wiring_environment` takes the run's tools and session-reporting entries out of the
     environment Facade Framework uses to start another agent. It also removes Facade Framework's old OpenCode skill
     path from inherited inline configuration.
@@ -529,7 +561,8 @@ session. It also defines the formats of Facade Framework's hooks.
     Hooks already in `hooks.json` keep Codex's one-time review.
   - Each hook command is written in a form its CLI hands intact to the program that runs it
     (`formats::facade_hook`). The supported forms include encoded PowerShell for Codex and
-    Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
+    Muse Code, POSIX, and cmd.exe for Antigravity and for Kimi on Windows (where Kimi runs hooks
+    through cmd.exe), with either `facade` or `facade.exe` as the program.
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
     `FACADE_AGENT` and `FACADE_HOME` in its `instructions`, `session-start` and `approve` hooks.
   - On Windows, the person's own Antigravity title command, when enabled, goes into Facade Framework's
@@ -549,6 +582,9 @@ session. It also defines the formats of Facade Framework's hooks.
 - Rules builds configuration in memory and locates the files it reads from the environment and
   folders the caller supplies.
 - **Interface:**
+  - `CommandLine::links(environment) -> Vec<(String, PathBuf)>` names each run-relative directory link and
+    its target folder, for Kimi's `kimi-home/sessions` and `kimi-home/credentials`; preparation passes them
+    to `RunFiles`, which links them before writing the overlay files (SEC-48).
   - `wire_managed(cli, &ManagedServer, env)` builds the wiring, tools disposition and
     credential flag for both start and resume. The rest of composition uses
     `report_session(cli, &mut Wiring, &SessionReport, server) -> bool`,

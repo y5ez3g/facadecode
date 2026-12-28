@@ -216,7 +216,7 @@ impl Plan {
         // ENG-24: only the four explicit flower entries may start a CLI in this test home.
         for name in [
             "claude", "codex", "opencode", "pi", "agy", "muse", "devin", "grok", "kiro-cli",
-            "qoder", "omp", "copilot",
+            "qoder", "omp", "copilot", "kimi",
         ] {
             clis.insert(name.into(), json!({"enabled": false}));
         }

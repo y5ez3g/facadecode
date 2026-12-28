@@ -768,7 +768,7 @@ fn run_two_sites(guarded: Option<usize>) -> (Value, [TestHome; 2]) {
     let mut settings = serde_json::Map::new();
     for name in [
         "claude", "codex", "opencode", "pi", "agy", "muse", "devin", "grok", "kiro-cli", "qoder",
-        "omp", "copilot",
+        "omp", "copilot", "kimi",
     ] {
         settings.insert(name.into(), json!({"enabled": false}));
     }

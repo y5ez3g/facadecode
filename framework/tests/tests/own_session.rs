@@ -27,8 +27,16 @@ struct Run {
 impl Run {
     /// Starts `cli` as `worker` with `words`; the CLI got them unchanged, among its arguments.
     fn start(cli: &str, words: &[&str]) -> (Run, Vec<String>) {
+        Self::start_entry(
+            cli,
+            words,
+            json!({ "type": cli, "program": test_binaries().fakecli }),
+        )
+    }
+
+    fn start_entry(cli: &str, words: &[&str], cli_entry: Value) -> (Run, Vec<String>) {
         let home = TestHome::new(&format!("own-{cli}"));
-        let entry = json!({ "clis": { cli: { "type": cli, "program": test_binaries().fakecli } } });
+        let entry = json!({ "clis": { cli: cli_entry } });
         std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
         let run = Run {
             args: home.folder().join("launch.args"),
@@ -87,6 +95,11 @@ impl Run {
 
     /// Reports `session` as the CLI's session-start hook does, into the run's session file.
     fn report(&self, session: &str) {
+        self.write_report(session);
+        self.records(session);
+    }
+
+    fn write_report(&self, session: &str) {
         let runs = self.home.path.join("framework/runs/a1");
         let run = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
         let mut hook = self
@@ -106,7 +119,6 @@ impl Run {
             .write_all(input.to_string().as_bytes())
             .unwrap();
         assert!(hook.wait().unwrap().success());
-        self.records(session);
     }
 
     fn records(&self, session: &str) {
@@ -243,6 +255,42 @@ fn pi_resumes_after_its_own_continue() {
     let (run, _) = Run::start("pi", &["--continue", "--thinking", "high"]);
     run.report(REPORTED);
     run.resumes(&["--thinking", "high"], REPORTED, &["--session", REPORTED]);
+}
+
+/// START-64: Kimi's own `-S` choice gives way on resume to `--session` with the reported session.
+#[test]
+fn kimi_resumes_after_its_own_session_option() {
+    let chosen = format!("session_{CHOSEN}");
+    let reported = format!("session_{REPORTED}");
+    let (run, _) = Run::start_entry(
+        "kimi",
+        &["-S", &chosen, "--no-alt-screen"],
+        json!({
+            "type": "kimi", "program": test_binaries().fakecli,
+            "env": { "FAKECLI_STATUS": "1" },
+        }),
+    );
+    // Kimi reads its MCP server from the overlay's mcp.json rather than an argument, so the test
+    // opens that server as the CLI would to keep Facade's tools connected.
+    let runs = run.home.path.join("framework/runs/a1");
+    let folder = std::fs::read_dir(&runs)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mcp: Value = facade_scenarios::serde_json::from_str(
+        &std::fs::read_to_string(folder.join("kimi-home/mcp.json")).unwrap(),
+    )
+    .unwrap();
+    let relay = mcp_command(&mcp, &run.home.path, |program| run.home.command(program)).unwrap();
+    let tools = McpTestClient::spawn(&run.home, relay);
+    run.write_report(&reported);
+    // The session follower reads again on the CLI's next output; a redraw gives it one.
+    type_raw(&mut connect(&run.home), "worker", " ");
+    run.records(&reported);
+    run.resumes(&["--no-alt-screen"], &reported, &["--session", &reported]);
+    drop(tools);
 }
 
 #[test]

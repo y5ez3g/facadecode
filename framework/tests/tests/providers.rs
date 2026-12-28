@@ -4,6 +4,7 @@
 //! session saved outside Facade Framework. The stand-in reads what the run was given where its CLI reads it
 //! and starts nothing when that is missing.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -954,7 +955,7 @@ fn each_cli_is_listed_under_its_name() {
     let earlier = ["claude", "codex", "agy", "muse", "opencode", "pi"];
     assert_eq!(
         listed,
-        [&earlier[..], &names[..], &["copilot"]].concat(),
+        [&earlier[..], &names[..], &["copilot", "kimi"]].concat(),
         "in this order"
     );
     // What a model reads of the CLIs it can start.
@@ -1017,6 +1018,254 @@ fn shell_refuses_retired_built_in_cli_names() {
             "{error}"
         );
     }
+}
+
+/// Reads a JSON file the fake CLI writes atomically by renaming it away first.
+fn take_kimi_json(file: &Path) -> Value {
+    let taken = file.with_extension("taken");
+    let mut found = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            if std::fs::rename(file, &taken).is_err() {
+                return false;
+            }
+            if let Ok(text) = std::fs::read_to_string(&taken)
+                && let Ok(value) = facade_scenarios::serde_json::from_str::<Value>(&text)
+            {
+                found = Some(value);
+                let _ = std::fs::remove_file(&taken);
+                return true;
+            }
+            false
+        }),
+        "fake CLI did not write JSON to {}",
+        file.display()
+    );
+    found.unwrap()
+}
+
+/// Runs a Kimi hook command with the CLI's environment and standard input.
+fn run_kimi_hook(home: &TestHome, command: &str, input: &Value) -> std::process::Output {
+    #[cfg(unix)]
+    let mut shell = {
+        let mut shell = std::process::Command::new("/bin/sh");
+        shell.args(["-c", command]);
+        shell
+    };
+    #[cfg(windows)]
+    let mut shell = {
+        use std::os::windows::process::CommandExt;
+        let mut shell = std::process::Command::new("cmd.exe");
+        shell.arg("/C").raw_arg(command);
+        shell
+    };
+    shell
+        .envs(home.isolating_env())
+        .env("FACADE_HOME", &home.path);
+    let mut child = shell
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Kimi Code's normal managed path with the test CLI in its place (SET-6, SET-7, START-11,
+/// START-20, START-67, SEC-2, SEC-18, SEC-48): canonical discovery, the run-private home overlay,
+/// links back to the person's sessions and credentials, MCP tools through the overlay server with
+/// its run token, the SessionStart hook's session report, and resume with `--session`.
+#[test]
+fn kimi_starts_with_its_overlay_connects_tools_and_resumes_its_session() {
+    const KIMI_ID: &str = "session_15cf782b-f01d-4725-ae82-acbc533080b3";
+    let home = TestHome::new("kimi-provider");
+    let args_file = home.folder().join("kimi.args");
+    let env_file = home.folder().join("kimi.env");
+    let user = home.user_home().join(".kimi-code");
+    std::fs::create_dir_all(user.join("sessions")).unwrap();
+    std::fs::create_dir_all(user.join("credentials")).unwrap();
+    std::fs::write(user.join("sessions/marker.txt"), b"session marker").unwrap();
+    std::fs::write(user.join("credentials/marker.txt"), b"credential marker").unwrap();
+    let own_files = [
+        (
+            "config.toml",
+            "default_model = \"own-model\"\n[ui]\ntheme = \"dark\"\n",
+        ),
+        (
+            "mcp.json",
+            r#"{"mcpServers":{"own-server":{"command":"own-mcp","args":["--serve"]}}}"#,
+        ),
+        ("tui.toml", "[upgrade]\nauto_install = true\n"),
+    ];
+    for (name, text) in own_files {
+        std::fs::write(user.join(name), text).unwrap();
+    }
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "yolo": true, "clis": { "kimi": {
+            "program": test_binaries().fakecli, "model": "kimi-test-model",
+            "env": {
+                "FAKECLI_ARGS": args_file, "FAKECLI_ENV": env_file, "FAKECLI_STATUS": "1",
+                "FAKECLI_ENV_KEYS": "KIMI_CODE_HOME,KIMI_CODE_NO_AUTO_UPDATE,KIMI_CODE_TRUST_WORKSPACE,KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION,PI_PROGRAM_STATUS",
+            },
+        } } })
+        .to_string(),
+    )
+    .unwrap();
+
+    home.run_facade_ok(&["start", "-d", "--name", "ada", "kimi"]);
+    let args: Vec<String> =
+        facade_scenarios::serde_json::from_value(take_kimi_json(&args_file)).unwrap();
+    let env = take_kimi_json(&env_file);
+    assert_eq!(words_found(&args, &["--auto"]), 1, "{args:?}");
+    assert_eq!(option_value(&args, "--model"), Some("kimi-test-model"));
+    assert!(
+        !args
+            .iter()
+            .any(|word| word == "-p" || word == "--prompt" || word == "--yolo"),
+        "{args:?}"
+    );
+    assert_eq!(env["KIMI_CODE_NO_AUTO_UPDATE"], "1");
+    assert_eq!(env["KIMI_CODE_TRUST_WORKSPACE"], "1");
+    assert_eq!(env["KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION"], "0");
+    assert_eq!(env["PI_PROGRAM_STATUS"], "1");
+
+    let overlay = PathBuf::from(env["KIMI_CODE_HOME"].as_str().unwrap());
+    assert_eq!(overlay.file_name().unwrap(), "kimi-home");
+    in_run_folder(overlay.parent().unwrap(), &home.path)
+        .expect("KIMI_CODE_HOME is in the run folder");
+    assert_eq!(home.agent_from_watch("ada").unwrap()["cli"], "kimi");
+    let inspected = home.inspect_agent("ada");
+    assert_eq!(inspected["rule"], "kimi", "{inspected}");
+
+    let config: toml::Table = std::fs::read_to_string(overlay.join("config.toml"))
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(config["default_model"].as_str(), Some("own-model"));
+    assert_eq!(config["ui"]["theme"].as_str(), Some("dark"));
+    assert!(
+        config["permission"]["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["decision"].as_str() == Some("allow")
+                && rule["pattern"].as_str() == Some("mcp__facade__*")),
+        "{config}"
+    );
+    let session_hook = config["hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|hook| hook["event"].as_str() == Some("SessionStart"))
+        .filter_map(|hook| hook["command"].as_str())
+        .find(|command| command.contains("session-start"))
+        .expect("Kimi's SessionStart reporting hook")
+        .to_owned();
+    let mcp_text = std::fs::read_to_string(overlay.join("mcp.json")).unwrap();
+    let mcp: Value = facade_scenarios::serde_json::from_str(&mcp_text).unwrap();
+    assert_eq!(mcp["mcpServers"]["own-server"]["command"], "own-mcp");
+    let server = &mcp["mcpServers"]["facade"];
+    assert_eq!(server["deferred"], json!(false), "{server}");
+    assert!(server.get("type").is_none(), "{server}");
+    assert_eq!(
+        server["env"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["FACADE_HOME"]
+    );
+    assert!(
+        server["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "--run-credential"),
+        "{server}"
+    );
+
+    std::fs::write(overlay.join("sessions/through-link.txt"), b"linked write").unwrap();
+    assert_eq!(
+        std::fs::read(user.join("sessions/through-link.txt")).unwrap(),
+        b"linked write"
+    );
+    assert!(overlay.join("credentials/marker.txt").is_file());
+
+    let relay = mcp_command(&mcp, &home.path, |program| home.command(program)).unwrap();
+    let mut tools = McpTestClient::spawn(&home, relay);
+    assert!(
+        wait_until(secs(15), || home
+            .agent_from_watch("ada")
+            .is_some_and(|row| row["tools_state"] == "available")),
+        "{}",
+        home.inspect_agent("ada")
+    );
+    let reply = tools.call("list_agents", json!({}));
+    assert_eq!(reply["status"], "success", "{reply}");
+    assert!(reply.to_string().contains("ada"), "{reply}");
+    let input =
+        json!({ "hook_event_name": "SessionStart", "session_id": KIMI_ID, "source": "startup" });
+    let hooked = run_kimi_hook(&home, &session_hook, &input);
+    assert!(
+        hooked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&hooked.stderr)
+    );
+    type_raw(&mut connect(&home), "ada", " ");
+    assert!(
+        wait_until(secs(30), || home
+            .agent_from_watch("ada")
+            .is_some_and(|row| row["session"] == KIMI_ID)),
+        "{}",
+        home.inspect_agent("ada")
+    );
+    let (_, status) = tools.close(secs(10));
+    assert!(status.success());
+
+    let first_pid = home.agent_from_watch("ada").unwrap()["pid"].clone();
+    home.run_facade_ok(&["stop", "ada"]);
+    home.wait_for_agent_end("ada");
+    home.run_facade_ok(&["resume", "-d", "ada"]);
+    let resumed: Vec<String> =
+        facade_scenarios::serde_json::from_value(take_kimi_json(&args_file)).unwrap();
+    assert_eq!(
+        words_found(&resumed, &["--session", KIMI_ID]),
+        1,
+        "{resumed:?}"
+    );
+    assert_eq!(option_value(&resumed, "--model"), Some("kimi-test-model"));
+    assert_eq!(words_found(&resumed, &["--auto"]), 1);
+    assert!(wait_until(secs(30), || {
+        let row = home.agent_from_watch("ada").unwrap_or_default();
+        row["pid"] != first_pid && row["session"] == KIMI_ID
+    }));
+
+    home.run_facade_ok(&["stop", "ada"]);
+    home.wait_for_agent_end("ada");
+    home.remove_agent("ada");
+    for (name, text) in own_files {
+        assert_eq!(std::fs::read_to_string(user.join(name)).unwrap(), *text);
+    }
+    assert_eq!(
+        std::fs::read(user.join("sessions/marker.txt")).unwrap(),
+        b"session marker"
+    );
+    assert_eq!(
+        std::fs::read(user.join("credentials/marker.txt")).unwrap(),
+        b"credential marker"
+    );
+    assert_eq!(
+        std::fs::read(user.join("sessions/through-link.txt")).unwrap(),
+        b"linked write"
+    );
 }
 
 #[test]

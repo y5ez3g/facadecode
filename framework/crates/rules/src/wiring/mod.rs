@@ -25,7 +25,9 @@ pub use muse::MuseEffort;
 #[cfg(windows)]
 pub(crate) use muse::check_muse_launch;
 pub(crate) use muse::muse_effort_error;
+mod kimi;
 mod kiro;
+pub(crate) use kimi::links as kimi_directory_links;
 mod omp;
 mod plugin;
 mod project_entry;
@@ -206,8 +208,9 @@ pub(crate) fn wire_managed(
     environment: &BTreeMap<String, String>,
     resume: Option<&str>,
     saved_profile: &dyn Fn() -> Option<String>,
-    startup_folder: Option<&Path>,
+    policy: crate::compose::LaunchPolicy<'_>,
 ) -> Result<Option<ManagedWiring>, String> {
+    let startup_folder = policy.startup_folder();
     let cli = rule.cli.as_str();
     let server = &managed.server;
     let pi_configured = cli == "pi" && conflicts::pi_has_server(server.cwd, environment)?;
@@ -286,6 +289,10 @@ pub(crate) fn wire_managed(
             uses_credential,
         ),
         "omp" => (omp::tools(server, &entry), uses_credential),
+        "kimi" => (
+            kimi::tools(server, &entry, environment, policy.yolo.is_some())?,
+            uses_credential,
+        ),
         #[cfg(any(debug_assertions, feature = "perf"))]
         "fake" => (run_tools::fake_run(server, &entry), uses_credential),
         _ => return Ok(None),
@@ -312,6 +319,9 @@ pub(crate) fn report_session(
     let Some(session) = session else {
         return false;
     };
+    if cli == "kimi" {
+        return kimi::report(wiring, session);
+    }
     match cli {
         "muse" => {
             let variables = server
@@ -398,12 +408,16 @@ pub(crate) fn remove_wiring_environment(cli: &str, env: &mut BTreeMap<String, St
     if cli == "devin" {
         devin::restore_config_home(env);
     }
+    if cli == "kimi" {
+        kimi::restore_home(env);
+    }
 }
 
 /// START-57: Restores the caller's configuration before a Shell launch uses its environment.
 pub fn restore_config_environment(env: &mut BTreeMap<String, String>) {
     devin::restore_config_home(env);
     copilot::unwire(env);
+    kimi::restore_home(env);
 }
 
 /// Whether wiring can set this exact variable and value for a run alone ([`Wiring::launch_env`]),
@@ -416,7 +430,7 @@ pub(crate) fn is_launch_switch(name: &str, value: &str) -> bool {
 pub(crate) fn reports_sessions(cli: &str) -> bool {
     [
         "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "kiro-cli", "qoder", "omp",
-        "copilot", "fake",
+        "copilot", "kimi", "fake",
     ]
     .contains(&cli)
 }

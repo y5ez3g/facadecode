@@ -9,6 +9,7 @@ use super::projection;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 const AUTOMATIC_TRUST: &str = "automatic-trust";
+const KIMI_OVERLAY: &str = "kimi-home";
 /// Why the run's project entry could not be added as it started.
 const ENTRY_REFUSED: &str = "entry-refused";
 
@@ -18,6 +19,7 @@ pub(crate) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,
+    links: Vec<(String, PathBuf)>,
 }
 
 impl RunFiles {
@@ -45,11 +47,44 @@ impl RunFiles {
         self.contents = contents;
     }
 
+    pub(super) fn set_links(&mut self, links: Vec<(String, PathBuf)>) {
+        self.links = links;
+    }
+
     pub(super) fn create(&self) -> anyhow::Result<()> {
         let Some(at) = &self.folder else {
             return Ok(());
         };
         private_folder(at)?;
+        for (name, target) in &self.links {
+            let relative = Path::new(name);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            {
+                anyhow::bail!("link path {name} does not stay inside the run folder");
+            }
+            let link = at.join(relative);
+            if let Some(parent) = link.parent().filter(|parent| *parent != at) {
+                private_folder(parent)?;
+            }
+            private_folder(target).map_err(|error| {
+                anyhow::anyhow!("could not create link target {}: {error}", target.display())
+            })?;
+            if std::fs::symlink_metadata(&link).is_ok() {
+                facade_base::files::remove_directory_link(&link).map_err(|error| {
+                    anyhow::anyhow!("could not replace link {}: {error}", link.display())
+                })?;
+            }
+            facade_base::files::create_directory_link(target, &link).map_err(|error| {
+                anyhow::anyhow!(
+                    "could not link {} to {}: {error}",
+                    link.display(),
+                    target.display()
+                )
+            })?;
+        }
         if let Some(session) = &self.session {
             let path = session_file(at);
             let reported = session.as_deref().map(facade_rules::Reported::saved);
@@ -85,6 +120,24 @@ impl RunFiles {
 }
 
 pub(super) fn retire_run_files(run: &Path) {
+    // SEC-48: unlink directory links first, touching only the link objects. Ordinary overlay files
+    // refuse with InvalidInput and stay as ordinary run files until the run folder is removed.
+    if let Ok(entries) = std::fs::read_dir(run.join(KIMI_OVERLAY)) {
+        for entry in entries.flatten() {
+            match facade_base::files::remove_directory_link(&entry.path()) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+                Err(error) => facade_base::log::write(
+                    "daemon",
+                    "warn",
+                    &format!(
+                        "could not remove the directory link at {}: {error}",
+                        entry.path().display()
+                    ),
+                ),
+            }
+        }
+    }
     if let Err(error) = projection::retire(run) {
         facade_base::log::write(
             "daemon",
@@ -321,6 +374,98 @@ mod tests {
         remove(&runs, "a1").unwrap();
         remove(&runs, "a1").unwrap();
         assert!(!runs.join("a1").exists());
+        std::fs::remove_dir_all(&runs).unwrap();
+    }
+
+    /// SEC-48: retiring, removing and recovering a run unlinks its directory links without ever
+    /// deleting a session or credential target or what the run wrote through the link.
+    #[test]
+    fn run_links_leave_target_markers_intact_on_retirement_and_removal() {
+        let root = crate::test_folder::TestFolder::new("run-link-targets");
+        let runs = root.join("runs");
+        let sessions = root.join("person-kimi/sessions");
+        let credentials = root.join("person-kimi/credentials");
+        for target in [&sessions, &credentials] {
+            std::fs::create_dir_all(target.join("nested")).unwrap();
+            std::fs::write(target.join("marker.txt"), b"keep me").unwrap();
+            std::fs::write(target.join("nested/keep.txt"), b"nested").unwrap();
+        }
+        let links = vec![
+            ("kimi-home/sessions".to_string(), sessions.clone()),
+            ("kimi-home/credentials".to_string(), credentials.clone()),
+        ];
+        let contents = vec![
+            (
+                "kimi-home/config.toml".to_string(),
+                "default_model = \"m\"\n".to_string(),
+            ),
+            ("kimi-home/mcp.json".to_string(), "{}".to_string()),
+        ];
+        let check_targets = || {
+            for target in [&sessions, &credentials] {
+                assert_eq!(
+                    std::fs::read(target.join("marker.txt")).unwrap(),
+                    b"keep me",
+                    "{}",
+                    target.display()
+                );
+                assert!(target.join("nested/keep.txt").is_file());
+                assert!(target.join("written-through.json").is_file());
+            }
+        };
+
+        // Retirement removes the link objects and keeps the targets, then removal removes the run.
+        let mut retired = RunFiles::new(&runs, "a1");
+        retired.fill(None, contents.clone());
+        retired.set_links(links.clone());
+        retired.create().unwrap();
+        let retired_path = retired.path().to_path_buf();
+        assert!(std::fs::symlink_metadata(retired_path.join("kimi-home/sessions")).is_ok());
+        assert_eq!(
+            std::fs::read_to_string(retired_path.join("kimi-home/sessions/marker.txt")).unwrap(),
+            "keep me"
+        );
+        std::fs::write(
+            retired_path.join("kimi-home/sessions/written-through.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(
+            retired_path.join("kimi-home/credentials/written-through.json"),
+            "{}",
+        )
+        .unwrap();
+        retire_run_files(&retired_path);
+        assert!(!retired_path.join("kimi-home/sessions").exists());
+        assert!(std::fs::symlink_metadata(retired_path.join("kimi-home/sessions")).is_err());
+        check_targets();
+        remove(&runs, "a1").unwrap();
+        assert!(!runs.join("a1").exists());
+        check_targets();
+
+        // Direct removal, and recovery of an unrecorded run, also leave every target intact.
+        let mut direct = RunFiles::new(&runs, "a2");
+        direct.fill(None, contents);
+        direct.set_links(links);
+        direct.create().unwrap();
+        std::fs::write(
+            direct
+                .path()
+                .join("kimi-home/sessions/written-through.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::write(
+            direct
+                .path()
+                .join("kimi-home/credentials/written-through.json"),
+            "{}",
+        )
+        .unwrap();
+        discard_unrecorded(&runs, &HashSet::new()).unwrap();
+        assert!(!runs.join("a2").exists());
+        check_targets();
+
         std::fs::remove_dir_all(&runs).unwrap();
     }
 }

@@ -1567,6 +1567,28 @@ impl<'a> Screen<'a> {
                     }
                     return self.in_frame(frame, untouched_input, true);
                 }
+                if let InputRule::Frame(frame) = rule
+                    && frame.drawn_background_cursor
+                {
+                    // TERM-56: the terminal cursor stays hidden and parked outside the frame;
+                    // the CLI's drawn background caret places the input box.
+                    if frame.menus_overlay_frame
+                        && let Some(menu) = self.read_menu("the terminal cursor is hidden")
+                    {
+                        return menu;
+                    }
+                    if let Some(caret) = self.background_caret(frame) {
+                        self.cursor = caret;
+                        return self.in_frame(frame, untouched_input, false);
+                    }
+                    // A uniform background band merges the caret into its row: the prompt row
+                    // still anchors the frame, and in_frame reads its own open-border rules.
+                    if let Some(prompt_row) = self.band_merged_prompt_row(frame) {
+                        self.cursor = (frame.indent + 2, prompt_row);
+                        return self.in_frame(frame, untouched_input, false);
+                    }
+                    return self.elsewhere("no single background caret cell in the input frame");
+                }
                 return Reading {
                     cause: Some(UnknownCause::NoCursor),
                     ..self.elsewhere(format!(
@@ -1639,6 +1661,120 @@ impl<'a> Screen<'a> {
         self.row(y)
             .iter()
             .any(|cell| cell.column == column && cell.inverse)
+    }
+
+    fn input_prompt_at(&self, frame: &Frame, y: usize) -> bool {
+        let gap = frame.indent + 1;
+        let glyph = self.char(y, frame.indent);
+        all_space(self.row(y).get(..frame.indent).unwrap_or(self.row(y)))
+            && (glyph == frame.prompt || frame.alternate_prompt.as_deref() == Some(glyph))
+            && (self.char(y, gap) == frame.gap || all_space(self.from(y, gap)))
+    }
+
+    /// The unique blank cell on a non-default background that stands out from its neighbors
+    /// horizontally inside a frame's input rows and side margins, where a CLI with
+    /// `drawn_background_cursor` draws its caret (TERM-56). Highlighted text and full-width
+    /// background bands do not qualify, and none is guessed when more than one cell qualifies.
+    fn background_caret(&self, frame: &Frame) -> Option<(usize, usize)> {
+        let below_rule = match &frame.scrolled {
+            Scrolled::Rules(marks) => Some(&marks.below),
+            _ => None,
+        };
+        let is_lower = |y: usize| {
+            frame.lower.is_match(&self.lines[y])
+                || below_rule.is_some_and(|pattern| counted(pattern, &self.lines[y]).is_some())
+        };
+        let mut rows: Vec<(usize, usize)> = Vec::new();
+        for top in (0..self.height()).filter(|&y| frame.upper.is_match(&self.lines[y])) {
+            let right = self
+                .row(top)
+                .iter()
+                .rfind(|cell| draws(cell))
+                .map_or(self.cols, |cell| cell.column);
+            let bottom = (top + 1..self.height())
+                .find(|&y| is_lower(y) || !self.wrapped(y))
+                .unwrap_or(self.height());
+            for y in top + 1..bottom {
+                if self.wrapped(y) {
+                    rows.push((y, right));
+                }
+            }
+        }
+        // An upper rule replaced by a blank row still leaves the prompt row itself.
+        let last_margin = self.cols.saturating_sub(1);
+        for y in (0..self.height()).filter(|&y| self.input_prompt_at(frame, y)) {
+            rows.push((y, last_margin));
+        }
+        rows.sort_unstable();
+        let mut carets = Vec::new();
+        for (y, right) in rows {
+            let cells = self.row(y);
+            for (index, cell) in cells.iter().enumerate() {
+                if cell.column < frame.indent + 2
+                    || cell.column >= right
+                    || cell.background.is_none()
+                    || cell.inverse
+                    || cell.text() != " "
+                {
+                    continue;
+                }
+                let left_bg = index
+                    .checked_sub(1)
+                    .and_then(|i| cells.get(i))
+                    .and_then(|c| c.background);
+                let right_bg = cells.get(index + 1).and_then(|c| c.background);
+                if left_bg != cell.background && right_bg != cell.background {
+                    carets.push((cell.column, y));
+                }
+            }
+        }
+        carets.sort_unstable();
+        carets.dedup();
+        (carets.len() == 1).then(|| carets[0])
+    }
+
+    /// The prompt row of the lowest bordered frame where most of the row's interior shares one
+    /// background: a background band swallowed the caret's own color, so the prompt's start stands
+    /// for an empty input and any text after it still reads as a draft (TERM-56).
+    fn band_merged_prompt_row(&self, frame: &Frame) -> Option<usize> {
+        let below_rule = match &frame.scrolled {
+            Scrolled::Rules(marks) => Some(&marks.below),
+            _ => None,
+        };
+        (0..self.height()).rev().find(|&y| {
+            if y == 0 || !self.input_prompt_at(frame, y) {
+                return false;
+            }
+            let bordered = frame.upper.is_match(&self.lines[y - 1])
+                || (y + 1..self.height())
+                    .take(2)
+                    .any(|r| frame.lower.is_match(&self.lines[r]))
+                || below_rule.is_some_and(|p| {
+                    (y + 1..self.height())
+                        .take(2)
+                        .any(|r| counted(p, &self.lines[r]).is_some())
+                });
+            let cells = self.row(y);
+            let interior: Vec<_> = cells
+                .iter()
+                .filter(|c| c.column >= frame.indent && c.column + 1 < self.cols)
+                .collect();
+            let first_bg = cells
+                .iter()
+                .find(|c| c.column == frame.indent + 2)
+                .and_then(|c| c.background);
+            let banded = first_bg
+                .filter(|bg| {
+                    interior
+                        .iter()
+                        .filter(|c| c.background == Some(*bg))
+                        .count()
+                        * 2
+                        > interior.len()
+                })
+                .is_some();
+            bordered && banded
+        })
     }
 
     /// MSG-36, MSG-37: where the caret ends a complete draft whose last row is `last`, `Some(0)`
@@ -1976,13 +2112,7 @@ impl<'a> Screen<'a> {
         }
         let blank_prefix = |y, width| all_space(self.row(y).get(..width).unwrap_or(self.row(y)));
         let wrapped = |y| blank_prefix(y, column);
-        let prompt_at = |y: usize| {
-            let gap = frame.indent + 1;
-            let glyph = self.char(y, frame.indent);
-            blank_prefix(y, frame.indent)
-                && (glyph == frame.prompt || frame.alternate_prompt.as_deref() == Some(glyph))
-                && (self.char(y, gap) == frame.gap || all_space(self.from(y, gap)))
-        };
+        let prompt_at = |y: usize| self.input_prompt_at(frame, y);
         let (row_marks, rule_marks) = match &frame.scrolled {
             Scrolled::Rows(marks) => (Some(marks), None),
             Scrolled::Rules(marks) => (None, Some(marks)),

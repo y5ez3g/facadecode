@@ -10,9 +10,9 @@ use facade_scenarios::*;
 
 use super::{real, record, settings};
 
-const CLIS: [&str; 12] = [
+const CLIS: [&str; 13] = [
     "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-    "omp", "copilot",
+    "omp", "copilot", "kimi",
 ];
 const UPDATER_KEYS: [&str; 6] = [
     "DISABLE_AUTOUPDATER",
@@ -45,6 +45,11 @@ impl Capture {
                 "PI_SKIP_VERSION_CHECK",
                 "OPENCODE_CONFIG_CONTENT",
                 "LAUNCH_QA_MARKER",
+                "KIMI_CODE_HOME",
+                "KIMI_CODE_NO_AUTO_UPDATE",
+                "KIMI_CODE_TRUST_WORKSPACE",
+                "KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION",
+                "PI_PROGRAM_STATUS",
             ],
         ]
         .concat()
@@ -135,7 +140,7 @@ fn check_cli(
         "claude" | "agy" => &["--dangerously-skip-permissions"][..],
         "codex" => &["--dangerously-bypass-approvals-and-sandbox"],
         "muse" => &["--disable-approval", "--disable-sandbox"],
-        "opencode" => &["--auto"],
+        "opencode" | "kimi" => &["--auto"],
         _ => &[],
     };
     for &flag in work {
@@ -334,6 +339,76 @@ fn check_cli(
             );
         }
         "copilot" => {}
+        "kimi" => {
+            assert!(!has("--yolo") && !has("-p") && !has("--prompt"), "{args:?}");
+            assert_eq!(env["KIMI_CODE_NO_AUTO_UPDATE"].as_str(), Some("1"));
+            assert_eq!(env["KIMI_CODE_TRUST_WORKSPACE"].as_str(), Some("1"));
+            assert_eq!(
+                env["KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION"].as_str(),
+                Some("0")
+            );
+            assert_eq!(env["PI_PROGRAM_STATUS"].as_str(), Some("1"));
+            let overlay = PathBuf::from(env["KIMI_CODE_HOME"].as_str().expect("KIMI_CODE_HOME"));
+            assert_eq!(overlay.file_name().unwrap(), "kimi-home");
+            let config: toml::Table = std::fs::read_to_string(overlay.join("config.toml"))
+                .expect("the overlay config.toml")
+                .parse::<toml::Table>()
+                .unwrap();
+            assert_eq!(
+                config
+                    .get("default_permission_mode")
+                    .and_then(toml::Value::as_str),
+                (!yolo).then_some("manual")
+            );
+            assert_eq!(config["mcp"]["startup_wait_ms"].as_integer(), Some(8000));
+            assert!(
+                config["permission"]["rules"]
+                    .as_array()
+                    .is_some_and(|rules| rules
+                        .iter()
+                        .any(|rule| rule["decision"].as_str() == Some("allow")
+                            && rule["pattern"].as_str() == Some("mcp__facade__*"))),
+                "{config}"
+            );
+            let hooks = config["hooks"].as_array().expect("Kimi hooks");
+            assert!(
+                hooks.iter().any(|hook| {
+                    hook["event"].as_str() == Some("SessionStart")
+                        && hook["command"]
+                            .as_str()
+                            .is_some_and(|c| c.contains("session-start"))
+                }) && hooks
+                    .iter()
+                    .any(|hook| { hook["event"].as_str() == Some("UserPromptSubmit") }),
+                "{hooks:?}"
+            );
+            let mcp: Value = serde_json::from_str(
+                &std::fs::read_to_string(overlay.join("mcp.json")).expect("the overlay mcp.json"),
+            )
+            .unwrap();
+            let server = &mcp["mcpServers"]["facade"];
+            assert_eq!(server["deferred"], json!(false), "{server}");
+            assert!(server.get("type").is_none(), "{server}");
+            assert!(
+                server["args"].as_array().is_some_and(|args| {
+                    args.iter()
+                        .any(|arg| arg.as_str() == Some("--run-credential"))
+                }),
+                "{server}"
+            );
+            let server_env = server["env"].as_object().expect("the server's env");
+            assert_eq!(
+                server_env.keys().map(String::as_str).collect::<Vec<_>>(),
+                ["FACADE_HOME"]
+            );
+            let tui: toml::Table = std::fs::read_to_string(overlay.join("tui.toml"))
+                .expect("the overlay tui.toml")
+                .parse::<toml::Table>()
+                .unwrap();
+            assert_eq!(tui["tui_mode"].as_str(), Some("fullscreen"));
+            assert_eq!(tui["cache_expiry_hint"].as_bool(), Some(false));
+            assert_eq!(tui["upgrade"]["auto_install"].as_bool(), Some(false));
+        }
         _ => unreachable!(),
     }
 }

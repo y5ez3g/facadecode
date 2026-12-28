@@ -45,14 +45,18 @@ pub fn view_of(screen: &Value) -> ScreenView {
             while index < chars.len() || column < cols {
                 let text = chars.get(index).cloned().unwrap_or_else(|| " ".into());
                 let width = UnicodeWidthStr::width(text.as_str()).max(1);
-                cells.push(VisibleCell::new(
+                let mut cell = VisibleCell::new(
                     &text,
                     column,
                     within(&row["bold"], index),
                     within(&row["dim"], index),
                     within(&row["inverse"], index),
                     within(&row["colored"], index),
-                ));
+                );
+                if within(&row["background"], index) {
+                    cell.background = Some(1);
+                }
+                cells.push(cell);
                 column += width;
                 index += 1;
             }

@@ -2318,6 +2318,108 @@ fn every_builtin_describes_the_launch_it_composes() {
 }
 
 #[test]
+fn kimi_composes_overlay_auto_and_reused_notes() {
+    // SET-6, SEC-2, START-20, START-67, MSG-34: the run gets its private Kimi home overlay,
+    // --auto only with YOLO, and launch notes built from already approved sentences.
+    let home_env = [("HOME", "/nowhere/home"), ("USERPROFILE", "/nowhere/home")];
+    let person = launch("kimi", &[], &home_env);
+    assert_eq!(person.tools, Tools::Injected);
+    assert!(person.captures && person.uses_run_credential);
+    assert!(!person.command.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "--auto" | "--yolo" | "-y" | "-p" | "--prompt"
+        )
+    }));
+    assert!(
+        person
+            .env
+            .iter()
+            .any(|(name, value)| name == "KIMI_CODE_HOME" && value.ends_with("kimi-home"))
+    );
+    for file in [
+        "kimi-home/config.toml",
+        "kimi-home/mcp.json",
+        "kimi-home/tui.toml",
+        "kimi-home/.skip-migration-from-kimi-cli",
+        INSTRUCTIONS_FILE,
+    ] {
+        assert!(
+            person.files.iter().any(|(name, _)| name == file),
+            "missing {file}"
+        );
+    }
+    let notes = person.launch_notes.join("\n");
+    for note in [
+        "Set KIMI_CODE_NO_AUTO_UPDATE to disable startup updates or version checks for this run.",
+        "Set PI_PROGRAM_STATUS for the run's CLI configuration.",
+        "Set KIMI_CODE_HOME for the run's CLI configuration.",
+        "Configured the CLI to allow Facade Framework tools for this run.",
+        "Added a SessionStart hook to track the CLI session.",
+    ] {
+        assert!(notes.contains(note), "missing {note} in {notes}");
+    }
+    let config: toml::Table = person
+        .files
+        .iter()
+        .find(|(name, _)| name == "kimi-home/config.toml")
+        .map(|(_, text)| text.parse().unwrap())
+        .unwrap();
+    assert_eq!(
+        config["default_permission_mode"].as_str(),
+        Some("manual"),
+        "START-11/SEC-2: YOLO off uses manual mode"
+    );
+
+    let yolo = start_managed_launch_command(
+        find("kimi").unwrap().unwrap(),
+        &[],
+        Some(&report()),
+        Some(&ManagedServer {
+            server: test_server(
+                Path::new("/nowhere/project"),
+                Path::new("/home/.facade/framework/runs/a3/1f"),
+                &[],
+            ),
+            args: &words(&[RUN_CREDENTIAL_ARG, RUN_TOKEN]),
+        }),
+        &BTreeMap::from([
+            ("HOME".into(), "/nowhere/home".into()),
+            ("USERPROFILE".into(), "/nowhere/home".into()),
+        ]),
+        LaunchPolicy {
+            yolo: Some(Path::new("/nowhere/project")),
+            ..PERSON
+        },
+    );
+    assert!(yolo.command.iter().any(|word| word == "--auto"));
+    assert!(yolo.launch_notes.join("\n").contains("Added --auto."));
+    let config: toml::Table = yolo
+        .files
+        .iter()
+        .find(|(name, _)| name == "kimi-home/config.toml")
+        .map(|(_, text)| text.parse().unwrap())
+        .unwrap();
+    assert!(config.get("default_permission_mode").is_none());
+
+    let session = "session_75cc249e-c4cf-47e1-90d0-7fdcb5f7a82a";
+    let resumed = resume_managed_launch_command(
+        find("kimi").unwrap().unwrap(),
+        session,
+        &[],
+        Some(&report()),
+        None,
+        &BTreeMap::from([
+            ("HOME".into(), "/nowhere/home".into()),
+            ("USERPROFILE".into(), "/nowhere/home".into()),
+        ]),
+        PERSON,
+    )
+    .unwrap();
+    assert_eq!(after(&resumed, "--session"), session);
+}
+
+#[test]
 fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_removed_settings() {
     let launch = launch("omp", &["--config", "/tmp/person-private-overlay"], &[]);
     let notes = launch.launch_notes.join("\n");

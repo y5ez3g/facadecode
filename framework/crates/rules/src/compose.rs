@@ -104,6 +104,17 @@ impl CommandLine {
             origin,
         })
     }
+
+    /// Directory links the run's folder holds before its overlay files are written, as
+    /// `(path relative to the run folder, target folder)` (START-67, SEC-48). `environment` is the
+    /// environment before this command's variables were applied.
+    pub fn links(&self, environment: &BTreeMap<String, String>) -> Vec<(String, PathBuf)> {
+        if self.env.iter().any(|(name, _)| name == "KIMI_CODE_HOME") {
+            wiring::kimi_directory_links(environment)
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 impl LaunchChecks {
@@ -341,15 +352,7 @@ fn wire(
                 crate::sessions::saved_profile(rule, server.server.cwd, environment, id)
             })
         };
-        wiring::wire_managed(
-            rule,
-            words,
-            server,
-            environment,
-            resume,
-            &saved,
-            policy.startup_folder(),
-        )
+        wiring::wire_managed(rule, words, server, environment, resume, &saved, policy)
     });
     let (mut wiring, tools, uses_run_credential) = match given {
         Ok(Some(output)) => (output.wiring, output.tools, output.uses_run_credential),

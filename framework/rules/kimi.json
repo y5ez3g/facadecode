@@ -1,0 +1,167 @@
+{
+  "cli": "kimi",
+  "display_name": "Kimi Code",
+  "program": "kimi",
+  "launch": {
+    "env": {
+      "KIMI_CODE_NO_AUTO_UPDATE": "1",
+      "KIMI_CODE_TRUST_WORKSPACE": "1",
+      "KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION": "0",
+      "PI_PROGRAM_STATUS": "1"
+    }
+  },
+  "arguments": {
+    "reserved": [
+      "--model",
+      "-m",
+      "--session",
+      "-S",
+      "-r",
+      "--resume",
+      "--continue",
+      "-c",
+      "--prompt",
+      "-p",
+      "--auto",
+      "--yolo",
+      "-y",
+      "--plan",
+      "--worktree",
+      "-w",
+      "--worktree-base",
+      "--output-format",
+      "--agent",
+      "--agent-file",
+      "--help",
+      "-h",
+      "--version",
+      "-V"
+    ],
+    "flags": [
+      "--continue",
+      "-c",
+      "--auto",
+      "--yolo",
+      "-y",
+      "--plan"
+    ],
+    "clusters": [
+      "-m",
+      "-p",
+      "-S",
+      "-r",
+      "-w"
+    ],
+    "required": [
+      "--model",
+      "-m",
+      "--prompt",
+      "-p",
+      "--output-format",
+      "--skills-dir",
+      "--agent",
+      "--agent-file",
+      "--add-dir",
+      "--worktree-base"
+    ]
+  },
+  "choices": {
+    "model": [
+      "--model",
+      "${value}"
+    ],
+    "spelling": {
+      "model": [
+        "--model",
+        "-m"
+      ]
+    }
+  },
+  "input": {
+    "mechanism": "frame",
+    "indent": 3,
+    "prompt": ">",
+    "alternate_prompt": "!",
+    "gap": " ",
+    "sides": {
+      "left": "│",
+      "right": "│"
+    },
+    "upper": "^ ╭(?:─+| ! shell mode ─+)(?: ↑ [0-9]+ more ─+)?╮ *$",
+    "lower": "^ ╰─+╯ *$",
+    "scrolled": {
+      "position": "rules",
+      "above": "^ ╭─+ ↑ ([0-9]+) more ─+╮ *$",
+      "below": "^ ╰─+ ↓ ([0-9]+) more ─+╯ *$"
+    },
+    "menus": [
+      {
+        "selected": "^ {3}▶ [1-9][0-9]*[.] ",
+        "next": "^ {5}[1-9][0-9]*[.] ",
+        "hint": {
+          "pattern": "^ {3}↑/↓ select · 1/2/3/4 choose · ↵ confirm",
+          "within": 6
+        },
+        "wait_kind": "permission"
+      },
+      {
+        "selected": "^ │   → [a-z]",
+        "hint": {
+          "pattern": "^ │ +\\([0-9]+/[0-9]+\\)",
+          "within": 6
+        }
+      },
+      {
+        "selected": "^ {3}❯ ",
+        "next": "^ {5}\\S"
+      },
+      {
+        "selected": "^ ❯ ",
+        "next": "^ {3}session_[0-9a-f-]{36} "
+      }
+    ],
+    "drawn_background_cursor": true,
+    "menus_overlay_frame": true
+  },
+  "paste": {
+    "bracketed": true,
+    "backspace_unit": "grapheme",
+    "enter_ms": 200,
+    "line_ms": 0,
+    "submit_clear_ms": 500,
+    "retry_submit_ms": 1000
+  },
+  "session": {
+    "capture": "session_start",
+    "resume": [
+      "--session",
+      "${session_id}"
+    ],
+    "options": [
+      "--session",
+      "-S",
+      "-r",
+      "--resume",
+      "--continue",
+      "-c"
+    ],
+    "prompt": {
+      "words": "none",
+      "options": [
+        "--prompt",
+        "-p"
+      ]
+    }
+  },
+  "mcp": {
+    "native_relay_chain": [],
+    "managed_instructions_from_hook": true
+  },
+  "yolo": {
+    "work": {
+      "args": [
+        "--auto"
+      ]
+    }
+  }
+}
