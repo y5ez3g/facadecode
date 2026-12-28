@@ -9,7 +9,7 @@ use facade_base::api_v1::{
 
 use crate::access::calls::CallResult;
 use crate::access::mcp::{ActorIdentity, Relay};
-use crate::bus::delivery::SendControl;
+use crate::bus::SendControl;
 use crate::records::api::Cancel;
 
 /// The maximum time used for a tool's daemon query.

@@ -16,8 +16,7 @@ use crate::access::calls::CallResult;
 use crate::access::mcp::{
     AcquirePresence, CatalogEvent, InboxAnswer, InboxOutput, Initialization, PresenceStage, Relay,
 };
-use crate::bus::delivery::SendControl;
-use crate::bus::messages::InboxRead;
+use crate::bus::{InboxRead, SendControl};
 use crate::records::api::Cancel;
 
 #[derive(Clone)]

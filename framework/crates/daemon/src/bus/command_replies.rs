@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use crate::records::api::Cancel;
 
 #[derive(Default)]
-pub(crate) struct CommandReplies(Mutex<HashMap<String, Waiting>>);
+pub(super) struct CommandReplies(Mutex<HashMap<String, Waiting>>);
 
 struct Waiting {
     recipient: AgentRef,
@@ -28,14 +28,14 @@ pub(crate) struct Answer {
 }
 
 /// Lives on the call that sent the original message and removes its entry when that call ends.
-pub(crate) struct CommandWait<'a> {
+pub(super) struct CommandWait<'a> {
     replies: &'a CommandReplies,
     request_id: String,
-    pub(crate) reply: oneshot::Receiver<Answer>,
+    pub(super) reply: oneshot::Receiver<Answer>,
 }
 
 impl CommandReplies {
-    pub(crate) fn begin(
+    pub(super) fn begin(
         &self,
         request_id: &str,
         recipient: AgentRef,
@@ -65,7 +65,7 @@ impl CommandReplies {
     /// Hands off the first reply while the command is waiting. A successful send to the
     /// command's receiver is the acknowledgement returned to the machine that numbered it.
     /// `original` is the original message's address, as the replying agent knows it.
-    pub(crate) fn accept(
+    pub(super) fn accept(
         &self,
         request_id: &str,
         sender: &AgentRef,

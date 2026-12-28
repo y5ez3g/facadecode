@@ -6,33 +6,27 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use facade_base::address as addresses;
-use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{
     ANSWER_WAIT, AgentRef, ManagedAgent, WaitKind, error_words, exit_words,
 };
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::machine::MachineIdentity;
 use facade_base::model::message::{
-    Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, MessageRef, Sender, StartOutcome,
-    TextWritten, send_failure_text, start_result_text_at,
+    DeliveryFailure, DeliveryStatus, FACADE, Message, Sender, send_failure_text,
 };
 use facade_base::model::terminal::display_name;
-use facade_base::process::ProcessState;
+use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::test_points::gate_for_test;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-use crate::Daemon;
+use crate::bus::Bus;
 use crate::bus::delivery::{pending_message, settled_answer};
 use crate::bus::messages::{
-    Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled,
+    Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled, stored_message,
 };
 use crate::bus::result_waits::start_key;
-use crate::network::machine_address_part;
 use crate::records::{AgentHandle, Work, api, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
@@ -47,7 +41,15 @@ pub(crate) struct WaitNotice {
     pub(crate) kind: WaitKind,
 }
 
-impl Daemon {
+/// A run's exit and any notice due to the agent's creator.
+pub(crate) struct Ending {
+    agent_id: String,
+    exit: ProcessExit,
+    first_prompt: Option<u64>,
+    notice: Option<(AgentRef, wire::Notice)>,
+}
+
+impl Bus {
     /// Tells the creator of a started agent about trouble that lasts, once per incident and for as
     /// long as the agent is kept (START-43, MSG-24). `prompt` is the agent's start prompt where it
     /// owes the creator a result: its failure can tell the same.
@@ -60,8 +62,8 @@ impl Daemon {
         if info.creator.is_none() || info.guest {
             return;
         }
-        let (daemon, id) = (Arc::downgrade(self), info.agent_id);
-        tokio::spawn(watch_incidents(daemon, id, agent.incidents(), prompt));
+        let (bus, id) = (Arc::downgrade(self), info.agent_id);
+        tokio::spawn(watch_incidents(bus, id, agent.incidents(), prompt));
     }
 
     /// Tells the creator of agent `id` about incident `number`, unless the failure of its start
@@ -128,9 +130,47 @@ impl Daemon {
         self.route_notice(recipient, notice);
     }
 
+    /// Prepares the exit record and any notice for [`Self::save_ending`] using `agent` and `end`.
+    pub(crate) fn ending(&self, agent: &AgentHandle, end: &RunEnd) -> Ending {
+        Ending {
+            agent_id: agent.id().to_owned(),
+            exit: end.exit.clone(),
+            first_prompt: agent.start_prompt(),
+            notice: self.creator_end_notice(agent, end),
+        }
+    }
+
+    /// Saves the run's exit before notifying the agent's creator. A local notice is saved in the
+    /// same transaction and queued for delivery only after it commits. Only the call that first
+    /// saves the exit sends a remote notice. The caller retries if the save fails.
+    pub(crate) async fn save_ending(self: &Arc<Self>, ending: &Ending) -> Result<(), ErrorBody> {
+        let due = Due::now();
+        let is_local = |creator: &AgentRef| creator.machine_id == self.records.machine_id();
+        let notice = ending.notice.as_ref();
+        let local = notice
+            .filter(|(creator, _)| is_local(creator))
+            .map(|(creator, notice)| self.local_notice(creator, notice, &due))
+            .transpose()?;
+        let (bus, id, exit) = (self.clone(), ending.agent_id.clone(), ending.exit.clone());
+        let first_prompt = ending.first_prompt;
+        let saved = api::blocking(move || {
+            let store = bus.records.store();
+            bus.messages
+                .record_exit(store, &id, &exit, first_prompt, local, &due)
+        })
+        .await?;
+        if saved
+            && let Some((creator, notice)) = notice
+            && !is_local(creator)
+        {
+            self.route_notice(creator.clone(), notice.clone());
+        }
+        Ok(())
+    }
+
     /// What `handle`'s creator is told as its run ended by `end`: nothing where the creator itself
     /// stopped it.
-    pub(crate) fn creator_end_notice(
+    fn creator_end_notice(
         &self,
         handle: &AgentHandle,
         end: &RunEnd,
@@ -160,7 +200,7 @@ impl Daemon {
         Some((creator, notice))
     }
 
-    pub(crate) fn local_notice(
+    fn local_notice(
         &self,
         recipient: &AgentRef,
         notice: &wire::Notice,
@@ -175,84 +215,56 @@ impl Daemon {
             return;
         };
         let due = Due::now();
-        let daemon = self.clone();
+        let bus = self.clone();
         tokio::spawn(async move {
             let _work = work;
             let target = notice.recipient.machine_id.clone();
             let caller = Caller::Terminal {
-                machine_id: daemon.records.machine_id().to_owned(),
+                machine_id: bus.records.machine_id().to_owned(),
             };
             let left = due.instant.saturating_duration_since(Instant::now());
-            let result = if target == daemon.records.machine_id() {
-                daemon
-                    .deliver_wait_notice(&caller, notice, Some(left))
-                    .await
+            let result = if target == bus.records.machine_id() {
+                bus.deliver_wait_notice(&caller, notice, Some(left)).await
             } else {
-                daemon
-                    .routed_call::<wire::InternalDeliverWaitNotice>(
-                        &target,
-                        &caller,
-                        wire::InternalDeliverWaitNoticeArgs {
-                            recipient: api::wire_ref(&notice.recipient),
-                            waiting: api::wire_ref(&notice.waiting),
-                            name: notice.name,
-                            kind: notice.kind,
-                        },
-                        due.instant,
-                    )
-                    .await
-                    .map(|_| ())
+                bus.routed_call::<wire::InternalDeliverWaitNotice>(
+                    &target,
+                    &caller,
+                    wire::InternalDeliverWaitNoticeArgs {
+                        recipient: api::wire_ref(&notice.recipient),
+                        waiting: api::wire_ref(&notice.waiting),
+                        name: notice.name,
+                        kind: notice.kind,
+                    },
+                    due.instant,
+                )
+                .await
+                .map(|_| ())
             };
             log_notice_error(result);
         });
     }
 
-    /// Makes a background call to another machine the way a send does: it opens the connection
-    /// first, waking the machine where needed, all before `until`. Without a usable connection
-    /// the call fails once; nothing retries it or keeps it.
-    pub(crate) async fn routed_call<O: Operation>(
-        &self,
-        target: &str,
-        caller: &Caller,
-        args: O::Args,
-        until: Instant,
-    ) -> Result<Value, ErrorBody> {
-        tokio::time::timeout_at(until, self.network.open_route(target, caller))
-            .await
-            .map_err(|_| {
-                ErrorBody::new(
-                    Reason::OperationTimeout,
-                    "the connection did not open before the deadline",
-                )
-            })??;
-        let left = until.saturating_duration_since(Instant::now());
-        self.network
-            .call::<O>(target, caller, args, Some(left))
-            .await
-    }
-
-    pub(crate) fn route_notice(self: &Arc<Self>, recipient: AgentRef, notice: wire::Notice) {
+    pub(super) fn route_notice(self: &Arc<Self>, recipient: AgentRef, notice: wire::Notice) {
         let Some(work) = self.records.lifecycle().begin(Work::Send) else {
             return;
         };
         let due = Due::now();
-        let daemon = self.clone();
+        let bus = self.clone();
         tokio::spawn(async move {
             let _work = work;
             let target = recipient.machine_id.clone();
             let caller = Caller::Terminal {
-                machine_id: daemon.records.machine_id().to_owned(),
+                machine_id: bus.records.machine_id().to_owned(),
             };
             let args = wire::InternalDeliverNoticeArgs {
                 recipient: api::wire_ref(&recipient),
                 notice,
             };
             let left = due.instant.saturating_duration_since(Instant::now());
-            let result = if target == daemon.records.machine_id() {
-                daemon.deliver_notice(&caller, args, Some(left)).await
+            let result = if target == bus.records.machine_id() {
+                bus.deliver_notice(&caller, args, Some(left)).await
             } else {
-                daemon
-                    .routed_call::<wire::InternalDeliverNotice>(&target, &caller, args, due.instant)
+                bus.routed_call::<wire::InternalDeliverNotice>(&target, &caller, args, due.instant)
                     .await
                     .map(|_| ())
             };
@@ -428,56 +440,6 @@ impl Daemon {
         message
     }
 
-    /// Reports the settlement of an Inbox send marked at admission for its verified sender.
-    pub(crate) fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
-        let (delivery, withdrawn) = match settled {
-            Some(Settled::Kept(message)) => (message.delivery, false),
-            Some(Settled::Withdrawn(message) | Settled::WithdrawnWhileWaiting { message, .. }) => {
-                (message.delivery, true)
-            }
-            Some(Settled::Cancelled) => return,
-            // The inbox was removed after admission, so the submission is unconfirmed.
-            None => (
-                Delivery {
-                    status: DeliveryStatus::Failure,
-                    reason: Some(DeliveryFailure::Ended),
-                    seen: None,
-                    text_written: TextWritten::Unknown,
-                    enter_written: None,
-                    deadline: None,
-                    delivered_via: None,
-                    delivered_at: None,
-                },
-                false,
-            ),
-        };
-        if delivery.status != DeliveryStatus::Failure {
-            return;
-        }
-        let sender = AgentRef {
-            machine_id: sent
-                .from_machine_id
-                .clone()
-                .unwrap_or_else(|| self.records.machine_id().to_owned()),
-            agent_id: sent.from.clone(),
-        };
-        self.route_notice(
-            sender,
-            wire::Notice::SendFailed {
-                target: wire::AgentRef {
-                    machine_id: self.records.machine_id().to_owned(),
-                    agent_id: sent.to.clone(),
-                },
-                message: wire::MessageRef {
-                    machine_id: self.records.machine_id().to_owned(),
-                    message_id: sent.message_id.clone(),
-                },
-                delivery,
-                withdrawn,
-            },
-        );
-    }
-
     /// Selects the current member subscriptions before keeping one message under one number.
     pub(crate) async fn accept_start_result(
         self: &Arc<Self>,
@@ -487,7 +449,7 @@ impl Daemon {
     ) -> Result<(), ErrorBody> {
         let mut args = facade_base::model::message::AgentDeliverStartResultArgs {
             recipient: api::agent_ref(forwarded.recipient),
-            message: crate::access::calls::stored_message(forwarded.message),
+            message: stored_message(forwarded.message),
         };
         if !matches!(caller, Caller::Terminal { .. })
             || args.recipient.machine_id != self.records.machine_id()
@@ -574,7 +536,7 @@ impl Daemon {
 
 /// Times agent `id`'s incidents, until the agent is removed.
 async fn watch_incidents(
-    daemon: Weak<Daemon>,
+    bus: Weak<Bus>,
     id: String,
     mut incidents: watch::Receiver<Incident>,
     prompt: Option<PromptWatch>,
@@ -586,9 +548,10 @@ async fn watch_incidents(
                 return;
             };
             tokio::time::sleep(WAIT_REPORT_DELAY).await;
-            while let Some(mut settled) = daemon.upgrade().and_then(|daemon| {
-                daemon.report_incident(&id, incident.number, trouble, prompt.as_ref())
-            }) {
+            while let Some(mut settled) = bus
+                .upgrade()
+                .and_then(|bus| bus.report_incident(&id, incident.number, trouble, prompt.as_ref()))
+            {
                 let _ = settled.wait_for(Option::is_some).await;
             }
         };
@@ -611,11 +574,11 @@ fn log_notice_error(result: Result<(), ErrorBody>) {
 /// Delivers each result messages wrote, as a message is: to its recipient's typist by its
 /// deadline. A guest's waits for its next turn to take it.
 pub(crate) async fn deliver_results(
-    daemon: Arc<Daemon>,
+    bus: Arc<Bus>,
     mut results: mpsc::UnboundedReceiver<PostedResult>,
 ) {
     while let Some(result) = results.recv().await {
-        let daemon = daemon.clone();
+        let bus = bus.clone();
         tokio::spawn(async move {
             match result {
                 PostedResult::Local {
@@ -623,9 +586,7 @@ pub(crate) async fn deliver_results(
                     deadline,
                     settled,
                 } => {
-                    daemon
-                        .deliver_local_result(message, deadline, settled)
-                        .await;
+                    bus.deliver_local_result(message, deadline, settled).await;
                 }
                 PostedResult::Remote { args, deadline } => {
                     let target = args.recipient.machine_id.clone();
@@ -634,19 +595,19 @@ pub(crate) async fn deliver_results(
                             start_key(&reference.machine_id, &reference.message_id)
                         });
                     let caller = Caller::Terminal {
-                        machine_id: daemon.records.machine_id().to_owned(),
+                        machine_id: bus.records.machine_id().to_owned(),
                     };
-                    let message = match daemon.public_message(args.message) {
+                    let message = match bus.public_message(args.message) {
                         Ok(message) => message,
                         Err(error) => {
                             log("warn", &error.message);
                             if let Some(owed) = owed {
-                                daemon.result_waits.release(&owed);
+                                bus.result_waits.release(&owed);
                             }
                             return;
                         }
                     };
-                    if let Err(error) = daemon
+                    if let Err(error) = bus
                         .routed_call::<wire::InternalDeliverStartResult>(
                             &target,
                             &caller,
@@ -664,28 +625,10 @@ pub(crate) async fn deliver_results(
                         );
                     }
                     if let Some(owed) = owed {
-                        daemon.result_waits.release(&owed);
+                        bus.result_waits.release(&owed);
                     }
                 }
             }
         });
     }
-}
-
-/// Projects the result's agent and prompt, which both belong to the machine that started it.
-pub(crate) fn render_start_result(
-    result: &StartOutcome,
-    visible: &[MachineIdentity],
-) -> Result<String, ErrorBody> {
-    let agent = result.agent.reference();
-    let selector = machine_address_part(&agent.machine_id, visible)?;
-    let prompt = MessageRef {
-        machine_id: agent.machine_id.clone(),
-        message_id: result.prompt.message_id.clone(),
-    };
-    Ok(start_result_text_at(
-        result,
-        &addresses::format_agent_address(&agent.agent_id, &selector),
-        &addresses::format_message_address(&prompt.message_id, &selector),
-    ))
 }

@@ -25,8 +25,7 @@ use crate::access::mcp::{
     ActorIdentity, InboxAnswer, InboxOutput, Relay, Tool, ToolCall, agent_tools, envelope,
     message_tools, optional, terminal_tools, text, validate,
 };
-use crate::bus::delivery::SendTurn;
-use crate::bus::messages::{InboxRead, read_before_deadline};
+use crate::bus::{InboxRead, SendTurn, read_before_deadline};
 use crate::records::api;
 use crate::records::api::decode_value;
 

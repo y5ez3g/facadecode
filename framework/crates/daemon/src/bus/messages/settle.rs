@@ -24,7 +24,7 @@ use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
     /// Saves an exit with its local notice or the result owed by its failed first prompt.
-    pub(crate) fn record_exit(
+    pub(in crate::bus) fn record_exit(
         &self,
         store: &Store,
         id: &str,
@@ -64,18 +64,18 @@ impl Messages {
     }
 
     /// Ends the deliveries among `numbers` still open, as `outcome` says.
-    pub(crate) fn settle(&self, numbers: &[u64], outcome: Outcome) {
+    pub(in crate::bus) fn settle(&self, numbers: &[u64], outcome: Outcome) {
         self.deliveries.settle(numbers, outcome, true);
     }
 
     /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
-    pub(crate) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
+    pub(in crate::bus) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
         self.deliveries.still_to_type(prompt.number)
     }
 
     /// Gives a due incident to the startup prompt under the paste fence. A paste already in
     /// flight keeps its real outcome and may leave the watchdog to report after success.
-    pub(crate) fn prompt_notice(
+    pub(in crate::bus) fn prompt_notice(
         &self,
         prompt: &PromptWatch,
         agent: &ManagedAgent,
@@ -107,7 +107,7 @@ impl Messages {
     /// If delivery is still open one grace period after `deadline`, time out an unstarted
     /// paste. Give a started paste one more grace period before reporting it unconfirmed.
     /// Use the later deadline set at paste start when one exists (MSG-55).
-    pub(crate) async fn settle_by_deadline(
+    pub(in crate::bus) async fn settle_by_deadline(
         &self,
         number: u64,
         settled: &mut watch::Receiver<Option<Settled>>,
@@ -244,7 +244,7 @@ impl Deliveries {
     /// takes back. Returns false if a required store commit failed.
     /// With `warns`, logs a warning for each message it fails (MSG-54); a typist's actor logs its
     /// own, with what the input showed.
-    pub(super) fn settle_open(
+    fn settle_open(
         &self,
         open: &mut OpenMap,
         numbers: &[u64],
@@ -398,7 +398,7 @@ impl Deliveries {
 
     /// Hands results for the prompts the table settled to the daemon. Local results are already
     /// kept and open for delivery, and a remote result carries the creator's reserved number.
-    pub(super) fn hand_on(
+    fn hand_on(
         &self,
         open: &mut OpenMap,
         results: Vec<(u64, Message)>,

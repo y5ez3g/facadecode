@@ -8,29 +8,20 @@ use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{self, ApiVersion, Operation, daemon as wire};
 use facade_base::key_input::MAX_INPUT_BYTES;
 use facade_base::model::agent::AgentCreator;
-use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
-use facade_base::model::agent::AgentState;
 use facade_base::model::agent::AgentStopper;
 use facade_base::model::agent::CreatorKind;
-use facade_base::model::agent::ManagedAgent;
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::machine::location_id;
-use facade_base::model::message::StartOutcome;
-use facade_base::model::message::{Message, Sender, sender_role_label};
+use facade_base::model::message::Sender;
 use facade_base::model::terminal::DEFAULT_SCREEN_LINES;
 use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
 use facade_base::model::terminal::display_name;
-use facade_base::process::ProcessState;
+use facade_base::model::terminal::{InputInfo, InputState, ScreenBuffer};
 use facade_base::sockets::{ServerReader, ServerWriter};
 use facade_base::task::blocking_in_place;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_base::{
-    model::agent::ManagedAgentState,
-    model::terminal::{InputInfo, InputState, ScreenBuffer},
-};
 use facade_kernel::interface::launch::LaunchOrigin;
 use serde::Serialize;
 use serde_json::Value;
@@ -39,7 +30,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::Daemon;
 use crate::access::server::{self, CallStatus, Client, Watch, WatchChange, WhenFull};
-use crate::bus::delivery::SendControl;
+use crate::bus::SendControl;
 use crate::control::start::StartOrigin;
 use crate::control::startup_slots::StartupWait;
 use crate::network::{
@@ -359,7 +350,8 @@ impl Daemon {
                         "Facade Framework is shutting down",
                     ));
                 };
-                self.route_send(caller, args, incoming, cancel, send)
+                self.bus
+                    .send(caller, args, incoming, cancel, send)
                     .await
                     .map(|result| CallResult::Sent(Box::new(result)))
                     .map_err(api::project_error)
@@ -649,26 +641,29 @@ impl Daemon {
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalDeliverStartResult(args) if forwarded => {
-                self.accept_start_result(caller, args, incoming.and_then(|call| call.remaining))
+                self.bus
+                    .accept_start_result(caller, args, incoming.and_then(|call| call.remaining))
                     .await?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalDeliverWaitNotice(args) if forwarded => {
-                self.deliver_wait_notice(
-                    caller,
-                    decode_value(api::value_of(args))?,
-                    incoming.and_then(|call| call.remaining),
-                )
-                .await?;
+                self.bus
+                    .deliver_wait_notice(
+                        caller,
+                        decode_value(api::value_of(args))?,
+                        incoming.and_then(|call| call.remaining),
+                    )
+                    .await?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalDeliverNotice(args) if forwarded => {
-                self.deliver_notice(caller, args, incoming.and_then(|call| call.remaining))
+                self.bus
+                    .deliver_notice(caller, args, incoming.and_then(|call| call.remaining))
                     .await?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalCommandReply(args) if forwarded => {
-                self.accept_command_reply(caller, args)?;
+                self.bus.accept_command_reply(caller, args)?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             _ => Err(ErrorBody::refused(
@@ -725,7 +720,7 @@ impl Daemon {
             let start_result =
                 if by_model && args.prompt.is_some() && api::effect_time_left(deadline).is_ok() {
                     Some(wire::MessageRef {
-                        message_id: self.messages.reserve_result()?.message_id,
+                        message_id: self.bus.reserve_result()?.message_id,
                         machine_id: self.records.machine_id().to_owned(),
                     })
                 } else {
@@ -762,14 +757,9 @@ impl Daemon {
             };
             let mut result: wire::StartResult = decode_value(result)?;
             // Over a one-way connection, the start result can arrive only while it stays open.
-            if let Some(owed) = owed
-                && let Some(hold) = self.network.hold_route(&machine)
-            {
-                self.result_waits.keep(
-                    crate::bus::result_waits::start_key(&owed.machine_id, &owed.message_id),
-                    hold,
-                    crate::bus::result_waits::START_RESULT_WAIT,
-                );
+            if let Some(owed) = &owed {
+                self.bus
+                    .keep_for_result(self.bus.hold_for_result(&machine, owed));
             }
             result.agent.address = self
                 .network
@@ -786,12 +776,9 @@ impl Daemon {
         }
         // The creator waits for this start's result over the connection the start came on. A
         // failed start owes none, and drops the hold as it returns.
-        let owed = start_result.as_ref().and_then(|result| {
-            let key = crate::bus::result_waits::start_key(&result.machine_id, &result.message_id);
-            self.network
-                .hold_route(&result.machine_id)
-                .map(|hold| (key, hold))
-        });
+        let owed = start_result
+            .as_ref()
+            .and_then(|result| self.bus.hold_for_result(&result.machine_id, result));
         if incoming.is_some() {
             args.env = None;
             if args.folder_is_default {
@@ -815,7 +802,7 @@ impl Daemon {
         if api::effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
             let started = self.start(args, origin).await?;
-            self.result_waits.keep_start(owed);
+            self.bus.keep_for_result(owed);
             return self.public_start(started);
         }
         let caller_folder = if let Caller::Agent { agent, .. } = caller
@@ -847,7 +834,7 @@ impl Daemon {
             ));
         }
         let started = self.start(args, origin).await?;
-        self.result_waits.keep_start(owed);
+        self.bus.keep_for_result(owed);
         self.public_start(started)
     }
 
@@ -1035,49 +1022,6 @@ impl Daemon {
         Ok(())
     }
 
-    pub(crate) fn public_message(&self, message: Message) -> Result<wire::Message, ErrorBody> {
-        let from_name = sender_role_label(&message.from)
-            .map(str::to_owned)
-            .or(message.from_name);
-        let text = match &message.result {
-            Some(result) => crate::bus::notices::render_start_result(
-                result,
-                &self.network.machine_identities()?,
-            )?,
-            None => message.text,
-        };
-        let result = message
-            .result
-            .map(|result| {
-                self.network
-                    .public_agent(result.agent)
-                    .map(|agent| wire::StartOutcome {
-                        agent,
-                        prompt: result.prompt,
-                    })
-            })
-            .transpose()?;
-        Ok(wire::Message {
-            message_id: message.message_id,
-            message_ref: message.message_ref.map(api::wire_message_ref),
-            from: if message.from == "human" {
-                "command_line".into()
-            } else {
-                message.from
-            },
-            from_name,
-            from_machine_id: message.from_machine_id,
-            to: message.to,
-            text,
-            reply_to: message.reply_to,
-            reply_to_machine_id: message.reply_to_machine_id,
-            call_id: message.call_id,
-            result,
-            at: message.at,
-            delivery: message.delivery,
-        })
-    }
-
     fn public_start(
         &self,
         started: crate::control::start::Started,
@@ -1086,7 +1030,7 @@ impl Daemon {
             agent: self.network.public_agent(started.agent)?,
             prompt: started
                 .prompt
-                .map(|prompt| self.public_message(prompt))
+                .map(|prompt| self.bus.public_message(prompt))
                 .transpose()?,
             result_message_id: started.result_message_id,
             result_message_machine_id: started.result_message_machine_id,
@@ -1525,82 +1469,6 @@ impl Daemon {
             wire::ClientKind::Ide => Ok(Caller::Ide { machine_id }),
             _ => Err(ErrorBody::refused("This connection has no verified caller")),
         }
-    }
-}
-
-pub(crate) fn stored_message(message: wire::Message) -> Message {
-    let result = message.result.map(|result| {
-        let agent = result.agent;
-        let state = match agent.state {
-            AgentState::Starting => ManagedAgentState::Starting,
-            AgentState::Working => ManagedAgentState::Working,
-            AgentState::WaitingForYou => ManagedAgentState::WaitingForYou,
-            AgentState::JustDone => ManagedAgentState::JustDone,
-            AgentState::Idle => ManagedAgentState::Idle,
-            AgentState::Error => ManagedAgentState::Error,
-            AgentState::Ended => ManagedAgentState::Ended,
-            _ => ManagedAgentState::Unknown,
-        };
-        StartOutcome {
-            prompt: result.prompt,
-            agent: ManagedAgent {
-                agent_id: agent.reference.agent_id,
-                address: Some(agent.address),
-                label: agent.label,
-                unreachable: agent.unreachable,
-                name: agent.name,
-                cli: agent.cli,
-                location_id: location_id(&agent.cwd),
-                cwd: agent.cwd,
-                machine_id: agent.reference.machine_id.clone(),
-                windows: Vec::new(),
-                location_source_window: None,
-                pid: agent.pid,
-                process: match agent.process {
-                    wire::ProcessState::Running => ProcessState::Running,
-                    wire::ProcessState::Ended => ProcessState::Ended,
-                    wire::ProcessState::Unknown => ProcessState::Unknown,
-                },
-                cols: agent.size.map(|size| size.cols),
-                rows: agent.size.map(|size| size.rows),
-                created_at: agent.created_at,
-                creator_machine_id: agent
-                    .creator
-                    .as_ref()
-                    .filter(|creator| creator.machine_id != agent.reference.machine_id)
-                    .map(|creator| creator.machine_id.clone()),
-                creator: agent.creator.map(|creator| creator.agent_id),
-                root_machine_id: (agent.root.machine_id != agent.reference.machine_id)
-                    .then_some(agent.root.machine_id),
-                root: agent.root.agent_id,
-                yolo: agent.yolo,
-                exit: agent.exit,
-                session: agent.session,
-                state,
-                state_detail: agent.state_detail,
-                said: agent.said,
-                tools_state: agent.tools_state,
-                tools_reason: agent.tools_reason,
-                guest: agent.kind == AgentKind::Guest,
-            },
-        }
-    });
-    Message {
-        message_id: message.message_id,
-        message_ref: message.message_ref.map(api::message_ref),
-        from: message.from,
-        from_name: message.from_name,
-        from_machine_id: message.from_machine_id,
-        to: message.to,
-        text: message.text,
-        reply_to: message.reply_to,
-        reply_to_machine_id: message.reply_to_machine_id,
-        command_line_reply: false,
-        from_window: None,
-        call_id: message.call_id,
-        result,
-        at: message.at,
-        delivery: message.delivery,
     }
 }
 

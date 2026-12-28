@@ -18,7 +18,7 @@ use crate::access::mcp::daemon_calls::result;
 use crate::access::mcp::envelope;
 use crate::access::mcp::verified_tools::ToolReply;
 use crate::access::mcp::{ActorIdentity, Problems, Relay, ToolCall, optional, text};
-use crate::bus::delivery::{SEND_BEFORE_DEADLINE, SendControl, SendTurn};
+use crate::bus::{SEND_BEFORE_DEADLINE, SendControl, SendTurn};
 use crate::records::time_limits;
 
 /// Refuses a message's text as Facade Framework would before keeping it.

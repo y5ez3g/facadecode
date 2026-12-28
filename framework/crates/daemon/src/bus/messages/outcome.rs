@@ -28,9 +28,9 @@ pub(super) fn read_delivery(before: &Delivery, typing: bool, at: &str) -> Delive
 }
 
 /// When a delivery beginning now must end: on the daemon's clock, and as the store writes it.
-pub(crate) struct Due {
-    pub(crate) instant: Instant,
-    pub(crate) at: String,
+pub(in crate::bus) struct Due {
+    pub(in crate::bus) instant: Instant,
+    pub(in crate::bus) at: String,
 }
 
 impl Due {
@@ -40,12 +40,12 @@ impl Due {
     }
 
     /// A whole delivery's time from now.
-    pub(crate) fn now() -> Due {
+    pub(in crate::bus) fn now() -> Due {
         Due::within(None)
     }
 
     /// Projects the caller's bounded deadline to the time kept in the store.
-    pub(crate) fn until(deadline: Instant) -> Due {
+    pub(in crate::bus) fn until(deadline: Instant) -> Due {
         let left = deadline.saturating_duration_since(Instant::now());
         Due {
             instant: deadline,
@@ -56,7 +56,7 @@ impl Due {
     /// What is left of a send's 30 seconds, `time_left_ms` as the call reached the daemon, and never
     /// more than [`delivery_limit`](time_limits::delivery_limit): the rest went on the way (MSG-1,
     /// MSG-18 to MSG-21, MSG-23, MCP-11).
-    pub(crate) fn within(time_left_ms: Option<u64>) -> Due {
+    pub(in crate::bus) fn within(time_left_ms: Option<u64>) -> Due {
         let limit = time_limits::delivery_limit();
         let left = time_left_ms.map_or(limit, |ms| limit.min(Duration::from_millis(ms)));
         Due {

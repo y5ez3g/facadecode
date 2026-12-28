@@ -13,15 +13,15 @@
 mod order;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use facade_base::address as addresses;
-use facade_base::api_v1::daemon as wire;
 use facade_base::api_v1::daemon::Caller;
+use facade_base::api_v1::{Operation, daemon as wire};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
 use facade_base::model::error::{ErrorBody, Reason, SendFailure};
 use facade_base::model::message::{
@@ -35,12 +35,12 @@ use facade_base::{
 use tokio::sync::{OwnedRwLockReadGuard, watch};
 use tokio::time::Instant;
 
-use crate::Daemon;
+use crate::bus::Bus;
 use crate::bus::command_replies::{Answer, CommandWait};
 use crate::bus::messages::{
     self, Due, Earlier, OwedResult, Posted, PromptWatch, Recipient, Settled, TakeUp,
+    render_start_result,
 };
-use crate::bus::notices::render_start_result;
 use crate::bus::result_waits::reply_key;
 use crate::network::{Forwarded, OperationTarget, Reach, sender_from};
 use crate::records::api::{Cancel, decode_value};
@@ -49,6 +49,7 @@ use crate::records::{
 };
 use facade_kernel::runtime::ledger::Outcome;
 use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
+use serde_json::Value;
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
 
@@ -99,7 +100,18 @@ pub(crate) struct SendControl {
 type Delivering = (Message, watch::Receiver<Option<Settled>>);
 
 /// Deadline, message with its settlement, and whether it is the first prompt.
-type TypistWork = Vec<(Instant, Delivering, bool)>;
+pub(super) type TypistWork = Vec<(Instant, Delivering, bool)>;
+
+/// An agent's start prompt, registered for delivery before the agent is listed.
+pub(crate) struct OpenPrompt {
+    pub(crate) message: Message,
+    /// The text to type, including the message header.
+    pub(crate) text: String,
+    /// A watch that lets [`Bus::watch_creator`] detect a failed start prompt when the sender is
+    /// owed a result.
+    pub(crate) watch: Option<PromptWatch>,
+    settled: watch::Receiver<Option<Settled>>,
+}
 
 async fn send_effect(
     relay: Option<&RelayLink>,
@@ -181,7 +193,7 @@ pub(crate) fn pending_message(
 
 /// The message, its withdrawal status, and any reply the Guest was waiting for. A cancel and
 /// a removed inbox still answer with their respective errors.
-pub(crate) fn settled_answer(
+pub(super) fn settled_answer(
     settled: Option<Settled>,
     to: &str,
     message_id: &str,
@@ -217,7 +229,7 @@ fn submission_of(message: &Message) -> Submission {
     }
 }
 
-impl Daemon {
+impl Bus {
     /// The store serializes its transactions. MCP contenders wait for their turn on the
     /// runtime before entering a blocking store section.
     async fn send_store_turn(
@@ -262,7 +274,7 @@ impl Daemon {
     }
 
     /// MSG-11: New messages use the fixed sender-label heading.
-    pub(crate) fn message_text(&self, message: &Message) -> String {
+    fn message_text(&self, message: &Message) -> String {
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
                 self.network
@@ -333,7 +345,9 @@ impl Daemon {
         )
     }
 
-    pub(crate) async fn route_send(
+    /// Sends a message on behalf of `caller` to a local or remote recipient and waits as specified
+    /// by `args`.
+    pub(crate) async fn send(
         self: &Arc<Self>,
         caller: &Caller,
         args: wire::SendArgs,
@@ -942,7 +956,7 @@ impl Daemon {
         })
     }
 
-    pub(crate) fn message_address(&self, message: &MessageRef) -> Result<String, ErrorBody> {
+    pub(super) fn message_address(&self, message: &MessageRef) -> Result<String, ErrorBody> {
         let machine = self.network.machine_address_part(&message.machine_id)?;
         Ok(addresses::format_message_address(
             &message.message_id,
@@ -1239,7 +1253,7 @@ impl Daemon {
             admission.map(|turn| turn.saved(to.id()))
         };
         let background = background.map(|work| {
-            let daemon = self.clone();
+            let bus = self.clone();
             let agent = to.clone();
             let deliver = message.clone();
             let mut settled = settled.clone();
@@ -1256,9 +1270,7 @@ impl Daemon {
                         }
                         None => None,
                     };
-                    daemon
-                        .hand_to_typist(&agent, &deliver, deadline, false)
-                        .await
+                    bus.hand_to_typist(&agent, &deliver, deadline, false).await
                 };
                 let handed = agent.is_guest()
                     || tokio::select! {
@@ -1266,13 +1278,12 @@ impl Daemon {
                         _ = settled.wait_for(Option::is_some) => false,
                     };
                 if handed || settled.borrow().is_none() {
-                    daemon
-                        .messages
+                    bus.messages
                         .settle_by_deadline(api::number(&deliver), &mut settled, deadline)
                         .await;
                 }
                 if notify_failure {
-                    daemon.report_send_failure(&deliver, settled.borrow().clone());
+                    bus.report_send_failure(&deliver, settled.borrow().clone());
                 }
             })
         });
@@ -1495,6 +1506,38 @@ impl Daemon {
         error
     }
 
+    /// Opens delivery of the start prompt for `agent`. `owed` identifies the result due to the
+    /// sender, if any.
+    pub(crate) fn open_prompt(
+        &self,
+        agent: &AgentHandle,
+        mut prompt: Message,
+        owed: Option<MessageRef>,
+    ) -> OpenPrompt {
+        let mut watch = None;
+        let owes = owed.map(|reference| {
+            let agent = agent.clone();
+            let started_prompt = PromptWatch::new(api::number(&prompt));
+            watch = Some(started_prompt.clone());
+            OwedResult::new(reference, started_prompt, move || {
+                agent.prompt_result_facts()
+            })
+        });
+        let settled = self.messages.deliver_prompt(prompt.clone(), owes);
+        if prompt.from_name.is_none() && prompt.from_machine_id.is_none() {
+            prompt.from_name = self
+                .records
+                .agent(&prompt.from)
+                .map(|agent| agent.info().name);
+        }
+        OpenPrompt {
+            text: self.message_text(&prompt),
+            message: prompt,
+            watch,
+            settled,
+        }
+    }
+
     /// Delivers `agent`'s start prompt once its start settled, as `place` tells: its CLI's tools
     /// connected or will not. It goes before every message held for it until it starts or settles.
     /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
@@ -1503,10 +1546,14 @@ impl Daemon {
     pub(crate) async fn send_start_prompt(
         self: Arc<Self>,
         agent: AgentHandle,
-        prompt: Message,
-        mut settled: watch::Receiver<Option<Settled>>,
+        prompt: OpenPrompt,
         mut place: PromptHold,
     ) {
+        let OpenPrompt {
+            message: prompt,
+            mut settled,
+            ..
+        } = prompt;
         let (id, number) = (agent.id().to_string(), api::number(&prompt));
         let started = tokio::select! {
             biased;
@@ -1603,33 +1650,8 @@ impl Daemon {
         false
     }
 
-    /// Takes up messages left pending before clients can issue any new input.
-    pub(crate) async fn take_up_messages(
-        self: &Arc<Self>,
-        recovered_prompts: &HashSet<u64>,
-    ) -> anyhow::Result<()> {
-        // Deadlines are fixed now: time waiting for room in an input never lengthens a later one.
-        let (now, started) = (SystemTime::now(), Instant::now());
-        let mut typists: BTreeMap<String, TypistWork> = BTreeMap::new();
-        let mut first_prompts = HashMap::new();
-        for kept in self.messages.pending()? {
-            let is_prompt = recovered_prompts.contains(&api::number(&kept.message));
-            if let Some((id, prompt)) = self.take_up(kept, is_prompt, now, started, &mut typists) {
-                first_prompts.insert(id, prompt);
-            }
-        }
-        for agent in self.records.agents() {
-            self.watch_creator(&agent, first_prompts.remove(agent.id()));
-        }
-        for (id, work) in typists {
-            let agent = self.records.agent(&id).expect("a running recipient");
-            tokio::spawn(self.clone().feed_typist(agent, work));
-        }
-        Ok(())
-    }
-
     /// Takes up one pending message: settles it, leaves it waiting, or gives it to its typist.
-    fn take_up(
+    pub(super) fn take_up(
         self: &Arc<Self>,
         KeptMessage {
             message,
@@ -1667,7 +1689,7 @@ impl Daemon {
             .messages
             .take_up(message.clone(), paste.is_some(), is_prompt, owes);
         if notify_failure && let Some(work) = self.records.lifecycle().begin(Work::Send) {
-            let daemon = self.clone();
+            let bus = self.clone();
             let sent = message.clone();
             let mut settled = settled.clone();
             tokio::spawn(async move {
@@ -1677,7 +1699,7 @@ impl Daemon {
                     .await
                     .ok()
                     .and_then(|result| result.clone());
-                daemon.report_send_failure(&sent, answer);
+                bus.report_send_failure(&sent, answer);
             });
         }
         if message.delivery.deadline.is_none() && !matches!(decided, TakeUp::Settle(_)) {
@@ -1712,7 +1734,7 @@ impl Daemon {
 
     /// Feeds `agent`'s typist the messages that still need pasting. Each waits for room in the
     /// agent's input until its deadline, as a sent message does.
-    async fn feed_typist(self: Arc<Self>, agent: AgentHandle, messages: TypistWork) {
+    pub(super) async fn feed_typist(self: Arc<Self>, agent: AgentHandle, messages: TypistWork) {
         for (deadline, (message, settled), first_prompt) in messages {
             if self
                 .hand_to_typist(&agent, &message, deadline, first_prompt)
@@ -1726,13 +1748,36 @@ impl Daemon {
     /// Settles a message taken up at the restart, in a task of its own, where nothing else settles
     /// it by `deadline` and the graces. Nobody waits for its response.
     fn await_settlement(self: &Arc<Self>, (message, mut settled): Delivering, deadline: Instant) {
-        let (daemon, number) = (self.clone(), api::number(&message));
+        let (bus, number) = (self.clone(), api::number(&message));
         tokio::spawn(async move {
-            daemon
-                .messages
+            bus.messages
                 .settle_by_deadline(number, &mut settled, deadline)
                 .await;
         });
+    }
+
+    /// Makes a background call to another machine the way a send does: it opens the connection
+    /// first, waking the machine where needed, all before `until`. Without a usable connection
+    /// the call fails once; nothing retries it or keeps it.
+    pub(super) async fn routed_call<O: Operation>(
+        &self,
+        target: &str,
+        caller: &Caller,
+        args: O::Args,
+        until: Instant,
+    ) -> Result<Value, ErrorBody> {
+        tokio::time::timeout_at(until, self.network.open_route(target, caller))
+            .await
+            .map_err(|_| {
+                ErrorBody::new(
+                    Reason::OperationTimeout,
+                    "the connection did not open before the deadline",
+                )
+            })??;
+        let left = until.saturating_duration_since(Instant::now());
+        self.network
+            .call::<O>(target, caller, args, Some(left))
+            .await
     }
 }
 

@@ -5,7 +5,7 @@ use facade_base::model::machine::{ExecutionOutcome, Unavailable};
 use facade_base::model::message::{SendOutcome, WindowDeliveryOutcome};
 
 /// Answers from the saved receipts, including when a delivery may have reached a window.
-pub(crate) fn human_result(send: SendOutcome) -> Result<SendOutcome, SendFailure> {
+pub(in crate::bus) fn human_result(send: SendOutcome) -> Result<SendOutcome, SendFailure> {
     if send
         .window_delivery
         .as_ref()

@@ -21,6 +21,7 @@
 //! - A message to the person counts as delivered once a window subscription takes it. The table
 //!   keeps the window outcomes before answering, and each window's snapshot uses those receipts.
 
+mod format;
 mod handle;
 mod human;
 mod inbox;
@@ -53,18 +54,20 @@ use crate::records::{
     Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, api, time_limits,
 };
 
+pub(crate) use format::render_start_result;
+pub(super) use format::stored_message;
 pub(crate) use handle::DeliveryHandle;
-pub(crate) use human::human_result;
+pub(super) use human::human_result;
 pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
-pub(crate) use outcome::Due;
-pub(crate) use restart::{Recipient, TakeUp, decide};
+pub(super) use outcome::Due;
+pub(super) use restart::{Recipient, TakeUp, decide};
 
 /// How long past a deadline the typist has to say how the delivery ended, and as long again where
 /// its paste had begun.
-pub(crate) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
+pub(super) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
 
 /// A send's whole time: its delivery and the typist's grace to answer on both sides of it.
-pub(crate) const SEND_TIME: Duration =
+pub(super) const SEND_TIME: Duration =
     time_limits::DELIVERY_TIME.saturating_add(RESPONSE_GRACE.saturating_mul(2));
 
 /// How many changes a slow `messages` watcher may fall behind by before it misses some.
@@ -105,7 +108,7 @@ impl Change {
 }
 
 /// What a post kept: a new message being delivered, or the one its request ID kept before.
-pub(crate) enum Posted {
+pub(super) enum Posted {
     New(Message, watch::Receiver<Option<Settled>>),
     Earlier(Earlier),
 }
@@ -120,7 +123,7 @@ pub(crate) enum Earlier {
 }
 
 /// The result a start's prompt owes the agent or guest that sent it.
-pub(crate) struct OwedResult {
+pub(super) struct OwedResult {
     /// The number reserved on the creator's machine.
     reference: MessageRef,
     /// The started agent as it stands; the result describes it as it is when the prompt ends.
@@ -130,7 +133,7 @@ pub(crate) struct OwedResult {
 }
 
 impl OwedResult {
-    pub(crate) fn new(
+    pub(super) fn new(
         reference: MessageRef,
         prompt: PromptWatch,
         agent: impl Fn() -> (ManagedAgent, u64) + Send + Sync + 'static,
@@ -160,7 +163,7 @@ impl PromptWatch {
     }
 }
 
-pub(crate) enum PromptNotice {
+pub(super) enum PromptNotice {
     Report,
     Owned,
     InFlight(watch::Receiver<Option<Settled>>),
@@ -400,7 +403,7 @@ pub(crate) struct Messages {
 }
 
 impl Messages {
-    pub(crate) fn new(table: MessageTable, machine_id: String) -> Messages {
+    pub(super) fn new(table: MessageTable, machine_id: String) -> Messages {
         let (results, receiver) = mpsc::unbounded_channel();
         Messages {
             deliveries: Arc::new(Deliveries {
@@ -415,13 +418,13 @@ impl Messages {
     }
 
     /// The handle an agent's typist delivers through.
-    pub(crate) fn delivery_handle(&self) -> DeliveryHandle {
+    pub(super) fn delivery_handle(&self) -> DeliveryHandle {
         DeliveryHandle::of(self.deliveries.clone())
     }
 
     /// Every result written from now on, once each, for the daemon to deliver. Only the first call
     /// gets them.
-    pub(crate) fn take_results(&self) -> Option<mpsc::UnboundedReceiver<PostedResult>> {
+    pub(super) fn take_results(&self) -> Option<mpsc::UnboundedReceiver<PostedResult>> {
         self.results.lock().unwrap().take()
     }
 
@@ -432,7 +435,7 @@ impl Messages {
 
     /// Keeps a new pending message and opens its delivery. Where its sender kept one with
     /// `request_id` within the hour, keeps nothing and returns that one instead.
-    pub(crate) fn post(
+    pub(super) fn post(
         &self,
         message: Message,
         request_id: Option<&str>,
@@ -452,7 +455,7 @@ impl Messages {
         }
     }
 
-    pub(crate) fn post_with_route(
+    pub(super) fn post_with_route(
         &self,
         message: Message,
         request_id: Option<&str>,
@@ -472,7 +475,7 @@ impl Messages {
     }
 
     /// The message this caller kept for `to` with `request_id` within the hour, if any.
-    pub(crate) fn find_request(
+    pub(super) fn find_request(
         &self,
         from_machine_id: &str,
         from: &str,
@@ -497,7 +500,7 @@ impl Messages {
     }
 
     /// Keeps the confirmed command reply as a private receipt under its reserved number.
-    pub(crate) fn keep_command_reply(
+    pub(super) fn keep_command_reply(
         &self,
         message: &Message,
         request_id: Option<&str>,
@@ -517,7 +520,7 @@ impl Messages {
     }
 
     /// Commits a local number for a start result or command reply before handoff.
-    pub(crate) fn reserve_result(&self) -> Result<MessageRef, ErrorBody> {
+    pub(super) fn reserve_result(&self) -> Result<MessageRef, ErrorBody> {
         let _open = self.deliveries.lock();
         let number = blocking_in_place(|| self.deliveries.table.reserve_result_number())
             .map_err(ErrorBody::internal)?;
@@ -525,7 +528,7 @@ impl Messages {
     }
 
     /// Keeps a result under its reserved number and opens its delivery on this machine.
-    pub(crate) fn accept_reserved_result(
+    pub(super) fn accept_reserved_result(
         &self,
         recipient: &AgentRef,
         message: &Message,
@@ -548,7 +551,7 @@ impl Messages {
     /// Withdraws message `number` for its send's `cancel` before its paste begins. After the store
     /// hides it and keeps any replay receipt, the send learns it was cancelled and watchers that
     /// it is gone.
-    pub(crate) fn withdraw(&self, number: u64) -> bool {
+    pub(super) fn withdraw(&self, number: u64) -> bool {
         let deliveries = &self.deliveries;
         let mut open = deliveries.lock();
         if !open.agents.get(&number).is_some_and(Open::may_cancel) {
@@ -586,7 +589,7 @@ impl Messages {
 
     /// Opens the delivery of a start's prompt, kept with its agent's record and pending with no
     /// deadline until its delivery begins. `owes` is the result it owes its sender.
-    pub(crate) fn deliver_prompt(
+    pub(super) fn deliver_prompt(
         &self,
         prompt: Message,
         owes: Option<OwedResult>,
@@ -600,7 +603,7 @@ impl Messages {
     /// it `deadline`, and `from_name` where it had no sender's name. Returns the prompt as it now
     /// stands, or None where it is no longer open. A deadline the table could not write is only
     /// logged: after a restart the prompt gets a whole delivery's time.
-    pub(crate) fn begin_prompt(
+    pub(super) fn begin_prompt(
         &self,
         number: u64,
         deadline: &str,
@@ -623,7 +626,7 @@ impl Messages {
     }
 
     /// Message `id` as it stands, where it is kept.
-    pub(crate) fn message(&self, id: &str) -> Option<Message> {
+    pub(super) fn message(&self, id: &str) -> Option<Message> {
         let number = api::parse_number(id)?;
         let mut message = blocking_in_place(|| self.deliveries.table.message(number))
             .unwrap_or_else(|err| {
@@ -636,7 +639,7 @@ impl Messages {
 
     /// Whether message `number` is kept. A table that cannot say counts as yes, so nothing is
     /// deleted on a guess.
-    pub(crate) fn keeps(&self, number: u64) -> bool {
+    pub(super) fn keeps(&self, number: u64) -> bool {
         blocking_in_place(|| self.deliveries.table.keeps_message(number)).unwrap_or(true)
     }
 }

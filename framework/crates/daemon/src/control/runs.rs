@@ -1,5 +1,5 @@
 //! Startup recovery: before any client is served, every agent the store keeps comes back. The
-//! messages the daemon before this one left pending are taken up after that, in `bus/delivery/mod.rs`.
+//! messages the daemon before this one left pending are taken up after that, in `bus/mod.rs`.
 //!
 //! An agent's record meets the keeper's run of the same ID, if the keeper holds one:
 //!
@@ -38,7 +38,6 @@ use facade_kernel::runtime::{
 };
 
 use crate::Daemon;
-use crate::bus::messages::Due;
 use crate::control::resume::SessionNameRead;
 use crate::records::{AgentHandle, AgentRecord, Work, WorkGuard, api, log};
 
@@ -331,45 +330,16 @@ impl Daemon {
     /// takes it. The run is held until then.
     async fn save_exit(self: Arc<Self>, agent: AgentHandle, end: RunEnd, receipt: Receipt) {
         pause_for_test("before-exit-commit");
-        let notice = self.creator_end_notice(&agent, &end);
-        let first_prompt = agent.start_prompt();
+        let ending = self.bus.ending(&agent, &end);
         let mut delay = EXIT_RETRY;
-        let saved = loop {
-            let due = Due::now();
-            let local = notice
-                .as_ref()
-                .filter(|(creator, _)| creator.machine_id == self.records.machine_id())
-                .map(|(creator, notice)| self.local_notice(creator, notice, &due));
-            let result = match local.transpose() {
-                Ok(local) => {
-                    let (daemon, id, exit) =
-                        (self.clone(), agent.id().to_owned(), end.exit.clone());
-                    api::blocking(move || {
-                        let (messages, store) = (&daemon.messages, &daemon.records.store());
-                        messages.record_exit(store, &id, &exit, first_prompt, local, &due)
-                    })
-                    .await
-                }
-                Err(error) => Err(error),
-            };
-            match result {
-                Ok(saved) => break saved,
-                Err(error) => {
-                    self.records.lifecycle().delay_exit(&format!(
-                        "could not save the exit of {}: {}",
-                        agent.id(),
-                        error.message
-                    ));
-                    tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(LONGEST_EXIT_RETRY);
-                }
-            }
-        };
-        if saved
-            && let Some((creator, notice)) = notice
-            && creator.machine_id != self.records.machine_id()
-        {
-            self.route_notice(creator, notice);
+        while let Err(error) = self.bus.save_ending(&ending).await {
+            self.records.lifecycle().delay_exit(&format!(
+                "could not save the exit of {}: {}",
+                agent.id(),
+                error.message
+            ));
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(LONGEST_EXIT_RETRY);
         }
         self.records.lifecycle().clear_exit_delay();
         receipt.sign();
@@ -443,7 +413,7 @@ mod tests {
     use tokio::time::{Instant, timeout};
 
     use super::*;
-    use crate::bus::messages::Change;
+    use crate::bus::Change;
     use crate::test_support::{FIVE_SECONDS, daemon, exit_with, message, pixel, run_over};
 
     /// Whether the store holds an exit of `agent`: it takes only the first one.
@@ -491,12 +461,12 @@ mod tests {
         let over = timeout(refused, agent.runs().unwrap().wait_drained()).await;
         assert!(over.is_err(), "the run was let go of with its exit unsaved");
         assert_eq!(agent.exit(), Some(exit_with(23)));
-        assert!(daemon.messages.inbox("a2").is_empty());
+        assert!(daemon.bus.messages().inbox("a2").is_empty());
 
         daemon.records.store().set_read_only(false);
         let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
-        let notices = daemon.messages.inbox("a2");
+        let notices = daemon.bus.messages().inbox("a2");
         let [notice] = notices.as_slice() else {
             panic!("the exit is saved with one notice: {notices:?}");
         };
@@ -518,9 +488,9 @@ mod tests {
             from: "a2".into(),
             ..message(0, "a1")
         };
-        let (sent, _settled) = daemon.messages.post_new(sent);
+        let (sent, _settled) = daemon.bus.messages().post_new(sent);
         let due = Instant::now() + Duration::from_secs(30);
-        assert!(daemon.hand_to_typist(&agent, &sent, due, false).await);
+        assert!(daemon.bus.hand_to_typist(&agent, &sent, due, false).await);
         cli_reads(&cli, "\x1b[200~📨\x1b[201~".as_bytes()).await;
         let pending = daemon
             .records
@@ -535,7 +505,7 @@ mod tests {
         assert!(pasted.paste.is_some(), "the paste is recorded");
 
         // The notice to the creator is committed with the exit.
-        let mut changes = daemon.messages.subscribe();
+        let mut changes = daemon.bus.messages().subscribe();
         report_exit(&daemon.runtime, "a1", exit_with(0));
         let mut result = None;
         let notice = timeout(FIVE_SECONDS, async {
@@ -573,7 +543,7 @@ mod tests {
         report_exit(&daemon.runtime, "a1", exit_with(0));
         let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
-        let notices = daemon.messages.inbox("a2");
+        let notices = daemon.bus.messages().inbox("a2");
         let [notice] = notices.as_slice() else {
             panic!("the exit is saved with one notice: {notices:?}");
         };

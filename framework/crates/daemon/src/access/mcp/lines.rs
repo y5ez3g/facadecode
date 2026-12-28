@@ -11,7 +11,7 @@ use crate::access::mcp::{
     verified_tools,
 };
 use crate::access::server::Outbox;
-use crate::bus::delivery::SendTurn;
+use crate::bus::SendTurn;
 use crate::records::RelayLink;
 
 /// The MCP versions this server speaks, newest first.

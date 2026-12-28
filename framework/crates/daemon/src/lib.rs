@@ -52,7 +52,7 @@ use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_kernel::runtime::{BegunPastes, Busy, Connected, Recovery, Runtime};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::bus::messages::Messages;
+use crate::bus::Bus;
 use crate::control::guests::Guests;
 use crate::control::locations::Windows;
 use crate::control::resume::SessionNameRead;
@@ -73,16 +73,13 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub(crate) struct Daemon {
     records: Arc<Records>,
     network: Arc<Network>,
+    bus: Arc<Bus>,
     /// The starts under way with a request ID: a second call with the same ID waits for the
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
     startup_slots: Arc<crate::control::startup_slots::StartupSlots>,
     stops: crate::control::stop::StopQueue,
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
-    messages: Arc<Messages>,
-    send_store: tokio::sync::Mutex<()>,
-    command_replies: crate::bus::command_replies::CommandReplies,
-    result_waits: crate::bus::result_waits::ResultWaits,
     runtime: Runtime,
     windows: Windows,
     guests: Guests,
@@ -372,7 +369,7 @@ async fn start_and_serve(
     facade_base::perf_mark!("c6.daemon.recovered", "");
     startup.advance("records recovered")?;
     daemon.restore_guests()?;
-    daemon.take_up_messages(&recovered_prompts).await?;
+    daemon.bus.take_up_messages(&recovered_prompts).await?;
     for back in recovered {
         daemon.follow_run(back.agent, back.events, back.draining);
     }
@@ -380,12 +377,7 @@ async fn start_and_serve(
         .expire_agents(&time_limits::kept_since(SystemTime::now()))
         .await;
     reports.serve();
-    if let Some(results) = daemon.messages.take_results() {
-        tokio::spawn(crate::bus::notices::deliver_results(
-            daemon.clone(),
-            results,
-        ));
-    }
+    daemon.bus.deliver_results();
     tokio::spawn(follow_session_names(
         daemon.clone(),
         daemon.records.subscribe(),
@@ -480,9 +472,9 @@ impl Daemon {
         connected: Connected,
     ) -> (Self, Recovery) {
         let store = records.store().clone();
-        let machine_id = records.machine_id().to_owned();
-        let messages = Arc::new(Messages::new(store.message_table(), machine_id));
-        let (runtime, recovery) = connected.open(Arc::new(messages.delivery_handle()));
+        let network = Arc::new(network);
+        let bus = Arc::new(Bus::new(records.clone(), network.clone()));
+        let (runtime, recovery) = connected.open(Arc::new(bus.delivery_handle()));
         let daemon = Self {
             starting: Mutex::default(),
             startup_slots: crate::control::startup_slots::StartupSlots::for_machine(),
@@ -496,13 +488,10 @@ impl Daemon {
             results: crate::access::mcp::results_folder(framework),
             watch_ends: Mutex::default(),
             outside_desktop: facade_base::service::outside_desktop(framework),
-            messages,
-            send_store: tokio::sync::Mutex::default(),
-            command_replies: crate::bus::command_replies::CommandReplies::default(),
-            result_waits: crate::bus::result_waits::ResultWaits::default(),
             runtime,
             records,
-            network: Arc::new(network),
+            network,
+            bus,
         };
         (daemon, recovery)
     }
@@ -510,7 +499,7 @@ impl Daemon {
     /// The hourly cleanup, in this order: guests not heard from for as long as messages are
     /// kept end, messages kept for 30 days go, then the result files no one can use.
     fn sweep(&self, now: SystemTime) {
-        match self.messages.expire(now) {
+        match self.bus.expire(now) {
             Ok(0) => {}
             Ok(deleted) => log(
                 "info",
@@ -518,9 +507,7 @@ impl Daemon {
             ),
             Err(err) => log("warn", &format!("{err:#}")),
         }
-        crate::access::mcp::clean_results(&self.results, now, &|number| {
-            self.messages.keeps(number)
-        });
+        crate::access::mcp::clean_results(&self.results, now, &|number| self.bus.keeps(number));
         self.relay_bindings.sweep();
         if let Err(err) = crate::records::prune(now) {
             log(

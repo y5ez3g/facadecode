@@ -90,7 +90,7 @@ enum ReadMode {
 impl Messages {
     /// Projects whole messages before committing the delivered prefix. A waiting read subscribes
     /// before checking so a post can wake it even if it arrives while the check is in progress.
-    pub(crate) async fn read_inbox<T, Room: Send>(
+    pub(in crate::bus) async fn read_inbox<T, Room: Send>(
         &self,
         owner: &str,
         is_guest: bool,
@@ -269,7 +269,7 @@ impl Messages {
     }
 
     /// Finds the marked command request in the original recipient's local mailbox.
-    pub(crate) fn command_request(
+    pub(in crate::bus) fn command_request(
         &self,
         owner: &str,
         reference: &MessageRef,
@@ -290,7 +290,7 @@ impl Messages {
     /// had not begun is never typed, and one it was typing finishes with what reached the terminal
     /// unknown.
     #[cfg(test)]
-    pub(crate) fn read(
+    pub(in crate::bus) fn read(
         &self,
         owner: &str,
         args: &MessagesWatchArgs,
@@ -308,7 +308,7 @@ impl Messages {
 
     /// Looks up the original message in its recipient's inbox. A window replying to a message
     /// for the person must appear on that message's delivery receipt.
-    pub(crate) fn reply_in_inbox(
+    pub(in crate::bus) fn reply_in_inbox(
         &self,
         owner: &str,
         reference: &MessageRef,
@@ -440,7 +440,7 @@ impl Messages {
     /// Takes every message not yet delivered to `owner`, oldest first, delivering them as a read
     /// does.
     #[cfg(test)]
-    pub(crate) fn take(&self, owner: &str) -> Result<Vec<Message>, ErrorBody> {
+    pub(in crate::bus) fn take(&self, owner: &str) -> Result<Vec<Message>, ErrorBody> {
         let undelivered = MessagesWatchArgs {
             limit: Some(MAX_MESSAGES),
             ..MessagesWatchArgs::default()
@@ -466,7 +466,7 @@ impl Messages {
 
     /// Lets go of the deliveries to `owner`, whose inbox the daemon deleted with it, and tells
     /// watchers that each message `gone` is. Sends waiting on its messages learn they went with it.
-    pub(crate) fn drop_inbox(&self, owner: &str, gone: Vec<Gone>) {
+    pub(in crate::bus) fn drop_inbox(&self, owner: &str, gone: Vec<Gone>) {
         let mut open = self.deliveries.lock();
         open.guest_reply_waits.remove(owner);
         open.agents
@@ -478,7 +478,7 @@ impl Messages {
 
     /// Deletes the messages older than [`KEPT_FOR`](time_limits::KEPT_FOR) at `now`, telling
     /// watchers each is gone. Returns how many it deleted.
-    pub(crate) fn expire(&self, now: SystemTime) -> anyhow::Result<usize> {
+    pub(in crate::bus) fn expire(&self, now: SystemTime) -> anyhow::Result<usize> {
         let before = time_limits::kept_since(now);
         let _open = self.deliveries.lock();
         let gone = blocking_in_place(|| {

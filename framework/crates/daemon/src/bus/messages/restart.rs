@@ -13,7 +13,7 @@ use facade_kernel::runtime::ledger::Outcome;
 impl Messages {
     /// The agent messages the daemon before this one left pending, oldest first, each with the
     /// paste it went in. A pending message to the person still answers its request ID as it stands.
-    pub(crate) fn pending(&self) -> anyhow::Result<Vec<KeptMessage>> {
+    pub(in crate::bus) fn pending(&self) -> anyhow::Result<Vec<KeptMessage>> {
         let mut pending = blocking_in_place(|| self.deliveries.table.pending_messages())?;
         pending.retain(|kept| kept.message.to != HUMAN);
         Ok(pending)
@@ -21,7 +21,7 @@ impl Messages {
 
     /// Opens again the delivery of `message`, which the daemon before left pending: its paste begun
     /// where `pasted`, with the startup prompt and its result debt where applicable.
-    pub(crate) fn take_up(
+    pub(in crate::bus) fn take_up(
         &self,
         mut message: Message,
         pasted: bool,
@@ -36,7 +36,7 @@ impl Messages {
 
 /// What a restart does with a message the daemon before left pending.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum TakeUp {
+pub(in crate::bus) enum TakeUp {
     /// It ends now.
     Settle(Outcome),
     /// Its recipient's typist delivers it, with this much of its time left.
@@ -48,7 +48,7 @@ pub(crate) enum TakeUp {
 
 /// Where the recipient of a pending message is at a restart.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Recipient {
+pub(in crate::bus) enum Recipient {
     /// Listed and running.
     Running,
     /// Listed and ended.
@@ -59,7 +59,7 @@ pub(crate) enum Recipient {
 
 /// What becomes of pending `message`, in `paste` where its paste began before the restart, its
 /// recipient as `recipient` says, at `now`.
-pub(crate) fn decide(
+pub(in crate::bus) fn decide(
     message: &Message,
     paste: Option<u64>,
     recipient: Recipient,

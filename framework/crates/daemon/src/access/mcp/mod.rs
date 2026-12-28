@@ -26,7 +26,7 @@ use std::task::Poll;
 use std::time::Instant;
 
 use crate::access::server::Outbox;
-use crate::bus::delivery::SendOrder;
+use crate::bus::SendOrder;
 use crate::records::api::decode_value;
 use crate::records::{RelayLink, api};
 use facade_base::model::error::{ErrorBody, Reason};

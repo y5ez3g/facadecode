@@ -28,8 +28,7 @@ use crate::access::mcp::{
     InboxOutput, Initialization, Relay, RelayHelloParams,
 };
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
-use crate::bus::delivery::missing_reply_inbox;
-use crate::bus::messages::{InboxRead, InboxSelection};
+use crate::bus::{InboxRead, InboxSelection, missing_reply_inbox, render_start_result};
 use crate::control::guests::{GuestJoin, RelayProcess};
 use crate::network::agent_caller;
 use crate::records::api::Cancel;
@@ -487,7 +486,7 @@ impl Daemon {
                 let mut render = page.clone();
                 for message in &mut render.messages {
                     if let Some(result) = &message.result {
-                        message.text = crate::bus::notices::render_start_result(result, &machines)?;
+                        message.text = render_start_result(result, &machines)?;
                     }
                 }
                 Some(render)
@@ -508,9 +507,7 @@ impl Daemon {
             }
         };
         let owner = &actor.reference.agent_id;
-        let read = self
-            .messages
-            .read_inbox(owner, guest, read, cancel, project);
+        let read = self.bus.read_inbox(owner, guest, read, cancel, project);
         if let Some((run, _)) = actor.run {
             tokio::select! {
                 biased;

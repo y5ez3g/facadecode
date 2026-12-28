@@ -27,7 +27,7 @@ use std::path::Path;
 use tokio::sync::watch;
 
 use crate::Daemon;
-use crate::bus::messages::{OwedResult, PromptWatch};
+use crate::bus::pending_message;
 use crate::control::launch::{self, Configured};
 use crate::control::startup_slots::{StartupSlot, StartupWait};
 use crate::records::api::Cancel;
@@ -271,7 +271,7 @@ impl Daemon {
             agent: agent.info(),
             prompt: kept
                 .prompt
-                .and_then(|number| self.messages.message(&format!("m{number}"))),
+                .and_then(|number| self.bus.message(&format!("m{number}"))),
             result_message_machine_id: kept
                 .result
                 .as_ref()
@@ -613,7 +613,7 @@ impl Daemon {
                     from_machine_id: (origin.caller.machine_id() != self.records.machine_id())
                         .then(|| origin.caller.machine_id().to_string()),
                     from_window: None,
-                    ..crate::bus::delivery::pending_message(sender.clone(), &id, text, None, None)
+                    ..pending_message(sender.clone(), &id, text, None, None)
                 };
                 let owes = creator.is_some();
                 let reserved = args
@@ -668,27 +668,12 @@ impl Daemon {
         );
         // A prompt holds the run's messages from before the agent is listed, so that none goes
         // ahead of it.
-        let mut watch_prompt = None;
         let prompt = match kept {
-            Some((mut prompt, owed)) => {
-                let owes = owed.clone().map(|reference| {
-                    let agent = handle.clone();
-                    let started_prompt = PromptWatch::new(api::number(&prompt));
-                    watch_prompt = Some(started_prompt.clone());
-                    OwedResult::new(reference, started_prompt, move || {
-                        agent.prompt_result_facts()
-                    })
-                });
-                let settled = self.messages.deliver_prompt(prompt.clone(), owes);
-                if prompt.from_name.is_none() && prompt.from_machine_id.is_none() {
-                    prompt.from_name = self
-                        .records
-                        .agent(&prompt.from)
-                        .map(|agent| agent.info().name);
-                }
+            Some((prompt, owed)) => {
+                let prompt = self.bus.open_prompt(&handle, prompt, owed.clone());
                 // The text the actor charges is the text it will paste once the start settles.
-                let place = installed.hold_for_prompt(self.message_text(&prompt)).await;
-                Some((prompt, owed, settled, place))
+                let place = installed.hold_for_prompt(prompt.text.clone()).await;
+                Some((prompt, owed, place))
             }
             None => None,
         };
@@ -696,13 +681,16 @@ impl Daemon {
             handle.publish();
             installed.mark_listed()
         });
-        self.watch_creator(&handle, watch_prompt);
+        let watch = prompt
+            .as_ref()
+            .and_then(|(prompt, ..)| prompt.watch.clone());
+        self.bus.watch_creator(&handle, watch);
         self.follow_run(handle.clone(), events, false);
         let (prompt, result) = match prompt {
-            Some((prompt, owed, settled, place)) => {
-                let (daemon, sent) = (self.clone(), prompt.clone());
-                tokio::spawn(daemon.send_start_prompt(handle, sent, settled, place));
-                (Some(prompt), owed)
+            Some((prompt, owed, place)) => {
+                let message = prompt.message.clone();
+                tokio::spawn(self.bus.clone().send_start_prompt(handle, prompt, place));
+                (Some(message), owed)
             }
             None => (None, None),
         };
@@ -828,7 +816,7 @@ impl Daemon {
         }
         drained.remove().await;
         // The transaction deleted the inbox already: nothing to tell watchers.
-        self.messages.drop_inbox(&id, Vec::new());
+        self.bus.drop_inbox(&id, Vec::new());
         Ok(())
     }
 

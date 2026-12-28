@@ -8,7 +8,7 @@ use tokio::sync::{OwnedRwLockReadGuard, TryAcquireError};
 
 use crate::access::mcp::lines::Response;
 use crate::access::server::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
-use crate::bus::messages::InboxSelection;
+use crate::bus::InboxSelection;
 use crate::records::RelayLink;
 
 pub(crate) enum InboxAnswer {

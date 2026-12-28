@@ -504,7 +504,7 @@ Each item gives the current behavior, its effect for a person, and options. No o
 14. **A disabled `facade` server** means no tools for Codex and Devin but only a note for Copilot, whose tools still count as given (`framework/crates/drivers/src/codex/launch.rs` `refusal_in()`, `framework/crates/drivers/src/devin/launch.rs` `source()`, `framework/crates/drivers/src/copilot/launch.rs` `notice()`). Whether Copilot's additional MCP file re-enables it is not settled in code. Options: align.
 15. **Update prompts in attended starts.** Updater controls apply to unattended starts.
     An attended start may still show an update prompt. See the [dialog checks](../islands/kernel.md#dialogs).
-18. **Only agent creators hear of a blocked start** (`framework/crates/daemon/src/bus/notices.rs` `Daemon::watch_creator()`). Effect: after `facade start -d` a person must look at `facade list`. Options: keep; report blocked background starts to the person.
+18. **Only agent creators hear of a blocked start** (`framework/crates/daemon/src/bus/notices.rs` `Bus::watch_creator()`). Effect: after `facade start -d` a person must look at `facade list`. Options: keep; report blocked background starts to the person.
 19. **Waits without a kind.** After the first prompt, only a specific wait or error can
     notify the creator. A dialog match alone can still show Waiting for you (MSG-24, MSG-48).
 20. **An agent asking to resume gets a misleading refusal**: "Only a person can change machine connections" (`framework/crates/daemon/src/control/resume.rs` `api_resume()`, `framework/crates/daemon/src/network/directory.rs` `require_person()`). Options: a resume-specific message; keep.

@@ -38,7 +38,7 @@ impl Daemon {
             }
         };
         gate_for_test("before-guest-inbox-removal");
-        self.messages.drop_inbox(id, gone);
+        self.bus.drop_inbox(id, gone);
         self.records.announce(AgentsUpdate::Removed {
             agent_id: id.to_string(),
             machine_id: self.records.machine_id().to_owned(),
