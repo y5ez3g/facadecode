@@ -5,16 +5,16 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use facade_base::files::real_path;
 use facade_base::model::error::ErrorBody;
-use facade_base::system::{SYSTEM, System};
+use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
+use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
-use facade_kernel::interface::config::{folder_named, home, toml_string};
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_kernel::interface::config::toml_string;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
-use facade_kernel::interface::mcp::{CALL_SECONDS, SERVER, ServerEntry, is_server_program};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -24,25 +24,12 @@ impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| match refusal(run) {
             Some(reason) => Err(reason),
-            None => server_overrides(&relay.entry()),
+            None => Ok(server_overrides(&relay)),
         });
         plan.args.tools = tools.unwrap_or_default();
         let grammar = run.profile().arguments();
-        let hook = run.session_file.map(|file| {
-            let file = file.to_string_lossy();
-            let cli = &run.profile().catalog.cli;
-            let args = [
-                HookArg::Literal(&file),
-                HookArg::Word("--cli"),
-                HookArg::Word(cli),
-            ];
-            let host = HookHost {
-                facade: run.facade,
-                home: Some(run.home),
-            };
-            hook_command(host, "session-start", &args, [])
-        });
-        if let Some(hook) = hook
+        if let Some(file) = run.session_file
+            && let hook = session_hook(run, &file.to_string_lossy())
             && let Some((args, words)) = hooks(grammar, &plan.args.words, &hook, SYSTEM)
         {
             plan.args.report = args;
@@ -65,6 +52,26 @@ impl Launch for Driver {
             _ => (MANAGED.iter().any(|own| same_or_nested(own, key)))
                 .then(|| Setting::Managed(key.to_owned())),
         }
+    }
+}
+
+/// Builds the command that reports the run's session to `file`. The command names the CLI and the
+/// Facade home.
+fn session_hook(run: &Run, file: &str) -> String {
+    let cli = &run.profile().catalog.cli;
+    match SYSTEM {
+        System::Unix => format!(
+            "{} hook session-start {} --cli {cli} --home {}",
+            shell_word(run.facade),
+            shell_word(file),
+            shell_word(run.home),
+        ),
+        System::Windows => encoded_powershell(&format!(
+            "& {} 'hook' 'session-start' {} '--cli' '{cli}' '--home' {}; exit $LASTEXITCODE",
+            powershell_word(run.facade),
+            powershell_word(file),
+            powershell_word(run.home),
+        )),
     }
 }
 
@@ -192,38 +199,25 @@ fn config_string(value: &str) -> Option<String> {
 
 /// `-c` overrides with the server, its tools approved in advance, and a 10-second server startup
 /// grace period for the first model request.
-fn server_overrides(entry: &ServerEntry) -> Result<Vec<String>, String> {
-    let overrides = server_table(entry)?
-        .into_iter()
-        .map(|(key, value)| format!("mcp_servers.{SERVER}.{key}={value}"))
-        .chain(["mcp_optional_startup_grace_ms=10000".to_string()]);
-    Ok(overrides
-        .flat_map(|value| ["-c".to_string(), value])
-        .collect())
-}
-
-/// Keys and inline TOML values for a server table with its tools approved.
-fn server_table(entry: &ServerEntry) -> Result<Vec<(&'static str, String)>, String> {
-    let env = (entry.env.iter())
-        .map(|(name, value)| (name.to_string(), toml::Value::String(value.to_string())))
-        .collect();
-    let env = inline_toml(&toml::Value::Table(env))
-        .ok_or("the server's environment variables cannot be written as TOML")?;
-    let args = entry
-        .args
-        .iter()
-        .map(|arg| toml::Value::String(arg.clone()))
-        .collect();
-    let args = inline_toml(&toml::Value::Array(args))
-        .ok_or("the server's arguments cannot be written as TOML")?;
-    Ok(vec![
-        ("command", toml_string(entry.program)),
+fn server_overrides(relay: &Relay) -> Vec<String> {
+    let credential = toml_string(relay.credential);
+    let args = format!("[{},{credential}]", toml_string(RUN_CREDENTIAL_ARG));
+    let env = format!("{{\"FACADE_HOME\"={}}}", toml_string(relay.home));
+    let table = [
+        ("command", toml_string(relay.program)),
         ("args", args),
         ("env", env),
         ("startup_timeout_sec", "30".into()),
-        ("tool_timeout_sec", CALL_SECONDS.to_string()),
+        // The timeout in seconds exceeds the time limit for any Facade Framework tool call.
+        ("tool_timeout_sec", "3660".into()),
         ("default_tools_approval_mode", "\"approve\"".into()),
-    ])
+    ];
+    table
+        .into_iter()
+        .map(|(key, value)| format!("mcp_servers.{SERVER}.{key}={value}"))
+        .chain(["mcp_optional_startup_grace_ms=10000".to_string()])
+        .flat_map(|value| ["-c".to_string(), value])
+        .collect()
 }
 
 /// Codex reads `-c hooks=...` and `-c hooks.<key>=...` overrides into one layer, and trusts a hook
@@ -326,8 +320,10 @@ fn set_path(table: &mut toml::Table, path: &str, value: toml::Value) -> Option<(
 /// starts in, where the project is trusted. Its project root is the nearest Git checkout.
 fn refusal(run: &Run) -> Option<String> {
     let (cwd, environment) = (run.cwd, run.env);
-    let folder = folder_named(environment, "CODEX_HOME")
-        .or_else(|| home(environment).map(|home| home.join(".codex")))?;
+    let folder = env_var(environment, "CODEX_HOME")
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(home_folder_in(environment)?.join(".codex")))?;
     let options = run.profile().arguments().options(run.words);
     let profile = options
         .filter(|option| matches!(option.name.as_str(), "--profile" | "-p"))
@@ -441,7 +437,7 @@ fn refusal_in<'a>(
     let foreign = fields.get("url").or_else(|| {
         fields
             .get("command")
-            .filter(|(_, value)| !is_server_program(value.as_str()))
+            .filter(|(_, value)| !value.as_str().is_some_and(is_relay))
     });
     if let Some((file, _)) = foreign {
         return Some(foreign_server(file));
@@ -458,6 +454,11 @@ fn refusal_in<'a>(
                 file.display()
             )
         })
+}
+
+/// Whether the file name of `program` identifies it as Facade Framework's relay.
+fn is_relay(program: &str) -> bool {
+    program_name(Path::new(program)) == "facade-mcp"
 }
 
 /// Explains why Facade Framework leaves the `facade` server in `file` unchanged and provides no
@@ -512,10 +513,8 @@ fn inline_toml(value: &toml::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use facade_base::texts::instructions::{Creator, ManagedRun, for_connection, for_managed};
-    use facade_kernel::interface::config::shell_word;
     use facade_kernel::interface::environment::RunVariables;
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
-    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
     use facade_kernel::interface::tools::ProjectEntries;
 
     use super::*;

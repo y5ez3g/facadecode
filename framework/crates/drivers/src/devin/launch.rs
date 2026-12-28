@@ -13,15 +13,16 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::files::same_path;
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::{on_path, program_of};
-use facade_base::system::{env_var, remove_env_var, same_variable, set_env_var};
-use facade_kernel::interface::config::{parse_jsonc, project_folders, read_config};
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_base::programs::{
+    encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
+};
+use facade_base::system::{SYSTEM, System, env_var, remove_env_var, same_variable, set_env_var};
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
-use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER, is_server_program, runs_facade_mcp};
+use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
 use facade_kernel::interface::tools::{ProjectEntry, check_entry};
 use facade_kernel::interface::{Env, Profile};
 use serde_json::{Value, json};
@@ -50,27 +51,15 @@ impl Launch for Driver {
             }
             settings = Some(tools.settings);
         }
-        let hook = run.session_file.map(|file| {
-            let file = file.to_string_lossy();
-            let cli = &run.profile().catalog.cli;
-            let args = [
-                HookArg::Literal(&file),
-                HookArg::Word("--cli"),
-                HookArg::Word(cli),
-            ];
-            let host = HookHost {
-                facade: run.facade,
-                home: Some(run.home),
-            };
-            hook_command(host, "session-start", &args, [])
-        });
+        let hook = run
+            .session_file
+            .map(|file| session_hook(run, &file.to_string_lossy()));
         if (settings.is_some() || hook.is_some())
-            && let Some(folder) = run.settings_folder()
             && let Some(file) = settings_file(run, settings, hook, config_dir)
         {
-            let path = folder.join(&file.0).to_string_lossy().into_owned();
+            let path = run.folder.join(&file.0).to_string_lossy().into_owned();
             plan.args.settings = vec!["--config".into(), path];
-            plan.add_file(FilePart::Settings, file);
+            plan.files.push((FilePart::Settings, file));
             plan.captures = run.session_file.is_some();
         }
         Ok(())
@@ -78,6 +67,26 @@ impl Launch for Driver {
 
     fn leave_run(&self, _: &Profile, env: &mut Env, _: bool) {
         restore_config_home(self.config_home_variable(), env);
+    }
+}
+
+/// Builds the command that reports the run's session to `file`. The command names the CLI and the
+/// Facade home.
+fn session_hook(run: &Run, file: &str) -> String {
+    let cli = &run.profile().catalog.cli;
+    match SYSTEM {
+        System::Unix => format!(
+            "{} hook session-start {} --cli {cli} --home {}",
+            shell_word(run.facade),
+            shell_word(file),
+            shell_word(run.home),
+        ),
+        System::Windows => encoded_powershell(&format!(
+            "& {} 'hook' 'session-start' {} '--cli' '{cli}' '--home' {}; exit $LASTEXITCODE",
+            powershell_word(run.facade),
+            powershell_word(file),
+            powershell_word(run.home),
+        )),
     }
 }
 
@@ -140,7 +149,7 @@ fn read_object(file: &Path) -> Result<Value, String> {
         )
     };
     match std::fs::read_to_string(file) {
-        Ok(text) => parse_jsonc(&text)
+        Ok(text) => jsonc::parse(&text)
             .ok()
             .filter(Value::is_object)
             .ok_or_else(invalid),
@@ -313,9 +322,16 @@ fn source(
     let (cwd, environment) = (run.cwd, run.env);
     let mut notes = Vec::new();
     let mut active_import = None;
-    let projects: Vec<_> = project_folders(cwd, &[".git", ".jj"])
+    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
+    // check only `cwd`.
+    let repository = cwd
+        .ancestors()
+        .position(|folder| folder.join(".git").exists() || folder.join(".jj").exists());
+    let projects: Vec<_> = cwd
+        .ancestors()
+        .take(repository.unwrap_or(0) + 1)
         .map(|folder| {
-            let settings = PROJECT_SETTINGS.map(|name| read_config(&folder.join(name)));
+            let settings = PROJECT_SETTINGS.map(|name| jsonc::read(&folder.join(name)));
             (folder, settings)
         })
         .collect();
@@ -341,7 +357,7 @@ fn source(
                 continue;
             }
             let file = folder.join(name);
-            let Some(config) = read_config(&file) else {
+            let Some(config) = jsonc::read(&file) else {
                 continue;
             };
             if name == PROJECT_ENTRY_FILE
@@ -364,7 +380,7 @@ fn source(
                 ));
             }
             let Some(command) = configured.command.filter(|cmd| {
-                is_server_program(Some(cmd))
+                is_relay(cmd)
                     && !(name == PROJECT_ENTRY_FILE
                         && shared_by_another_home(cmd, &config["mcpServers"][SERVER], relay))
             }) else {
@@ -405,7 +421,7 @@ fn source(
             ));
         }
     }
-    if user_server.is_some_and(|entry| !runs_facade_mcp(entry)) {
+    if user_server.is_some_and(|entry| !runs_relay(entry)) {
         return Err(relay_conflict(
             active_import.as_deref(),
             format!(
@@ -414,6 +430,19 @@ fn source(
         ));
     }
     Ok(Source { file: None, notes })
+}
+
+/// Whether the server `entry` runs Facade Framework's relay. The command can be a string or a list
+/// whose first item names the program.
+fn runs_relay(entry: &Value) -> bool {
+    let command = &entry["command"];
+    let program = command.as_str().or_else(|| command[0].as_str());
+    program.is_some_and(is_relay)
+}
+
+/// Whether the file name of `program` identifies it as Facade Framework's relay.
+fn is_relay(program: &str) -> bool {
+    program_name(Path::new(program)) == "facade-mcp"
 }
 
 fn relay_conflict(active_import: Option<&str>, blocker: String) -> String {
@@ -591,11 +620,11 @@ mod tests {
             wired.env.own,
             BTreeMap::from([(RUN_TOKEN.to_string(), token.clone())])
         );
-        let [settings] = &wired.files[..] else {
+        let [(part, (_, text))] = &wired.files[..] else {
             panic!("the run has files beside its settings");
         };
-        assert_eq!(settings.part, FilePart::Settings);
-        let settings: Value = serde_json::from_str(&settings.text).unwrap();
+        assert_eq!(*part, FilePart::Settings);
+        let settings: Value = serde_json::from_str(text).unwrap();
         assert_eq!(settings["permissions"]["allow"], json!(["mcp__facade__*"]));
 
         // A later run in the folder shares the entry an earlier one added, beside the person's.

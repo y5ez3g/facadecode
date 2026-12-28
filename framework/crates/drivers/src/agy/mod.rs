@@ -223,8 +223,8 @@ fn prune(folder: &Path, parents: usize) {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::programs::encoded_powershell;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::config::encoded_powershell;
 
     use super::*;
     use crate::test_support::{by_system, in_run, words};

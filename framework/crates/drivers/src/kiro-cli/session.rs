@@ -3,9 +3,10 @@
 
 use std::path::Path;
 
+use facade_base::files::{ReadError, metadata};
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::interface::history::{Folder, History, SavedSession, metadata, title, uuid};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::Session;
 
 use super::{Driver, config_dir, metadata_in};
@@ -16,8 +17,10 @@ impl Session for Driver {
     }
 
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = config_dir(history.home, history.environment);
-        history.under(root, list)
+        let Some(root) = config_dir(history.home, history.environment) else {
+            return Ok(Vec::new());
+        };
+        list(&root, history.scope).map_err(store_error)
     }
 }
 
@@ -27,7 +30,7 @@ pub(super) fn session_id(text: &str) -> Option<String> {
     Some(format!("sess_{id}"))
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let mut result = Vec::new();
     for (session, meta) in metadata_in(root, scope)? {
         let Some(log) =

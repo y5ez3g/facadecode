@@ -9,7 +9,6 @@
 //! recognize choices already present in its arguments (SET-12).
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -129,12 +128,6 @@ pub struct Found {
     pub span: usize,
     /// The option's first value, if any.
     pub value: Option<String>,
-}
-
-/// For each option in `found`, returns its starting index and the number of arguments it spans.
-/// [`without_spans`] uses these pairs to remove the options and their values.
-pub fn spans(found: &[Found]) -> impl Iterator<Item = (usize, usize)> + Clone + '_ {
-    found.iter().map(|found| (found.index, found.span))
 }
 
 /// `words` without the arguments `taken` gives, each its index and the number of words it spans.
@@ -261,7 +254,7 @@ impl ArgsGrammar {
         let prompt_options = prompt.unwrap_or_default();
         let options: Vec<String> = options.iter().chain(prompt_options).cloned().collect();
         let options = options.as_slice();
-        let mut kept = Vec::new();
+        let mut taken = Vec::new();
         let mut first = true;
         let mut names_session = false;
         for Piece { index, span, kind } in self.read(args) {
@@ -281,10 +274,10 @@ impl ArgsGrammar {
                         .first()
                         .is_some_and(|value| subcommands.contains(value)) =>
                 {
-                    kept.push(args[index].clone());
+                    taken.push((index + 1, span - 1));
                     first = false;
                     names_session = true;
-                    true
+                    false
                 }
                 Kind::Option { .. } => false,
                 Kind::Positional if names_session => {
@@ -298,17 +291,17 @@ impl ArgsGrammar {
                 }
                 Kind::Positional => prompt.is_none(),
                 Kind::End => {
-                    if prompt.is_some() && !prompt_options.iter().any(|option| option == "--") {
-                        kept.extend_from_slice(&args[index..]);
+                    if prompt.is_none() || prompt_options.iter().any(|option| option == "--") {
+                        taken.push((index, args.len() - index));
                     }
                     break;
                 }
             };
-            if !left_out {
-                kept.extend_from_slice(&args[index..index + span]);
+            if left_out {
+                taken.push((index, span));
             }
         }
-        kept
+        without_spans(args, taken.iter().copied())
     }
 
     /// The index of the `--` that ends the options of `args`, else their length.
@@ -615,11 +608,6 @@ pub(crate) fn chooses_session(profile: &Profile, words: &[String]) -> bool {
     let session = &profile.session;
     let grammar = profile.arguments();
     grammar.without(words, &session.options, &session.subcommands, Some(&[])) != words
-}
-
-/// `path` as one argument.
-pub fn path_argument(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
 }
 
 /// One piece of a CLI's arguments as its parser reads it: where it starts, how many arguments it

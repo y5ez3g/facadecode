@@ -6,14 +6,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, directory_entries, metadata, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, metadata, read_metadata_bytes, title,
-    unix_time, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::{LastSession, Resume, Session};
 use serde::Deserialize;
 
@@ -35,8 +33,11 @@ impl Session for Driver {
     }
 
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = home_root(history.scope.selected, history.home, history.environment);
-        history.under(root, list)
+        let scope = history.scope;
+        let Some(root) = home_root(scope.selected, history.home, history.environment) else {
+            return Ok(Vec::new());
+        };
+        list(&root, scope).map_err(store_error)
     }
 }
 
@@ -70,7 +71,7 @@ struct Prompt {
     prompt: String,
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let folders = folder_stores(root, scope)?;
     let mut prompts = BTreeMap::new();
     for store in &folders {
@@ -104,7 +105,7 @@ fn unified(
     root: &Path,
     scope: &Folder<'_>,
     prompts: &BTreeMap<String, String>,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+) -> Result<Vec<SavedSession>, ReadError> {
     let mut result = Vec::new();
     let sessions = root.join("agent-host").join("sessions");
     for session in directory_entries(&sessions, |name| {
@@ -128,23 +129,28 @@ fn unified(
         else {
             continue;
         };
-        let at = unix_time(meta.updated_at_ms, Duration::from_millis)
+        let at = (meta.updated_at_ms.and_then(time))
             .or_else(|| store.modified().ok())
-            .or_else(|| unix_time(meta.created_at_ms, Duration::from_millis));
+            .or_else(|| meta.created_at_ms.and_then(time));
         result.push(scope.session(id, title(meta.title.as_deref(), prompt), at));
     }
     Ok(result)
 }
 
+/// Returns the time `ms` milliseconds after the Unix epoch, or `None` if `ms` is negative.
+fn time(ms: i64) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_millis(u64::try_from(ms).ok()?))
+}
+
 /// Reads the session metadata. Returns `None` if the file is missing or incomplete, as it may be
 /// while Grok Build is writing it.
-fn read_meta(file: &Path) -> Result<Option<Meta>, ErrorBody> {
-    let bytes = read_metadata_bytes(file, 1024 * 1024)?;
+fn read_meta(file: &Path) -> Result<Option<Meta>, ReadError> {
+    let bytes = read_small(file, 1024 * 1024)?;
     Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
 }
 
 /// The folders of `sessions/` that hold what Grok Build keeps for a folder of `scope`.
-fn folder_stores(root: &Path, scope: &Folder<'_>) -> Result<Vec<PathBuf>, ErrorBody> {
+fn folder_stores(root: &Path, scope: &Folder<'_>) -> Result<Vec<PathBuf>, ReadError> {
     directory_entries(&root.join("sessions"), |name| {
         decoded(name).is_some_and(|folder| scope.matches(Path::new(&folder)))
     })
@@ -169,8 +175,8 @@ fn decoded(name: &str) -> Option<String> {
 }
 
 /// Adds each session's first prompt in `file` to `prompts`.
-fn first_prompts(file: &Path, prompts: &mut BTreeMap<String, String>) -> Result<(), ErrorBody> {
-    let Some(bytes) = read_metadata_bytes(file, 16 * 1024 * 1024)? else {
+fn first_prompts(file: &Path, prompts: &mut BTreeMap<String, String>) -> Result<(), ReadError> {
+    let Some(bytes) = read_small(file, 16 * 1024 * 1024)? else {
         return Ok(());
     };
     for line in bytes.split(|byte| *byte == b'\n') {
@@ -288,10 +294,7 @@ mod tests {
                 (UNIFIED, Some("Remember the code word")),
             ]
         );
-        assert_eq!(
-            listed[1].modified_at,
-            unix_time(Some(2_000), Duration::from_millis)
-        );
+        assert_eq!(listed[1].modified_at, time(2_000));
         let one = list(&root, &Folder::new(&cwd, Some(UNIFIED))).unwrap();
         assert_eq!(one.len(), 1);
         assert!(

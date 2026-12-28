@@ -165,8 +165,8 @@ fn registered_facade_tool(registered: &str, server: &str) -> Option<&'static str
 // The person's settings can contain arbitrary commands. The parser recognizes the hook commands
 // Facade Framework writes there.
 
-/// The prefix that [`encoded_powershell`](facade_kernel::interface::config::encoded_powershell)
-/// adds to a script.
+/// The command prefix that [`encoded_powershell`](facade_base::programs::encoded_powershell) puts
+/// before the encoded script.
 const ENCODED_POWERSHELL: &str = "powershell.exe -NoProfile -NonInteractive -EncodedCommand ";
 
 /// The characters outside quotes that make a command more than plain words to a POSIX shell.
@@ -322,7 +322,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use facade_base::process::{ProcessIdentity, birth};
-    use facade_kernel::interface::config::encoded_powershell;
+    use facade_base::programs::encoded_powershell;
     use facade_kernel::interface::session::Reported;
 
     use super::*;

@@ -61,9 +61,10 @@ It never does these:
 
 - `facade-base` provides `model` (`ErrorBody`), `system` (`SYSTEM`, `env_var`, `set_env_var`, `remove_env_var`,
   `same_variable`, `home_folder_in`), `files` (`real_path`, `same_path`, `folder_key`) and `time` (`iso_time`,
-  `parse_iso_time`). The drivers use `programs` to locate executables and quote commands. The Muse Code driver
-  also uses `launch` (`LaunchCommand`), `texts::instructions` and `texts::tools`. The Oh My Pi driver uses
-  `texts::tools`, and the Antigravity plugin uses `build::version()`.
+  `parse_iso_time`). `files` also reads small files, lists folder contents and opens SQLite databases in read-only mode.
+  `jsonc` reads JSON with comments and merges JSON values. `jsonl` reads files with one JSON object per line. The
+  drivers use `programs` to locate executables and quote arguments for POSIX shells and PowerShell. The Muse Code and Oh
+  My Pi drivers also use `texts::tools`, and the Antigravity plugin uses `build::version()`.
 - `facade-kernel` defines the traits each CLI's `Driver` implements and the `Registration` type used to register the
   CLI. It also provides shared functions and types. The kernel passes a
   [Frame](../../../framework/crates/kernel/src/interface/reading.rs) to drivers that interpret the CLI's screen layout.
@@ -116,17 +117,17 @@ on `Driver`. These methods can use the kernel's argument and file helpers.
   the settings reader, along with the index of the argument that caused it. `Cli::chosen_in` checks whether the
   arguments select a model or reasoning effort, and `Cli::values_in` returns the selected values.
   `Cli::check_managed_options` checks the arguments of a start or resume for options listed in `standalone`.
-- The kernel's `config.rs` locates the person's home folder (`home`) and the folder named by an environment variable
-  (`folder_named`). Each driver locates its own settings and history. The Kiro driver reads the saved profile
-  (`saved_profile`) only on a resume without an explicit `--agent`, `--profile` or `--mode`.
-- The kernel's `config.rs` handles JSON with comments, TOML strings and shell arguments. It also merges Facade
-  Framework's settings into the person's settings. The kernel's `hooks.rs` builds hook commands. Facade Framework writes
-  POSIX hook commands on Unix and for Claude Code on Windows, whose Git Bash takes `'C:\…'` words as they are. On
-  Windows, Antigravity passes its hooks from `hooks.json` verbatim to cmd.exe. Facade Framework writes them as `[set
-  "NAME=value" && ]…@"<program>" <word> …`. On Windows, Muse Code's hooks, Codex's hooks, the test CLI's session hook
-  and Antigravity's title command use encoded UTF-16LE PowerShell scripts. The outer command has no quotes and passes
-  through the CLI's shell intact. The scripts quote each argument as a literal and preserve Facade Framework's exit
-  code.
+- Each driver locates its CLI's settings and session history. Kiro's driver reads the saved profile (`saved_profile`)
+  only when resuming without an explicit `--agent`, `--profile` or `--mode`.
+- Each driver merges Facade Framework's settings into the person's settings. For JSON, it uses the `jsonc` module in
+  base. The kernel's `config.rs` quotes TOML strings.
+- Each driver writes its CLI's hook commands (START-23) and uses the `programs` module in base to quote arguments.
+  Claude Code runs hooks in a POSIX shell. On Windows, Claude Code uses Git Bash, which preserves single-quoted paths
+  such as `'C:\…'`. Copilot's plugin includes both a Bash command and a PowerShell command. Qoder takes a program and a
+  separate argument list. On Unix, the other CLIs run POSIX shell commands. On Windows, their hooks, the test CLI's
+  session hook and Antigravity's title command use PowerShell scripts encoded as UTF-16LE and then Base64. The outer
+  command has no quotes and passes through the CLI's shell intact. The scripts quote each argument as a literal and
+  preserve Facade Framework's exit code.
 - The kernel's `launch.rs` builds the command line for a start or resume in this order. It asks the
   CLI's driver for what only that CLI does.
   1. The kernel starts with the program name. On resume, it adds the resume arguments immediately after the program

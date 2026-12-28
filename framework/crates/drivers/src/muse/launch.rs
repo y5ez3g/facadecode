@@ -12,19 +12,18 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::files::same_path;
+use facade_base::jsonc;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::programs::{on_path, program_name, program_of};
-use facade_base::system::{env_var, same_variable};
-use facade_kernel::interface::arguments::{ArgsGrammar, Written, spans, without_spans};
-use facade_kernel::interface::config::{parse_jsonc, project_folders, read_config};
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_base::programs::{
+    encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
+};
+use facade_base::system::{SYSTEM, System, env_var, same_variable};
+use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
     RunServer, Setting,
 };
-use facade_kernel::interface::mcp::{
-    MCP_FILE, Relay, SERVER, ServerEntry, env_object, is_server_program,
-};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
 use super::tools::hook_command_words;
@@ -39,7 +38,7 @@ impl Launch for Driver {
         if let Some(tools) = plan.give_tools(run, |relay| tools(run, &relay)) {
             plan.args.tools = tools.args;
             let instructions = (INSTRUCTIONS_FILE.into(), tools.instructions);
-            plan.add_file(FilePart::Tools, instructions);
+            plan.files.push((FilePart::Tools, instructions));
             plan.tools = GivenTools::Injected {
                 server: tools.server,
                 config: tools.config,
@@ -54,8 +53,8 @@ impl Launch for Driver {
         hooks.extend(start_hook.map(|hook| ("SessionStart".into(), hook)));
         // The person's settings are read where the run has the tools, reports its session or has
         // YOLO on.
-        let cwd = (run.settings_folder().is_some() || run.yolo).then_some(run.cwd);
-        let effort = scope_effort(run, &mut plan.args.words, cwd);
+        let reads = run.relay.is_some() || reports || run.yolo;
+        let effort = scope_effort(run, &mut plan.args.words, reads.then_some(run.cwd));
         plan.args.late = effort.map_err(|why| scoped_effort_error(why, run.origin))?;
         let grammar = run.profile().arguments();
         if !hooks.is_empty()
@@ -155,28 +154,44 @@ fn key_parts(key: &str) -> Vec<String> {
 /// Builds the session start command that reports the session to `file`. If `instructs` is true, the
 /// hook also supplies the run's managed instructions to the model (START-5).
 fn start_hook(run: &Run, file: &Path, instructs: bool) -> String {
-    let file = file.to_string_lossy();
-    let args = [
-        HookArg::Literal(&file),
-        HookArg::Word("--cli"),
-        HookArg::Word(&run.profile().catalog.cli),
-        HookArg::Word("--instructions"),
-    ];
-    let args = &args[..if instructs { 4 } else { 3 }];
-    hook(run, "session-start", args, None)
+    let args = ["--cli", &run.profile().catalog.cli, "--instructions"];
+    let args = &args[..if instructs { 3 } else { 2 }];
+    hook(run, "session-start", Some(file), args, None)
 }
 
-/// Builds the `facade hook <event>` command. Muse Code omits the run's variables from the hook's
-/// environment, so the command sets `FACADE_AGENT` when available and uses `server` to pass any
-/// alternate MCP server name.
-fn hook(run: &Run, event: &str, args: &[HookArg<'_>], server: Option<&str>) -> String {
-    let host = HookHost {
-        facade: run.facade,
-        home: Some(run.home),
-    };
+/// Builds the command `facade hook <event> [<file>] <args> --home <home>`. Muse Code omits the
+/// run's variables from the hook's environment, so the command sets `FACADE_AGENT` when available
+/// and passes any alternate MCP server name supplied in `server`.
+fn hook(
+    run: &Run,
+    event: &str,
+    file: Option<&Path>,
+    args: &[&str],
+    server: Option<&str>,
+) -> String {
     let agent = (run.relay.as_ref()).map(|relay| ("FACADE_AGENT", relay.agent));
     let server = server.map(|name| (MANAGED_SERVER, name));
-    hook_command(host, event, args, agent.into_iter().chain(server))
+    let variables = agent.into_iter().chain(server);
+    let file = file.map(Path::to_string_lossy);
+    match SYSTEM {
+        System::Unix => {
+            let set = |(name, value)| format!("{name}={} ", shell_word(value));
+            let variables: String = variables.map(set).collect();
+            let file = file.map(|file| shell_word(&file) + " ").unwrap_or_default();
+            let (facade, home) = (shell_word(run.facade), shell_word(run.home));
+            let args = args.join(" ");
+            format!("{variables}{facade} hook {event} {file}{args} --home {home}")
+        }
+        System::Windows => {
+            let set = |(name, value)| format!("$env:{name}={}; ", powershell_word(value));
+            let variables: String = variables.map(set).collect();
+            let words = [run.facade, "hook", event].into_iter();
+            let words = words.chain(file.as_deref()).chain(args.iter().copied());
+            let words = words.chain(["--home", run.home]).map(powershell_word);
+            let words = words.collect::<Vec<_>>().join(" ");
+            encoded_powershell(&format!("{variables}& {words}; exit $LASTEXITCODE"))
+        }
+    }
 }
 
 /// What the run's tools add to its launch.
@@ -197,16 +212,15 @@ struct RunTools {
 
 /// The run's tools, by where its `facade` tools come from.
 fn tools(run: &Run, relay: &Relay) -> Result<RunTools, String> {
-    let entry = relay.entry();
-    match server_choice(run, &entry)? {
-        ServerChoice::Added => Ok(server(run, relay, Some(&entry), SERVER)),
+    match server_choice(run, relay)? {
+        ServerChoice::Added => Ok(server(run, relay, true, SERVER)),
         ServerChoice::Reused(file) => Ok(RunTools {
             server: RunServer::Reused,
             config: Some(file),
-            ..server(run, relay, None, SERVER)
+            ..server(run, relay, false, SERVER)
         }),
         ServerChoice::Renamed { name, file } => {
-            let mut tools = server(run, relay, Some(&entry), &name);
+            let mut tools = server(run, relay, true, &name);
             let grammar = run.profile().arguments();
             settings(grammar, &tools.hooks, run.words, run.env)
                 .ok_or("Could not add a hook for this Muse Code run to block tools from the other Facade Framework installation")?;
@@ -221,26 +235,22 @@ fn tools(run: &Run, relay: &Relay) -> Result<RunTools, String> {
 
 /// START-67: Muse Code refuses to start on a value in a server's `env` that is not one whole
 /// `${NAME}` of a variable set in its own environment, which holds the run's home (START-1).
-fn entry(entry: &ServerEntry) -> Value {
-    let mut server = json!({
-        "command": entry.program, "args": entry.args, "env": env_object(entry),
-    });
-    for (name, _) in &entry.env {
-        server["env"][*name] = json!(format!("${{{name}}}"));
-    }
-    server["mode"] = json!("optional");
-    server
+fn entry(relay: &Relay) -> Value {
+    json!({
+        "command": relay.program,
+        "args": [RUN_CREDENTIAL_ARG, relay.credential],
+        "env": { "FACADE_HOME": "${FACADE_HOME}" },
+        "mode": "optional",
+    })
 }
 
-/// The tools of a server named `name`: `added`, the relay's entry, where the run registers its own.
-fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> RunTools {
-    let args = added
-        .map(entry)
-        .map(|entry| vec!["-c".into(), format!("mcpServers.{name}={entry}")])
-        .unwrap_or_default();
+/// Configures the run's tools to use the MCP server named `name`. If `added` is true, the run
+/// registers the server itself.
+fn server(run: &Run, relay: &Relay, added: bool, name: &str) -> RunTools {
+    let entry = || format!("mcpServers.{name}={}", entry(relay));
+    let args = added.then(|| vec!["-c".into(), entry()]);
     let renamed = (name != SERVER).then_some(name);
-    let cli = HookArg::Word(&run.profile().catalog.cli);
-    let approve = hook(run, "approve", &[cli], renamed);
+    let approve = hook(run, "approve", None, &[&run.profile().catalog.cli], renamed);
     let mut hooks = vec![("PermissionRequest".into(), approve.clone())];
     let instructions = if renamed.is_some() {
         hooks.push(("PreToolUse".into(), approve));
@@ -256,7 +266,7 @@ fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> 
         relay.instructions.to_owned()
     };
     RunTools {
-        args,
+        args: args.unwrap_or_default(),
         server: renamed.map_or(RunServer::Default, |name| RunServer::Named(name.into())),
         config: None,
         hooks,
@@ -309,15 +319,15 @@ fn scope_effort(
     let grammar = run.profile().arguments();
     let flags = ["--effort", "--reasoning-effort"].map(|flag| grammar.found(words, flag));
     let config = overrides(grammar, words).unwrap_or_default();
-    *words = without_spans(
-        words,
-        flags.iter().flat_map(|given| spans(given)).chain(
-            config
-                .iter()
-                .filter(|given| matches!(given.key.as_str(), EFFORT | MODEL_EFFORTS))
-                .map(|given| (given.index, given.span)),
-        ),
-    );
+    let flagged = flags
+        .iter()
+        .flatten()
+        .map(|given| (given.index, given.span));
+    let configured = config
+        .iter()
+        .filter(|given| matches!(given.key.as_str(), EFFORT | MODEL_EFFORTS))
+        .map(|given| (given.index, given.span));
+    *words = without_spans(words, flagged.chain(configured));
     let previous = config.iter().rev().find(|given| given.key == MODEL_EFFORTS);
     let prepare = || {
         let settings = cwd
@@ -429,7 +439,7 @@ fn settings(
         .collect();
     let mut hooks = match given.as_slice() {
         [] => match settings_file(environment).map(std::fs::read_to_string) {
-            Some(Ok(text)) => parse_jsonc(&text)
+            Some(Ok(text)) => jsonc::parse(&text)
                 .ok()?
                 .get("hooks")
                 .cloned()
@@ -497,7 +507,7 @@ fn user_settings(cwd: &Path, environment: &BTreeMap<String, String>) -> Option<V
         return Some(json!({}));
     };
     match std::fs::read_to_string(cwd.join(file)) {
-        Ok(text) => parse_jsonc(&text).ok().filter(Value::is_object),
+        Ok(text) => jsonc::parse(&text).ok().filter(Value::is_object),
         Err(error) if error.kind() == ErrorKind::NotFound => Some(json!({})),
         Err(_) => None,
     }
@@ -515,14 +525,14 @@ enum ServerChoice {
 }
 
 /// Where the run's `facade` tools come from, by the `facade` server that Muse Code's settings or a
-/// project MCP file names, or why the run cannot start with them. `entry` is the relay's.
-fn server_choice(run: &Run, entry: &ServerEntry) -> Result<ServerChoice, String> {
+/// project MCP file names, or why the run cannot start with them.
+fn server_choice(run: &Run, relay: &Relay) -> Result<ServerChoice, String> {
     let (cwd, environment) = (run.cwd, run.env);
     let Some(source) = source(cwd, environment)? else {
         return Ok(ServerChoice::Added);
     };
     if let Some(user) = &source.settings
-        && uses_foreign_installation(&user_servers(user)[SERVER], entry, cwd, environment)
+        && uses_foreign_installation(&user_servers(user)[SERVER], relay, cwd, environment)
     {
         let grammar = run.profile().arguments();
         let name = available_name(user, cwd, grammar, run.words)?;
@@ -552,13 +562,13 @@ fn source(cwd: &Path, environment: &BTreeMap<String, String>) -> Result<Option<S
         )
     };
     if let Some(file) = settings_file(environment)
-        && let Some(settings) = read_config(&file)
+        && let Some(settings) = jsonc::read(&file)
         && let Some(entry) = settings
             .get("mcpServers")
             .or_else(|| settings.get("mcp_servers"))
             .and_then(|servers| servers.get(SERVER))
     {
-        if !is_server_program(entry["command"].as_str()) {
+        if !entry["command"].as_str().is_some_and(is_relay) {
             return Err(named(&file));
         }
         if entry["enabled"] == false {
@@ -586,7 +596,7 @@ fn source(cwd: &Path, environment: &BTreeMap<String, String>) -> Result<Option<S
         match project_config(&text) {
             Ok(config) => {
                 if let Some(entry) = config["mcpServers"].get(SERVER) {
-                    if !is_server_program(entry["command"].as_str()) {
+                    if !entry["command"].as_str().is_some_and(is_relay) {
                         return Err(named(&file));
                     }
                     if entry["enabled"] == false {
@@ -610,9 +620,20 @@ fn source(cwd: &Path, environment: &BTreeMap<String, String>) -> Result<Option<S
     Ok(project_server.or(settings_server))
 }
 
+/// Whether the file name of `program` identifies it as Facade Framework's relay.
+fn is_relay(program: &str) -> bool {
+    program_name(Path::new(program)) == "facade-mcp"
+}
+
 /// Lists the project MCP files Muse Code can read from `cwd`, nearest first.
 fn project_files(cwd: &Path) -> impl Iterator<Item = PathBuf> {
-    project_folders(cwd, &[".git"]).map(|folder| folder.join(MCP_FILE))
+    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
+    // check only `cwd`.
+    let repository = cwd
+        .ancestors()
+        .position(|folder| folder.join(".git").exists());
+    let folders = cwd.ancestors().take(repository.unwrap_or(0) + 1);
+    folders.map(|folder| folder.join(".mcp.json"))
 }
 
 /// A project MCP file's `text` as Muse Code loads it, or why it cannot: text that is not plain JSON
@@ -656,20 +677,17 @@ fn user_servers(settings: &Value) -> &Value {
 
 fn uses_foreign_installation(
     configured: &Value,
-    entry: &ServerEntry,
+    relay: &Relay,
     cwd: &Path,
     environment: &BTreeMap<String, String>,
 ) -> bool {
-    let run_home = entry
-        .env
-        .iter()
-        .find_map(|(name, value)| (*name == "FACADE_HOME").then(|| Path::new(value)));
+    let run_home = Path::new(relay.home);
     // Muse expands references such as ${FACADE_HOME:-path} inside the native process.
     if let Some(home) = server_variable(configured, "FACADE_HOME")
         .filter(|home| !home.contains("${") && !home.contains("$$"))
         .map(Path::new)
         && home.is_absolute()
-        && !run_home.is_some_and(|ours| same_path(ours, home))
+        && !same_path(run_home, home)
     {
         return true;
     }
@@ -694,12 +712,11 @@ fn uses_foreign_installation(
     };
     // The launchers in the Facade home are copies on Windows. On other systems they are links that
     // `same_path` follows.
-    let is_copy = |home: &Path| {
+    let is_copy = || {
         let mut folders = ["framework/bin", "core/bin"].iter();
-        folders.any(|bin| same_path(&configured_path, &home.join(bin).join("facade-mcp.exe")))
+        folders.any(|bin| same_path(&configured_path, &run_home.join(bin).join("facade-mcp.exe")))
     };
-    !same_path(&configured_path, Path::new(entry.program))
-        && !(cfg!(windows) && run_home.is_some_and(is_copy))
+    !same_path(&configured_path, Path::new(relay.program)) && !(cfg!(windows) && is_copy())
 }
 
 /// Returns the string value of the variable named `name` in the server's `env` (START-29).
@@ -726,7 +743,7 @@ fn available_name(
     };
     add(user_servers(user));
     for file in project_files(cwd) {
-        if let Some(project) = read_config(&file) {
+        if let Some(project) = jsonc::read(&file) {
             add(user_servers(&project));
         }
     }
@@ -766,7 +783,6 @@ fn tool_namespace(name: &str) -> String {
 mod tests {
     use facade_base::texts::instructions::{Creator, ManagedRun, for_managed};
     use facade_kernel::interface::launch::CommandLine;
-    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
 
     use super::super::tests::{muse_hook, muse_session_hook, muse_start_hook};
     use super::*;

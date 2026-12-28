@@ -3,14 +3,12 @@
 
 use std::path::Path;
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::config::merge_settings;
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
-use facade_kernel::interface::mcp::{CALL_SECONDS, stdio_entry};
-use facade_kernel::interface::mcp::{SERVER, ServerEntry};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Map, Value, json};
 
 use super::{Driver, TOOL_PREFIX, imported_relay};
@@ -21,47 +19,51 @@ const PLUGIN_NAME: &str = "facade-managed";
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         // Nothing the person has configured takes the server's place.
-        let tools = plan.give_tools(run, |relay| Ok(relay.entry()));
+        let tools = plan.give_tools(run, Ok);
         let mut additions = json!({});
-        if let Some(entry) = tools {
+        if let Some(relay) = tools {
             plan.tools = GivenTools::Injected {
                 server: RunServer::Named(format!("{PLUGIN_NAME}:{SERVER}")),
                 config: None,
             };
-            plan.args.tools = vec![
-                "--plugin-dir".into(),
-                path_argument(&run.folder.join(PLUGIN)),
-            ];
-            for file in plugin(&entry) {
-                plan.add_file(FilePart::Tools, file);
+            let folder = run.folder.join(PLUGIN);
+            plan.args.tools = vec!["--plugin-dir".into(), folder.to_string_lossy().into_owned()];
+            for file in plugin(&relay) {
+                plan.files.push((FilePart::Tools, file));
             }
             additions = json!({ "tools": { "approval": approval() } });
         }
         if let Some(file) = run.session_file {
-            let path = path_argument(&run.folder.join(EXTENSION));
-            plan.args.report = vec!["--extension".into(), path];
-            plan.add_file(FilePart::Report, extension(file));
+            let path = run.folder.join(EXTENSION);
+            plan.args.report = vec!["--extension".into(), path.to_string_lossy().into_owned()];
+            plan.files.push((FilePart::Report, extension(file)));
             if plan.tools.given() {
                 plan.note(NoteAt::Report, REPORT_NOTE);
             }
             plan.captures = true;
         }
-        if let Some(folder) = run.settings_folder() {
-            overlay(run, folder, &additions, plan);
+        if run.relay.is_some() || run.session_file.is_some() {
+            overlay(run, &additions, plan);
         }
         Ok(())
     }
 }
 
 /// The files of the plugin, with its server.
-fn plugin(entry: &ServerEntry) -> [(String, String); 2] {
+fn plugin(relay: &Relay) -> [(String, String); 2] {
     let manifest = json!({
         "name": PLUGIN_NAME,
         "description": "Facade Framework tools for this managed run"
     });
-    let mut mcp = stdio_entry(entry);
-    mcp["timeout"] = json!(CALL_SECONDS * 1000);
-    let mcp = json!({ "mcpServers": { SERVER: mcp } });
+    let server = json!({
+        "type": "stdio",
+        "command": relay.program,
+        "args": [RUN_CREDENTIAL_ARG, relay.credential],
+        "env": { "FACADE_HOME": relay.home },
+        // The timeout in milliseconds exceeds the time limit for any Facade Framework tool call.
+        "timeout": 3_660_000,
+    });
+    let mcp = json!({ "mcpServers": { SERVER: server } });
     [
         (
             format!("{PLUGIN}/.claude-plugin/plugin.json"),
@@ -138,9 +140,9 @@ export default function (omp) {
 /// The settings overlay, in the run's folder.
 const SETTINGS_FILE: &str = "omp-settings.yaml";
 
-/// Adds an overlay file in `folder` to the launch plan. The overlay includes the tool settings in
+/// Adds the run's overlay file to the launch plan. The overlay includes the tool settings in
 /// `additions`.
-fn overlay(run: &Run, folder: &Path, additions: &Value, plan: &mut LaunchPlan) {
+fn overlay(run: &Run, additions: &Value, plan: &mut LaunchPlan) {
     // Keep this run's MCP relays alive inside its OMP process, including when idle.
     // Enable Oh My Pi's own state reports for this run even if the person's settings disable them.
     // Retain the person's overlays in order and put the run's overlay last.
@@ -170,7 +172,7 @@ fn overlay(run: &Run, folder: &Path, additions: &Value, plan: &mut LaunchPlan) {
             .into(),
         );
     }
-    merge_settings(&mut settings, additions);
+    jsonc::merge(&mut settings, additions);
     if run.unattended {
         settings["startup"]["checkUpdate"] = json!(false);
         settings["update"]["auto"] = json!(false);
@@ -187,16 +189,12 @@ fn overlay(run: &Run, folder: &Path, additions: &Value, plan: &mut LaunchPlan) {
         at = end;
     }
     rest.extend_from_slice(&words[at..]);
-    args.extend([
-        "--config".into(),
-        path_argument(&folder.join(SETTINGS_FILE)),
-    ]);
+    let file = run.folder.join(SETTINGS_FILE);
+    args.extend(["--config".into(), file.to_string_lossy().into_owned()]);
     plan.args.settings = args;
     plan.args.words = rest;
-    plan.add_file(
-        FilePart::Settings,
-        (SETTINGS_FILE.into(), format!("{settings:#}\n")),
-    );
+    let overlay = (SETTINGS_FILE.into(), format!("{settings:#}\n"));
+    plan.files.push((FilePart::Settings, overlay));
     for note in notes {
         plan.note(NoteAt::Settings, note);
     }

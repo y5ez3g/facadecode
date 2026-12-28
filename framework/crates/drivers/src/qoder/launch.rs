@@ -3,14 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
+use facade_base::programs::program_name;
 use facade_kernel::interface::Profile;
-use facade_kernel::interface::arguments::{Found, path_argument, spans, without_spans};
-use facade_kernel::interface::config::{
-    merge_settings, parse_jsonc, parse_jsonc_strict, project_folders,
-};
+use facade_kernel::interface::arguments::{Found, without_spans};
 use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
-use facade_kernel::interface::mcp::{CALL_SECONDS, MCP_FILE, SERVER, runs_facade_mcp, stdio_entry};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, SERVER};
 use serde_json::{Value, json};
 
 use super::{Driver, config_dir};
@@ -23,18 +22,23 @@ impl Launch for Driver {
             (settings.as_mut())
                 .and_then(|settings| event_hooks(settings, "SessionStart"))
                 .ok_or("Qoder's --settings contains invalid SessionStart hooks")?;
-            let mut entry = stdio_entry(&relay.entry());
-            entry["trust"] = json!(true);
-            entry["timeout"] = json!(CALL_SECONDS * 1000);
+            let entry = json!({
+                "type": "stdio",
+                "command": relay.program,
+                "args": [RUN_CREDENTIAL_ARG, relay.credential],
+                "env": { "FACADE_HOME": relay.home },
+                "trust": true,
+                // The timeout in milliseconds exceeds the time limit for any Facade Framework tool
+                // call.
+                "timeout": 3_660_000,
+            });
             let servers = json!({ "mcpServers": { SERVER: entry } });
             Ok(((MCP_CONFIG.into(), format!("{servers:#}\n")), config))
         });
         if let Some((file, config)) = tools {
-            plan.args.tools = vec![
-                "--mcp-config".into(),
-                path_argument(&run.folder.join(MCP_CONFIG)),
-            ];
-            plan.add_file(FilePart::Tools, file);
+            let path = run.folder.join(MCP_CONFIG);
+            plan.args.tools = vec!["--mcp-config".into(), path.to_string_lossy().into_owned()];
+            plan.files.push((FilePart::Tools, file));
             plan.tools = GivenTools::Injected {
                 server: RunServer::Default,
                 config,
@@ -46,7 +50,7 @@ impl Launch for Driver {
             if run.yolo && run.unattended {
                 let trusted = json!([run.cwd.to_string_lossy()]);
                 let trust = json!({ "permissions": { "trustDirectories": trusted } });
-                merge_settings(&mut settings, &trust);
+                jsonc::merge(&mut settings, &trust);
             }
             add_hooks(run, plan, file, settings);
         }
@@ -67,7 +71,7 @@ fn flag_settings(profile: &Profile, words: &[String], cwd: &Path) -> Option<Valu
     match values(&profile.arguments().found(words, "--settings"))?.as_slice() {
         [] => Some(json!({})),
         [value] if value.starts_with('{') => serde_json::from_str(value).ok(),
-        [file] => parse_jsonc(&std::fs::read_to_string(cwd.join(file)).ok()?).ok(),
+        [file] => jsonc::read(&cwd.join(file)),
         _ => None,
     }
 }
@@ -90,25 +94,31 @@ fn event_hooks<'a>(settings: &'a mut Value, event: &str) -> Option<&'a mut Vec<V
 /// run cannot have the tools, from the person's settings files, then from their `--settings`.
 fn project_server(run: &Run, flag: Option<&Value>) -> Result<Option<PathBuf>, String> {
     let cwd = run.cwd;
+    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
+    // check only `cwd`.
+    let repository = cwd
+        .ancestors()
+        .position(|folder| folder.join(".git").exists());
+    let folders = cwd.ancestors().take(repository.unwrap_or(0) + 1);
     let files = config_dir(run.profile(), cwd, run.env, run.words)
         .map(|root| root.join("settings.json"))
         .into_iter()
-        .chain(project_folders(cwd, &[".git"]).flat_map(|folder| {
+        .chain(folders.flat_map(|folder| {
             [
                 ".qoder/settings.json",
-                MCP_FILE,
+                ".mcp.json",
                 ".qoder/settings.local.json",
             ]
             .map(|name| folder.join(name))
         }));
-    let project_mcp = cwd.join(MCP_FILE);
+    let project_mcp = cwd.join(".mcp.json");
     let mut configured_files = 0;
     let mut project_entry = None;
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
-        let Ok(settings) = parse_jsonc(&text) else {
+        let Ok(settings) = jsonc::parse(&text) else {
             continue;
         };
         let Some(server) = settings["mcpServers"].get(SERVER) else {
@@ -120,7 +130,7 @@ fn project_server(run: &Run, flag: Option<&Value>) -> Result<Option<PathBuf>, St
         if file == project_mcp
             && server["command"].is_string()
             && server.get("type").is_none_or(|kind| kind == "stdio")
-            && parse_jsonc_strict(&text).is_ok()
+            && jsonc::parse_strict(&text).is_ok()
         {
             project_entry = Some(file);
         }
@@ -136,7 +146,9 @@ fn project_server(run: &Run, flag: Option<&Value>) -> Result<Option<PathBuf>, St
 /// Refuses `server`, which `place` defines under Facade Framework's name, where it is not Facade
 /// Framework's.
 fn check_server(place: &str, server: &Value) -> Result<(), String> {
-    if runs_facade_mcp(server) {
+    let command = &server["command"];
+    let program = command.as_str().or_else(|| command[0].as_str());
+    if program.is_some_and(|program| program_name(Path::new(program)) == "facade-mcp") {
         return Ok(());
     }
     Err(format!(
@@ -153,7 +165,7 @@ const RUN_FILE: &str = "settings.json";
 fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value) {
     let (profile, file) = (run.profile(), file.to_string_lossy());
     if run.unattended {
-        merge_settings(
+        jsonc::merge(
             &mut settings,
             &json!({"general": {"enableAutoUpdate": false}}),
         );
@@ -170,16 +182,12 @@ fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value)
         }]
     }));
     let given = profile.arguments().found(&plan.args.words, "--settings");
-    let words = without_spans(&plan.args.words, spans(&given));
-    plan.args.words = words;
-    plan.args.report = vec![
-        "--settings".into(),
-        path_argument(&run.folder.join(RUN_FILE)),
-    ];
-    plan.add_file(
-        FilePart::Report,
-        (RUN_FILE.into(), format!("{settings:#}\n")),
-    );
+    let given = given.iter().map(|option| (option.index, option.span));
+    plan.args.words = without_spans(&plan.args.words, given);
+    let path = run.folder.join(RUN_FILE);
+    plan.args.report = vec!["--settings".into(), path.to_string_lossy().into_owned()];
+    let file = (RUN_FILE.into(), format!("{settings:#}\n"));
+    plan.files.push((FilePart::Report, file));
     plan.captures = true;
 }
 

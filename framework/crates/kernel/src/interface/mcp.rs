@@ -1,33 +1,22 @@
-//! Builds MCP server entries and the commands that launch the relay.
+//! Provides the values each driver needs to write Facade Framework's MCP server entry for a run.
+//! Also builds the commands that launch the relay from an entry shared by several runs.
 
 use std::fmt;
-use std::path::Path;
 
-use facade_base::programs::program_name;
+use facade_base::programs::{encoded_powershell, powershell_word};
 use facade_base::system::{SYSTEM, System};
-use serde_json::{Value, json};
-
-use crate::interface::config::{encoded_powershell, powershell_word};
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
 pub const SERVER: &str = "facade";
 
-/// The program of Facade Framework's server. A `facade` server that runs it is Facade Framework's
-/// own, a guest's or another Facade home's; any other `facade` server is the person's own.
+/// The program of Facade Framework's server.
 const SERVER_PROGRAM: &str = "facade-mcp";
-
-/// The conventional JSON project server file.
-pub const MCP_FILE: &str = ".mcp.json";
 
 /// The launcher reads the credential from this variable when several runs use the same entry.
 pub const RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
 
 /// The argument that precedes the credential for a managed run's MCP relay.
 pub const RUN_CREDENTIAL_ARG: &str = "--run-credential";
-
-/// How long a CLI gives one of Facade Framework's tool calls, in seconds: more than any call takes,
-/// with its response's way back.
-pub const CALL_SECONDS: u64 = 3660;
 
 /// Facade Framework's MCP server for one run: the relay that the run's CLI starts.
 #[derive(Clone, Copy)]
@@ -45,18 +34,6 @@ pub struct Relay<'a> {
     pub instructions: &'a str,
 }
 
-impl<'a> Relay<'a> {
-    /// The relay's entry in a configuration that only this run reads. The credential names the
-    /// run, so the entry's variables hold only the Facade home.
-    pub fn entry(&self) -> ServerEntry<'a> {
-        ServerEntry {
-            program: self.program,
-            args: vec![RUN_CREDENTIAL_ARG.into(), self.credential.into()],
-            env: vec![("FACADE_HOME", self.home)],
-        }
-    }
-}
-
 impl fmt::Debug for Relay<'_> {
     /// Leaves out the run's credential.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -67,30 +44,6 @@ impl fmt::Debug for Relay<'_> {
             .field("home", &self.home)
             .finish_non_exhaustive()
     }
-}
-
-/// A server's entry in a CLI's configuration, before it takes the CLI's own form: the relay, or a
-/// launcher of it.
-#[derive(Clone)]
-pub struct ServerEntry<'a> {
-    /// The program to start.
-    pub program: &'a str,
-    /// The arguments to pass to the program.
-    pub args: Vec<String>,
-    /// The environment variables to set, as name and value pairs.
-    pub env: Vec<(&'a str, &'a str)>,
-}
-
-/// An entry with an explicit stdio transport.
-pub fn stdio_entry(entry: &ServerEntry) -> Value {
-    json!({
-        "type": "stdio", "command": entry.program, "args": entry.args, "env": env_object(entry),
-    })
-}
-
-/// The entry's variables as a JSON object.
-pub fn env_object(entry: &ServerEntry) -> Value {
-    entry.env.iter().copied().collect()
 }
 
 /// The command and arguments, on this system, of a launcher of `program`, the relay, for a server
@@ -119,21 +72,6 @@ exec "$1""#,
         "/bin/sh".into(),
         vec!["-c".into(), script, SERVER_PROGRAM.into(), program.into()],
     )
-}
-
-/// Whether an entry runs the relay, with a command string or a command array.
-pub fn runs_facade_mcp(entry: &Value) -> bool {
-    let program = match &entry["command"] {
-        Value::Array(words) => words.first().and_then(Value::as_str),
-        command => command.as_str(),
-    };
-    is_server_program(program)
-}
-
-/// Whether `program` is a path of `facade-mcp`, by its name as this system runs it:
-/// `facade-mcp.exe` on Windows.
-pub fn is_server_program(program: Option<&str>) -> bool {
-    program.is_some_and(|program| program_name(Path::new(program)) == SERVER_PROGRAM)
 }
 
 /// Builds a command to launch the relay with inherited handles so MCP traffic bypasses PowerShell.

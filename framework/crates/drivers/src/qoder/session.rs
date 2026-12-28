@@ -4,12 +4,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use facade_base::files::folder_key;
+use facade_base::files::{ReadError, directory_entries, folder_key};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, read_transcript, title, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::hooks::hook_transcript;
 use facade_kernel::interface::session::{Reported, Session, SessionChange};
 use serde_json::Value;
@@ -18,9 +17,11 @@ use super::{Driver, PROMPT_HOOK, config_dir};
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let folder = history.scope.selected;
-        let root = config_dir(history.profile, folder, history.environment, history.args);
-        history.under(root, list)
+        let (scope, env) = (history.scope, history.environment);
+        let Some(root) = config_dir(history.profile, scope.selected, env, history.args) else {
+            return Ok(Vec::new());
+        };
+        list(&root, scope).map_err(store_error)
     }
 
     fn read_reported(
@@ -28,7 +29,7 @@ impl Session for Driver {
         file: &Path,
         folder: &Folder,
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        conversation(file, folder)
+        conversation(file, folder).map_err(store_error)
     }
 }
 
@@ -45,7 +46,7 @@ pub(super) fn prompted(input: &[u8]) -> Option<SessionChange> {
     }))
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let project_key = |folder| folder_key(Path::new(&project_name(folder)));
     let projects: Vec<_> = scope.forms().map(project_key).collect();
     let mut sessions = BTreeMap::new();
@@ -101,7 +102,7 @@ fn project_name(path: &Path) -> String {
     )
 }
 
-fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ErrorBody> {
+fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ReadError> {
     let Some(stem) = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -112,7 +113,7 @@ fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>,
     let Some(id) = uuid(stem).filter(|id| id == stem && scope.includes_id(id)) else {
         return Ok(None);
     };
-    let Some(log) = read_transcript(path, true)? else {
+    let Some(log) = jsonl::read(path, true)? else {
         return Ok(None);
     };
     let head = &log.head;

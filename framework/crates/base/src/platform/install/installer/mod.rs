@@ -207,7 +207,8 @@ fn powershell_install_using(
     ] {
         if let Some(value) = value {
             use std::fmt::Write as _;
-            let _ = write!(arguments, " {option} '{}'", value.replace('\'', "''"));
+            let value = crate::platform::programs::powershell_word(value);
+            let _ = write!(arguments, " {option} {value}");
         }
     }
     if options.use_facade_home {

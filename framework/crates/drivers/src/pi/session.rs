@@ -2,13 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use facade_base::files::folder_key;
+use facade_base::files::{ReadError, directory_entries, file_url, folder_key, if_present};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, file_url, if_present, read_transcript, title,
-    uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
 
@@ -16,7 +14,7 @@ use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        list(history)
+        list(history).map_err(store_error)
     }
 
     fn read_reported(
@@ -24,11 +22,11 @@ impl Session for Driver {
         file: &Path,
         folder: &Folder,
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        conversation(file, folder)
+        conversation(file, folder).map_err(store_error)
     }
 }
 
-fn list(history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(history: &History) -> Result<Vec<SavedSession>, ReadError> {
     let (scope, home, env) = (history.scope, history.home, history.environment);
     let cwd = scope.selected;
     let resolve = |value: &str| resolve_dir(value, cwd, home);
@@ -83,7 +81,7 @@ fn list(history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
 
 /// Returns the nonempty `sessionDir` string from the settings file at `path` if the file contains
 /// valid JSON.
-fn setting(path: &Path) -> Result<Option<String>, ErrorBody> {
+fn setting(path: &Path) -> Result<Option<String>, ReadError> {
     let bytes = if_present(path, std::fs::read(path))?;
     let settings: Option<Value> = bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
     Ok(settings.and_then(|settings| {
@@ -121,7 +119,7 @@ fn project_name(path: &Path) -> String {
     format!("--{}--", path.replace(['/', '\\', ':'], "-"))
 }
 
-fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ErrorBody> {
+fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ReadError> {
     if !path
         .file_name()
         .and_then(|name| name.to_str())
@@ -129,7 +127,7 @@ fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>,
     {
         return Ok(None);
     }
-    let Some(log) = read_transcript(path, true)? else {
+    let Some(log) = jsonl::read(path, true)? else {
         return Ok(None);
     };
     let Some(header) = log.head.first().filter(|line| line["type"] == "session") else {

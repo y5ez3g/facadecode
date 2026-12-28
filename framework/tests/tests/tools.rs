@@ -1342,7 +1342,7 @@ mod flower {
             "facade",
             &format!(
                 "#!/bin/sh\nif [ \"$1\" = --version ]; then exit 7; fi\nexec {} \"$@\"\n",
-                facade_kernel::interface::config::shell_word(&bins.facade.to_string_lossy()),
+                facade_base::programs::shell_word(&bins.facade.to_string_lossy()),
             ),
         );
         facade_scenarios::install_program(&package, "facade-mcp", &bins.mcp);

@@ -5,13 +5,12 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::config::{folder_named, home, read_config};
+use facade_base::programs::program_name;
+use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
-use facade_kernel::interface::mcp::{
-    CALL_SECONDS, Relay, SERVER, ServerEntry, env_object, is_server_program,
-};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
 use super::Driver;
@@ -24,22 +23,16 @@ impl Launch for Driver {
                 server: RunServer::Named(name.into()),
                 config: None,
             };
-            plan.args.tools = vec![
-                "-e".into(),
-                path_argument(&run.folder.join(TOOLS_EXTENSION)),
-            ];
-            plan.add_file(
-                FilePart::Tools,
-                (TOOLS_EXTENSION.into(), tools_extension(&relay, name)),
-            );
+            let file = run.folder.join(TOOLS_EXTENSION);
+            plan.args.tools = vec!["-e".into(), file.to_string_lossy().into_owned()];
+            let extension = (TOOLS_EXTENSION.into(), tools_extension(&relay, name));
+            plan.files.push((FilePart::Tools, extension));
         }
         if let Some(file) = run.session_file {
-            plan.args.report = vec![
-                "-e".into(),
-                path_argument(&run.folder.join(REPORT_EXTENSION)),
-            ];
             let extension = (REPORT_EXTENSION.into(), report_extension(file));
-            plan.add_file(FilePart::Report, extension);
+            let file = run.folder.join(REPORT_EXTENSION);
+            plan.args.report = vec!["-e".into(), file.to_string_lossy().into_owned()];
+            plan.files.push((FilePart::Report, extension));
             plan.captures = true;
         }
         Ok(())
@@ -79,7 +72,7 @@ export default function (pi) {{
 }}
 "#,
         name = json!(name),
-        entry = server_entry(&relay.entry()),
+        entry = server_entry(relay),
         instructions = json!(instructions),
     )
 }
@@ -89,10 +82,15 @@ const DESCRIPTION: &str = "Facade Framework: start, stop and list agents, send a
                            and read or type into agent terminals.";
 
 /// A command whose tools load on demand.
-fn server_entry(entry: &ServerEntry) -> Value {
+fn server_entry(relay: &Relay) -> Value {
     json!({
-        "command": entry.program, "args": entry.args, "env": env_object(entry),
-        "exposure": "deferred", "timeout": CALL_SECONDS, "description": DESCRIPTION,
+        "command": relay.program,
+        "args": [RUN_CREDENTIAL_ARG, relay.credential],
+        "env": { "FACADE_HOME": relay.home },
+        "exposure": "deferred",
+        // The timeout in seconds exceeds the time limit for any Facade Framework tool call.
+        "timeout": 3660,
+        "description": DESCRIPTION,
     })
 }
 
@@ -122,8 +120,10 @@ const LEFT_AS_IT_IS: &str =
     "The configuration was left unchanged. Facade Framework tools are unavailable for this run";
 
 fn agent_folder(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    folder_named(environment, "PI_CODING_AGENT_DIR")
-        .or_else(|| home(environment).map(|home| home.join(".pi").join("agent")))
+    env_var(environment, "PI_CODING_AGENT_DIR")
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(home_folder_in(environment)?.join(".pi").join("agent")))
 }
 
 /// Pi's distinct managed namespace when the user's native configuration already names `facade`.
@@ -138,7 +138,7 @@ fn has_server(run: &Run) -> Result<bool, String> {
         let folder = folder
             .strip_prefix("~")
             .ok()
-            .and_then(|relative| Some(home(environment)?.join(relative)))
+            .and_then(|relative| Some(home_folder_in(environment)?.join(relative)))
             .unwrap_or(folder);
         cwd.join(folder).join("mcp.json")
     }));
@@ -175,7 +175,8 @@ fn has_server(run: &Run) -> Result<bool, String> {
             // A project entry can adjust a user's server without defining one of its own.
             continue;
         }
-        if !is_server_program(entry["command"].as_str()) {
+        let program = entry["command"].as_str().map(Path::new);
+        if program.is_none_or(|program| program_name(program) != "facade-mcp") {
             return Err(format!(
                 "{} defines a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}",
                 file.display()
@@ -208,7 +209,7 @@ fn extension_files(folder: &Path) -> Vec<PathBuf> {
             files.extend(script.then_some(path));
             continue;
         }
-        let manifest = read_config(&path.join("package.json"));
+        let manifest = jsonc::read(&path.join("package.json"));
         let named = manifest
             .as_ref()
             .and_then(|manifest| manifest["pi"]["extensions"].as_array());
@@ -279,8 +280,6 @@ export default function (pi) {{
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-
-    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
 
     use super::*;
     use crate::test_support::{

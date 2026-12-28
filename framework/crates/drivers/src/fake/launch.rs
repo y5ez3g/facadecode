@@ -2,10 +2,10 @@
 //! client's, and the session hook, a command in a variable.
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
+use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::interface::mcp::{SERVER, env_object};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, SERVER};
 use serde_json::json;
 
 use super::Driver;
@@ -18,39 +18,45 @@ const MCP_CONFIG: &str = "mcp.json";
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let config = plan.give_tools(run, |relay| {
-            let entry = relay.entry();
             let server = json!({
-                "command": entry.program, "args": entry.args, "env": env_object(&entry),
+                "command": relay.program,
+                "args": [RUN_CREDENTIAL_ARG, relay.credential],
+                "env": { "FACADE_HOME": relay.home },
             });
             let config = json!({ "mcpServers": { SERVER: server } });
             Ok((MCP_CONFIG.into(), format!("{config:#}\n")))
         });
         if let Some(config) = config {
-            plan.args.tools = vec![
-                "--mcp-config".into(),
-                path_argument(&run.folder.join(MCP_CONFIG)),
-            ];
-            plan.add_file(FilePart::Tools, config);
+            let file = run.folder.join(MCP_CONFIG);
+            plan.args.tools = vec!["--mcp-config".into(), file.to_string_lossy().into_owned()];
+            plan.files.push((FilePart::Tools, config));
         }
-        let hook = run.session_file.map(|file| {
-            let file = file.to_string_lossy();
-            let cli = &run.profile().catalog.cli;
-            let args = [
-                HookArg::Literal(&file),
-                HookArg::Word("--cli"),
-                HookArg::Word(cli),
-            ];
-            let host = HookHost {
-                facade: run.facade,
-                home: Some(run.home),
-            };
-            hook_command(host, "session-start", &args, [])
-        });
-        if let Some(hook) = hook {
+        if let Some(file) = run.session_file {
+            let hook = session_hook(run, &file.to_string_lossy());
             plan.env.own.insert(HOOK.into(), hook);
             plan.captures = true;
         }
         Ok(())
+    }
+}
+
+/// Builds the command that reports the run's session to `file`. The command names the CLI and the
+/// Facade home.
+fn session_hook(run: &Run, file: &str) -> String {
+    let cli = &run.profile().catalog.cli;
+    match SYSTEM {
+        System::Unix => format!(
+            "{} hook session-start {} --cli {cli} --home {}",
+            shell_word(run.facade),
+            shell_word(file),
+            shell_word(run.home),
+        ),
+        System::Windows => encoded_powershell(&format!(
+            "& {} 'hook' 'session-start' {} '--cli' '{cli}' '--home' {}; exit $LASTEXITCODE",
+            powershell_word(run.facade),
+            powershell_word(file),
+            powershell_word(run.home),
+        )),
     }
 }
 

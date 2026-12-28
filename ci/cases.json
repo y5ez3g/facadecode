@@ -3427,8 +3427,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1446",
-        "framework/crates/drivers/src/claude/launch.rs:673",
-        "framework/crates/drivers/src/opencode/launch.rs:668"
+        "framework/crates/drivers/src/claude/launch.rs:694",
+        "framework/crates/drivers/src/opencode/launch.rs:675"
       ],
       "test": {
         "runner": "framework-scenario",

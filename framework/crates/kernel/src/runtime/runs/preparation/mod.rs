@@ -561,7 +561,7 @@ mod tests {
         let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
         let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
         let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
-        let home = facade_kernel::interface::config::shell_word(named);
+        let home = facade_base::programs::shell_word(named);
         assert!(
             (hook.as_str().unwrap()).ends_with(&format!(" --home {home}")),
             "{hook}"

@@ -59,10 +59,11 @@ It never does these:
 
 ### Depends on
 
-The base crate depends only on external crates. It uses `serde`, `serde_json` and `schemars` for the protocol
-types; `tokio` for the daemon's terminals, socket and process ends; on Unix `nix`, `libc` and `signal-hook`, on
-Windows `windows-sys`, for the platform; `sha2` for the home key; `base64` for terminal bytes;
-`unicode-segmentation` for display text.
+The base crate depends only on external crates. It uses `serde`, `serde_json` and `schemars` for the protocol types;
+`tokio` for the daemon's terminals, socket and process ends; on Unix `nix`, `libc` and `signal-hook`, on Windows
+`windows-sys`, for the platform; `sha2` for the home key; `base64` for terminal bytes and encoded PowerShell scripts,
+`memchr` for scanning session files, `rusqlite` for reading SQLite databases and `unicode-segmentation` for display
+text.
 
 ### How it works
 
@@ -290,16 +291,20 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `api_v1::{Operation, Topic, EmptyResult, NoArgs}`.
 - `install`: `install_this_build() -> HeldPrograms` (`facade_mcp`, `facade_launcher`),
   `point_launchers_at(build, running)`, `launcher` and, on Windows, `conpty_folder`.
-- `programs`, the lookup of a command's program:
-  `program_of(command, env, cwd)`, `on_path(program, path, folder)`, `runnable(file)`,
-  `direct_command(program, env, cwd)`, `program_name(path)`; `command(program)`, which opens no
-  window on Windows; on Windows, `quoted_command` for the keeper.
-- `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`,
-  `make_private` (Unix modes; nothing on Windows, where files inherit their folder's
-  access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
-  the running machine. `replace_private_file(path, write)` calls `write` to fill a private temporary file in the
-  destination folder, then renames it to `path`. If the contents need to be synced to disk, `write` must do so before
-  it returns.
+- `programs`, the lookup of a command's program: `program_of(command, env, cwd)`, `on_path(program, path, folder)`,
+  `runnable(file)`, `direct_command(program, env, cwd)`, `program_name(path)`; `command(program)`, which opens no window
+  on Windows; on Windows, `quoted_command` for the keeper. `shell_word(text)` quotes one argument for a POSIX shell, and
+  `powershell_word(text)` quotes one for PowerShell. `encoded_powershell(script)` encodes a PowerShell script in a
+  command that needs no quoting.
+- `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`, `make_private` (Unix modes; nothing
+  on Windows, where files inherit their folder's access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`,
+  `valid_folder_name` for one path component on the running machine. `replace_private_file(path, write)` calls `write`
+  to fill a private temporary file in the destination folder, then renames it to `path`. If the contents need to be
+  synced to disk, `write` must do so before it returns. `read_small(path, limit)`, `metadata`, `if_present`,
+  `directory_entries` and `open_database` include the path in any `ReadError` they return. `open_database` opens SQLite
+  databases in read-only mode. `file_url` converts a `file:` URL to an absolute path.
+- `jsonc::{read, parse, parse_strict}` read JSON with comments, and `jsonc::merge` merges JSON values.
+  `jsonl::read(path, tail)` reads records from a file with one JSON object per line.
 - `settings::{read, settings_file, shown, location_in, Settings, SourceLocation}`. The settings path
   is available before the file exists.
 - `texts::instructions::{for_connection, for_managed, ManagedRun, Creator}` and
@@ -422,21 +427,20 @@ The daemon and keeper types and framing, and a blocking daemon client.
 #### platform
 
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
-- **Owns** operating system detection, the login shell and the files it reads (`system/`), the limit on open
-  files and Linux inotify capacity (`system/limits/`), and random bytes (`system/random.rs`). It locates the
-  Facade home, derives its key and determines the socket paths (`paths/`). It provides client sockets
-  (`sockets/client/`) and the daemon's listener (`sockets/`). It manages service locks, log files and
-  startup attempts (`service/`, `service/startup/`), writes service logs (`log.rs`) and records
-  performance measurements (`perf.rs`). On macOS, it starts the keeper as its own responsible process and
-  checks that macOS assigned it that role (`service/responsibility.rs`). It manages `framework/bin/`
-  (`install/`), builds commands to run the published installer (`install/installer/`), starts the keeper
-  and the daemon from the installed programs (`start/`) and locates the programs that commands name
-  (`programs/`). It handles process monitoring, process groups, environments and `FORK_LOCK` (`process/`),
-  terminals (`terminal/`) and the person's console (`console/`). On Windows, it manages the terminal I/O
-  thread, its completion port and wait completion packets (`io_thread.rs`). It handles keeper protocol lines
-  that carry a terminal (`terminal_lines/`) and passes file descriptors over Unix sockets
-  (`terminal_lines/descriptors.rs`). It also manages private files and folder keys (`files/`), SSH arguments
-  and subprocess I/O (`ssh/`).
+- **Owns** operating system detection, the login shell and the files it reads (`system/`), the limit on open files and
+  Linux inotify capacity (`system/limits/`), and random bytes (`system/random.rs`). It locates the Facade home, derives
+  its key and determines the socket paths (`paths/`). It provides client sockets (`sockets/client/`) and the daemon's
+  listener (`sockets/`). It manages service locks, log files and startup attempts (`service/`, `service/startup/`),
+  writes service logs (`log.rs`) and records performance measurements (`perf.rs`). On macOS, it starts the keeper as its
+  own responsible process and checks that macOS assigned it that role (`service/responsibility.rs`). It manages
+  `framework/bin/` (`install/`), builds commands to run the published installer (`install/installer/`) and starts the
+  installed keeper and daemon (`start/`). It locates executables and quotes command arguments (`programs/`). It handles
+  process monitoring, process groups, environments and `FORK_LOCK` (`process/`), terminals (`terminal/`) and the
+  person's console (`console/`). On Windows, it manages the terminal I/O thread, its completion port and wait completion
+  packets (`io_thread.rs`). It handles keeper protocol lines that carry a terminal (`terminal_lines/`) and passes file
+  descriptors over Unix sockets (`terminal_lines/descriptors.rs`). It also manages private files and folder keys and
+  reads small files and SQLite databases (`files/`). It reads JSON with comments (`jsonc.rs`) and files with one JSON
+  object per line (`jsonl.rs`). It handles SSH arguments and subprocess I/O (`ssh/`).
 - **Keeps:** every branch by system in the crate is here: Linux, macOS and Windows. Each module's
   file is its face, the same on every system; each system's code is beside it, in
   `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
@@ -460,7 +464,7 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   another home's.
 - **Never** uses protocol framing for lock records. It writes them directly with `serde_json`.
 - **Interface:** the `system`, `service`, `process`, `terminal`, `terminal_lines`, `sockets`,
-  `programs`, `files`, `ssh`, `install` and `console` modules above, and the socket paths through
+  `programs`, `files`, `jsonc`, `jsonl`, `ssh`, `install` and `console` modules above, and the socket paths through
   `paths`.
 
 #### settings

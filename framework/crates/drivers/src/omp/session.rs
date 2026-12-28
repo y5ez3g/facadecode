@@ -4,12 +4,11 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use facade_base::files::{folder_key, real_path};
+use facade_base::files::{ReadError, directory_entries, file_url, folder_key, real_path};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, file_url, read_transcript, title, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -18,7 +17,7 @@ use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        list(history)
+        list(history).map_err(store_error)
     }
 
     fn read_reported(
@@ -26,11 +25,11 @@ impl Session for Driver {
         file: &Path,
         folder: &Folder,
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        conversation(file, folder)
+        conversation(file, folder).map_err(store_error)
     }
 }
 
-fn list(history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(history: &History) -> Result<Vec<SavedSession>, ReadError> {
     let (scope, home, env) = (history.scope, history.home, history.environment);
     let value = |name| env_var(env, name).filter(|value| !value.is_empty());
     let resolve = |value| resolve_dir(value, scope.selected, home);
@@ -114,14 +113,14 @@ fn list(history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
     Ok(sessions)
 }
 
-fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ErrorBody> {
+fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ReadError> {
     if path
         .extension()
         .is_none_or(|extension| extension != "jsonl")
     {
         return Ok(None);
     }
-    let Some(log) = read_transcript(path, true)? else {
+    let Some(log) = jsonl::read(path, true)? else {
         return Ok(None);
     };
     let mut records = log.head.iter();

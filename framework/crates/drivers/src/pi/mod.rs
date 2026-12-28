@@ -9,7 +9,6 @@ use std::sync::LazyLock;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::on_path;
 use facade_base::system::env_var;
-use facade_kernel::interface::arguments::path_argument;
 use facade_kernel::interface::reading::{Frame, Page, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Profile, Program};
@@ -142,7 +141,12 @@ fn command(file: &Path, env: &Env, cwd: &Path) -> Option<Vec<String>> {
         .map(|local| Path::new(local).join(r"pi-node\current\node.exe"))
         .filter(|node| node.is_file());
     let node = own.or_else(|| node_on_path(env, cwd))?;
-    Some(vec![path_argument(&node), path_argument(&launcher)])
+    Some(vec![word(&node), word(&launcher)])
+}
+
+/// `path` as a command's argument.
+fn word(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// `node` on the start's `PATH`, where it is a program of its own (`.exe` or `.com`), never a
@@ -198,13 +202,12 @@ mod tests {
         let (wrapper, launcher) = (bin.join("pi.cmd"), bin.join("pi-launcher.js"));
         std::fs::write(&launcher, "").unwrap();
         let own = local.join(r"pi-node\current\node.exe");
-        let env: BTreeMap<String, String> =
-            [("LOCALAPPDATA".to_string(), path_argument(&local))].into();
+        let env: BTreeMap<String, String> = [("LOCALAPPDATA".to_string(), word(&local))].into();
         let run = |text: &str| {
             std::fs::write(&wrapper, text).unwrap();
             command(&wrapper, &env, &temp)
         };
-        let with_own = Some(vec![path_argument(&own), path_argument(&launcher)]);
+        let with_own = Some(vec![word(&own), word(&launcher)]);
         std::fs::create_dir_all(own.parent().unwrap()).unwrap();
         std::fs::write(&own, "").unwrap();
         assert_eq!(run(&installed(&own_node())), with_own);
@@ -264,21 +267,15 @@ mod tests {
         std::fs::write(&launcher, "").unwrap();
         std::fs::write(&wrapper, installed(&own_node())).unwrap();
         let env: BTreeMap<String, String> = [
-            ("Path".to_string(), path_argument(&nodes)),
+            ("Path".to_string(), word(&nodes)),
             ("PATHEXT".to_string(), ".EXE;.CMD".to_string()),
-            (
-                "LOCALAPPDATA".to_string(),
-                path_argument(&temp.join("local")),
-            ),
+            ("LOCALAPPDATA".to_string(), word(&temp.join("local"))),
         ]
         .into();
         std::fs::write(nodes.join("node.exe"), "").unwrap();
         assert_eq!(
             direct_command(crate::catalog().get("pi").unwrap(), &wrapper, &env, &temp),
-            [
-                path_argument(&nodes.join("node.exe")),
-                path_argument(&launcher)
-            ]
+            [word(&nodes.join("node.exe")), word(&launcher)]
         );
         std::fs::remove_file(nodes.join("node.exe")).unwrap();
         std::fs::write(nodes.join("node.cmd"), "").unwrap();

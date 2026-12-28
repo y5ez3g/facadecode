@@ -3,13 +3,12 @@
 
 use std::path::Path;
 
-use facade_base::files::folder_key;
+use facade_base::files::{ReadError, directory_entries, folder_key, if_present};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_base::time::parse_iso_time;
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, if_present, read_transcript, title, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
 
@@ -22,9 +21,10 @@ impl Session for Driver {
             Some(dir) => Some(history.scope.selected.join(dir)),
             None => history.home.map(|home| home.join(".claude")),
         };
-        history.under(config, |config, scope| {
-            list(config, scope, &self.custom_title)
-        })
+        let Some(config) = config else {
+            return Ok(Vec::new());
+        };
+        list(&config, history.scope, &self.custom_title).map_err(store_error)
     }
 
     fn read_reported(
@@ -32,7 +32,7 @@ impl Session for Driver {
         file: &Path,
         folder: &Folder,
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        conversation(file, folder, &self.custom_title)
+        conversation(file, folder, &self.custom_title).map_err(store_error)
     }
 }
 
@@ -44,7 +44,7 @@ fn list(
     config: &Path,
     scope: &Folder<'_>,
     custom_title: &Record,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+) -> Result<Vec<SavedSession>, ReadError> {
     let project_key = |folder| folder_key(Path::new(&project_name(folder)));
     let projects: Vec<_> = scope.forms().map(project_key).collect();
     let mut sessions = Vec::new();
@@ -73,7 +73,7 @@ fn conversation(
     path: &Path,
     scope: &Folder<'_>,
     custom_title: &Record,
-) -> Result<Option<SavedSession>, ErrorBody> {
+) -> Result<Option<SavedSession>, ReadError> {
     let Some(stem) = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -87,7 +87,7 @@ fn conversation(
     if !scope.includes_id(&id) {
         return Ok(None);
     }
-    let Some(log) = read_transcript(path, true)? else {
+    let Some(log) = jsonl::read(path, true)? else {
         return Ok(None);
     };
     let head = &log.head;
@@ -109,7 +109,7 @@ fn conversation(
     // A continuation can supersede the old session once it has saved conversation records.
     if let Some(next) = continuation(tail).filter(|next| !next.eq_ignore_ascii_case(&id)) {
         let successor = project.join(format!("{next}.jsonl"));
-        if read_transcript(&successor, true)?.is_some_and(|log| {
+        if jsonl::read(&successor, true)?.is_some_and(|log| {
             log.head
                 .iter()
                 .chain(log.tail())
@@ -156,7 +156,7 @@ fn conversation(
 }
 
 /// Reads JSON from `path`. Returns `None` if the file is missing or contains invalid JSON.
-fn json_file(path: &Path) -> Result<Option<Value>, ErrorBody> {
+fn json_file(path: &Path) -> Result<Option<Value>, ReadError> {
     let bytes = if_present(path, std::fs::read(path))?;
     Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
 }

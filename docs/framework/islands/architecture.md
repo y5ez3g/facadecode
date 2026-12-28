@@ -321,15 +321,15 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/arguments`: Parses CLI arguments.
   - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
   - `kernel/interface/launch`: Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume.
-  - `kernel/interface/mcp`: Builds MCP server entries.
+  - `kernel/interface/mcp`: Provides the values a driver uses to write the MCP server entry for Facade Framework on each run.
   - `kernel/interface/tools`: Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run. Adds, recognizes and removes shared project entries, including entries from earlier versions.
-  - `kernel/interface/history`: Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes.
-  - `kernel/interface/hooks`: Builds hook commands for a CLI. Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder.
+  - `kernel/interface/history`: Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history.
+  - `kernel/interface/hooks`: Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder.
   - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request.
   - `kernel/interface/typing`: Encodes keys, pastes and parts of messages as terminal input.
   - `kernel/interface/input_box`: Locates the input box where text appeared and reads its contents in later frames.
   - `kernel/interface/reading`: Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits.
-  - `kernel/interface/config`: Locates and reads CLI settings files, merges settings and quotes shell arguments.
+  - `kernel/interface/config`: Quotes TOML strings.
   - `kernel/interface/rule_text`: Locates keys in CLI rule files for error messages, reads optional fields and checks literal strings.
 
 The [base](base.md) crate has these child islands:
@@ -347,11 +347,13 @@ The [base](base.md) crate has these child islands:
   - `base/platform/clipboard`: Copies text to the clipboard on the person's computer.
   - `base/platform/terminal`: Reads from and writes to an agent's terminal.
   - `base/platform/sockets`: Provides the client and server ends of connections to the keeper and the daemon.
-  - `base/platform/programs`: Locates programs, builds commands to run them and formats those commands for display.
+  - `base/platform/programs`: Locates programs, builds commands to run them and formats commands for display. Quotes arguments for POSIX shells and PowerShell and encodes PowerShell scripts.
   - `base/platform/process`: Identifies processes, reads their details, reports when they end and signals process groups.
   - `base/platform/system`: Identifies the operating system and provides access to the login environment, environment variables, resource limits and random numbers.
   - `base/platform/paths`: Locates the Facade home, its folders and the sockets for the keeper and the daemon.
-  - `base/platform/files`: Creates private files and folders, compares paths and saves changes to disk.
+  - `base/platform/files`: Creates private files and folders, reads small files, lists folder contents, compares paths and saves changes to disk. Opens SQLite databases in read-only mode.
+  - `base/platform/jsonc`: Parses JSON with comments and optionally allows trailing commas. Reads JSON from files and merges JSON values.
+  - `base/platform/jsonl`: Reads complete records from the start of a file with one JSON object per line. Can also read the final records and scan the middle of the file for the last string value of a field in records of a specified type.
   - `base/platform/log`: Writes log entries and removes entries older than 30 days from service logs.
   - `base/platform/perf`: Records performance measurements in builds that enable them.
   - `base/platform/task`: Runs blocking work on the current thread.

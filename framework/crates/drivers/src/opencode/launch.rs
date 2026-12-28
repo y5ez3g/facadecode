@@ -6,13 +6,12 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
+use facade_base::programs::program_name;
 use facade_base::system::{env_var, home_folder_in, remove_env_var, set_env_var};
-use facade_kernel::interface::config::parse_jsonc;
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::interface::mcp::{
-    CALL_SECONDS, RUN_CREDENTIAL_ARG, SERVER, ServerEntry, env_object, runs_facade_mcp,
-};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use facade_kernel::interface::{Env, Profile};
 use serde_json::{Map, Value, json};
 
@@ -22,7 +21,7 @@ impl Launch for Driver {
     /// The run's tools go in the person's own inline configuration, and the plugin that reports its
     /// session in their CLI configuration for the start.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        let tools = plan.give_tools(run, |relay| wiring(&relay.entry(), run.env));
+        let tools = plan.give_tools(run, |relay| wiring(&relay, run.env));
         if let Some(config) = tools {
             plan.env.own.insert(CONFIG_VARIABLE.into(), config);
         }
@@ -32,7 +31,7 @@ impl Launch for Driver {
             let (name, value) = plugin.variable;
             plan.env.own.insert(name, value);
             for file in plugin.files {
-                plan.add_file(FilePart::Report, file);
+                plan.files.push((FilePart::Report, file));
             }
             plan.captures = true;
         }
@@ -65,9 +64,9 @@ const SKILL_FILE: &str = "skills/facade/SKILL.md";
 /// allowed after the person's own rules. Returns the configuration.
 /// The person's is read as OpenCode reads it: comments and trailing commas allowed, and a blank one
 /// as none. One that cannot be read stays as it is, without the tools.
-fn wiring(relay: &ServerEntry, environment: &BTreeMap<String, String>) -> Result<String, String> {
+fn wiring(relay: &Relay, environment: &BTreeMap<String, String>) -> Result<String, String> {
     let theirs = env_var(environment, CONFIG_VARIABLE).filter(|text| !text.trim().is_empty());
-    let mut config = match theirs.map(parse_jsonc) {
+    let mut config = match theirs.map(jsonc::parse) {
         None => Map::new(),
         Some(Ok(Value::Object(config))) => config,
         Some(_) => {
@@ -164,28 +163,36 @@ fn remove_run_server(servers: &mut Map<String, Value>) -> bool {
 }
 
 fn is_run_server(entry: &Value) -> bool {
-    runs_facade_mcp(entry)
-        && entry["command"].as_array().is_some_and(|argv| {
-            matches!(argv.as_slice(), [_, flag, value]
-                if flag == RUN_CREDENTIAL_ARG && value.as_str().is_some_and(|value| !value.is_empty()))
-        })
+    entry["command"].as_array().is_some_and(|argv| {
+        matches!(argv.as_slice(), [program, flag, value]
+            if program.as_str().is_some_and(is_relay)
+                && flag == RUN_CREDENTIAL_ARG
+                && value.as_str().is_some_and(|value| !value.is_empty()))
+    })
+}
+
+/// Whether the file name of `program` identifies it as Facade Framework's relay.
+fn is_relay(program: &str) -> bool {
+    program_name(Path::new(program)) == "facade-mcp"
 }
 
 /// A local command array with a positive enable flag.
-fn entry(entry: &ServerEntry) -> Value {
-    entry_with_status(entry, "enabled", true)
+fn entry(relay: &Relay) -> Value {
+    entry_with_status(relay, "enabled", true)
 }
 
-fn native_entry(entry: &ServerEntry) -> Value {
-    entry_with_status(entry, "disabled", false)
+fn native_entry(relay: &Relay) -> Value {
+    entry_with_status(relay, "disabled", false)
 }
 
-fn entry_with_status(entry: &ServerEntry, key: &str, status: bool) -> Value {
-    let mut command = vec![entry.program];
-    command.extend(entry.args.iter().map(String::as_str));
+fn entry_with_status(relay: &Relay, key: &str, status: bool) -> Value {
     json!({
-        "type": "local", "command": command, "environment": env_object(entry), key: status,
-        "timeout": CALL_SECONDS * 1000,
+        "type": "local",
+        "command": [relay.program, RUN_CREDENTIAL_ARG, relay.credential],
+        "environment": { "FACADE_HOME": relay.home },
+        key: status,
+        // The timeout in milliseconds exceeds the time limit for any Facade Framework tool call.
+        "timeout": 3_660_000,
     })
 }
 
@@ -236,7 +243,7 @@ fn plugin(folder: &Path, file: &Path, environment: &BTreeMap<String, String>) ->
     };
     let given = env_var(environment, CLI_CONFIG_VARIABLE).filter(|text| !text.trim().is_empty());
     let mut overlay = match given {
-        Some(text) => parse_jsonc(text).ok().filter(Value::is_object)?,
+        Some(text) => jsonc::parse(text).ok().filter(Value::is_object)?,
         None => json!({}),
     };
     let mut plugins = match overlay.get("plugins").or(config.get("plugins")) {
@@ -284,7 +291,7 @@ struct Plugin {
 /// object.
 fn config_object(path: &Path) -> Option<Value> {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse_jsonc(&text).ok().filter(Value::is_object),
+        Ok(text) => jsonc::parse(&text).ok().filter(Value::is_object),
         Err(err) if err.kind() == ErrorKind::NotFound => Some(json!({})),
         Err(_) => None,
     }

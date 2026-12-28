@@ -8,6 +8,7 @@
 //!   and [`log`]
 //! - Operating system — [`system`], [`process`], [`programs`], [`files`], [`time`], [`task`],
 //!   [`sockets`], [`terminal`], [`terminal_lines`] and [`ssh`]
+//! - File formats — [`jsonc`] and [`jsonl`]
 //! - The person's terminal — [`console`] and [`clipboard`]
 //! - Testing and measurement — [`test_points`], [`perf`] and `test_support` (when enabled)
 
@@ -37,8 +38,8 @@ pub mod time;
 
 pub use platform::service::startup;
 pub use platform::{
-    clipboard, console, files, log, paths, perf, process, programs, sockets, ssh, system, task,
-    terminal, terminal_lines, test_points,
+    clipboard, console, files, jsonc, jsonl, log, paths, perf, process, programs, sockets, ssh,
+    system, task, terminal, terminal_lines, test_points,
 };
 pub use protocol::{address, api_v1, base64};
 

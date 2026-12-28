@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::model::agent::WaitKind;
-use facade_base::system::env_var;
-use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::config::{folder_named, home};
+use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
@@ -134,7 +132,7 @@ fn command(file: &Path, env: &BTreeMap<String, String>) -> Option<Vec<String>> {
         .filter(|channel| !channel.is_empty())
         .unwrap_or("muse-stable");
     let program = folder.join(format!("muse-bin-{version}.exe"));
-    (chosen == asked && program.is_file()).then(|| vec![path_argument(&program)])
+    (chosen == asked && program.is_file()).then(|| vec![program.to_string_lossy().into_owned()])
 }
 
 impl Driver {
@@ -310,17 +308,19 @@ impl<T> NonEmpty<T> {
 /// Locates Muse Code's settings file. Uses `XDG_CONFIG_HOME` if it is an absolute path and
 /// `.config` in the home folder otherwise.
 fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let named = folder_named(environment, "XDG_CONFIG_HOME").filter(|folder| folder.is_absolute());
-    let config = named.or_else(|| Some(home(environment)?.join(".config")))?;
+    let config = env_var(environment, "XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| Some(home_folder_in(environment)?.join(".config")))?;
     Some(config.join("muse").join("settings.json"))
 }
 
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
+    use facade_base::programs::encoded_powershell;
     use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::config::encoded_powershell;
     use facade_kernel::interface::reading::CliState;
     use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
@@ -353,7 +353,7 @@ mod tests {
         let none = BTreeMap::new();
         assert_eq!(
             command(&wrapper, &none),
-            Some(vec![path_argument(&program)])
+            Some(vec![program.to_string_lossy().into_owned()])
         );
         let canary: BTreeMap<String, String> =
             [("MUSE_CHANNEL".to_string(), "muse-canary".to_string())].into();

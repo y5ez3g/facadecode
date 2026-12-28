@@ -4,16 +4,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::agent::WaitKind;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessIdentity;
+use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
-use facade_kernel::interface::config::merge_settings;
 use facade_kernel::interface::entries::{Entry, find, read, select};
 use facade_kernel::interface::environment::remove_run_environment;
-use facade_kernel::interface::hooks::{Hook, HookArg, HookHost, HookOutcome, hook_command};
+use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome};
 use facade_kernel::interface::launch::{
     CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan,
 };
@@ -101,7 +102,7 @@ const HOOK: &str =
 /// The session-start hook of `cli`'s runs in these tests, for the shell `cli` runs it with.
 pub fn hook(cli: &str) -> String {
     if SYSTEM == System::Windows && cli != "claude" {
-        facade_kernel::interface::config::encoded_powershell(&format!(
+        encoded_powershell(&format!(
             "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
         ))
     } else {
@@ -502,9 +503,19 @@ pub fn reports_its_session(cli: &str, reports: impl Fn(&CommandLine) -> bool) {
 /// The command by which a hook of `cli` runs `facade hook <event>`, which names the CLI after the
 /// run's file, where it names one.
 pub fn reporting(cli: &str, event: &str, args: &[&str]) -> String {
-    let mut args: Vec<_> = args.iter().copied().map(HookArg::Literal).collect();
-    args.extend([HookArg::Word("--cli"), HookArg::Word(cli)]);
-    hook_command(HOST, event, &args, [])
+    let quote: fn(&str) -> String = match SYSTEM {
+        System::Unix => shell_word,
+        System::Windows => powershell_word,
+    };
+    let args: String = args.iter().map(|arg| format!("{} ", quote(arg))).collect();
+    match SYSTEM {
+        System::Unix => {
+            format!("'/opt/facade' hook {event} {args}--cli {cli} --home '/home/.facade'")
+        }
+        System::Windows => encoded_powershell(&format!(
+            "& '/opt/facade' 'hook' '{event}' {args}'--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
+        )),
+    }
 }
 
 /// Whether a `SessionStart` hook among `hooks` reports the session of a run of `cli`.
@@ -808,7 +819,7 @@ fn without_yolo(
     );
     if let Some(settings) = settings {
         let mut expected = passed_settings(off);
-        merge_settings(&mut expected, settings);
+        jsonc::merge(&mut expected, settings);
         assert_eq!(passed_settings(&on), expected);
         let place = on
             .command

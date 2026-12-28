@@ -7,6 +7,8 @@ pub mod clipboard;
 pub mod console;
 pub mod files;
 pub(crate) mod install;
+pub mod jsonc;
+pub mod jsonl;
 pub mod log;
 pub mod paths;
 pub mod perf;

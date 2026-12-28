@@ -5,12 +5,10 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use facade_base::files::{ReadError, directory_entries, if_present, metadata, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, if_present, metadata, read_metadata_bytes,
-    store_error, title, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::{LastSession, Resume, Session};
 use serde::Deserialize;
 use serde_json::Value;
@@ -32,12 +30,14 @@ impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let grammar = history.profile.arguments();
         let (folder, environment) = (history.scope.selected, history.environment);
-        let config = config_dir(grammar, folder, environment, history.args);
-        history.under(config, list)
+        let Some(config) = config_dir(grammar, folder, environment, history.args) else {
+            return Ok(Vec::new());
+        };
+        list(&config, history.scope).map_err(store_error)
     }
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let store = root.join("session-state");
     if let Some(id) = scope.id {
         return Ok(conversation(&store.join(id), scope)?.into_iter().collect());
@@ -49,7 +49,7 @@ fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody>
     Ok(sessions)
 }
 
-fn conversation(directory: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ErrorBody> {
+fn conversation(directory: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>, ReadError> {
     let Some(workspace) = read_workspace(directory, scope)? else {
         return Ok(None);
     };
@@ -86,7 +86,7 @@ struct WorkspaceMetadata {
 fn read_workspace(
     directory: &Path,
     scope: &Folder<'_>,
-) -> Result<Option<WorkspaceMetadata>, ErrorBody> {
+) -> Result<Option<WorkspaceMetadata>, ReadError> {
     const LIMIT: u64 = 64 * 1024;
 
     let Some(id) = directory.file_name().and_then(|name| name.to_str()) else {
@@ -95,7 +95,7 @@ fn read_workspace(
     if uuid(id).as_deref() != Some(id) || !scope.includes_id(id) {
         return Ok(None);
     }
-    let Some(bytes) = read_metadata_bytes(&directory.join("workspace.yaml"), LIMIT)? else {
+    let Some(bytes) = read_small(&directory.join("workspace.yaml"), LIMIT)? else {
         return Ok(None);
     };
     let options = options! {
@@ -127,7 +127,7 @@ fn read_workspace(
 }
 
 /// The native journal's metadata once a visible, primary user message with text is found.
-fn user_message_log(directory: &Path) -> Result<Option<Metadata>, ErrorBody> {
+fn user_message_log(directory: &Path) -> Result<Option<Metadata>, ReadError> {
     let path = directory.join("events.jsonl");
     let Some(meta) = metadata(&path)?.filter(|meta| meta.is_file()) else {
         return Ok(None);
@@ -142,7 +142,7 @@ fn user_message_log(directory: &Path) -> Result<Option<Metadata>, ErrorBody> {
         line.clear();
         reader
             .read_until(b'\n', &mut line)
-            .map_err(|error| store_error(&path, error))?;
+            .map_err(|error| ReadError::new(&path, error))?;
         if !line.ends_with(b"\n") {
             return Ok(None);
         }

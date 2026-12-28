@@ -16,9 +16,7 @@ test-support = ["facade-base/test-support"]
 facade-base.workspace = true
 facade-screen.workspace = true
 anyhow.workspace = true
-memchr.workspace = true
 regex.workspace = true
-rusqlite.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

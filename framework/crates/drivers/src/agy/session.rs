@@ -2,25 +2,24 @@
 //! of its conversations in a SQLite database.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, file_url, metadata, open_database};
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, file_url, integer, metadata, read_database, store_error, text,
-    title, unix_time, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::{Reported, Session, SessionChange};
-use rusqlite::{Connection, Row};
+use rusqlite::Row;
 use serde_json::Value;
 
 use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = history
-            .home
-            .map(|home| home.join(".gemini").join("antigravity-cli"));
-        history.under(root, list)
+        let Some(home) = history.home else {
+            return Ok(Vec::new());
+        };
+        let root = home.join(".gemini").join("antigravity-cli");
+        list(&root, history.scope).map_err(store_error)
     }
 }
 
@@ -43,23 +42,23 @@ pub(super) fn shown_by_title(input: &[u8]) -> Option<SessionChange> {
     Some(SessionChange::Set(Reported::saved(&uuid(shown)?)))
 }
 
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let path = root.join("conversation_summaries.db");
     let query = "SELECT conversation_id, title, preview,
                         CAST(ROUND(unixepoch(last_modified_time, 'subsec') * 1000) AS INTEGER),
                         workspace_uris
                  FROM conversation_summaries WHERE parent_conversation_id = ''";
-    let failed = |error| store_error(&path, error);
-    let read = |db: &Connection| {
-        let mut statement = db.prepare(query).map_err(failed)?;
-        let mut rows = statement.query([]).map_err(failed)?;
-        let mut sessions = Vec::new();
-        while let Some(row) = rows.next().map_err(failed)? {
-            sessions.extend(saved_session(row, root, scope)?);
-        }
-        Ok(sessions)
+    let Some(db) = open_database(&path)? else {
+        return Ok(Vec::new());
     };
-    Ok(read_database(&path, read)?.unwrap_or_default())
+    let failed = |error| ReadError::new(&path, error);
+    let mut statement = db.prepare(query).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().map_err(failed)? {
+        sessions.extend(saved_session(row, root, scope)?);
+    }
+    Ok(sessions)
 }
 
 /// Returns the session described by `row` in the index under `root` if it falls within `scope`.
@@ -67,24 +66,26 @@ fn saved_session(
     row: &Row<'_>,
     root: &Path,
     scope: &Folder<'_>,
-) -> Result<Option<SavedSession>, ErrorBody> {
-    let Some((native_id, id)) = text(row, 0).and_then(|id| Some((id, uuid(id)?))) else {
+) -> Result<Option<SavedSession>, ReadError> {
+    let text = |index: usize| row.get_ref(index).ok()?.as_str().ok();
+    let Some((native_id, id)) = text(0).and_then(|id| Some((id, uuid(id)?))) else {
         return Ok(None);
     };
-    if !scope.includes_id(&id) || !text(row, 4).is_some_and(|uris| contains_folder(uris, scope)) {
+    if !scope.includes_id(&id) || !text(4).is_some_and(|uris| contains_folder(uris, scope)) {
         return Ok(None);
     }
     // The index retains rows even after Antigravity has dropped their conversation files.
     if !saved_file(&root.join("conversations").join(format!("{native_id}.db")))? {
         return Ok(None);
     }
-    let at = unix_time(integer(row, 3), Duration::from_millis);
-    let title = title(text(row, 1), text(row, 2));
-    Ok(Some(scope.session(id, title, at)))
+    let at = (row.get::<_, i64>(3).ok())
+        .and_then(|millis| u64::try_from(millis).ok())
+        .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)));
+    Ok(Some(scope.session(id, title(text(1), text(2)), at)))
 }
 
 /// Whether `path` is absolute and names a regular file.
-fn saved_file(path: &Path) -> Result<bool, ErrorBody> {
+fn saved_file(path: &Path) -> Result<bool, ReadError> {
     Ok(path.is_absolute() && metadata(path)?.is_some_and(|meta| meta.is_file()))
 }
 

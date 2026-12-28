@@ -8,11 +8,12 @@
 //! second server beside the run's.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
+use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::Profile;
-use facade_kernel::interface::config::{folder_named, home, project_folders, read_config};
 use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
@@ -127,8 +128,11 @@ fn names_facade(servers: &Value) -> bool {
 /// every folder or for `cwd`. The file keys a project by its folder, which may be the canonical
 /// path, and on Windows with forward slashes.
 fn claude_names_facade(cwd: &Path, environment: &BTreeMap<String, String>) -> bool {
-    let folder = folder_named(environment, "CLAUDE_CONFIG_DIR").or_else(|| home(environment));
-    let Some(config) = folder.and_then(|folder| read_config(&folder.join(".claude.json"))) else {
+    let folder = env_var(environment, "CLAUDE_CONFIG_DIR")
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_folder_in(environment));
+    let Some(config) = folder.and_then(|folder| jsonc::read(&folder.join(".claude.json"))) else {
         return false;
     };
     let canonical = std::fs::canonicalize(cwd).ok();
@@ -145,11 +149,17 @@ fn claude_names_facade(cwd: &Path, environment: &BTreeMap<String, String>) -> bo
 
 /// Whether Cursor's `mcp.json`, the person's or one of the project's, names a `facade` server.
 fn cursor_names_facade(cwd: &Path, environment: &BTreeMap<String, String>) -> bool {
-    let user = home(environment).map(|home| home.join(".cursor/mcp.json"));
-    let projects = project_folders(cwd, &[".git"]).map(|folder| folder.join(".cursor/mcp.json"));
-    user.into_iter()
+    let user = home_folder_in(environment);
+    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
+    // check only `cwd`.
+    let repository = cwd
+        .ancestors()
+        .position(|folder| folder.join(".git").exists());
+    let projects = cwd.ancestors().take(repository.unwrap_or(0) + 1);
+    user.iter()
+        .map(PathBuf::as_path)
         .chain(projects)
-        .filter_map(|file| read_config(&file))
+        .filter_map(|folder| jsonc::read(&folder.join(".cursor/mcp.json")))
         .any(|config| names_facade(&config["mcpServers"]))
 }
 

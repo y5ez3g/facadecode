@@ -1,16 +1,16 @@
 //! Reads the sessions Muse Code saves in its data folder.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, metadata, open_database};
+use facade_base::jsonl;
 use facade_base::model::error::ErrorBody;
+use facade_base::system::{env_var, home_folder_in};
 use facade_base::time::iso_time;
 use facade_kernel::interface::Env;
-use facade_kernel::interface::config::{folder_named, home};
-use facade_kernel::interface::history::{
-    self, Folder, History, SavedSession, columns, integer, metadata, read_database, store_error,
-    text, title, unix_time, uuid,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title, uuid};
 use facade_kernel::interface::session::Session;
 use rusqlite::{Connection, Row};
 
@@ -18,16 +18,25 @@ use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = data_folder(history.environment, history.scope.selected);
-        history.under(root, list)
+        let scope = history.scope;
+        let Some(root) = data_folder(history.environment, scope.selected) else {
+            return Ok(Vec::new());
+        };
+        list(&root, scope).map_err(store_error)
     }
 }
 
 /// Locates Muse Code's data folder for a launch in `folder`. Uses `XDG_DATA_HOME` if it is an
 /// absolute path and `.local/share` in the home folder otherwise.
 fn data_folder(environment: &Env, folder: &Path) -> Option<PathBuf> {
-    let named = folder_named(environment, "XDG_DATA_HOME").filter(|data| data.is_absolute());
-    let data = named.or_else(|| Some(folder.join(home(environment)?).join(".local/share")))?;
+    let named = env_var(environment, "XDG_DATA_HOME").map(PathBuf::from);
+    let data = match named.filter(|data| data.is_absolute()) {
+        Some(data) => data,
+        None => {
+            let home = folder.join(home_folder_in(environment)?);
+            home.join(".local/share")
+        }
+    };
     Some(data.join("muse"))
 }
 
@@ -47,14 +56,14 @@ pub(super) fn has_session_open(
         return Ok(false);
     };
     let scope = Folder::new(folder, Some(session));
-    live_session_matches(&data, &scope, session, pid, started)
+    live_session_matches(&data, &scope, session, pid, started).map_err(store_error)
 }
 
 // Muse Code's sessions: its session index, the session logs it records, and whether a session is
 // the one a process opened.
 
 /// The sessions Muse Code saved for `scope`.
-fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let indexed = indexed(root, scope)?;
     if let Some(id) = scope.id
         && !indexed.iter().any(|session| session.title.is_some())
@@ -69,7 +78,7 @@ fn recorded_session(
     root: &Path,
     scope: &Folder<'_>,
     id: &str,
-) -> Result<Option<SavedSession>, ErrorBody> {
+) -> Result<Option<SavedSession>, ReadError> {
     for path in session_transcripts(root, id) {
         if let Some(session) = conversation(&path, scope, id)? {
             return Ok(Some(session));
@@ -85,10 +94,10 @@ fn live_session_matches(
     id: &str,
     pid: u32,
     started_at: SystemTime,
-) -> Result<bool, ErrorBody> {
+) -> Result<bool, ReadError> {
     let lifetime = started_at..=SystemTime::now();
     for path in session_transcripts(root, id) {
-        let Some(log) = history::read_transcript(&path, false)? else {
+        let Some(log) = jsonl::read(&path, false)? else {
             continue;
         };
         if log.head.iter().any(|event| {
@@ -140,8 +149,8 @@ fn conversation(
     path: &Path,
     scope: &Folder<'_>,
     id: &str,
-) -> Result<Option<SavedSession>, ErrorBody> {
-    let Some(log) = history::read_transcript(path, false)? else {
+) -> Result<Option<SavedSession>, ReadError> {
+    let Some(log) = jsonl::read(path, false)? else {
         return Ok(None);
     };
     let workspace = log
@@ -166,26 +175,27 @@ fn conversation(
 }
 
 /// The sessions in Muse Code's session index whose session log is still there.
-fn indexed(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+fn indexed(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
     let path = root.join("session-index.db");
-    let failed = |error| store_error(&path, error);
-    let read = |db: &Connection| {
-        let mut statement = db
-            .prepare(&index_query(db).map_err(failed)?)
-            .map_err(failed)?;
-        let mut rows = statement.query([]).map_err(failed)?;
-        let mut sessions = Vec::new();
-        while let Some(row) = rows.next().map_err(failed)? {
-            sessions.extend(indexed_session(row, scope)?);
-        }
-        Ok(sessions)
+    let Some(db) = open_database(&path)? else {
+        return Ok(Vec::new());
     };
-    Ok(read_database(&path, read)?.unwrap_or_default())
+    let failed = |error| ReadError::new(&path, error);
+    let query = index_query(&db).map_err(failed)?;
+    let mut statement = db.prepare(&query).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().map_err(failed)? {
+        sessions.extend(indexed_session(row, scope)?);
+    }
+    Ok(sessions)
 }
 
 /// Builds a session query for the columns available in this version of the index.
 fn index_query(db: &Connection) -> rusqlite::Result<String> {
-    let columns = columns(db, "sessions")?;
+    let mut table = db.prepare("PRAGMA table_info(sessions)")?;
+    let columns = table.query_map([], |row| row.get(1))?;
+    let columns: HashSet<String> = columns.collect::<rusqlite::Result<_>>()?;
     let at = if columns.contains("msp_last_activity_at_us") {
         "COALESCE(msp_last_activity_at_us, updated_at_us)"
     } else {
@@ -209,12 +219,11 @@ fn index_query(db: &Connection) -> rusqlite::Result<String> {
 
 /// Returns the session described by index entry `row` if it falls within `scope` and its log still
 /// exists.
-fn indexed_session(row: &Row, scope: &Folder) -> Result<Option<SavedSession>, ErrorBody> {
-    let (Some(id), Some(cwd), Some(log)) = (
-        text(row, 0).and_then(uuid),
-        text(row, 1),
-        text(row, 5).map(Path::new),
-    ) else {
+fn indexed_session(row: &Row, scope: &Folder) -> Result<Option<SavedSession>, ReadError> {
+    let text = |index: usize| row.get_ref(index).ok()?.as_str().ok();
+    let (Some(id), Some(cwd), Some(log)) =
+        (text(0).and_then(uuid), text(1), text(5).map(Path::new))
+    else {
         return Ok(None);
     };
     if !scope.includes_id(&id)
@@ -224,12 +233,10 @@ fn indexed_session(row: &Row, scope: &Folder) -> Result<Option<SavedSession>, Er
     {
         return Ok(None);
     }
-    let at = unix_time(integer(row, 4), Duration::from_micros);
-    Ok(Some(scope.session(
-        id,
-        title(text(row, 3), text(row, 2)),
-        at,
-    )))
+    let at = (row.get::<_, i64>(4).ok())
+        .and_then(|micros| u64::try_from(micros).ok())
+        .and_then(|micros| UNIX_EPOCH.checked_add(Duration::from_micros(micros)));
+    Ok(Some(scope.session(id, title(text(3), text(2)), at)))
 }
 
 #[cfg(test)]

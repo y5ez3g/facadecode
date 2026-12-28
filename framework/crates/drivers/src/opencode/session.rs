@@ -1,15 +1,14 @@
 //! OpenCode reports its session from a plugin of the run's, and keeps its sessions in a SQLite
 //! database in its data folder, or the one `OPENCODE_DB` names.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use facade_base::files::{ReadError, open_database};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
-use facade_kernel::interface::history::{
-    Folder, History, SavedSession, columns, integer, read_database, store_error, text, title,
-    unix_time,
-};
+use facade_kernel::interface::history::{Folder, History, SavedSession, store_error, title};
 use facade_kernel::interface::session::Session;
 use rusqlite::{Connection, Row};
 
@@ -36,11 +35,14 @@ impl Session for Driver {
         }
         let path = Path::new(file);
         let file = if path.is_absolute() {
-            Some(path.to_owned())
+            path.to_owned()
         } else {
-            data_folder(history).map(|data| data.join("opencode").join(file))
+            let Some(data) = data_folder(history) else {
+                return Ok(Vec::new());
+            };
+            data.join("opencode").join(file)
         };
-        history.under(file, list)
+        list(&file, history.scope).map_err(store_error)
     }
 }
 
@@ -55,21 +57,21 @@ fn data_folder(history: &History) -> Option<PathBuf> {
 // OpenCode's sessions, in the SQLite database it keeps them in.
 
 /// Lists the sessions in OpenCode's database at `path` that fall within `scope`.
-fn list(path: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
-    let failed = |error| store_error(path, error);
-    let read = |db: &Connection| {
-        let mut sessions = Vec::new();
-        let Some(query) = sessions_query(db).map_err(failed)? else {
-            return Ok(sessions);
-        };
-        let mut statement = db.prepare(&query).map_err(failed)?;
-        let mut rows = statement.query([]).map_err(failed)?;
-        while let Some(row) = rows.next().map_err(failed)? {
-            sessions.extend(saved_session(row, scope));
-        }
-        Ok(sessions)
+fn list(path: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ReadError> {
+    let Some(db) = open_database(path)? else {
+        return Ok(Vec::new());
     };
-    Ok(read_database(path, read)?.unwrap_or_default())
+    let failed = |error| ReadError::new(path, error);
+    let Some(query) = sessions_query(&db).map_err(failed)? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = db.prepare(&query).map_err(failed)?;
+    let mut rows = statement.query([]).map_err(failed)?;
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().map_err(failed)? {
+        sessions.extend(saved_session(row, scope));
+    }
+    Ok(sessions)
 }
 
 /// Builds a query for unarchived sessions in `db` that the person started. Returns `None` if the
@@ -89,7 +91,10 @@ fn sessions_query(db: &Connection) -> rusqlite::Result<Option<String>> {
     } else {
         return Ok(None);
     };
-    let archive = if columns(db, table)?.contains("time_archived") {
+    let mut info = db.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = info.query_map([], |row| row.get(1))?;
+    let columns: HashSet<String> = columns.collect::<rusqlite::Result<_>>()?;
+    let archive = if columns.contains("time_archived") {
         "AND time_archived IS NULL"
     } else {
         ""
@@ -101,12 +106,15 @@ fn sessions_query(db: &Connection) -> rusqlite::Result<Option<String>> {
 
 /// Returns the session described by query result `row` if it falls within `scope`.
 fn saved_session(row: &Row<'_>, scope: &Folder<'_>) -> Option<SavedSession> {
-    let id = session_id(text(row, 0)?)?;
-    if !scope.includes_id(&id) || !scope.matches(Path::new(text(row, 1)?)) {
+    let text = |index: usize| row.get_ref(index).ok()?.as_str().ok();
+    let id = session_id(text(0)?)?;
+    if !scope.includes_id(&id) || !scope.matches(Path::new(text(1)?)) {
         return None;
     }
-    let at = unix_time(integer(row, 3), Duration::from_millis);
-    Some(scope.session(id, title(text(row, 2), None), at))
+    let at = (row.get::<_, i64>(3).ok())
+        .and_then(|millis| u64::try_from(millis).ok())
+        .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)));
+    Some(scope.session(id, title(text(2), None), at))
 }
 
 #[cfg(test)]

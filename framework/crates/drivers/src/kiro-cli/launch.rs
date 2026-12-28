@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::arguments::ArgsGrammar;
-use facade_kernel::interface::config::parse_jsonc;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::RUN_TOKEN;
 use facade_kernel::interface::tools::check_entry;
@@ -104,7 +104,7 @@ fn configured_agent(file: &Path) -> Result<Option<Value>, String> {
     let unreadable = || format!("Could not read Kiro's CLI settings at {}", file.display());
     match std::fs::read_to_string(file) {
         Ok(text) if text.trim().is_empty() => Ok(None),
-        Ok(text) => parse_jsonc(&text)
+        Ok(text) => jsonc::parse(&text)
             .map(|mut config| {
                 config
                     .as_object_mut()
@@ -130,7 +130,6 @@ fn managed_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
     use facade_kernel::interface::launch::LaunchOrigin;
     use facade_kernel::interface::mcp::Relay;
     use serde_json::Value;
@@ -147,7 +146,7 @@ mod tests {
     fn runs_share_an_agent_file_without_run_identity() {
         let project = TestFolder::new("rules-kiro-entry");
         let cli = crate::catalog().get("kiro-cli").unwrap().unwrap();
-        let (facade, home) = ("/opt/facade/bin/facade", "/home/.facade");
+        let (facade, home) = ("/opt/facade", "/home/.facade");
         let prepared = |agent, folder, credential| {
             let run = Run {
                 cli,
@@ -210,14 +209,9 @@ mod tests {
         ] {
             assert!(!text.contains(private), "{private}");
         }
-        let args = [HookArg::Word("--cli"), HookArg::Word("kiro-cli")];
-        let host = HookHost {
-            facade,
-            home: Some(home),
-        };
         assert_eq!(
             agent["hooks"][0]["action"]["command"],
-            hook_command(host, "session-start", &args, [])
+            reporting("kiro-cli", "session-start", &[])
         );
     }
 

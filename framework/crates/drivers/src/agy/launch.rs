@@ -11,13 +11,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_base::system::{SYSTEM, System};
-use facade_kernel::interface::arguments::{Found, spans, without_spans};
-use facade_kernel::interface::config::{
-    encoded_powershell, home, merge_settings, parse_jsonc, powershell_word,
-};
-use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
+use facade_base::system::{SYSTEM, System, home_folder_in};
+use facade_kernel::interface::arguments::{Found, without_spans};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, RUN_TOKEN, Relay, SERVER};
 use serde_json::{Map, Value, json};
@@ -41,12 +39,13 @@ impl Launch for Driver {
                 ours["trustedWorkspaces"] = json!([run.cwd.to_string_lossy()]);
             }
         }
-        if (ours.is_some() || run.session_file.is_some())
+        if (tools.is_some() || run.session_file.is_some())
             && let Some(merged) = merged(run, ours.as_ref(), &plan.args.words)
         {
             plan.args.settings = merged.args;
             plan.args.words = merged.words;
-            plan.add_file(FilePart::Settings, (RUN_FILE.into(), merged.text));
+            let file = (RUN_FILE.into(), merged.text);
+            plan.files.push((FilePart::Settings, file));
             plan.captures = run.session_file.is_some();
         }
         if let Some(relay) = tools {
@@ -159,20 +158,21 @@ fn place_plugin(plan: &mut LaunchPlan, naming: &Naming, files: Vec<(String, Stri
             filter.0,
             theirs.display()
         ));
-        plan.add_file(FilePart::Noted, filter.clone());
+        plan.files.push((FilePart::Noted, filter.clone()));
     }
     for (file, text) in files {
         let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
         plan.note(NoteAt::End, format!(
             "Wrote {relative} in this run's private folder for the plugin. Facade Framework removes this file when the run ends."
         ));
-        plan.add_file(FilePart::Noted, (relative, text));
+        plan.files.push((FilePart::Noted, (relative, text)));
     }
     if naming.skips.is_some()
-        && let Some(file) = (plan.files.iter_mut()).find(|file| file.name == RUN_FILE)
+        && let Some((_, (_, text))) =
+            (plan.files.iter_mut()).find(|(_, (file, _))| file == RUN_FILE)
     {
-        let (renamed, applied) = rename_rules(&file.text, name);
-        file.text = renamed;
+        let (renamed, applied) = rename_rules(text, name);
+        *text = renamed;
         if applied {
             plan.note(NoteAt::End, format!("Applied this run's Facade Framework MCP permissions to the {name}_facade server in its private settings."));
         }
@@ -249,7 +249,7 @@ fn rename_rules(settings: &str, name: &str) -> (String, bool) {
 /// Antigravity's settings file.
 fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     Some(
-        home(environment)?
+        home_folder_in(environment)?
             .join(".gemini")
             .join("antigravity-cli")
             .join("settings.json"),
@@ -270,21 +270,19 @@ const RUN_FILE: &str = "settings.json";
 /// session report, which runs their own title command after it with the same input. None where
 /// something of theirs cannot be read, or their title command cannot go through Antigravity's shell.
 fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
-    let folder = run.settings_folder()?;
-    let profile = run.profile();
     // Read as Antigravity reads them: `-settings` too, and never another option's value.
-    let given = profile.arguments().found(words, "--settings");
+    let given = run.profile().arguments().found(words, "--settings");
     let mut overlay = Map::new();
     for value in values(&given)? {
         let text = match value.trim_start().starts_with('{') {
             true => value.to_string(),
             false => std::fs::read_to_string(run.cwd.join(value)).ok()?,
         };
-        overlay.extend(parse_jsonc(&text).ok()?.as_object()?.clone());
+        overlay.extend(jsonc::parse(&text).ok()?.as_object()?.clone());
     }
     let file = settings_file(run.env)
         .and_then(|file| std::fs::read_to_string(file).ok())
-        .and_then(|text| parse_jsonc(&text).ok());
+        .and_then(|text| jsonc::parse(&text).ok());
     let saved = |key: &str| {
         file.as_ref()
             .and_then(|settings| settings.get(key))
@@ -306,7 +304,7 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
                     Some(Value::Array(allow)) => Value::Array(allow),
                     _ => json!([]),
                 };
-                merge_settings(&mut allow, &value["allow"]);
+                jsonc::merge(&mut allow, &value["allow"]);
                 permissions.insert("allow".into(), allow);
                 Value::Object(permissions)
             }
@@ -315,7 +313,7 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
                     .remove(key)
                     .or_else(|| saved(key))
                     .unwrap_or_else(|| value.clone());
-                merge_settings(&mut theirs, value);
+                jsonc::merge(&mut theirs, value);
                 theirs
             }
         };
@@ -338,26 +336,45 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
         {
             return None;
         }
-        let session_file = session_file.to_string_lossy();
-        let mut args = vec![HookArg::Literal(&session_file)];
-        args.extend(theirs.map(HookArg::Literal));
-        args.extend([HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)]);
-        let host = HookHost {
-            facade: run.facade,
-            home: Some(run.home),
-        };
-        let command = hook_command(host, "title", &args, []);
+        let command = title_command(run, session_file, theirs);
         title.insert("type".into(), json!("command"));
         title.insert("enabled".into(), json!(true));
         title.insert("command".into(), json!(command));
         overlay.insert("title".into(), Value::Object(title));
     }
-    let file = folder.join(RUN_FILE);
+    let file = run.folder.join(RUN_FILE);
+    let given = given.iter().map(|option| (option.index, option.span));
     Some(Merged {
         args: vec!["--settings".into(), file.to_string_lossy().into_owned()],
         text: format!("{:#}\n", Value::Object(overlay)),
-        words: without_spans(words, spans(&given)),
+        words: without_spans(words, given),
     })
+}
+
+/// Builds the title command that reports the run's session to `file`. The command names the CLI and
+/// the Facade home and includes the person's title command `theirs`, if any.
+fn title_command(run: &Run, file: &Path, theirs: Option<&str>) -> String {
+    let (file, cli) = (file.to_string_lossy(), &run.profile().catalog.cli);
+    match SYSTEM {
+        System::Unix => format!(
+            "{} hook title {} {}--cli {cli} --home {}",
+            shell_word(run.facade),
+            shell_word(&file),
+            theirs
+                .map(|theirs| shell_word(theirs) + " ")
+                .unwrap_or_default(),
+            shell_word(run.home),
+        ),
+        System::Windows => encoded_powershell(&format!(
+            "& {} 'hook' 'title' {} {}'--cli' '{cli}' '--home' {}; exit $LASTEXITCODE",
+            powershell_word(run.facade),
+            powershell_word(&file),
+            theirs
+                .map(|theirs| powershell_word(theirs) + " ")
+                .unwrap_or_default(),
+            powershell_word(run.home),
+        )),
+    }
 }
 
 /// Returns the values of all options in `found`, or `None` if any option lacks a value.

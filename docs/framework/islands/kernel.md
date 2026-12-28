@@ -77,11 +77,11 @@ It never does these:
 
 #### Depends on
 
-- `facade-base`: `system`, `programs`, `files` and `paths` of the platform, `settings` for reading `facade.json`, the
-  model's errors, `key_input` and `terminal` for typing, `start` for a launch's context, and `base64` for encoded
-  PowerShell hooks.
+- `facade-base` provides the platform modules `system`, `programs`, `files` and `paths` and the error types in `model`.
+  The kernel uses `settings` to read `facade.json`, `key_input` and `terminal` for typing, `start` for the launch
+  context and `base64` to encode the saved contents of shared project files.
 - `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/interface/reading.rs) is taken from.
-- anyhow, memchr, regex, rusqlite, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
+- anyhow, regex, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
 - The [drivers](drivers.md) crate, only in its tests of running agents (`tests/runtime.rs`).
 
 ### Children
@@ -468,9 +468,9 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
 
 ### sessions
 
-Which session a run is in, how a CLI reports it to MCP, and which saved sessions can continue from
-a folder. The kernel's `session.rs` manages the lookup. The drivers read
-the native stores with shared helpers from the kernel's `history.rs`.
+Which session a run is in, how a CLI reports it to MCP, and which saved sessions can continue from a folder. The
+kernel's `session.rs` manages the lookup. Each driver reads its CLI's native session store. The kernel's `history.rs`
+matches saved sessions by folder and ID and chooses their titles.
 
 - **Owns:** the format of a run's session file, `<run folder>/session`. It holds a session ID and a newline. For a CLI that says where it saves the session, a second line follows with that file's absolute path and a newline. An empty file means no session is selected. A file over 4 KiB is unreadable. The `session` module also owns the `${session_id}` placeholder in `session.resume`. The `environment` module defines the roles that `launch.env` can assign to variables. The `session` role identifies variables that name the CLI's session or thread, such as `CLAUDE_CODE_SESSION_ID` and `CODEX_THREAD_ID`. The `run` role identifies variables that mark a run of the CLI, such as `PI_SESSION_FILE`.
 - **Keeps:**
@@ -542,14 +542,14 @@ the native stores with shared helpers from the kernel's `history.rs`.
 ### wiring
 
 The kernel and the CLI's driver use the `launch` and `tools` sections to configure the run's tools and session
-reporting. The kernel also builds the commands for Facade Framework's hooks.
+reporting. The driver writes the CLI's MCP server entry and Facade Framework's hook commands.
 
 - **Owns** the managed server arguments, credential handling, shared file formats and the order in
   which the driver supplies tool configuration, session reporting and launch settings.
 - **Keeps:**
-  - `Relay::entry` puts `--run-credential` with the token for that run into the run's MCP server arguments. `runtime`
-    supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits the token,
-    the command, the environment and file contents.
+  - For an MCP server entry specific to one run, the driver passes the run's token as the value of `--run-credential`.
+    `runtime` supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits the
+    token, the command, the environment and file contents.
   - In Muse Code's `launch.rs`, `start_hook` builds the command that reports the session and can also supply the managed
     instructions. Pi receives the managed instructions through its run extension. Antigravity includes the contents of
     the plugin's `rules/AGENTS.md` in the model prompt. Copilot reads the instructions from a file in the run's private
@@ -629,9 +629,8 @@ reporting. The kernel also builds the commands for Facade Framework's hooks.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.
-  - Each hook command is written in a form its CLI hands intact to the program that runs it
-    (the kernel's `hooks::hook_command`). The supported forms include encoded PowerShell for Codex and
-    Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
+  - Each driver writes hook commands in a form its CLI passes on unchanged (START-23). The program is either `facade` or
+    `facade.exe`.
   - Each hook command ends with `--home` and the run's Facade home (`HookHost`, START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
     `FACADE_AGENT` in its `session-start` and `approve` hooks.
@@ -742,19 +741,18 @@ and `facade hook session-start --cli kiro-cli` reports the session of the run wh
 names. A saved `facade` or legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A native profile
 chosen by the person keeps its own configuration and tools.
 
-The kernel's `mcp.rs` supplies common MCP server entries. A server entry without a run identity gets the run credential
-through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). On Unix, `launcher` builds the shell command for shared entries.
-Antigravity's driver supplies a separate launcher for its private plugin. Without a run credential, that launcher starts
-the relay for a Guest. On Windows, `shared_entry` in `tools.rs` points shared entries for Devin, Grok Build and Kiro
-directly at the relay. It also recognizes earlier entries that omit the Facade home, including those that 0.0.3 wrote on
-Windows to launch the relay through PowerShell. `facade_kernel::interface::tools::ProjectEntry` supports merging entries
-into JSON or TOML files and writing entire JSON files. When preparing a launch, the driver calls `check_entry` in
-`tools.rs` to check the project file. Session hook entries have their own error messages for conflicts and symbolic
-links. The messages for MCP and Kiro entries stay the same. `config.rs` helps drivers find and read CLI settings files
-and merge the run's settings with the person's settings. If a server named `facade` does not belong to Facade Framework,
-`foreign_server` in `mcp.rs` formats the message explaining why the run cannot use Facade Framework's tools.
-`hook_command` in `hooks.rs` builds hook commands. Each driver selects its CLI's hooks, interprets their input and
-formats their output. It also handles the CLI's settings, plugins, server conflicts and import checks.
+Each driver uses the values in the kernel's `mcp.rs` to write its CLI's MCP server entry. A server entry without a run
+identity gets the run credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). On Unix, `launcher` builds the
+shell command for shared entries. Antigravity's driver supplies a separate launcher for its private plugin. Without a
+run credential, that launcher starts the relay for a Guest. On Windows, `shared_entry` in `tools.rs` points shared
+entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes earlier entries that omit the Facade
+home, including those that 0.0.3 wrote on Windows to launch the relay through PowerShell.
+`facade_kernel::interface::tools::ProjectEntry` supports merging entries into JSON or TOML files and writing entire JSON
+files. When preparing a launch, the driver calls `check_entry` in `tools.rs` to check the project file. Session hook
+entries have their own error messages for conflicts and symbolic links. The messages for MCP and Kiro entries stay the
+same. `config.rs` quotes TOML strings. Each driver writes its CLI's hook commands, interprets their input and formats
+their output. It also finds the CLI's settings files, merges the run's settings into the person's settings and handles
+plugins, server conflicts and import checks.
 
 ### Change guide
 

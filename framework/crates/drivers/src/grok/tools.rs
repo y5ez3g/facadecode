@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessIdentity, executable, own_identity, parent_identity};
-use facade_base::programs::program_name;
+use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
+use facade_base::system::{SYSTEM, System};
 use facade_kernel::interface::Profile;
-use facade_kernel::interface::hooks::{
-    Hook, HookArg, HookHost, HookOutcome, hook_command, session_start,
-};
+use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome, session_start};
 use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::interface::session::SessionChange;
 use facade_kernel::interface::tools::{
@@ -80,8 +79,7 @@ pub(super) fn project_entry(program: &str, home: &str) -> ProjectEntry {
 /// the hook verifies the closest CLI process before resolving the current run's session file.
 pub(super) fn session_entry(profile: &Profile, host: HookHost<'_>) -> ProjectEntry {
     let entry = |host| {
-        let args = [HookArg::Word("--cli"), HookArg::Word(&profile.catalog.cli)];
-        let command = hook_command(host, "session-start", &args, []);
+        let command = session_hook(&profile.catalog.cli, host);
         ProjectEntry::session_hook(
             ".grok/hooks/facade.json",
             json!({ "hooks": { "SessionStart": [{ "hooks": [{
@@ -90,6 +88,24 @@ pub(super) fn session_entry(profile: &Profile, host: HookHost<'_>) -> ProjectEnt
         )
     };
     entry(host).or_earlier([entry(HookHost { home: None, ..host })])
+}
+
+/// Builds the command that reports a session. Commands from earlier versions omit the Facade home.
+fn session_hook(cli: &str, HookHost { facade, home }: HookHost<'_>) -> String {
+    match SYSTEM {
+        System::Unix => {
+            let home = home.map(|home| format!(" --home {}", shell_word(home)));
+            let (facade, home) = (shell_word(facade), home.unwrap_or_default());
+            format!("{facade} hook session-start --cli {cli}{home}")
+        }
+        System::Windows => {
+            let home = home.map(|home| format!(" '--home' {}", powershell_word(home)));
+            let (facade, home) = (powershell_word(facade), home.unwrap_or_default());
+            encoded_powershell(&format!(
+                "& {facade} 'hook' 'session-start' '--cli' '{cli}'{home}; exit $LASTEXITCODE"
+            ))
+        }
+    }
 }
 
 /// Whether the hook's nearest Grok Build ancestor matches the PID and birth identity returned by

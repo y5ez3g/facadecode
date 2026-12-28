@@ -2,17 +2,15 @@
 //! its tools allowed, and settings that hold the session hook.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::arguments::{
-    ArgsGrammar, Found, path_argument, spans, without_spans,
-};
-use facade_kernel::interface::config::{
-    folder_named, home, merge_settings, project_folders, read_config, shell_word,
-};
+use facade_base::programs::{program_name, shell_word};
+use facade_base::system::{env_var, home_folder_in};
+use facade_kernel::interface::arguments::{ArgsGrammar, Found, without_spans};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::interface::mcp::{MCP_FILE, Relay, SERVER, runs_facade_mcp, stdio_entry};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
 use super::Driver;
@@ -29,14 +27,15 @@ impl Launch for Driver {
         });
         let mut settings = None;
         if let Some(file) = tools {
+            let path = run.folder.join(MCP_CONFIG);
             plan.args.tools = vec![
                 "--mcp-config".into(),
-                path_argument(&run.folder.join(MCP_CONFIG)),
+                path.to_string_lossy().into_owned(),
                 "--allowedTools".into(),
                 "mcp__facade".into(),
             ];
             plan.args.last_wins = Some("--mcp-config");
-            plan.add_file(FilePart::Tools, file);
+            plan.files.push((FilePart::Tools, file));
             settings = Some(json!({ "disabledMcpjsonServers": [SERVER] }));
         }
         if run.yolo {
@@ -64,7 +63,13 @@ const MCP_CONFIG: &str = "mcp.json";
 
 /// Returns the name and contents of the file that configures the run's MCP server.
 fn server_file(relay: &Relay) -> (String, String) {
-    let config = json!({ "mcpServers": { SERVER: stdio_entry(&relay.entry()) } });
+    let server = json!({
+        "type": "stdio",
+        "command": relay.program,
+        "args": [RUN_CREDENTIAL_ARG, relay.credential],
+        "env": { "FACADE_HOME": relay.home },
+    });
+    let config = json!({ "mcpServers": { SERVER: server } });
     (MCP_CONFIG.into(), format!("{config:#}\n"))
 }
 
@@ -106,11 +111,12 @@ fn hooks(
     let ours = json!({ "hooks": [{ "type": "command", "command": hook }] });
     groups.as_array_mut()?.push(ours);
     if let Some(extra) = extra {
-        merge_settings(&mut settings, extra);
+        jsonc::merge(&mut settings, extra);
     }
+    let taken = found.iter().map(|option| (option.index, option.span));
     Some((
         vec!["--settings".into(), settings.to_string()],
-        without_spans(words, spans(&found)),
+        without_spans(words, taken),
     ))
 }
 
@@ -124,21 +130,33 @@ fn values(found: &[Found]) -> Option<Vec<&str>> {
 /// Why the run cannot have the tools: a server of the same name that is not Facade's.
 fn refusal(run: &Run) -> Option<String> {
     let found = servers(run.cwd, run.env);
-    let (place, _) = found
-        .into_iter()
-        .find(|(_, entry)| !runs_facade_mcp(entry))?;
+    let (place, _) = found.into_iter().find(|(_, entry)| !runs_relay(entry))?;
     Some(format!(
         "{place} defines a {SERVER} server that does not belong to Facade Framework. The \
          configuration was left unchanged. Facade Framework tools are unavailable for this run"
     ))
 }
 
+/// Whether the server `entry` runs Facade Framework's relay. The command can be a string or a list
+/// whose first item names the program.
+fn runs_relay(entry: &Value) -> bool {
+    let command = &entry["command"];
+    let program = command.as_str().or_else(|| command[0].as_str());
+    program.is_some_and(|program| program_name(Path::new(program)) == "facade-mcp")
+}
+
 /// The `facade` servers Claude Code reads: the user's and the run folder's own in `.claude.json`,
 /// and the project's in each `.mcp.json`.
 fn servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
     let mut found = user_servers(cwd, environment);
-    for file in project_folders(cwd, &[".git"]).map(|folder| folder.join(MCP_FILE)) {
-        found.extend(read_config(&file).and_then(|config| facade_in(&file, &config["mcpServers"])));
+    // Check each folder from `cwd` up to and including the repository root. Outside a repository,
+    // check only `cwd`.
+    let repository = cwd
+        .ancestors()
+        .position(|folder| folder.join(".git").exists());
+    for folder in cwd.ancestors().take(repository.unwrap_or(0) + 1) {
+        let file = folder.join(".mcp.json");
+        found.extend(jsonc::read(&file).and_then(|config| facade_in(&file, &config["mcpServers"])));
     }
     found
 }
@@ -147,11 +165,14 @@ fn servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, V
 /// and the one of the project in `cwd`, each with the file's path.
 fn user_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(String, Value)> {
     let mut found = Vec::new();
-    let folder = folder_named(environment, "CLAUDE_CONFIG_DIR").or_else(|| home(environment));
+    let folder = env_var(environment, "CLAUDE_CONFIG_DIR")
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_folder_in(environment));
     let Some(file) = folder.map(|folder| folder.join(".claude.json")) else {
         return found;
     };
-    let Some(config) = read_config(&file) else {
+    let Some(config) = jsonc::read(&file) else {
         return found;
     };
     found.extend(facade_in(&file, &config["mcpServers"]));

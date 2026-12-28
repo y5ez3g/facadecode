@@ -1,15 +1,13 @@
-//! Builds CLI hook commands, reads standard `SessionStart` events and saves session changes in the
-//! run folder. Each CLI's driver interprets its other hooks. `facade hook` handles input and
-//! output.
+//! Reads standard `SessionStart` events and saves session changes in the run folder. Each driver
+//! writes its CLI's hook commands and interprets the CLI's other hook events. `facade hook` handles
+//! input and output.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use facade_base::process::ProcessIdentity;
-use facade_base::system::{SYSTEM, System};
 use serde_json::Value;
 
-use crate::interface::config::{encoded_powershell, powershell_word, shell_word};
 use crate::interface::history::{is_uuid, uuid};
 use crate::interface::session::{
     Reported, SESSION_FILE, SessionChange, is_one_absolute_path, write_session_file,
@@ -78,14 +76,6 @@ pub fn save_session(cli: &Cli, run: &Path, change: &SessionChange) -> io::Result
     write_session_file(&run.join(SESSION_FILE), session.as_ref())
 }
 
-/// An argument of a Facade Framework hook. Encoded PowerShell writes both kinds as literals.
-pub enum HookArg<'a> {
-    /// A fixed word written without quotes in a POSIX shell command.
-    Word(&'a str),
-    /// A word that needs quoting in a POSIX shell command, such as the path to a session file.
-    Literal(&'a str),
-}
-
 /// The `facade` program that hooks run, and the Facade home that their commands name.
 #[derive(Clone, Copy, Debug)]
 pub struct HookHost<'a> {
@@ -94,47 +84,6 @@ pub struct HookHost<'a> {
     /// START-67: the home of the run. None writes the command as versions before 0.1.2 did, to
     /// recognize what they left in a project.
     pub home: Option<&'a str>,
-}
-
-/// Builds `<program> hook <event> <args>` with `variables` set and appends `--home <home>` if
-/// `host` specifies a home. Uses a POSIX shell command on Unix and an encoded PowerShell script on
-/// Windows.
-pub fn hook_command<'a>(
-    host: HookHost<'_>,
-    event: &str,
-    args: &[HookArg<'_>],
-    variables: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> String {
-    let encoded = SYSTEM == System::Windows;
-    let literal: fn(&str) -> String = if encoded { powershell_word } else { shell_word };
-    let mut command = String::new();
-    for (name, value) in variables {
-        command.push_str(&match literal(value) {
-            value if encoded => format!("$env:{name}={value}; "),
-            value => format!("{name}={value} "),
-        });
-    }
-    if encoded {
-        command.push_str("& ");
-    }
-    command.push_str(&literal(host.facade));
-    let home = (host.home).map(|home| [HookArg::Word("--home"), HookArg::Literal(home)]);
-    for arg in [HookArg::Word("hook"), HookArg::Word(event)]
-        .iter()
-        .chain(args)
-        .chain(home.iter().flatten())
-    {
-        command.push(' ');
-        match arg {
-            HookArg::Word(word) if !encoded => command.push_str(word),
-            HookArg::Word(word) | HookArg::Literal(word) => command.push_str(&literal(word)),
-        }
-    }
-    if !encoded {
-        return command;
-    }
-    command.push_str("; exit $LASTEXITCODE");
-    encoded_powershell(&command)
 }
 
 /// Corrects a transcript path that still names the previous session, for example after `/clear`
@@ -186,6 +135,7 @@ fn started_session(input: &[u8]) -> Option<SessionChange> {
 #[cfg(test)]
 mod tests {
     use facade_base::model::error::ErrorBody;
+    use facade_base::system::{SYSTEM, System};
     use facade_base::test_support::TestFolder;
     use serde::Deserialize;
     use serde_json::json;

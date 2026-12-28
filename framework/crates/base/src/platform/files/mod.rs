@@ -1,13 +1,18 @@
-//! Files and folders only this user may read, and how paths are compared.
+//! Creates private files and folders, reads small files, lists folder contents, compares paths and
+//! saves changes to disk. Opens SQLite databases in read-only mode.
 
 #[cfg(windows)]
 mod windows;
 
+use std::error::Error;
+use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::fs::{File, OpenOptions};
-use std::io;
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use rusqlite::{Connection, OpenFlags};
 
 /// Whether the current system can use `name` as one directory component.
 pub fn valid_folder_name(name: &str) -> bool {
@@ -168,6 +173,141 @@ pub fn real_path(path: &Path) -> io::Result<PathBuf> {
     return std::fs::canonicalize(path);
     #[cfg(windows)]
     windows::real_path(path)
+}
+
+/// An error reading a file or folder, together with its path.
+#[derive(Debug)]
+pub struct ReadError {
+    /// The path of the file or folder that could not be read.
+    pub path: PathBuf,
+    /// The underlying error.
+    pub error: Box<dyn Error + Send + Sync>,
+}
+
+impl ReadError {
+    /// Creates a `ReadError` for `path` from the underlying `error`.
+    pub fn new(path: &Path, error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            error: error.into(),
+        }
+    }
+}
+
+/// Reads metadata if the path exists.
+pub fn metadata(path: &Path) -> Result<Option<Metadata>, ReadError> {
+    if_present(path, std::fs::metadata(path))
+}
+
+/// Treats a missing path as absent and reports other I/O errors.
+pub fn if_present<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, ReadError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ReadError::new(path, error)),
+    }
+}
+
+/// Opens `path` and returns the file and its metadata. Returns `Ok(None)` if the path is missing or
+/// does not point to a regular file.
+pub(crate) fn open_regular(path: &Path) -> Result<Option<(File, Metadata)>, ReadError> {
+    let Some(meta) = metadata(path)?.filter(Metadata::is_file) else {
+        return Ok(None);
+    };
+    Ok(if_present(path, File::open(path))?.map(|file| (file, meta)))
+}
+
+/// Returns the contents of a regular file only if it fits within the byte limit.
+pub fn read_small(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, ReadError> {
+    let Some((file, _)) = open_regular(path)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| ReadError::new(path, error))?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
+}
+
+/// Returns the paths of entries in `dir` whose names `take` accepts. Skips names that are not valid
+/// UTF-8. Returns an empty list if `dir` is missing.
+pub fn directory_entries(
+    dir: &Path,
+    take: impl Fn(&str) -> bool,
+) -> Result<Vec<PathBuf>, ReadError> {
+    let mut paths = Vec::new();
+    if let Some(entries) = if_present(dir, std::fs::read_dir(dir))? {
+        for entry in entries {
+            let entry = entry.map_err(|error| ReadError::new(dir, error))?;
+            if entry.file_name().to_str().is_some_and(&take) {
+                paths.push(entry.path());
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// Opens the SQLite database at `path` in read-only mode. Returns `Ok(None)` if the file is
+/// missing. If the write-ahead log (WAL) is missing or empty, opens the database as immutable so
+/// SQLite creates no journal or shared-memory files. If the WAL is nonempty, opens the database
+/// with its WAL so committed changes are visible.
+pub fn open_database(path: &Path) -> Result<Option<Connection>, ReadError> {
+    if metadata(path)?.is_none() {
+        return Ok(None);
+    }
+    let mut wal = OsString::from(path.as_os_str());
+    wal.push("-wal");
+    let has_wal = metadata(Path::new(&wal))?.is_some_and(|meta| meta.len() > 0);
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = if has_wal {
+        Connection::open_with_flags(path, flags)
+    } else {
+        let uri =
+            immutable_uri(path).ok_or_else(|| ReadError::new(path, "the path is not UTF-8"))?;
+        Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)
+    };
+    connection
+        .map(Some)
+        .map_err(|error| ReadError::new(path, error))
+}
+
+/// Decodes a `file:` URL into an absolute path. Returns `None` if the URL does not identify an
+/// absolute path on this system.
+pub fn file_url(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file:")?;
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, encoded) = match rest.strip_prefix("//") {
+        Some(authority) => authority.split_at(authority.find('/')?),
+        None => ("", rest),
+    };
+    let mut bytes = encoded.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        let byte = if byte == b'%' {
+            let high = (bytes.next()? as char).to_digit(16)?;
+            let low = (bytes.next()? as char).to_digit(16)?;
+            let decoded = (high * 16 + low) as u8;
+            if decoded == b'/' || (cfg!(windows) && decoded == b'\\') {
+                return None;
+            }
+            decoded
+        } else {
+            byte
+        };
+        if byte == 0 {
+            return None;
+        }
+        decoded.push(byte);
+    }
+    let decoded = String::from_utf8(decoded).ok()?;
+    let local = host.is_empty() || host.eq_ignore_ascii_case("localhost");
+    let path = match local {
+        true if cfg!(windows) => PathBuf::from(decoded.strip_prefix('/')?),
+        true => PathBuf::from(decoded),
+        false if cfg!(windows) => PathBuf::from(format!("//{host}{decoded}")),
+        false => return None,
+    };
+    path.is_absolute().then_some(path)
 }
 
 /// SQLite's URI for a quiet database.

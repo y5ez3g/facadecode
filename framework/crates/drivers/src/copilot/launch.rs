@@ -7,11 +7,12 @@
 
 use std::path::Path;
 
+use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
+use facade_base::programs::{powershell_word, shell_word};
 use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::interface::config::{powershell_word, read_config, shell_word};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::interface::mcp::{Relay, SERVER, stdio_entry};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use facade_kernel::interface::{Env, Profile};
 use serde::Deserialize;
 use serde_json::json;
@@ -47,11 +48,15 @@ impl Launch for Driver {
 /// `send_message`. START-5, START-34: Copilot reads the managed instructions from the run's
 /// private custom instructions directory.
 fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
-    let mut entry = stdio_entry(&relay.entry());
-    entry["type"] = json!("local");
-    entry["tools"] = json!(["*"]);
-    entry["deferTools"] = json!("never");
-    let config = json!({ "mcpServers": { SERVER: entry } });
+    let server = json!({
+        "type": "local",
+        "command": relay.program,
+        "args": [RUN_CREDENTIAL_ARG, relay.credential],
+        "env": { "FACADE_HOME": relay.home },
+        "tools": ["*"],
+        "deferTools": "never",
+    });
+    let config = json!({ "mcpServers": { SERVER: server } });
     let folder = run.folder.join(INSTRUCTIONS_DIR);
     let dirs = match env_var(run.env, INSTRUCTIONS_DIRS_ENV) {
         Some(dirs) => format!("{dirs},{}", folder.display()),
@@ -62,17 +67,13 @@ fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
     let late = format!("--additional-mcp-config=@{}", file.display());
     plan.args.late.push(late);
     plan.env.own.insert(INSTRUCTIONS_DIRS_ENV.into(), dirs);
-    plan.add_file(
-        FilePart::Tools,
-        (MCP_CONFIG.into(), format!("{config:#}\n")),
+    let config = (MCP_CONFIG.into(), format!("{config:#}\n"));
+    let instructions = (
+        format!("{INSTRUCTIONS_DIR}/.github/instructions/facade.instructions.md"),
+        relay.instructions.to_owned(),
     );
-    plan.add_file(
-        FilePart::Tools,
-        (
-            format!("{INSTRUCTIONS_DIR}/.github/instructions/facade.instructions.md"),
-            relay.instructions.to_owned(),
-        ),
-    );
+    plan.files.push((FilePart::Tools, config));
+    plan.files.push((FilePart::Tools, instructions));
     if let Some(notice) = notice(run) {
         plan.note(NoteAt::Warning, notice);
     }
@@ -139,17 +140,13 @@ fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
     plan.args
         .tools
         .push(format!("--plugin-dir={}", plugin.display()));
-    plan.add_file(
-        FilePart::Report,
-        (
-            format!("{PLUGIN}/.plugin/plugin.json"),
-            format!("{manifest:#}\n"),
-        ),
-    );
-    plan.add_file(
-        FilePart::Report,
-        (format!("{PLUGIN}/hooks/hooks.json"), format!("{hooks:#}\n")),
-    );
+    for (name, value) in [
+        (".plugin/plugin.json", manifest),
+        ("hooks/hooks.json", hooks),
+    ] {
+        let file = (format!("{PLUGIN}/{name}"), format!("{value:#}\n"));
+        plan.files.push((FilePart::Report, file));
+    }
     plan.captures = true;
 }
 
@@ -177,7 +174,7 @@ fn notice(run: &Run) -> Option<&'static str> {
         enabled_mcp_servers: Vec<String>,
     }
     let path = config_dir(grammar, run.cwd, run.env, words)?.join("settings.json");
-    let settings: McpSettings = serde_json::from_value(read_config(&path)?).ok()?;
+    let settings: McpSettings = serde_json::from_value(jsonc::read(&path)?).ok()?;
     let lists_facade = |servers: &[String]| servers.iter().any(|name| name == SERVER);
     (lists_facade(&settings.disabled_mcp_servers) && !lists_facade(&settings.enabled_mcp_servers))
         .then_some("GitHub Copilot CLI's facade MCP server is disabled in its settings.json.")

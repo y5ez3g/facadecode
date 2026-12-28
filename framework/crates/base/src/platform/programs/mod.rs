@@ -1,4 +1,5 @@
-//! Locates programs, builds commands to run them and formats those commands for display.
+//! Locates programs, builds commands to run them and formats commands for display. Quotes arguments
+//! for POSIX shells and PowerShell and encodes PowerShell scripts.
 
 #[cfg(windows)]
 mod windows;
@@ -13,10 +14,16 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+
 #[cfg(windows)]
 pub(crate) use windows::quoted;
 #[cfg(windows)]
 pub use windows::{on_path, program_of, quoted_command, runnable};
+
+/// The command prefix that [`encoded_powershell`] puts before the encoded script.
+const ENCODED_POWERSHELL: &str = "powershell.exe -NoProfile -NonInteractive -EncodedCommand ";
 
 /// The program a `command` names (SET-7, SET-9, SET-13, SET-14). A bare name, without `/`, is returned as it
 /// is, for the `PATH` to find. `~` and `~/…` are under `HOME` as `env`, the environment it starts
@@ -159,8 +166,24 @@ fn quote_word(word: &str) -> String {
     {
         word.to_owned()
     } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
+        shell_word(word)
     }
+}
+
+/// `text` as one word of a POSIX shell command.
+pub fn shell_word(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// One literal PowerShell argument, including apostrophes and shell metacharacters.
+pub fn powershell_word(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// A PowerShell script carried without quotes through either PowerShell or cmd.exe.
+pub fn encoded_powershell(script: &str) -> String {
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    format!("{ENCODED_POWERSHELL}{}", STANDARD.encode(&bytes))
 }
 
 /// A command that runs `program` for the daemon, such as Git, or a CLI's own program as it adds

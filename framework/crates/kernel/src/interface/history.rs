@@ -1,33 +1,14 @@
-//! Defines [`SavedSession`] and provides shared functions for reading CLI session histories.
-//! These functions handle missing or partially written files, SQLite indexes, file URLs, titles
-//! and timestamps. They can also read session metadata from the beginning, middle and end of a
-//! transcript.
+//! Defines [`SavedSession`] and provides shared functions to match saved sessions by folder and ID,
+//! choose their titles and report errors when reading session history.
 
-use std::collections::HashSet;
-use std::ffi::OsString;
-use std::fmt::Display;
-use std::fs::{self, File, Metadata};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use facade_base::files::{folder_key, immutable_uri, real_path};
+use facade_base::files::{ReadError, folder_key, real_path};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::terminal::display_line;
-use facade_base::system::{SYSTEM, System};
-use memchr::memmem::Finder;
-use rusqlite::{Connection, OpenFlags, Row};
-use serde_json::Value;
 
 use crate::interface::{Env, Profile};
-
-/// Size in bytes of the window at the start of a transcript. It covers the instructions and
-/// settings before the first prompt.
-const HEAD_BYTES: u64 = 1024 * 1024;
-
-/// Size in bytes of the window at the end of a transcript.
-const TAIL_BYTES: u64 = 64 * 1024;
 
 /// A resumable session that its CLI has saved in the selected folder's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,33 +99,8 @@ pub struct History<'a> {
     pub home: Option<&'a Path>,
 }
 
-impl History<'_> {
-    /// What `read` finds under `root`, or nothing without a root.
-    pub fn under(
-        &self,
-        root: Option<PathBuf>,
-        read: impl FnOnce(&Path, &Folder) -> Result<Vec<SavedSession>, ErrorBody>,
-    ) -> Result<Vec<SavedSession>, ErrorBody> {
-        root.map_or_else(|| Ok(Vec::new()), |root| read(&root, self.scope))
-    }
-}
-
-/// Reads metadata if the path exists.
-pub fn metadata(path: &Path) -> Result<Option<Metadata>, ErrorBody> {
-    if_present(path, fs::metadata(path))
-}
-
-/// Treats a missing path as absent and reports other I/O errors.
-pub fn if_present<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, ErrorBody> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(store_error(path, error)),
-    }
-}
-
 /// Reports a history read failure with the affected path.
-pub fn store_error(path: &Path, error: impl Display) -> ErrorBody {
+pub fn store_error(ReadError { path, error }: ReadError) -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
         format!(
@@ -152,140 +108,6 @@ pub fn store_error(path: &Path, error: impl Display) -> ErrorBody {
             path.display()
         ),
     )
-}
-
-/// Lists matching paths, returning an empty list for a missing folder.
-pub fn directory_entries(
-    dir: &Path,
-    take: impl Fn(&str) -> bool,
-) -> Result<Vec<PathBuf>, ErrorBody> {
-    let mut paths = Vec::new();
-    if let Some(entries) = if_present(dir, fs::read_dir(dir))? {
-        for entry in entries {
-            let entry = entry.map_err(|error| store_error(dir, error))?;
-            if entry.file_name().to_str().is_some_and(&take) {
-                paths.push(entry.path());
-            }
-        }
-    }
-    Ok(paths)
-}
-
-/// Returns the contents of a regular file only if it fits within the byte limit.
-pub fn read_metadata_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, ErrorBody> {
-    let Some((file, _)) = open_regular(path)? else {
-        return Ok(None);
-    };
-    let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| store_error(path, error))?;
-    Ok((bytes.len() as u64 <= limit).then_some(bytes))
-}
-
-/// Reads a CLI's SQLite index without writing to its database, or gives None where there is none. A
-/// quiet index is immutable so SQLite creates no journal or shared-memory files. When a WAL
-/// holds changes, read the live index with its WAL so committed sessions are visible.
-pub fn read_database<T>(
-    path: &Path,
-    query: impl FnOnce(&Connection) -> Result<T, ErrorBody>,
-) -> Result<Option<T>, ErrorBody> {
-    if metadata(path)?.is_none() {
-        return Ok(None);
-    }
-    let mut wal = OsString::from(path.as_os_str());
-    wal.push("-wal");
-    let has_wal = metadata(Path::new(&wal))?.is_some_and(|meta| meta.len() > 0);
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let connection = if has_wal {
-        Connection::open_with_flags(path, flags)
-    } else {
-        let uri = immutable_uri(path).ok_or_else(|| store_error(path, "the path is not UTF-8"))?;
-        Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)
-    }
-    .map_err(|error| store_error(path, error))?;
-    query(&connection).map(Some)
-}
-
-/// A vendor's versioned schema. Callers supply table names fixed by the vendor format.
-pub fn columns(db: &Connection, table: &str) -> rusqlite::Result<HashSet<String>> {
-    let mut statement = db.prepare(&format!("PRAGMA table_info({table})"))?;
-    statement.query_map([], |row| row.get(1))?.collect()
-}
-
-/// Reads a column as text when possible.
-pub fn text<'a>(row: &'a Row<'_>, index: usize) -> Option<&'a str> {
-    row.get_ref(index).ok()?.as_str().ok()
-}
-
-/// Reads a column as a signed integer when possible.
-pub fn integer(row: &Row<'_>, index: usize) -> Option<i64> {
-    row.get(index).ok()
-}
-
-/// A transcript with bounded windows for reading metadata.
-pub struct Transcript {
-    /// Complete records at the start of the file.
-    pub head: Vec<Value>,
-    tail: Option<Vec<Value>>,
-    file: File,
-    middle: Range<u64>,
-    /// The last modification time, if available.
-    pub modified_at: Option<SystemTime>,
-}
-
-impl Transcript {
-    /// Returns the final records or the initial window if there is no separate tail.
-    pub fn tail(&self) -> &[Value] {
-        self.tail.as_deref().unwrap_or(&self.head)
-    }
-
-    /// Keeps the last matching name from the records between the metadata windows.
-    pub fn latest_middle(
-        &self,
-        path: &Path,
-        kind: &str,
-        field: &str,
-    ) -> Result<Option<String>, ErrorBody> {
-        if self.middle.is_empty() {
-            return Ok(None);
-        }
-        self.scan_middle(kind, field)
-            .map_err(|error| store_error(path, error))
-    }
-
-    fn scan_middle(&self, kind: &str, field: &str) -> io::Result<Option<String>> {
-        // Skip JSON decoding unless the line contains the quoted record type or a Unicode escape
-        // that could encode part of it. Check the decoded type below.
-        let quoted = format!("\"{kind}\"");
-        let (literal, escape) = (Finder::new(&quoted), Finder::new(br"\u"));
-        let mut file = &self.file;
-        file.seek(SeekFrom::Start(self.middle.start))?;
-        let mut reader = BufReader::new(file.take(self.middle.end - self.middle.start));
-        let mut bytes = Vec::new();
-        let mut name = None;
-        while reader.read_until(b'\n', &mut bytes)? != 0 {
-            if (literal.find(&bytes).is_some() || escape.find(&bytes).is_some())
-                && let Ok(record) = serde_json::from_slice::<Value>(&bytes)
-                && record["type"] == kind
-                && let Some(text) = record[field].as_str()
-            {
-                name = Some(text.to_owned());
-            }
-            bytes.clear();
-        }
-        Ok(name)
-    }
-}
-
-/// Reads complete JSON records within the metadata windows of a transcript.
-pub fn read_transcript(path: &Path, tail: bool) -> Result<Option<Transcript>, ErrorBody> {
-    let Some((file, meta)) = open_regular(path)? else {
-        return Ok(None);
-    };
-    read_windows(file, &meta, tail)
-        .map(Some)
-        .map_err(|error| store_error(path, error))
 }
 
 /// Uses the first line of the saved name if it can be displayed, otherwise the first line of the
@@ -300,12 +122,6 @@ pub fn title(native: Option<&str>, prompt: Option<&str>) -> Option<String> {
         .or_else(|| prompt.and_then(display))
 }
 
-/// Converts a nonnegative timestamp to system time using the supplied unit.
-pub fn unix_time(value: Option<i64>, duration: fn(u64) -> Duration) -> Option<SystemTime> {
-    let value = u64::try_from(value?).ok()?;
-    UNIX_EPOCH.checked_add(duration(value))
-}
-
 /// Returns a valid UUID in lowercase.
 pub fn uuid(id: &str) -> Option<String> {
     is_uuid(id).then(|| id.to_ascii_lowercase())
@@ -318,157 +134,4 @@ pub(crate) fn is_uuid(text: &str) -> bool {
             8 | 13 | 18 | 23 => b == b'-',
             _ => b.is_ascii_hexdigit(),
         })
-}
-
-/// Decodes a `file:` URL into a workspace or history folder path.
-pub fn file_url(url: &str) -> Option<PathBuf> {
-    let rest = url.strip_prefix("file:")?;
-    let rest = rest.split(['?', '#']).next()?;
-    let (host, encoded) = match rest.strip_prefix("//") {
-        Some(authority) => authority.split_at(authority.find('/')?),
-        None => ("", rest),
-    };
-    let mut bytes = encoded.bytes();
-    let mut decoded = Vec::new();
-    while let Some(byte) = bytes.next() {
-        let byte = if byte == b'%' {
-            let high = (bytes.next()? as char).to_digit(16)?;
-            let low = (bytes.next()? as char).to_digit(16)?;
-            let decoded = (high * 16 + low) as u8;
-            if decoded == b'/' || (SYSTEM == System::Windows && decoded == b'\\') {
-                return None;
-            }
-            decoded
-        } else {
-            byte
-        };
-        if byte == 0 {
-            return None;
-        }
-        decoded.push(byte);
-    }
-    let decoded = String::from_utf8(decoded).ok()?;
-    let local = host.is_empty() || host.eq_ignore_ascii_case("localhost");
-    let path = match SYSTEM {
-        System::Windows if local => PathBuf::from(decoded.strip_prefix('/')?),
-        System::Windows => PathBuf::from(format!("//{host}{decoded}")),
-        System::Unix if local => PathBuf::from(decoded),
-        System::Unix => return None,
-    };
-    path.is_absolute().then_some(path)
-}
-
-/// Opens `path` and returns the file and its metadata. Returns `Ok(None)` if the path is missing or
-/// does not point to a regular file.
-fn open_regular(path: &Path) -> Result<Option<(File, Metadata)>, ErrorBody> {
-    let Some(meta) = metadata(path)?.filter(Metadata::is_file) else {
-        return Ok(None);
-    };
-    Ok(if_present(path, File::open(path))?.map(|file| (file, meta)))
-}
-
-/// Reads the start of a transcript. If `tail` is true and the file is longer than `TAIL_BYTES`,
-/// also reads the final records.
-fn read_windows(mut file: File, meta: &Metadata, tail: bool) -> io::Result<Transcript> {
-    let len = meta.len();
-    let mut bytes = Vec::new();
-    (&mut file).take(HEAD_BYTES).read_to_end(&mut bytes)?;
-    let mut head_end = bytes.len() as u64;
-    let mut head = bytes.split(|&byte| byte == b'\n');
-    if len > HEAD_BYTES
-        && !bytes.ends_with(b"\n")
-        && let Some(partial) = head.next_back()
-    {
-        head_end -= partial.len() as u64;
-    }
-    let head = records(head);
-    // Include the records cut by either window edge in the middle scan.
-    let mut middle = 0..0;
-    let tail = if tail && len > TAIL_BYTES {
-        let offset = len - TAIL_BYTES - 1;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut reader = BufReader::new((&mut file).take(TAIL_BYTES + 1));
-        bytes.clear();
-        let skipped = reader.read_until(b'\n', &mut bytes)?;
-        middle = head_end..offset + skipped as u64;
-        bytes.clear();
-        reader.read_to_end(&mut bytes)?;
-        Some(records(bytes.split(|&byte| byte == b'\n')))
-    } else {
-        None
-    };
-    Ok(Transcript {
-        head,
-        tail,
-        file,
-        middle,
-        modified_at: meta.modified().ok(),
-    })
-}
-
-/// Collects JSON objects from `lines`. Skips malformed lines because the CLI may still be writing
-/// the last record.
-fn records<'a>(lines: impl Iterator<Item = &'a [u8]>) -> Vec<Value> {
-    lines
-        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-        .filter(Value::is_object)
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use facade_base::test_support::TestFolder;
-
-    use super::*;
-
-    #[test]
-    fn middle_titles_match_an_unfiltered_scan() {
-        let home = TestFolder::new("middle-titles");
-        let padding = b"{\"type\":\"assistant\",\"message\":\"A generated reply\"}\n";
-        let head = padding.repeat(HEAD_BYTES as usize / padding.len() + 1);
-        let tail = padding.repeat(TAIL_BYTES as usize / padding.len() + 1);
-        let title_changes = br#"{"type":"custom-title","customTitle":"First name"}
-{"type":"custom-title","customTitle":"Second name"}
-{"t\u0079pe":"custom\u002dtitle","customTitle":"Latest middle name"}
-"#;
-        let other_records = br#"{"type":"assistant","customTitle":"custom-title"}
-{"type":"custom-title","customTitle":"Incomplete
-"#;
-        fn title(records: &[Value]) -> Option<&str> {
-            let mut titles =
-                (records.iter().rev()).filter(|record| record["type"] == "custom-title");
-            titles.find_map(|record| record["customTitle"].as_str())
-        }
-        for (middle, expected) in [
-            (
-                br#"{"type":"custom-title","customTitle":"Literal title"}"#.as_slice(),
-                Some("Literal title"),
-            ),
-            (title_changes.as_slice(), Some("Latest middle name")),
-            (&[][..], None),
-        ] {
-            let path = home.join("session.jsonl");
-            let data = [
-                head.as_slice(),
-                middle,
-                b"\n",
-                other_records,
-                tail.as_slice(),
-            ]
-            .concat();
-            fs::write(&path, &data).unwrap();
-            let log = read_transcript(&path, true).unwrap().unwrap();
-            assert_eq!(title(&log.head), None);
-            assert_eq!(title(log.tail()), None);
-            let range = log.middle.start as usize..log.middle.end as usize;
-            let unfiltered = records(data[range].split(|&byte| byte == b'\n'));
-            assert_eq!(title(&unfiltered), expected);
-            assert_eq!(
-                log.latest_middle(&path, "custom-title", "customTitle")
-                    .unwrap()
-                    .as_deref(),
-                expected,
-            );
-        }
-    }
 }

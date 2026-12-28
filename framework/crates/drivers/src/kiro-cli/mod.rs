@@ -11,14 +11,13 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
+use facade_base::files::{ReadError, directory_entries, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
-use facade_base::programs::program_name;
-use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::history::{Folder, directory_entries, read_metadata_bytes};
-use facade_kernel::interface::hooks::{
-    Hook, HookArg, HookHost, HookOutcome, hook_command, session_start,
-};
+use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
+use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
+use facade_kernel::interface::history::Folder;
+use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome, session_start};
 use facade_kernel::interface::mcp::SERVER;
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::tools::{
@@ -118,10 +117,7 @@ fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
 /// reads the run's credential from its environment. Kiro gives the model the relay's instructions.
 fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> ProjectEntry {
     shared_entry(program, home, |server, home| {
-        // Earlier versions named neither the CLI nor the home, and the hook found the run's agent.
-        let named = home.map(|_| [HookArg::Word("--cli"), HookArg::Word(&cli.catalog.cli)]);
-        let args = named.as_ref().map_or(&[][..], |args| args);
-        let hook = hook_command(HookHost { facade, home }, "session-start", args, []);
+        let hook = session_hook(&cli.catalog.cli, facade, home);
         whole(
             PROJECT_ENTRY_FILE,
             json!({
@@ -143,6 +139,27 @@ fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> Proj
         )
         .selected_by(cli.tools.entry_args.clone())
     })
+}
+
+/// Builds the command that reports a session. If `home` is `None`, builds the command used by
+/// earlier versions. It names neither the CLI nor the Facade home, so the hook looks up the CLI in
+/// the agent's record.
+fn session_hook(cli: &str, facade: &str, home: Option<&str>) -> String {
+    match SYSTEM {
+        System::Unix => {
+            let named = home.map(shell_word);
+            let named = named.map(|home| format!(" --cli {cli} --home {home}"));
+            let (facade, named) = (shell_word(facade), named.unwrap_or_default());
+            format!("{facade} hook session-start{named}")
+        }
+        System::Windows => {
+            let named = home.map(powershell_word);
+            let named = named.map(|home| format!(" '--cli' '{cli}' '--home' {home}"));
+            let (facade, named) = (powershell_word(facade), named.unwrap_or_default());
+            let script = format!("& {facade} 'hook' 'session-start'{named}; exit $LASTEXITCODE");
+            encoded_powershell(&script)
+        }
+    }
 }
 
 /// The record, in a run's folder, of the agent file that a version before the shared entry gave the
@@ -277,7 +294,7 @@ struct Meta {
     created_at: Option<String>,
 }
 
-fn metadata_in(root: &Path, scope: &Folder<'_>) -> Result<Vec<(PathBuf, Meta)>, ErrorBody> {
+fn metadata_in(root: &Path, scope: &Folder<'_>) -> Result<Vec<(PathBuf, Meta)>, ReadError> {
     let mut result = Vec::new();
     let sessions = root.join("sessions");
     for bucket in directory_entries(&sessions, |name| {
@@ -287,7 +304,7 @@ fn metadata_in(root: &Path, scope: &Folder<'_>) -> Result<Vec<(PathBuf, Meta)>, 
             session::session_id(name).as_deref() == Some(name) && scope.includes_id(name)
         })? {
             // The file may be incomplete while Kiro is writing it.
-            let meta = read_metadata_bytes(&session.join("session.json"), 1024 * 1024)?
+            let meta = read_small(&session.join("session.json"), 1024 * 1024)?
                 .and_then(|bytes| serde_json::from_slice::<Meta>(&bytes).ok());
             let Some(meta) = meta else {
                 continue;
@@ -303,7 +320,7 @@ fn metadata_in(root: &Path, scope: &Folder<'_>) -> Result<Vec<(PathBuf, Meta)>, 
     Ok(result)
 }
 
-fn profile(root: &Path, scope: &Folder<'_>) -> Result<Option<String>, ErrorBody> {
+fn profile(root: &Path, scope: &Folder<'_>) -> Result<Option<String>, ReadError> {
     for (_, meta) in metadata_in(root, scope)? {
         if let Some(mode) = meta.agent_mode {
             return Ok(Some(mode));

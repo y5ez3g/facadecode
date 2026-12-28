@@ -432,12 +432,6 @@ impl<'a> Run<'a> {
     fn trusts_folder(&self) -> bool {
         self.yolo && self.unattended
     }
-
-    /// Where files of the run's settings go: its folder, for a run that has the relay or reports
-    /// its session. None for one that has neither, which writes no settings.
-    pub fn settings_folder(&self) -> Option<&'a Path> {
-        (self.relay.is_some() || self.session_file.is_some()).then_some(self.folder)
-    }
 }
 
 impl fmt::Debug for Run<'_> {
@@ -460,8 +454,8 @@ pub struct LaunchPlan {
     pub args: Arguments,
     /// The environment variables that the driver sets.
     pub env: RunVariables,
-    /// Files in the run's folder.
-    pub files: Vec<RunFile>,
+    /// The files in the run folder, each with its purpose, relative path and contents.
+    pub files: Vec<(FilePart, (String, String))>,
     /// The entries shared by runs in the same project. They contain no run identity. For the same
     /// programs, these entries must match those that
     /// [`Tools::recover`](crate::interface::tools::Tools::recover) reconstructs after a restart.
@@ -501,11 +495,6 @@ impl LaunchPlan {
             Err(why) => GivenTools::NotGiven(why.clone()),
         };
         built.ok()
-    }
-
-    /// Adds a file to the run's folder, by its name and text.
-    pub fn add_file(&mut self, part: FilePart, (name, text): (String, String)) {
-        self.files.push(RunFile { part, name, text });
     }
 
     /// Adds a launch note.
@@ -560,18 +549,8 @@ pub struct Arguments {
     pub late_noted: bool,
 }
 
-/// A file in a run's folder.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RunFile {
-    /// What the file is for. The launch notes list the files in this order.
-    pub part: FilePart,
-    /// The file's path in the run's folder.
-    pub name: String,
-    /// The file's contents.
-    pub text: String,
-}
-
-/// What a file in a run's folder is for. It goes when the run ends.
+/// The purpose of a file in the run folder. The launch notes list the files in this order. Facade
+/// Framework deletes the file when the run ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FilePart {
     /// It gives the CLI the tools.
@@ -766,11 +745,11 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
     plan.args.words = run.words.to_vec();
     run.cli.driver().prepare(&run, &mut plan)?;
     plan.env.settings = settings_variables(&run, std::mem::take(&mut plan.env.settings));
-    plan.files.sort_by_key(|file| file.part);
+    plan.files.sort_by_key(|(part, _)| *part);
     let command = plan.command(&run);
     let uses_run_credential = holds_credential(&run, &plan.tools);
     let notes = launch_notes(&run, &plan);
-    let files = plan.files.into_iter().map(|file| (file.name, file.text));
+    let files = plan.files.into_iter().map(|(_, file)| file);
     let warnings = (plan.notes.into_iter()).filter(|(at, _)| *at == NoteAt::Warning);
     Ok(CommandLine {
         command,
@@ -1010,7 +989,7 @@ impl Notes<'_> {
 
     fn files(&mut self) {
         let files = self.plan.files.iter();
-        for RunFile { name, .. } in files.filter(|file| file.part != FilePart::Noted) {
+        for (_, (name, _)) in files.filter(|(part, _)| *part != FilePart::Noted) {
             self.push(format!(
                 "Wrote {name} in this run's private folder. Facade Framework removes this file \
                  when the run ends."
@@ -1319,7 +1298,6 @@ mod tests {
                 Some(id) => assert_eq!(launch.command, ["sample", "-s", &id]),
                 None => assert_eq!(launch.command, ["sample"]),
             }
-            assert_eq!(run.settings_folder(), file.map(|_| run.folder));
         }
     }
 

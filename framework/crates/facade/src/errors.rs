@@ -27,6 +27,7 @@ use facade_base::model::{
     agent::{AgentKind, AgentState, SessionMatch},
     machine::MachineIdentity,
 };
+use facade_base::programs::shell_word;
 use serde::de::DeserializeOwned;
 
 use crate::output::single_line;
@@ -1227,7 +1228,7 @@ pub(crate) fn repair_command(words: &[String]) -> Result<String, Vec<String>> {
             } else if windows {
                 format!("\"{word}\"")
             } else {
-                format!("'{}'", word.replace('\'', "'\\''"))
+                shell_word(word)
             }
         })
         .collect::<Vec<_>>()
