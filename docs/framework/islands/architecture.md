@@ -301,7 +301,8 @@ The [kernel](kernel.md) crate has these child islands:
     - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt.
     - `kernel/runtime/agent/startup`: Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
-    - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it.
+    - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper.
+    - `kernel/runtime/runs/registry`: Retains a copy of each run's terminal for reconnection and keeps the first exit report until the run is released.
     - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder.
   - `kernel/runtime/events`: Sends each run's events to the daemon in order.
   - `kernel/runtime/ledger`: Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon.

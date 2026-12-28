@@ -1,4 +1,6 @@
-//! Run ownership and the registration boundary. Socket work and exit delivery happen after locks.
+//! Tracks pending starts and keeps a copy of each registered run's terminal. Retains the first exit
+//! report until the daemon saves it, except for runs marked for cleanup. Acquire the lock for runs
+//! before the lock for pending starts. Release both before waking waiters or calling an exit sink.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -13,9 +15,21 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::runtime::events::RunId;
-use crate::runtime::runs::credential_digest;
 
-use super::{ExitSink, RecordedExit, RunCredential, RunExit, RunIdentity, StopAccepted};
+use super::{ExitSink, RunCredential, RunExit, RunIdentity, StopAccepted, credential_digest};
+
+/// Result of recording an exit; repeated exits never reach an exit sink a second time.
+pub(super) enum RecordedExit {
+    /// Neither a registered run nor a pending start owns this ID.
+    Unknown,
+    /// The first exit was already retained and delivered.
+    Repeated,
+    /// Retained until it is saved.
+    Kept,
+    /// An exit report for a run marked for cleanup. The daemon does not save this report, so the
+    /// run can now be released.
+    Dropped,
+}
 
 #[derive(PartialEq, Eq)]
 pub(super) enum RunRole {
@@ -67,6 +81,7 @@ enum CredentialState {
     Ended,
 }
 
+/// The daemon's registry of runs and pending starts. Created once per daemon.
 #[derive(Default)]
 pub(super) struct RunRegistry {
     runs: Mutex<HashMap<String, Run>>,
@@ -104,6 +119,8 @@ impl RunRegistry {
         }
     }
 
+    /// Registers a run the keeper just started and preserves any exit report that arrived before
+    /// registration.
     pub(super) fn register(&self, id: &str, mut run: Run) {
         {
             let mut runs = self.runs.lock().unwrap();
@@ -115,11 +132,74 @@ impl RunRegistry {
         self.changed.notify_waiters();
     }
 
+    /// Registers run `number` of agent `id` on a test's terminal, as though the keeper had just
+    /// started it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn start_on(
+        &self,
+        id: &str,
+        number: u64,
+        master: PtyMaster,
+        sink: ExitSink,
+    ) -> super::StartedRun {
+        let process = facade_base::process::own_identity().unwrap();
+        let run = Run {
+            identity: process.clone(),
+            master: master.try_clone().unwrap(),
+            exit: None,
+            stop: StopState::None,
+            role: RunRole::Agent,
+            installed: false,
+            number,
+            sink: Some(sink),
+            credential_digest: None,
+        };
+        self.register(id, run);
+        super::StartedRun {
+            process,
+            master,
+            credential_digest: None,
+        }
+    }
+
+    /// Registers a run that the keeper already held when the daemon started.
     pub(super) fn recovered(&self, id: &str, run: Run) {
         self.runs.lock().unwrap().insert(id.into(), run);
         self.changed.notify_waiters();
     }
 
+    /// Recovery: keeps a second terminal copy and the run's exit sink. Blocking, no I/O waits.
+    pub(super) fn register_recovered(
+        &self,
+        held: &HeldAgent,
+        master: &PtyMaster,
+        exit: Option<ProcessExit>,
+        number: u64,
+        sink: ExitSink,
+        stopped_by: Option<Stopper>,
+    ) -> std::io::Result<()> {
+        let copy = master.try_clone()?;
+        self.recovered(
+            &held.agent_id,
+            Run {
+                master: copy,
+                identity: ProcessIdentity {
+                    pid: held.pid,
+                    birth: held.birth.clone(),
+                },
+                exit,
+                stop: StopState::from_holder(held.stopping, stopped_by),
+                role: RunRole::Agent,
+                installed: true,
+                number,
+                sink: Some(sink),
+                credential_digest: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Marks the run as installed so the daemon can accept its credential.
     pub(super) fn installed(&self, id: &str, number: u64) {
         if let Some(run) = self.runs.lock().unwrap().get_mut(id)
             && run.number == number
@@ -129,12 +209,16 @@ impl RunRegistry {
         self.changed.notify_waiters();
     }
 
+    /// Whether an installed run that ended is still held.
     pub(super) fn holds_ended(&self) -> bool {
         let runs = self.runs.lock().unwrap();
         runs.values()
             .any(|run| run.role == RunRole::Agent && run.installed && run.exit.is_some())
     }
 
+    /// Returns the identity of the run that matches `credential`. If the run is still starting,
+    /// waits up to `timeout` for it to be installed. Returns `None` if no run matches on the first
+    /// check.
     pub(super) async fn verify_credential(
         &self,
         credential: &str,
@@ -255,7 +339,9 @@ impl RunRegistry {
         true
     }
 
-    pub(super) fn process(&self, id: &str) -> Option<ProcessIdentity> {
+    /// Returns the process identity for agent `id` if its run is registered and no exit has been
+    /// reported.
+    pub(super) fn running_process(&self, id: &str) -> Option<ProcessIdentity> {
         let runs = self.runs.lock().unwrap();
         let run = runs.get(id)?;
         run.exit.is_none().then(|| run.identity.clone())
@@ -323,7 +409,9 @@ impl RunRegistry {
         }
     }
 
-    pub(super) fn exit(&self, id: &str, exit: ProcessExit) -> RecordedExit {
+    /// Records the first exit report for a registered run or a pending start. Calls the exit sink,
+    /// if any, after releasing the registry locks.
+    pub(super) fn record_exit(&self, id: &str, exit: ProcessExit) -> RecordedExit {
         let (outcome, delivery) = {
             let mut runs = self.runs.lock().unwrap();
             match runs.get_mut(id) {
@@ -387,11 +475,13 @@ impl RunRegistry {
         outcome
     }
 
+    /// Whether the registry still holds an ended run for agent `id`.
     pub(super) fn has_ended(&self, id: &str) -> bool {
         let runs = self.runs.lock().unwrap();
         runs.get(id).is_some_and(|run| run.exit.is_some())
     }
 
+    /// Releases an ended run synchronously; a running run remains held.
     pub(super) fn release(&self, id: &str) -> bool {
         let removed = {
             let mut runs = self.runs.lock().unwrap();
@@ -425,12 +515,14 @@ impl RunRegistry {
         found
     }
 
+    /// Marks the removed agent's run for cleanup so it can be released when it ends.
     pub(super) fn remove(&self, id: &str) {
         if let Some(run) = self.runs.lock().unwrap().get_mut(id) {
             run.role = RunRole::Cleanup;
         }
     }
 
+    /// Waits for the previous run to end and be released, up to the caller's deadline.
     pub(super) async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {
         loop {
             let changed = self.changed.notified();
@@ -601,7 +693,7 @@ mod tests {
             reason: None,
             at: "2026-11-10T00:00:00.000Z".into(),
         };
-        runs.exit("ended", exit);
+        runs.record_exit("ended", exit);
         wait.await.unwrap();
         assert_eq!(
             began.elapsed(),

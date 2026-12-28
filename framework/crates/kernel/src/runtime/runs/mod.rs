@@ -1,9 +1,11 @@
 //! Manages each CLI run from start or resume until the run ends and the kernel releases it.
 //!
-//! This module coordinates two parts:
+//! This module coordinates three parts:
 //!
-//! - `keeper_link` communicates with the keeper, the parent process of the CLIs. It retains each
-//!   run's terminal and first exit report until the exit is saved.
+//! - `keeper_link` communicates with the keeper, the parent process of the CLIs.
+//! - `registry` keeps a copy of each run's terminal. It retains the first exit report until the
+//!   daemon saves it, except for runs marked for cleanup. `Runs` and `KeeperLink` share one
+//!   registry.
 //! - `preparation` chooses the session to resume, builds the command line and environment and
 //!   writes the files in the run folder. It notifies the driver when a run starts or ends in a
 //!   project and reads the session the CLI reports.
@@ -11,12 +13,13 @@
 //! Keeper reports arrive through the channel returned by [`Runs::new`]. Each exit goes to the
 //! [`ExitSink`] supplied when the run started.
 //!
-//! In `keeper_link`, acquire the run registry lock before the lock for pending starts. In
-//! `preparation`, acquire the CLI's project file lock before locking the map of running agents. All
-//! other locks here are leaf locks. This module holds no locks when it calls either submodule.
+//! In `registry`, acquire the lock for runs before the lock for pending starts. In `preparation`,
+//! acquire the CLI's project file lock before locking the map of running agents. All other locks
+//! here are leaf locks. This module holds no locks when it calls a submodule.
 
 mod keeper_link;
 mod preparation;
+mod registry;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -42,13 +45,17 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::runtime::events::RunId;
-use keeper_link::{KeeperLink, RecordedExit};
+use keeper_link::KeeperLink;
 use preparation::Preparation;
+use registry::{RecordedExit, RunRegistry};
 
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
 pub(crate) use preparation::{FirstRead, Follower, SessionReport};
 pub use preparation::{ProgramRequest, ResolvedProgram};
+
+/// How long to wait for the keeper to become ready or for a run to finish starting.
+const READY_WAIT: Duration = Duration::from_secs(10);
 
 /// The details of a run, including the program, its working folder, the optional session to resume
 /// and who requested the run.
@@ -218,6 +225,7 @@ pub(crate) enum FoundKeeper {
 
 /// The runs and the keeper behind them.
 pub(crate) struct Runs {
+    registry: Arc<RunRegistry>,
     link: Arc<KeeperLink>,
     preparation: Preparation,
 }
@@ -230,8 +238,10 @@ impl Runs {
         held: Arc<HeldPrograms>,
     ) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
         let (events, reports) = mpsc::unbounded_channel();
+        let registry = Arc::new(RunRegistry::default());
         let runs = Runs {
-            link: KeeperLink::new(home.to_path_buf(), events),
+            link: KeeperLink::new(home.to_path_buf(), events, Arc::clone(&registry)),
+            registry,
             preparation: Preparation::new(home.to_path_buf(), held),
         };
         (runs, reports)
@@ -253,7 +263,7 @@ impl Runs {
         master: PtyMaster,
         sink: ExitSink,
     ) -> StartedRun {
-        self.link.start_on(id, number, master, sink)
+        self.registry.start_on(id, number, master, sink)
     }
 
     /// Finds the keeper that started this daemon, waiting up to 10 seconds for it to accept.
@@ -393,13 +403,13 @@ impl Runs {
 
     /// Run `number` of agent `id` is saved, installed and listed: its credential counts now.
     pub(crate) fn installed(&self, id: &str, number: u64) {
-        self.link.installed(id, number);
+        self.registry.installed(id, number);
     }
 
     /// Whether an installed run that ended is still held, its exit being saved or its last output
     /// read.
     pub(crate) fn holds_ended(&self) -> bool {
-        self.link.holds_ended()
+        self.registry.holds_ended()
     }
 
     /// Verifies a relay credential, waiting for its run to be installed if it is starting.
@@ -407,13 +417,15 @@ impl Runs {
         &self,
         credential: &str,
     ) -> Result<Option<RunIdentity>, ErrorBody> {
-        self.link.verify_credential(credential).await
+        self.registry
+            .verify_credential(credential, READY_WAIT)
+            .await
     }
 
     /// Waits up to 10 seconds in total for runs already starting. Stops waiting for a run when its
     /// agent is listed, its start fails or is canceled, or the run ends.
     pub(crate) async fn starts_settled(&self) {
-        self.link.starts_settled().await;
+        self.registry.starts_settled(READY_WAIT).await;
     }
 
     /// Asks the keeper to stop agent `id`'s run, waiting up to 10 seconds for a ready keeper.
@@ -430,11 +442,11 @@ impl Runs {
 
     /// Whether the keeper could still be stopping this generation, including after a lost reply.
     pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
-        self.link.stop_in_progress(id, run)
+        self.registry.stop_in_progress(id, run)
     }
 
     pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
-        self.link.confirm_stop(stop);
+        self.registry.confirm_stop(stop);
     }
 
     pub(crate) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
@@ -443,7 +455,7 @@ impl Runs {
 
     /// Records a run's first exit and hands it to the run's [`ExitSink`] once no lock is held.
     pub(crate) fn record_exit(&self, id: &str, exit: ProcessExit) {
-        match self.link.record_exit(id, exit) {
+        match self.registry.record_exit(id, exit) {
             RecordedExit::Unknown => facade_base::log::write(
                 "daemon",
                 "warn",
@@ -463,18 +475,18 @@ impl Runs {
         id: &str,
         deadline: tokio::time::Instant,
     ) -> bool {
-        self.link.ended_run_released(id, deadline).await
+        self.registry.ended_run_released(id, deadline).await
     }
 
     /// Releases the run of agent `id` once its exit has been saved and its output drained. Releases
     /// the run's claim on the project files first so the next run can use them as soon as it
     /// starts. Returns `true` if a run was released.
     pub(crate) fn release(&self, id: &str) -> bool {
-        if !self.link.has_ended(id) {
+        if !self.registry.has_ended(id) {
             return false;
         }
         blocking_in_place(|| self.preparation.release_project_files(id));
-        self.link.release(id)
+        self.registry.release(id)
     }
 
     /// Stops a run whose agent could not be listed or saved; it goes with its exit.
@@ -484,7 +496,7 @@ impl Runs {
 
     /// Agent `id` was removed: its run is let go of now if it ended, else when it ends.
     pub(crate) fn remove(&self, id: &str) {
-        self.link.remove(id);
+        self.registry.remove(id);
         self.release(id);
     }
 
@@ -525,7 +537,7 @@ impl Runs {
         &self,
         id: &str,
     ) -> std::io::Result<Option<BTreeMap<String, String>>> {
-        match self.link.running_process(id) {
+        match self.registry.running_process(id) {
             Some(process) => facade_base::process::environment(&process),
             None => Ok(None),
         }
@@ -539,7 +551,7 @@ impl Runs {
 
     /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
     pub(crate) fn unreadable_record(&self) -> Option<String> {
-        self.link.unreadable_record()
+        self.registry.unreadable_record()
     }
 
     /// The keeper's process ID and build.
@@ -575,7 +587,7 @@ impl Runs {
         stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let running = exit.is_none();
-        self.link
+        self.registry
             .register_recovered(held, master, exit, number, sink, stopped_by)?;
         if running {
             self.preparation
@@ -591,7 +603,7 @@ impl Runs {
         number: u64,
         credential: RunCredential,
     ) -> bool {
-        self.link.restore_credential(held, number, credential)
+        self.registry.restore_credential(held, number, credential)
     }
 
     /// Recovery: a run only the keeper holds is held as it is where its record cannot be read, and

@@ -16,6 +16,8 @@ flowchart LR
     RT --> AG["agent"]
     RT --> RU["runs"]
     RU --> KL["keeper_link"]
+    RU --> RG["registry"]
+    KL --> RG
     RU --> P["preparation"]
     KL <-->|Keeper API v1| K["keeper"]
     P --> F["run folders, project files, session files"]
@@ -25,12 +27,13 @@ flowchart LR
 | Child | Owns |
 | --- | --- |
 | [runtime](#runtime) | The interface the daemon uses, and following each installed run until nothing is left of it |
-| [keeper_link](#keeper_link) | The keeper connection, the run registry, and starts not yet registered |
+| [keeper_link](#keeper_link) | The connection to the keeper |
+| [registry](#registry) | Registered runs and pending starts |
 | [preparation](#preparation) | A run's command line, environment, folder, plugin, project files and session following |
 
-A run is let go only once its exit is saved. The kernel has no database, so it reports the exit with a receipt and holds
-the run until the daemon signs it. A daemon that ends before it signs leaves the run with the keeper, and the next
-daemon recovers it.
+The kernel releases an installed run only after the daemon saves its exit report. The kernel has no database, so it
+reports the exit with a receipt and holds the run until the daemon signs it. A daemon that ends before it signs leaves
+the run with the keeper, and the next daemon recovers it.
 
 ## Reference
 
@@ -176,32 +179,29 @@ A run reports five events:
   - Other: `environment_of(id)` (the running CLI's environment, blocking), `launch_notes(id)`,
     `busy()`, `unreadable_record()`, `keeper_info()`, `keeper_api_version()`.
 
-`runs/mod.rs` calls its two child islands in turn. It always releases the locks of one before calling the other. `start`
-asks `keeper_link` to register the run. `record_exit` records the exit in `keeper_link`, which passes it to the run's
-`ExitSink`. The runtime then asks the run's `Follower` to read the session one last time. `Agent::wait_drained` uses a
-single deadline to wait for the exit receipt, the last output, the final session read, the release of the run by
-`keeper_link` and the removal of the run's temporary files. `keeper_link` releases the run only after the driver's
-`on_end` returns. This prevents cleanup from removing entries that the same agent's next run needs.
+`runs/mod.rs` coordinates its three child islands. It calls them one at a time and never holds a lock from one while
+calling another. `start` asks `keeper_link` to register the run. `record_exit` passes the exit report to the registry.
+The registry forwards the first report to the run's `ExitSink`, if any. The runtime then asks the run's `Follower` to
+read the session one last time. `Agent::wait_drained` uses a single deadline to wait for the exit receipt, the last
+output, the final session read, the release of the run and the removal of the run's temporary files. If `preparation`
+tracks the run in a project folder, `release` waits for the driver's `on_end` hook to return before removing the run
+from the registry. This prevents cleanup from removing entries that the same agent's next run needs.
 
 ### keeper_link
 
-The keeper connection, the run registry, and starts not yet registered.
-`runs/keeper_link/` (`mod.rs`, `client.rs`, `registry.rs`).
+The connection to the keeper. `runs/keeper_link/` (`mod.rs`, `client.rs`, `backoff.rs`).
 
 - **Owns:** the keeper connection and its state (absent, connecting, ready); the client socket (base's `ClientSocket`)
-  with its requests, pings and the terminals its lines carry (`LineSender`, `LineReceiver`); the registry: per run its
-  process identity, a copy of its terminal (`PtyMaster`), its first exit, its role (agent, unreadable record, cleanup),
-  whether Facade Framework is stopping it, its run number, `ExitSink` and credential digest, and whether it is
-  installed; the pending starts, which hold an exit that comes before registration.
+  with its requests, pings and the terminals its lines carry (`LineSender`, `LineReceiver`).
 - **Keeps:** a keeper becomes ready only after `agent.sync` has given it every terminal the daemon
   holds, runs only the keeper holds are stopped or held, and pending stops are sent again. Only a
   ready keeper gets `agent.start` and `agent.stop`. A closed connection is fenced before the daemon
   reconnects, at once while runs need a keeper; a failed restart backs off from 0.5 to 30 seconds.
   A start or stop waits up to 10 seconds for a ready keeper, and each request up to 10 seconds for
-  its response. The keeper is pinged every second. Lock order: the registry, then pending starts;
-  the connection lock is a leaf. Runs proves the keeper's process and birth against its lock before
-  offering its supported API versions. For the first connection, reaching the Keeper socket,
-  proving it and completing hello on that connection share the daemon's startup deadline.
+  its response. The keeper is pinged every second. The connection lock is a leaf. Runs proves the
+  keeper's process and birth against its lock before offering its supported API versions. For the
+  first connection, reaching the Keeper socket, proving it and completing hello on that connection
+  share the daemon's startup deadline.
   The first session is admitted, and starts pinging, after the daemon rechecks the deadline and the
   Keeper's lock identity. Running calls use their ordinary response timers.
   It rejects the whole frame if a required terminal is absent or
@@ -209,15 +209,31 @@ The keeper connection, the run registry, and starts not yet registered.
   of a run's terminal lets go before any `agent.stop` for that run (a stop, an abandoned start, a stop
   sent again); `agent.sync` passes each copy as it is.
 - **Never does:** end a keeper; touch folders, plugins or sessions.
-- **Interface** (runs only): `KeeperLink::new(home, events)`, `find_at_startup`, `serve`, `reserve_start`,
-  `send_start(..)`, `stop`, `stop_in_progress`, `confirm_stop`, `creator_stopped`,
-  `record_exit -> RecordedExit::{Unknown, Repeated, Kept, Dropped}`, `installed`, `holds_ended`, `verify_credential`,
-  `starts_settled`, `has_ended`, `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`,
-  `running_process`, the recovery calls (`take_back -> PtyMaster`, `register_recovered(&HeldAgent, &PtyMaster, ..)`,
-  `restore_credential`, `take_keeper_only`), `busy`, `unreadable_record`, `keeper_info`, `keeper_api_version`. `busy`
-  returns `true`
-  during a handover to the keeper, while any run is registered, while the keeper starts or while a start is pending.
-  A run stays registered until the daemon saves its exit and drains its output.
+- **Interface** (`runs/mod.rs` only): `KeeperLink::new(home, events, registry)`, `find_at_startup`, `serve`,
+  `reserve_start`, `send_start(..)`, `stop`, `creator_stopped`, `abandon`, `take_back -> PtyMaster`,
+  `take_keeper_only`, `busy`, `keeper_info`, `keeper_api_version`. `busy` returns `true` during a handover to the
+  keeper, while any run is registered, while the keeper starts or while a start is pending.
+
+### registry
+
+Registered runs and pending starts. `runs/mod.rs` and `keeper_link` share a single `RunRegistry` defined in
+`runs/registry.rs`.
+
+- **Owns:** for each run, the registry stores the process identity, a copy of the terminal (`PtyMaster`), the first exit
+  report, the run number and the role (agent, unreadable record or cleanup). It tracks whether the run is installed and
+  whether Facade Framework is stopping it. It also stores the `ExitSink` and credential digest when present. For each
+  pending start, it keeps the first exit report if it arrives before registration.
+- **Keeps:** an agent's run stays registered until the daemon saves the exit report and drains the output. The daemon
+  releases runs marked for cleanup without saving their exit reports. When both locks are needed, the registry acquires
+  the lock for runs before the lock for pending starts. It releases both locks before waking waiters or calling an
+  `ExitSink`.
+- **Never does:** use the keeper connection or access folders, plugins or sessions.
+- **Interface**, for `runs/mod.rs`: `installed`, `verify_credential`, `starts_settled`, `stop_in_progress`,
+  `confirm_stop`, `record_exit -> RecordedExit::{Unknown, Repeated, Kept, Dropped}`, `holds_ended`, `has_ended`,
+  `release`, `remove`, `ended_run_released(id, deadline)`, `running_process`, `unreadable_record`,
+  `register_recovered(&HeldAgent, &PtyMaster, ..)`, `restore_credential`. For `keeper_link`: `begin`, `cancel`,
+  `register`, `recovered`, `identity`, `request_stop`, `stop_refused`, `abandon`, `needs_keeper`, `is_empty`,
+  `reconcile`, `missing`.
 
 ### preparation
 
@@ -270,7 +286,8 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 ### Change guide
 
 - **Files.** `framework/crates/kernel/src/runtime/`: `mod.rs`, `recovery.rs`, `events.rs` and `ledger.rs` (the
-  interface the daemon uses). `runs/`: `mod.rs` (the interface `runtime` uses), `keeper_link/` and `preparation/`.
+  interface the daemon uses). `runs/`: `mod.rs` (the interface `runtime` uses), `keeper_link/`, `registry.rs`
+  and `preparation/`.
 - **Tests.** `cargo test --locked -p facade-kernel --test runtime`, then the scenarios `--test keeper`, `--test
   takeover`, `--test hooks` and `--test configuration` from `framework/`. See [testing](../quality/testing.md).
 - **Docs.** This page; the [Keeper API](../spec/interfaces/keeper-api.md) for wire changes; the

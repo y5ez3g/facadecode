@@ -397,7 +397,10 @@
 							],
 							"islands": {
 								"keeper_link": {
-									"does": "Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it."
+									"does": "Manages the connection to the keeper."
+								},
+								"registry": {
+									"does": "Retains a copy of each run's terminal for reconnection and keeps the first exit report until the run is released."
 								},
 								"preparation": {
 									"does": "Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder."

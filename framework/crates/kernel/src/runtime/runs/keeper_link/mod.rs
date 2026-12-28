@@ -1,9 +1,8 @@
-//! Owns keeper connectivity and terminal ownership. Registry locks precede pending-start locks;
-//! the keeper connection lock is a leaf. No socket request or exit sink runs with those locks held.
+//! Manages the connection to the keeper. The connection lock is a leaf lock. Release it before
+//! sending a request to the keeper.
 
 mod backoff;
 mod client;
-mod registry;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
@@ -15,7 +14,7 @@ use facade_base::api_v1::daemon::KeeperInfo;
 use facade_base::api_v1::keeper::{HeldAgent, StartArgs, StopArgs, SyncArgs};
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::process::{ProcessExit, ProcessIdentity};
+use facade_base::process::ProcessIdentity;
 use facade_base::service::{self, Report, Service};
 use facade_base::task;
 use facade_base::terminal::PtyMaster;
@@ -23,27 +22,10 @@ use facade_base::test_points;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-use super::{
-    ExitSink, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, StartedRun, StopAccepted,
-};
+use super::registry::{Run, RunRegistry, RunRole, StopState};
+use super::{ExitSink, FoundKeeper, READY_WAIT, RunEvent, StartedRun, StopAccepted};
 use backoff::RestartBackoff;
 use client::{ConnectError, KeeperClient};
-use registry::{Run, RunRegistry, RunRole, StopState};
-
-const READY_WAIT: Duration = Duration::from_secs(10);
-
-/// Result of recording an exit; repeated exits never reach an exit sink a second time.
-pub(crate) enum RecordedExit {
-    /// Neither a registered run nor a pending start owns this ID.
-    Unknown,
-    /// The first exit was already retained and delivered.
-    Repeated,
-    /// Retained until it is saved.
-    Kept,
-    /// An exit report for a run marked for cleanup. The daemon does not save this report, so the
-    /// run can now be released.
-    Dropped,
-}
 
 /// Recovery's decision about a run missing from the readable records.
 pub(crate) enum KeeperOnly {
@@ -74,7 +56,7 @@ struct Connection {
     ready_at: Option<ClockInstant>,
 }
 
-/// Keeper link and all terminals retained for reconnection. Created once per daemon.
+/// The connection to the keeper. Created once per daemon.
 pub(crate) struct KeeperLink {
     home: PathBuf,
     /// `framework/` in the home.
@@ -82,7 +64,8 @@ pub(crate) struct KeeperLink {
     events: mpsc::UnboundedSender<RunEvent>,
     connection: Mutex<Connection>,
     changes: watch::Sender<u64>,
-    runs: RunRegistry,
+    /// The registry shared with [`super::Runs`].
+    registry: Arc<RunRegistry>,
     owner: Weak<KeeperLink>,
 }
 
@@ -121,22 +104,25 @@ impl Drop for Reservation {
         // If the start is still pending here, it failed or the caller stopped waiting for the
         // keeper's reply.
         if let Some(id) = &self.sent {
-            self.link.runs.cancel(id);
+            self.link.registry.cancel(id);
         }
         self.link.wake();
     }
 }
 
 impl KeeperLink {
-    /// Creates terminal ownership and the connection's leaf lock for the Facade home `home`; starts
-    /// no task yet.
-    pub(crate) fn new(home: PathBuf, events: mpsc::UnboundedSender<RunEvent>) -> Arc<KeeperLink> {
+    /// Creates the link for the Facade home `home` without starting any tasks.
+    pub(crate) fn new(
+        home: PathBuf,
+        events: mpsc::UnboundedSender<RunEvent>,
+        registry: Arc<RunRegistry>,
+    ) -> Arc<KeeperLink> {
         Arc::new_cyclic(|owner| Self {
             framework: home.join("framework"),
             home,
             events,
             owner: owner.clone(),
-            runs: RunRegistry::default(),
+            registry,
             changes: watch::channel(0).0,
             connection: Mutex::new(Connection {
                 phase: Phase::Absent,
@@ -187,7 +173,8 @@ impl KeeperLink {
                     .expect("keeper was selected")
             }
         };
-        self.runs.begin(id, number, sink.clone(), credential_digest);
+        self.registry
+            .begin(id, number, sink.clone(), credential_digest);
         reservation.sent = Some(id.to_owned());
         self.connection.lock().unwrap().sent += 1;
         let response = keeper.start(&args).await;
@@ -212,7 +199,7 @@ impl KeeperLink {
                         pid: process.pid,
                         birth: process.birth,
                     };
-                    self.runs.register(
+                    self.registry.register(
                         id,
                         Run {
                             identity: identity.clone(),
@@ -255,7 +242,7 @@ impl KeeperLink {
                 format!("The keeper was not ready within 10 seconds; {id} was not stopped"),
             )
         })?;
-        let Some((was_stopping, process)) = self.runs.request_stop(id, run)? else {
+        let Some((was_stopping, process)) = self.registry.request_stop(id, run)? else {
             return Ok(false);
         };
         let stop = StopAccepted {
@@ -275,25 +262,17 @@ impl KeeperLink {
             .await;
         if let Err(error) = result {
             if !was_stopping && !error.uncertain() {
-                self.runs.stop_refused(id, run);
+                self.registry.stop_refused(id, run);
             }
             return Err(error.into());
         }
         Ok(true)
     }
 
-    pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
-        self.runs.stop_in_progress(id, run)
-    }
-
-    pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
-        self.runs.confirm_stop(stop);
-    }
-
     pub(crate) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
         recovered
             .cloned()
-            .or_else(|| self.runs.identity(id))
+            .or_else(|| self.registry.identity(id))
             .is_some_and(|process| {
                 task::blocking_in_place(|| {
                     facade_base::stop_receipt::exists(&self.framework, id, &process)
@@ -309,78 +288,10 @@ impl KeeperLink {
             })
     }
 
-    /// Records the first exit and invokes its sink after releasing registry and pending locks.
-    pub(crate) fn record_exit(&self, id: &str, exit: ProcessExit) -> RecordedExit {
-        self.runs.exit(id, exit)
-    }
-
-    /// Registers run `number` of agent `id` on a test's terminal, as though the keeper had just
-    /// started it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn start_on(
-        &self,
-        id: &str,
-        number: u64,
-        master: PtyMaster,
-        sink: ExitSink,
-    ) -> StartedRun {
-        let process = facade_base::process::own_identity().unwrap();
-        let run = Run {
-            identity: process.clone(),
-            master: master.try_clone().unwrap(),
-            exit: None,
-            stop: StopState::None,
-            role: RunRole::Agent,
-            installed: false,
-            number,
-            sink: Some(sink),
-            credential_digest: None,
-        };
-        self.runs.register(id, run);
-        StartedRun {
-            process,
-            master,
-            credential_digest: None,
-        }
-    }
-
-    /// Lets the run's credential count. Takes the registry lock.
-    pub(crate) fn installed(&self, id: &str, number: u64) {
-        self.runs.installed(id, number);
-    }
-
-    /// Whether an installed run that ended is still held.
-    pub(crate) fn holds_ended(&self) -> bool {
-        self.runs.holds_ended()
-    }
-
-    /// Waits up to the keeper readiness interval for the credential's run to be installed.
-    pub(crate) async fn verify_credential(
-        &self,
-        credential: &str,
-    ) -> Result<Option<RunIdentity>, ErrorBody> {
-        self.runs.verify_credential(credential, READY_WAIT).await
-    }
-
-    /// Waits for runs already starting, using the same timeout as the keeper readiness check.
-    pub(crate) async fn starts_settled(&self) {
-        self.runs.starts_settled(READY_WAIT).await;
-    }
-
-    /// Whether the registry still holds an ended run for agent `id`.
-    pub(crate) fn has_ended(&self, id: &str) -> bool {
-        self.runs.has_ended(id)
-    }
-
-    /// Releases an ended run synchronously; a running run remains held.
-    pub(crate) fn release(&self, id: &str) -> bool {
-        self.runs.release(id)
-    }
-
     /// Converts a failed start into cleanup, lets go of its copy of the terminal before the stop,
     /// and asks a ready keeper to stop it in a task.
     pub(crate) fn abandon(&self, id: &str) {
-        if self.runs.abandon(id) {
+        if self.registry.abandon(id) {
             let link = self.owner.upgrade().expect("link is still owned");
             let id = id.to_owned();
             tokio::spawn(async move {
@@ -397,65 +308,10 @@ impl KeeperLink {
         }
     }
 
-    /// Marks the removed agent's run for cleanup so it can be released when it ends.
-    pub(crate) fn remove(&self, id: &str) {
-        self.runs.remove(id);
-    }
-
-    /// Waits for the previous run to end and be released, up to the caller's deadline.
-    pub(crate) async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {
-        self.runs.ended_run_released(id, deadline).await
-    }
-
-    /// Reads the identity of a run still running under the registry lock.
-    pub(crate) fn running_process(&self, id: &str) -> Option<ProcessIdentity> {
-        self.runs.process(id)
-    }
-
     /// Recovery: obtains a held run's terminal from the startup connection, before readiness.
     pub(crate) async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
         let keeper = self.recovery_keeper()?;
         Self::terminal(&keeper, held).await
-    }
-
-    /// Recovery: keeps a second terminal copy and the run's exit sink. Blocking, no I/O waits.
-    pub(crate) fn register_recovered(
-        &self,
-        held: &HeldAgent,
-        master: &PtyMaster,
-        exit: Option<ProcessExit>,
-        number: u64,
-        sink: ExitSink,
-        stopped_by: Option<Stopper>,
-    ) -> std::io::Result<()> {
-        let copy = master.try_clone()?;
-        self.runs.recovered(
-            &held.agent_id,
-            Run {
-                master: copy,
-                identity: ProcessIdentity {
-                    pid: held.pid,
-                    birth: held.birth.clone(),
-                },
-                exit,
-                stop: StopState::from_holder(held.stopping, stopped_by),
-                role: RunRole::Agent,
-                installed: true,
-                number,
-                sink: Some(sink),
-                credential_digest: None,
-            },
-        );
-        Ok(())
-    }
-
-    pub(crate) fn restore_credential(
-        &self,
-        held: &HeldAgent,
-        number: u64,
-        credential: RunCredential,
-    ) -> bool {
-        self.runs.restore_credential(held, number, credential)
     }
 
     /// Recovery: retains unreadable runs untouched; asks the keeper to stop unrecorded ones.
@@ -469,7 +325,7 @@ impl KeeperLink {
             KeeperOnly::NoRecord => Self::stop_unrecorded(&keeper, &held.agent_id).await,
             KeeperOnly::Unreadable => {
                 let master = Self::terminal(&keeper, &held).await?;
-                self.runs.recovered(
+                self.registry.recovered(
                     &held.agent_id,
                     Run {
                         master,
@@ -503,16 +359,11 @@ impl KeeperLink {
     /// or a start is pending. Acquires each lock separately.
     pub(crate) fn busy(&self) -> bool {
         let handing_over = self.connection.lock().unwrap().handing_over;
-        if handing_over || !self.runs.is_empty() {
+        if handing_over || !self.registry.is_empty() {
             return true;
         }
         let state = self.connection.lock().unwrap();
         state.reservations > 0 || state.requested || matches!(state.phase, Phase::Connecting)
-    }
-
-    /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
-    pub(crate) fn unreadable_record(&self) -> Option<String> {
-        self.runs.unreadable_record()
     }
 
     /// Reads the last authenticated keeper's process ID and build, retained across reconnects.
@@ -739,12 +590,12 @@ impl KeeperLink {
             let _ = changes.changed().await;
         }
         let mut plan = self
-            .runs
+            .registry
             .reconcile(keeper.identity.pid, &keeper.hello.agents)?;
         for held in plan.unrecorded {
             Self::stop_unrecorded(keeper, &held.agent_id).await?;
         }
-        for (args, master, stop) in self.runs.missing(&keeper.hello.agents)? {
+        for (args, master, stop) in self.registry.missing(&keeper.hello.agents)? {
             if let Some(stop) = stop {
                 plan.stops.push(stop);
             }
@@ -776,7 +627,7 @@ impl KeeperLink {
                 Phase::Connecting => self.reconnect().await,
                 Phase::Absent => {
                     let need =
-                        self.runs.needs_keeper() || self.connection.lock().unwrap().requested;
+                        self.registry.needs_keeper() || self.connection.lock().unwrap().requested;
                     if need {
                         self.connection.lock().unwrap().phase = Phase::Connecting;
                         self.wake();
@@ -790,7 +641,7 @@ impl KeeperLink {
                     let _ = closed.wait_for(|closed| *closed).await;
                     keeper.fence();
                     let need =
-                        self.runs.needs_keeper() || self.connection.lock().unwrap().requested;
+                        self.registry.needs_keeper() || self.connection.lock().unwrap().requested;
                     {
                         let mut state = self.connection.lock().unwrap();
                         state.phase = if need {
@@ -932,17 +783,21 @@ impl KeeperLink {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::process::ProcessExit;
     use facade_base::test_support::TestFolder;
     use tokio::io::AsyncBufReadExt;
 
     use super::*;
+    use crate::runtime::runs::registry::RecordedExit;
 
     /// START-4. A start whose caller stops waiting for the keeper no longer counts as starting. The
     /// daemon does not know the CLI that the keeper may still start for it.
     #[tokio::test]
     async fn a_start_dropped_before_the_keeper_replies_is_canceled() {
         let home = TestFolder::new("dropped-start");
-        let link = KeeperLink::new(home.to_path_buf(), mpsc::unbounded_channel().0);
+        let registry = Arc::new(RunRegistry::default());
+        let events = mpsc::unbounded_channel().0;
+        let link = KeeperLink::new(home.to_path_buf(), events, Arc::clone(&registry));
         let mut keeper = link.connect_test_keeper().await;
         let args = StartArgs {
             agent_id: "a1".into(),
@@ -964,7 +819,7 @@ mod tests {
         assert!(asked.contains("agent.start"), "{asked}");
 
         let dropped = Instant::now();
-        link.starts_settled().await;
+        registry.starts_settled(READY_WAIT).await;
         assert!(dropped.elapsed() < READY_WAIT, "the start still counts");
         let exit = ProcessExit {
             code: Some(0),
@@ -973,7 +828,7 @@ mod tests {
             at: "2026-12-28T00:00:00.000Z".into(),
         };
         assert!(matches!(
-            link.record_exit("a1", exit),
+            registry.record_exit("a1", exit),
             RecordedExit::Unknown
         ));
     }

@@ -19,7 +19,7 @@ flowchart LR
     CAT --> RD["reading, input_box, typing"]
     L --> D["daemon: entries, command line, saved sessions"]
     L --> H["facade hook"]
-    L --> RU["runs: keeper_link, preparation"]
+    L --> RU["runs: keeper_link, registry, preparation"]
     RD --> A["agent: screen, state, typist"]
     D <-->|Runtime, Agent, Events, Ledger| RT["runtime"]
     RT --> RU & A
