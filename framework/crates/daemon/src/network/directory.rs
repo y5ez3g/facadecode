@@ -14,6 +14,7 @@ use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineState;
 use facade_base::model::message::Sender;
 use facade_base::process::ProcessState;
+use facade_base::ssh::RemoteStart;
 use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::AgentRef,
@@ -59,13 +60,13 @@ pub(crate) enum Query {
 impl Query {
     /// Whether `caller`'s query wakes each sleeping machine it asks. Such a wake starts the
     /// Facade Framework installed there and never installs or upgrades it
-    /// ([`crate::network::connections::Connections::wake_installed_route`]): a query never installs. Only what
-    /// makes an agent run on a machine, a start there or a resume onto it over the direct
-    /// connection, may install ([`Network::open_route_to_run`]). A person's
-    /// status, CLI listing and resume wake the machines, and so does a model's list of every
-    /// machine's agents, which also shows what each can start. A person's or an editor's list of
-    /// running agents leaves sleeping machines asleep, since they run none, as do the editor's
-    /// other queries. A query that names one machine wakes it this way for any caller.
+    /// ([`RemoteStart::WakeOnly`]): a query never installs. Only what makes an agent run on a
+    /// machine, a start there or a resume onto it over the direct connection, may install
+    /// ([`Network::open_route`]). A person's status, CLI listing and resume wake the machines, and
+    /// so does a model's list of every machine's agents, which also shows what each can start. A
+    /// person's or an editor's list of running agents leaves sleeping machines asleep, since they
+    /// run none, as do the editor's other queries. A query that names one machine wakes it this way
+    /// for any caller.
     pub(crate) fn wakes(self, caller: &Caller) -> bool {
         match self {
             Self::Status | Self::Clis | Self::Resume => matches!(caller, Caller::Terminal { .. }),
@@ -242,9 +243,7 @@ impl Network {
     }
 
     async fn reachable_lookup_records(&self, caller: &Caller) -> Result<QueriedAgents, ErrorBody> {
-        let rows = self
-            .probe_machine_queries(None, caller, false, None)
-            .await?;
+        let rows = self.query_machine_states(None, caller, false, None).await?;
         self.read_agent_records(caller, rows, false, false, None)
             .await
     }
@@ -258,7 +257,8 @@ impl Network {
         active: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
         if machine != self.records.machine_id() {
-            self.open_route(machine, caller).await?;
+            self.open_route(machine, caller, RemoteStart::WakeOnly)
+                .await?;
         }
         let rows: Vec<_> = self
             .public_machines()?
@@ -301,7 +301,7 @@ impl Network {
         // Waking stops early enough to leave the answered machines time to send their records.
         let wake_until = until.map(|until| until.checked_sub(RECORDS_TIME).unwrap_or(until));
         let rows = self
-            .probe_machine_queries(machine.as_deref(), caller, wake, wake_until)
+            .query_machine_states(machine.as_deref(), caller, wake, wake_until)
             .await?;
         self.read_agent_records(caller, rows, true, false, until)
             .await
@@ -312,7 +312,7 @@ impl Network {
     ///
     /// With `until`, a machine whose attempt has not finished by then is reported as not answering
     /// in time, and the others are returned.
-    pub(crate) async fn probe_machine_queries(
+    pub(crate) async fn query_machine_states(
         &self,
         machine: Option<&str>,
         caller: &Caller,
@@ -324,18 +324,18 @@ impl Network {
             |id| BTreeMap::from([(id.to_owned(), QueryRoute::Current)]),
         );
         candidates.remove(self.records.machine_id());
+        let start = if wake {
+            RemoteStart::WakeOnly
+        } else {
+            RemoteStart::ConnectOnly
+        };
         let mut jobs = JoinSet::new();
         for id in candidates.keys().cloned() {
             let connections = self.connections.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
-                let result = if wake {
-                    connections.wake_installed_route(&id, &caller).await
-                } else {
-                    connections.probe_route(&id, &caller).await
-                };
-                let result = result.map_err(api::received_error);
-                (id, result)
+                let result = connections.open_route(&id, &caller, start).await;
+                (id, result.map_err(api::received_error))
             });
         }
         let mut probes = BTreeMap::new();
@@ -611,7 +611,8 @@ impl Network {
         let deadline = Instant::now() + START_RECEIPT_WAIT;
         let receipt = async {
             // An expired start only reads its receipt there and starts nothing, so it only wakes.
-            self.open_route(target, caller).await?;
+            self.open_route(target, caller, RemoteStart::WakeOnly)
+                .await?;
             let request = wire::ForwardParams {
                 time_left_ms: Some(0),
                 ..api::forward(caller, call, None)

@@ -570,7 +570,7 @@ impl ReturnAttempt {
 fn return_failure(error: anyhow::Error, trust: Option<HostTrust>) -> Reply {
     let mut detail = format!("{error:#}");
     let mut trust = rollback_trust(trust);
-    if matches!(trust, TrustCleanup::Confirmed) && error.is::<ssh::HostTrustCleanupUnconfirmed>() {
+    if matches!(trust, TrustCleanup::Confirmed) && error.is::<ssh::HostTrustCleanupError>() {
         trust = TrustCleanup::Failed {
             detail: detail.clone(),
         };
@@ -974,7 +974,7 @@ fn install_return_key(
         Ok(change) => return Ok(change.map(ReturnKey::Here)),
         Err(error) => error,
     };
-    let Some(refused) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() else {
+    let Some(refused) = error.downcast_ref::<ssh::AdministratorRequiredError>() else {
         return Err(error);
     };
     ask_for_permission(refused.path());
@@ -1273,7 +1273,7 @@ fn removal_there(
 mod tests {
     use super::{Reply, ReturnReceipt, TrustCleanup, return_diagnostic, return_failure};
     use crate::arguments::SshTarget;
-    use facade_base::ssh::HostTrustCleanupUnconfirmed;
+    use facade_base::ssh::HostTrustCleanupError;
     use serde_json::json;
 
     #[test]
@@ -1281,7 +1281,7 @@ mod tests {
         let append_error = "could not verify the native SSH trust write";
         let path = "/fixture/.ssh/known_hosts";
         let error = anyhow::anyhow!(append_error)
-            .context(HostTrustCleanupUnconfirmed)
+            .context(HostTrustCleanupError)
             .context(format!("updating {path}"));
         let Reply::ReturnFailed {
             detail,
@@ -1296,7 +1296,7 @@ mod tests {
 
         let context = format!("Could not update {path} for the SSH return connection");
         let error = anyhow::anyhow!(append_error)
-            .context(HostTrustCleanupUnconfirmed)
+            .context(HostTrustCleanupError)
             .context(context.clone());
         let Reply::ReturnFailed {
             detail,

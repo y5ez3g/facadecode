@@ -12,7 +12,7 @@ use facade_base::model::machine::Unreached;
 use facade_base::ssh::{
     BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction,
     INSTALLER_DOWNLOAD_FAILED, REMOTE_BOOTSTRAP_BEGIN, REMOTE_CSH_LOGIN, RemoteLoginShell,
-    RemoteProbe, RemoteSystem, SshMode, bootstrap_action, cold_unix_bootstrap_command,
+    RemoteProbe, RemoteStart, RemoteSystem, SshMode, bootstrap_action, cold_unix_bootstrap_command,
     parse_remote_home, parse_remote_platform, parse_remote_probe, probe_login_system,
     remote_install_command, remote_login_bootstrap_command, remote_platform_probe, spawn_ssh_async,
     ssh_cold_unix_login_args, ssh_login_args, system_for_home,
@@ -288,8 +288,7 @@ impl Pipes {
     pub(super) async fn open(
         ssh: &SavedSsh,
         build: &str,
-        wake: bool,
-        may_install: bool,
+        start: RemoteStart,
         control_dir: Option<&Path>,
         initial_frames: impl FnOnce() -> Result<Vec<u8>, ErrorBody>,
     ) -> Result<(Self, SavedReader, bool), FailedAttempt> {
@@ -304,13 +303,9 @@ impl Pipes {
         let early = if identified == Some(SavedReader::UnixCommand)
             && facade_base::build::commit_time(build).is_some()
             && is_uuid_v4(machine)
-            && let Some(command) = cold_unix_bootstrap_command(
-                ssh.config.remote_home.as_deref(),
-                build,
-                wake,
-                may_install,
-            )
-            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
+            && let Some(command) =
+                cold_unix_bootstrap_command(ssh.config.remote_home.as_deref(), build, start)
+                    .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
         {
             // Keep the saved identity off the exec command line.
             let mut input = machine.as_bytes().to_vec();
@@ -320,17 +315,9 @@ impl Pipes {
         } else {
             None
         };
-        let (mut pipes, report) = match Self::prepare(
-            ssh,
-            build,
-            wake,
-            may_install,
-            control_dir,
-            identified,
-            early.as_ref(),
-        )
-        .await
-        {
+        let prepared =
+            Self::prepare(ssh, build, start, control_dir, identified, early.as_ref()).await;
+        let (mut pipes, report) = match prepared {
             Ok(prepared) => prepared,
             Err(failure) if failure.discover_again && (early.is_some() || ssh.reader.is_some()) => {
                 // NET-54. Retry sequentially before sending a build decision or request.
@@ -348,13 +335,13 @@ impl Pipes {
                     }
                     _ => discovered,
                 };
-                Self::prepare(ssh, build, wake, may_install, control_dir, reader, None)
+                Self::prepare(ssh, build, start, control_dir, reader, None)
                     .await
                     .map_err(|failure| failure.attempt)?
             }
             Err(failure) => return Err(failure.attempt),
         };
-        let action = bootstrap_action(&report.probe, build, may_install).map_err(|error| {
+        let action = bootstrap_action(&report.probe, build, start).map_err(|error| {
             ErrorBody::invalid_argument(format!(
                 "Invalid Facade Framework build reported by {}. {error}.",
                 machine,
@@ -395,7 +382,7 @@ impl Pipes {
             }
             Err(mut error) => {
                 let mut diagnostics = pipes.finish().await;
-                let sleeping = !wake
+                let sleeping = start == RemoteStart::ConnectOnly
                     && error.data.reason == "unavailable"
                     && diagnostics.exit_code() == Some(3);
                 if action == BootstrapAction::Install
@@ -424,8 +411,7 @@ impl Pipes {
     async fn prepare(
         ssh: &SavedSsh,
         build: &str,
-        wake: bool,
-        may_install: bool,
+        start: RemoteStart,
         control_dir: Option<&Path>,
         identified: Option<SavedReader>,
         early: Option<&EarlyBootstrap>,
@@ -473,14 +459,7 @@ impl Pipes {
                 reader = SavedReader::UnixShell;
             }
             let (shell, home, probe) = pipes
-                .probe(
-                    &ssh.config,
-                    system,
-                    build,
-                    wake,
-                    may_install,
-                    &mut recognized,
-                )
+                .probe(&ssh.config, system, build, start, &mut recognized)
                 .await?;
             let reader = if reader.system() == shell.system() {
                 reader
@@ -586,8 +565,7 @@ impl Pipes {
         config: &crate::records::SavedConnection,
         system: RemoteSystem,
         build: &str,
-        wake: bool,
-        may_install: bool,
+        start: RemoteStart,
         recognized: &mut bool,
     ) -> Result<(RemoteLoginShell, String, RemoteProbe), ErrorBody> {
         let machine = config.machine_id.as_str();
@@ -601,14 +579,9 @@ impl Pipes {
         .await?;
         facade_base::perf_mark!("c6.platform.answer", machine);
         *recognized = true;
-        let command = remote_login_bootstrap_command(
-            shell,
-            config.remote_home.as_deref(),
-            build,
-            wake,
-            may_install,
-        )
-        .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let command =
+            remote_login_bootstrap_command(shell, config.remote_home.as_deref(), build, start)
+                .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         self.send(command.as_bytes()).await?;
         facade_base::perf_mark!("c6.bootstrap.sent", machine);
         find_login_line(

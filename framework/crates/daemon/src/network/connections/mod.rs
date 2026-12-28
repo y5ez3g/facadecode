@@ -21,6 +21,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{EmptyResult, ErrorBody, Notification, Topic, decode_arguments};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
+use facade_base::ssh::RemoteStart;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -495,7 +496,7 @@ impl Connections {
             let next = &forward.route[0];
             if let Some(attempt) = route_attempt {
                 tokio::select! {
-                    result = self.open_saved_hop(next, attempt.passing_through(), &forward.caller) => result?,
+                    result = self.open_saved_hop(next, wake::passing_through(attempt), &forward.caller) => result?,
                     () = wire::expires(deadline) => return Err(wire::unavailable(
                         identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),
@@ -788,7 +789,7 @@ impl Registered {
             }
             if saved.opened(self.id, &link.remote, &local) {
                 self.connections
-                    .start_attempt(saved, wake::RouteAttempt::Wake);
+                    .start_attempt(saved, RemoteStart::WakeOrInstall);
             }
         } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id)
             && saved.seen(&link.remote, &local, None)
@@ -797,7 +798,7 @@ impl Registered {
             // Another connection to an older machine serves what waited, but a start or resume
             // there still upgrades it through its saved connection.
             self.connections
-                .start_attempt(saved, wake::RouteAttempt::Wake);
+                .start_attempt(saved, RemoteStart::WakeOrInstall);
         }
         for id in state.equivalent_earlier_links(&link) {
             self.connections
@@ -878,7 +879,7 @@ fn caller_machine(caller: &Caller) -> &str {
 fn validate_request(
     forward: &ForwardParams,
     target: &str,
-) -> Result<Option<wake::RouteAttempt>, ErrorBody> {
+) -> Result<Option<RemoteStart>, ErrorBody> {
     let exact = |reference: &AgentRef| {
         if reference.machine_id == target && !reference.agent_id.is_empty() {
             Ok(())
@@ -898,7 +899,7 @@ fn validate_request(
         ForwardRequest::Call(call) => match daemon::decode_call(call.clone(), ClientKind::Machine)?
         {
             DaemonCall::InternalEnsureRoute(args) => {
-                return Ok(Some(wake::RouteAttempt::new(args.wake)));
+                return Ok(Some(wake::requested(args.wake)));
             }
             DaemonCall::AgentInspect(args) | DaemonCall::AgentRemove(args) => {
                 exact_target(&args.target)?
@@ -944,6 +945,9 @@ fn validate_request(
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+    use std::pin::Pin;
+    use std::task::Poll;
     use std::time::Duration;
 
     use facade_base::api_v1::daemon::SshTransport;
@@ -953,19 +957,42 @@ mod tests {
     use super::*;
 
     fn machine(name: &str, id: u32) -> (Connections, mpsc::UnboundedReceiver<Event>) {
+        machine_running(name, id, "test")
+    }
+
+    /// A machine on `build`, and what it reports.
+    pub(super) fn machine_running(
+        name: &str,
+        id: u32,
+        build: &str,
+    ) -> (Connections, mpsc::UnboundedReceiver<Event>) {
         let (events, receiver) = mpsc::unbounded_channel();
         let connections = Connections::new(
             ConnectedMachine {
                 machine_id: format!("{id:08x}-0000-4000-8000-000000000000"),
                 boot_id: format!("{id:08x}-0000-4000-8000-000000000001"),
                 name: name.into(),
-                build: "test".into(),
+                build: build.into(),
                 ssh_cleans_processes: None,
             },
             None,
             events,
         );
         (connections, receiver)
+    }
+
+    /// A saved connection to `remote`.
+    pub(super) fn saved_ssh(remote: &Connections) -> SavedSsh {
+        let remote = remote.local_hello();
+        SavedSsh {
+            config: SavedConnection {
+                machine_id: remote.machine_id,
+                ssh_destination: remote.name.clone(),
+                remote_home: None,
+            },
+            argv: vec![remote.name],
+            reader: None,
+        }
     }
 
     fn foreground(destination: &str) -> Origin {
@@ -985,6 +1012,16 @@ mod tests {
         remote: &Connections,
         origin: Origin,
     ) -> (Registered, mpsc::UnboundedReceiver<Output>) {
+        activate_with_saved(local, remote, origin, None)
+    }
+
+    /// Opens a session between the two, which `saved` keeps for later where it is given.
+    pub(super) fn activate_with_saved(
+        local: &Connections,
+        remote: &Connections,
+        origin: Origin,
+        saved: Option<SavedSsh>,
+    ) -> (Registered, mpsc::UnboundedReceiver<Output>) {
         let greeting = MachineGreeting {
             machine: remote.local_hello(),
             foreground: true,
@@ -992,8 +1029,13 @@ mod tests {
         let (link, output) = local
             .reserve(greeting, origin, advertise::encode(remote.machines()))
             .unwrap();
-        link.activate().unwrap();
+        link.activate_with_saved(saved).unwrap();
         (link, output)
+    }
+
+    /// Polls `future` once and lets no other task run.
+    async fn poll_once<F: Future + Unpin>(future: &mut F) -> Poll<F::Output> {
+        poll_fn(|cx| Poll::Ready(Pin::new(&mut *future).poll(cx))).await
     }
 
     fn mirror(link: &Registered, remote: &Connections) {
@@ -1008,6 +1050,49 @@ mod tests {
     fn direct(local: &Connections, remote: &Connections) -> Option<Arc<Peer>> {
         let remote_id = remote.local_hello().machine_id;
         local.0.state.lock().unwrap().direct(&remote_id).cloned()
+    }
+
+    /// DAPI-44: an older machine connects here by itself while a start waits to upgrade it over the
+    /// saved connection. Where no attempt is under way, one that can upgrade it begins. Where the
+    /// start waits behind a query's attempt, the query is answered and no second attempt begins.
+    #[tokio::test]
+    async fn dapi_44_a_start_still_upgrades_a_machine_that_connects_here_by_itself() {
+        for behind_a_query in [false, true] {
+            let (local, _events) = machine_running("local", 1, "0.1.2+framework.dev");
+            let (remote, _) = machine_running("remote", 2, "0.1.1+framework.dev");
+            let remote_id = remote.local_hello().machine_id;
+            local.restore_saved_ssh(saved_ssh(&remote), None);
+            let caller = Caller::Terminal {
+                machine_id: local.local_hello().machine_id,
+            };
+            let query = local.open_saved_hop(&remote_id, RemoteStart::WakeOnly, &caller);
+            let start = local.open_saved_hop(&remote_id, RemoteStart::WakeOrInstall, &caller);
+            tokio::pin!(query, start);
+            if behind_a_query {
+                assert!(poll_once(&mut query).await.is_pending());
+            }
+            assert!(poll_once(&mut start).await.is_pending());
+            if !behind_a_query {
+                // A start that waits always has an attempt under way, so only the test can end it.
+                let mut state = local.0.state.lock().unwrap();
+                let saved = state.saved.get_mut(&remote_id).unwrap();
+                (saved.connecting, saved.installing) = (false, false);
+            }
+
+            let (_link, _output) = activate(&local, &remote, Origin::Incoming);
+
+            let (connecting, installing) = {
+                let state = local.0.state.lock().unwrap();
+                let saved = &state.saved[&remote_id];
+                (saved.connecting, saved.installing)
+            };
+            assert!(connecting, "behind a query: {behind_a_query}");
+            assert_eq!(installing, !behind_a_query);
+            assert!(poll_once(&mut start).await.is_pending());
+            if behind_a_query {
+                assert!(matches!(poll_once(&mut query).await, Poll::Ready(Ok(()))));
+            }
+        }
     }
 
     /// NET-4. Delayed consumers must get the name and saved path from the same publication.

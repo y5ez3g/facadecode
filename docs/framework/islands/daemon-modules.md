@@ -161,7 +161,7 @@ side opened, is not served by the older build: `Saved::seen` keeps it waiting, a
 install-capable attempt starts (`framework/crates/daemon/src/network/connections/saved.rs`). Every other wake starts the installed build
 without installing; a missing or newer installation fails with the reason, a missing one as
 `not_found` with `unreached` set to `not_installed`. A machine on the way only wakes the next one,
-whatever wake the forwarded request asks for: `RouteAttempt::passing_through` keeps installation to
+whatever wake the forwarded request asks for: `passing_through` keeps installation to
 the direct connection. A machine that cannot be reached because this one has no saved connection to it,
 or because the first hop on its saved route failed, gets a sentence naming it, and `unreached`
 says which, for the command line's advice. A machine that is not in the live table is named as it

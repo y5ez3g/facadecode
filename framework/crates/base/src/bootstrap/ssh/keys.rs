@@ -322,15 +322,15 @@ pub struct HostTrust {
 
 /// The installation may have written trust entries whose cleanup could not be confirmed.
 #[derive(Debug)]
-pub struct HostTrustCleanupUnconfirmed;
+pub struct HostTrustCleanupError;
 
-impl fmt::Display for HostTrustCleanupUnconfirmed {
+impl fmt::Display for HostTrustCleanupError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("could not confirm cleanup of the appended known_hosts records")
     }
 }
 
-impl std::error::Error for HostTrustCleanupUnconfirmed {}
+impl std::error::Error for HostTrustCleanupError {}
 
 impl HostTrust {
     /// Returns the path of the `known_hosts` file.
@@ -485,11 +485,11 @@ fn append_host_keys(
     let end = file
         .stream_position()
         .context("could not confirm the appended known_hosts location")
-        .context(HostTrustCleanupUnconfirmed)?;
+        .context(HostTrustCleanupError)?;
     let start = end
         .checked_sub(count as u64)
         .context("could not confirm the appended known_hosts location")
-        .context(HostTrustCleanupUnconfirmed)?;
+        .context(HostTrustCleanupError)?;
     let synced = file.sync_data();
     drop(file);
     let append = NativeAppend {
@@ -510,7 +510,7 @@ fn append_host_keys(
                 .context(format!(
                     "rolling back a failed known_hosts append ({error:#})"
                 ))
-                .context(HostTrustCleanupUnconfirmed)),
+                .context(HostTrustCleanupError)),
         };
     }
     Ok(HostTrust {
@@ -613,7 +613,7 @@ fn native_known_hosts(
     let args = protected_login_options(ssh_args, "E")?;
     let output = crate::platform::programs::command("ssh")
         .arg("-G")
-        .args(super::ssh_args(&args, SshMode::Saved, None, None)?)
+        .args(super::ssh_args(&args, SshMode::Saved, None)?)
         .stdin(Stdio::null())
         .output()
         .context("reading the return connection's OpenSSH configuration")?;

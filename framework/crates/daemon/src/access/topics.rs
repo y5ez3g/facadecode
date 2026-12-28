@@ -13,6 +13,7 @@ use facade_base::model::agent::{AgentRef, AgentsUpdate, AttachmentInfo, Attachme
 use facade_base::model::error::{AgentRemoval, ErrorBody, Reason};
 use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::ssh::RemoteStart;
 use facade_base::task::blocking_in_place;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
@@ -393,7 +394,7 @@ impl Access {
         shell: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         self.network
-            .open_route(&reference.machine_id, &caller)
+            .open_route(&reference.machine_id, &caller, RemoteStart::WakeOnly)
             .await?;
         let address = self.network.agent_address(&reference)?;
         let request = wire::ForwardParams {

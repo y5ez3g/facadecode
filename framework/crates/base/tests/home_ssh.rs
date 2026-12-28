@@ -1,5 +1,5 @@
 use facade_base::ssh::{
-    RemoteLoginShell, RemoteSystem, SshAdminMode, cold_unix_bootstrap_command,
+    RemoteLoginShell, RemoteStart, RemoteSystem, SshAdminMode, cold_unix_bootstrap_command,
     remote_login_admin_command,
 };
 
@@ -49,7 +49,7 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
         unix.strip_suffix(&[REMOTE_UNIX_LOGIN_COMMAND.into()]),
         Some(windows.as_slice())
     );
-    let command = cold_unix_bootstrap_command(None, COLD_BUILD, true, true)
+    let command = cold_unix_bootstrap_command(None, COLD_BUILD, RemoteStart::WakeOrInstall)
         .unwrap()
         .unwrap();
     let cold = ssh_cold_unix_login_args(&input, None, &command).unwrap();
@@ -69,7 +69,7 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
 fn an_oversize_unix_bootstrap_uses_the_sequential_login() {
     let path = format!("/{}", "å".repeat(1_000));
     assert!(
-        cold_unix_bootstrap_command(Some(&path), COLD_BUILD, true, false)
+        cold_unix_bootstrap_command(Some(&path), COLD_BUILD, RemoteStart::WakeOnly)
             .unwrap()
             .is_none()
     );
@@ -124,7 +124,7 @@ fn c_shell_login_keeps_its_profile_on_the_open_stream() {
         "setenv FACADE_QA_SSH_PROFILE facade-ssh-open-stream\n",
     )
     .unwrap();
-    let cold = cold_unix_bootstrap_command(None, COLD_BUILD, false, false)
+    let cold = cold_unix_bootstrap_command(None, COLD_BUILD, RemoteStart::ConnectOnly)
         .unwrap()
         .unwrap();
     for shell in ["/bin/csh", "/bin/tcsh"] {
@@ -298,7 +298,7 @@ fn a_cold_unix_bootstrap_reports_before_receiving_stdin() {
         .0
         .join("a quote' ! a backslash\\ and snow 雪\nnew line");
     let home = remote.to_str().unwrap();
-    let command = cold_unix_bootstrap_command(Some(home), COLD_BUILD, false, false)
+    let command = cold_unix_bootstrap_command(Some(home), COLD_BUILD, RemoteStart::ConnectOnly)
         .unwrap()
         .unwrap();
     assert!(!command.contains('\n'));

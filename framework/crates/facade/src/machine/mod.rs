@@ -28,7 +28,9 @@ use facade_base::api_v1::{
 use facade_base::model::terminal::display_name;
 use facade_base::paths::decode_home_hex;
 use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
-use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
+use facade_base::ssh::{
+    self, BootstrapAction, RemoteLoginShell, RemoteStart, RemoteSystem, SshMode,
+};
 use serde::Deserialize;
 
 use crate::arguments::{MachineAction, ServeArgs, SshTarget};
@@ -108,7 +110,7 @@ pub(crate) fn run(action: MachineAction) -> anyhow::Result<i32> {
             );
             let changed = match edit.apply() {
                 // Facade Extension has no way to raise Windows' prompt of its own.
-                Err(error) if ask && error.is::<ssh::AuthorizationRequiresAdministrator>() => {
+                Err(error) if ask && error.is::<ssh::AdministratorRequiredError>() => {
                     edit.apply_elevated().ok_or(error)?
                 }
                 result => result?,
@@ -255,7 +257,7 @@ enum RevocationFailure {
 fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
     let file = ssh::authorization_file().map_err(RevocationFailure::Other)?;
     file.revoke_peer(machine_id).map_err(|error| {
-        if let Some(elevation) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() {
+        if let Some(elevation) = error.downcast_ref::<ssh::AdministratorRequiredError>() {
             RevocationFailure::Elevate(elevation.path().to_owned())
         } else {
             RevocationFailure::Other(error)
@@ -558,14 +560,18 @@ fn bootstrap_ssh(
     let destination = ssh_destination(target)?;
     let home = target.home.as_deref();
     let build = &facade_base::build::id();
-    let may_install = matches!(
-        bootstrap,
-        Bootstrap::Serve | Bootstrap::Admin(ssh::SshAdminMode::Enroll)
-    );
+    let start = match bootstrap {
+        Bootstrap::Serve | Bootstrap::Admin(ssh::SshAdminMode::Enroll) => {
+            RemoteStart::WakeOrInstall
+        }
+        Bootstrap::InstalledServe
+        | Bootstrap::Connect
+        | Bootstrap::Admin(ssh::SshAdminMode::Remove) => RemoteStart::WakeOnly,
+    };
     let command = |shell| {
         let command = match bootstrap {
             Bootstrap::Serve | Bootstrap::InstalledServe | Bootstrap::Connect => {
-                ssh::remote_login_bootstrap_command(shell, home, build, true, may_install)
+                ssh::remote_login_bootstrap_command(shell, home, build, start)
             }
             Bootstrap::Admin(mode) => ssh::remote_login_admin_command(shell, home, build, mode),
         };
@@ -623,7 +629,7 @@ fn bootstrap_ssh(
             return Ok(None);
         };
         let probe = ssh::parse_remote_probe(std::str::from_utf8(&line)?).map_err(parse_error)?;
-        let action = ssh::bootstrap_action(&probe, build, may_install).map_err(parse_error)?;
+        let action = ssh::bootstrap_action(&probe, build, start).map_err(parse_error)?;
         Ok(Some((shell, home, action)))
     };
     let prelude = std::thread::scope(|scope| {

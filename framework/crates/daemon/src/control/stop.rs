@@ -11,6 +11,7 @@ use std::time::Instant;
 use facade_base::api_v1::{self, daemon as wire, daemon::Caller};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentRef, ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::ssh::RemoteStart;
 use facade_base::test_points::pause_for_test;
 use facade_kernel::runtime::StopBy;
 use tokio::sync::oneshot;
@@ -576,7 +577,9 @@ impl Control {
         };
         check_call()?;
         let from_name = if request.explicit {
-            self.network.open_route(machine, &request.caller).await?;
+            self.network
+                .open_route(machine, &request.caller, RemoteStart::WakeOnly)
+                .await?;
             sender_from(&request.caller, self.records.caller_name(&request.caller)).from_name
         } else {
             None

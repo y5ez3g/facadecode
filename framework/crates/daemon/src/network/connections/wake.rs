@@ -8,6 +8,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{CallParams, EmptyResult, ErrorBody, Operation, decode_arguments};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
+use facade_base::ssh::RemoteStart;
 use serde_json::json;
 
 use crate::network::connections::topology::{LinkRecheck, Topology};
@@ -18,46 +19,38 @@ use crate::network::{
     wire,
 };
 
-/// Ordered by how far an attempt may go, so a stronger waiter can retry a weaker failure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum RouteAttempt {
-    Passive,
-    /// Starts the Facade Framework installed on the machine and never installs or upgrades it.
-    WakeInstalled,
-    /// Also installs Facade Framework where it is missing and upgrades it where it is older: only
-    /// for the machine a start or resume will run an agent on, over a direct connection.
-    Wake,
+/// What a forwarded `internal.ensure_route` asks for.
+pub(super) fn requested(wake: bool) -> RemoteStart {
+    if wake {
+        RemoteStart::WakeOrInstall
+    } else {
+        RemoteStart::ConnectOnly
+    }
 }
 
-impl RouteAttempt {
-    /// The attempt a forwarded `internal.ensure_route` asks for.
-    pub(super) fn new(wake: bool) -> Self {
-        if wake { Self::Wake } else { Self::Passive }
-    }
+/// What an attempt may do on a machine reached through another, or on a machine on the way to the
+/// target: it may wake that machine but never installs or upgrades it. This is the one place that
+/// keeps installation to the direct connection.
+pub(super) fn passing_through(start: RemoteStart) -> RemoteStart {
+    start.min(RemoteStart::WakeOnly)
+}
 
-    /// The attempt on a machine reached through another, or on a machine on the way to the
-    /// target: it may wake that machine but never installs or upgrades it. This is the one place
-    /// that keeps installation to the direct connection.
-    pub(super) fn passing_through(self) -> Self {
-        self.min(Self::WakeInstalled)
-    }
-
-    fn request(self, route: Vec<String>, caller: Caller) -> ForwardParams {
-        ForwardParams {
-            route,
-            caller,
-            request: ForwardRequest::Call(CallParams {
-                op: InternalEnsureRoute::NAME.to_owned(),
-                args: json!(InternalEnsureRouteArgs {
-                    wake: self != Self::Passive
-                }),
+fn ensure_route(start: RemoteStart, route: Vec<String>, caller: Caller) -> ForwardParams {
+    ForwardParams {
+        route,
+        caller,
+        request: ForwardRequest::Call(CallParams {
+            op: InternalEnsureRoute::NAME.to_owned(),
+            args: json!(InternalEnsureRouteArgs {
+                wake: start != RemoteStart::ConnectOnly
             }),
-            time_left_ms: None,
-            from_name: None,
-            start_result: None,
-        }
+        }),
+        time_left_ms: None,
+        from_name: None,
+        start_result: None,
     }
 }
+
 impl Connections {
     /// The replacement can route immediately. Only a response on the earlier stream can put
     /// that stream back in the route table. The earlier session owns the check until it answers,
@@ -76,7 +69,8 @@ impl Connections {
             machine_id: link.remote.machine_id.clone(),
             name: link.remote.name.clone(),
         };
-        let request = RouteAttempt::Passive.request(vec![machine.machine_id.clone()], caller);
+        let route = vec![machine.machine_id.clone()];
+        let request = ensure_route(RemoteStart::ConnectOnly, route, caller);
         let Ok(mut pending) = link.peer.request(request, None, machine) else {
             self.withdraw_link(state, id, None);
             return;
@@ -116,34 +110,6 @@ impl Connections {
         }
     }
 
-    pub(in crate::network) async fn ensure_route(
-        &self,
-        machine_id: &str,
-        caller: &Caller,
-    ) -> Result<(), ErrorBody> {
-        self.open_route(machine_id, caller, RouteAttempt::Wake)
-            .await
-    }
-
-    pub(in crate::network) async fn probe_route(
-        &self,
-        machine_id: &str,
-        caller: &Caller,
-    ) -> Result<(), ErrorBody> {
-        self.open_route(machine_id, caller, RouteAttempt::Passive)
-            .await
-    }
-
-    /// Wakes a machine for a query without installing on it.
-    pub(in crate::network) async fn wake_installed_route(
-        &self,
-        machine_id: &str,
-        caller: &Caller,
-    ) -> Result<(), ErrorBody> {
-        self.open_route(machine_id, caller, RouteAttempt::WakeInstalled)
-            .await
-    }
-
     pub(in crate::network) fn query_machines(&self) -> BTreeMap<String, QueryRoute> {
         self.0.state.lock().unwrap().query_machines()
     }
@@ -155,18 +121,20 @@ impl Connections {
             && state.advertised_wake_path(machine_id).is_none()
     }
 
-    async fn open_route(
+    /// Opens the route to `machine_id` as far as `start` allows. A machine on the way to it only
+    /// wakes.
+    pub(in crate::network) async fn open_route(
         &self,
         machine_id: &str,
         caller: &Caller,
-        attempt: RouteAttempt,
+        start: RemoteStart,
     ) -> Result<(), ErrorBody> {
         let (peer, route, identity) = loop {
             let (route, remembered, identity) = {
                 let state = self.0.state.lock().unwrap();
                 // An open route serves as it is, except to upgrade an older machine an agent will
                 // run on: that reopens its saved connection through the install path.
-                let upgrade = attempt == RouteAttempt::Wake && state.runs_older(machine_id);
+                let upgrade = start == RemoteStart::WakeOrInstall && state.runs_older(machine_id);
                 if machine_id == state.local.machine_id
                     || (state.route(machine_id).is_some() && !upgrade)
                 {
@@ -186,12 +154,12 @@ impl Connections {
             };
             let identity = self.named(identity);
             let first = &route[0];
-            let first_attempt = if route.len() == 1 {
-                attempt
+            let first_start = if route.len() == 1 {
+                start
             } else {
-                attempt.passing_through()
+                passing_through(start)
             };
-            if let Err(error) = self.open_saved_hop(first, first_attempt, caller).await {
+            if let Err(error) = self.open_saved_hop(first, first_start, caller).await {
                 return Err(if route.len() > 1 {
                     through_saved_hop(identity, first, error)
                 } else {
@@ -202,7 +170,7 @@ impl Connections {
                 return Ok(());
             }
             let state = self.0.state.lock().unwrap();
-            if attempt == RouteAttempt::Passive && state.route(machine_id).is_some() {
+            if start == RemoteStart::ConnectOnly && state.route(machine_id).is_some() {
                 return Ok(());
             }
             // NET-4. Opening the first hop can retire this path or reveal a replacement for it.
@@ -219,7 +187,7 @@ impl Connections {
             })?;
             break (link.peer.clone(), route, identity);
         };
-        let forward = attempt.request(route, caller.clone());
+        let forward = ensure_route(start, route, caller.clone());
         match peer
             .request(forward, None, identity.clone())?
             .answer(None)
@@ -229,9 +197,11 @@ impl Connections {
                 decode_arguments::<EmptyResult>(result?)?;
             }
             Reply::Watch { .. } => {
-                return Err(ErrorBody::invalid_argument(match attempt {
-                    RouteAttempt::Passive => "Expected a probe response.",
-                    RouteAttempt::WakeInstalled | RouteAttempt::Wake => "Expected a wake response.",
+                return Err(ErrorBody::invalid_argument(match start {
+                    RemoteStart::ConnectOnly => "Expected a probe response.",
+                    RemoteStart::WakeOnly | RemoteStart::WakeOrInstall => {
+                        "Expected a wake response."
+                    }
                 }));
             }
         };

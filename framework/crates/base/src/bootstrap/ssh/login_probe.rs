@@ -31,7 +31,7 @@ fn native_probe(args: &[String]) -> anyhow::Result<Option<RemoteSystem>> {
     let log = scratch.path().join("server.log");
     os::create_file(&log, files::Access::Account)?;
     let args = protected_login_options(args, "AMSEqvy")?;
-    let mut words = ssh_args(&args, SshMode::Saved, None, None)?;
+    let mut words = ssh_args(&args, SshMode::Saved, None)?;
     if uses_proxy_jump(&words, scratch.path())? {
         let config = scratch.path().join("probe-config");
         // OpenSSH inserts -F's spelling into the implicit ProxyCommand.
@@ -41,7 +41,7 @@ fn native_probe(args: &[String]) -> anyhow::Result<Option<RemoteSystem>> {
         );
         create_probe_config(&config, config_override(&args))?;
         let args = protected_login_options(&args, "F")?;
-        words = ssh_args(&args, SshMode::Saved, None, None)?;
+        words = ssh_args(&args, SshMode::Saved, None)?;
         words.splice(..0, ["-F".into(), config.into_os_string()]);
     }
     let mut command = unattended_ssh();

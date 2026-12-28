@@ -10,7 +10,7 @@ use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::{MachineQueryResult, MachineState};
 use facade_base::sockets::{ServerReader, ServerWriter};
-use facade_base::ssh::{AuthorizationRequiresAdministrator, parse_ssh_destination};
+use facade_base::ssh::{AdministratorRequiredError, RemoteStart, parse_ssh_destination};
 use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::AgentRef,
@@ -419,35 +419,21 @@ impl Network {
         }
     }
 
-    /// Opens the route to `machine_id`, waking a sleeping machine with the Facade Framework it has.
-    /// It never installs or upgrades Facade Framework there: every operation but a start and a
-    /// resume onto that machine ([`Self::open_route_to_run`]) only wakes.
+    /// Opens the route to `machine_id`. Only what makes an agent run there, a start or a resume onto
+    /// it with the query before that resume, may pass [`RemoteStart::WakeOrInstall`]: over a direct
+    /// connection, it installs Facade Framework where it is missing or upgrades it where it is
+    /// older. Every other operation passes [`RemoteStart::WakeOnly`], which wakes a sleeping machine
+    /// with the Facade Framework it has. A machine on the way only wakes.
     pub(crate) async fn open_route(
         &self,
         machine_id: &str,
         caller: &wire::Caller,
+        start: RemoteStart,
     ) -> Result<(), ErrorBody> {
         facade_base::perf_mark!("c6.route.begin", machine_id);
-        let route = self
-            .connections
-            .wake_installed_route(machine_id, caller)
-            .await;
+        let route = self.connections.open_route(machine_id, caller, start).await;
         facade_base::perf_mark!("c6.route.ready", machine_id);
         route.map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
-    }
-
-    /// As [`Self::open_route`] for what makes an agent run on `machine_id`, a start
-    /// there or a resume onto it: over a direct connection, it installs Facade Framework where it
-    /// is missing or upgrades it where it is older. A machine on the way only wakes.
-    pub(crate) async fn open_route_to_run(
-        &self,
-        machine_id: &str,
-        caller: &wire::Caller,
-    ) -> Result<(), ErrorBody> {
-        self.connections
-            .ensure_route(machine_id, caller)
-            .await
-            .map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
     }
 
     /// The network names an unreachable machine as it was last seen where it builds the error
@@ -682,7 +668,7 @@ impl Network {
                         "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
                     ),
                 );
-                if error.is::<AuthorizationRequiresAdministrator>() {
+                if error.is::<AdministratorRequiredError>() {
                     wire::RemovalStatus::RequiresAdministrator.into()
                 } else {
                     wire::RemovalStep {

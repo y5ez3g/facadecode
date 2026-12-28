@@ -25,11 +25,11 @@ use super::installer;
 use crate::platform::paths::{HomePathError, check_home, decode_home_hex};
 
 pub use authorization::{
-    AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, KEY_EDIT_UNCHANGED,
+    AdministratorRequiredError, AuthorizationChange, AuthorizationFile, KEY_EDIT_UNCHANGED,
     KeyEdit, authorization_file,
 };
 pub use keys::{
-    DedicatedIdentity, HostTrust, HostTrustCleanupUnconfirmed, SshKeyProof, dedicated_identity,
+    DedicatedIdentity, HostTrust, HostTrustCleanupError, SshKeyProof, dedicated_identity,
     host_public_keys, trust_host_keys,
 };
 pub use login_probe::probe_login_system;
@@ -325,7 +325,7 @@ pub fn ssh_login_args(
     control_dir: Option<&Path>,
     system: RemoteSystem,
 ) -> Result<Vec<OsString>, SshArgumentError> {
-    let mut words = ssh_args(args, mode, control_dir, None)?;
+    let mut words = ssh_args(args, mode, control_dir)?;
     if system == RemoteSystem::Unix {
         words.push(OsString::from(REMOTE_UNIX_LOGIN_COMMAND));
     }
@@ -338,7 +338,7 @@ pub fn ssh_cold_unix_login_args(
     control_dir: Option<&Path>,
     command: &str,
 ) -> Result<Vec<OsString>, SshArgumentError> {
-    let mut words = ssh_args(args, SshMode::Saved, control_dir, None)?;
+    let mut words = ssh_args(args, SshMode::Saved, control_dir)?;
     words.push(OsString::from(command));
     Ok(words)
 }
@@ -347,16 +347,12 @@ fn ssh_args(
     args: &[String],
     mode: SshMode,
     control_dir: Option<&Path>,
-    remote_command: Option<&str>,
 ) -> Result<Vec<OsString>, SshArgumentError> {
     parse_ssh_destination(args)?;
     let control_dir = control_dir.filter(|_| !args.iter().any(|arg| arg == "ControlPath=none"));
     let mut words = connection_args(mode, control_dir);
-    if remote_command.is_none() {
-        words.extend(["-o", "RemoteCommand=none"].map(OsString::from));
-    }
+    words.extend(["-o", "RemoteCommand=none"].map(OsString::from));
     words.extend(args.iter().map(OsString::from));
-    words.extend(remote_command.map(OsString::from));
     Ok(words)
 }
 
@@ -676,11 +672,10 @@ fn windows_probe_script(installed: &str, missing: &str) -> String {
     )
 }
 
-fn serve_arguments(wake: bool) -> &'static str {
-    if wake {
-        "machine serve"
-    } else {
-        "machine serve --no-start"
+fn serve_arguments(start: RemoteStart) -> &'static str {
+    match start {
+        RemoteStart::ConnectOnly => "machine serve --no-start",
+        RemoteStart::WakeOnly | RemoteStart::WakeOrInstall => "machine serve",
     }
 }
 
@@ -793,6 +788,17 @@ pub const BOOTSTRAP_READY: &str = "ready";
 /// logins.
 pub const BOOTSTRAP_UNSUPPORTED: &str = "unsupported";
 
+/// What a connection over SSH may do to Facade Framework on the other machine, from least to most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RemoteStart {
+    /// Connects only if it is already running.
+    ConnectOnly,
+    /// Also starts the build that is installed there.
+    WakeOnly,
+    /// Also installs it if it is missing and upgrades an older build.
+    WakeOrInstall,
+}
+
 /// The installation policy for an SSH administration login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshAdminMode {
@@ -805,8 +811,8 @@ pub enum SshAdminMode {
 
 #[derive(Clone, Copy)]
 enum BootstrapTarget {
-    Serve { wake: bool, may_install: bool },
-    ColdUnix { wake: bool, may_install: bool },
+    Serve(RemoteStart),
+    ColdUnix(RemoteStart),
     Admin(SshAdminMode),
 }
 
@@ -851,8 +857,9 @@ pub fn parse_remote_probe(line: &str) -> Result<RemoteProbe, SshArgumentError> {
 pub fn bootstrap_action(
     probe: &RemoteProbe,
     local: &str,
-    may_install: bool,
+    start: RemoteStart,
 ) -> Result<BootstrapAction, SshArgumentError> {
+    let may_install = start == RemoteStart::WakeOrInstall;
     match probe {
         RemoteProbe::Installed(remote) => match crate::platform::build::compare(remote, local) {
             Some(Ordering::Greater) => Ok(BootstrapAction::UpgradeLocal),
@@ -876,16 +883,9 @@ pub fn remote_login_bootstrap_command(
     shell: RemoteLoginShell,
     remote_home: Option<&str>,
     build: &str,
-    wake: bool,
-    may_install: bool,
+    start: RemoteStart,
 ) -> Result<String, SshArgumentError> {
-    let command = bootstrap_command(
-        shell.system(),
-        remote_home,
-        build,
-        BootstrapTarget::Serve { wake, may_install },
-        Some(shell),
-    )?;
+    let command = bootstrap_command(shell, remote_home, build, BootstrapTarget::Serve(start))?;
     Ok(login_command(shell, &command))
 }
 
@@ -894,15 +894,13 @@ pub fn remote_login_bootstrap_command(
 pub fn cold_unix_bootstrap_command(
     remote_home: Option<&str>,
     build: &str,
-    wake: bool,
-    may_install: bool,
+    start: RemoteStart,
 ) -> Result<Option<String>, SshArgumentError> {
     let bootstrap = bootstrap_command(
-        RemoteSystem::Unix,
+        RemoteLoginShell::Unix,
         remote_home,
         build,
-        BootstrapTarget::ColdUnix { wake, may_install },
-        Some(RemoteLoginShell::Unix),
+        BootstrapTarget::ColdUnix(start),
     )?;
     if REMOTE_COLD_UNIX_LOGIN_COMMAND.len() + bootstrap.len() + "'exec '".len()
         > MAX_COLD_UNIX_COMMAND_BYTES
@@ -931,13 +929,7 @@ pub fn remote_login_admin_command(
     build: &str,
     mode: SshAdminMode,
 ) -> Result<String, SshArgumentError> {
-    let command = bootstrap_command(
-        shell.system(),
-        remote_home,
-        build,
-        BootstrapTarget::Admin(mode),
-        Some(shell),
-    )?;
+    let command = bootstrap_command(shell, remote_home, build, BootstrapTarget::Admin(mode))?;
     Ok(login_command(shell, &command))
 }
 
@@ -950,31 +942,25 @@ fn login_command(shell: RemoteLoginShell, command: &str) -> String {
 }
 
 fn bootstrap_command(
-    system: RemoteSystem,
+    shell: RemoteLoginShell,
     remote_home: Option<&str>,
     build: &str,
     target: BootstrapTarget,
-    login_shell: Option<RemoteLoginShell>,
 ) -> Result<String, SshArgumentError> {
     let version = release_version(build)?;
     if let Some(home) = remote_home {
         check_home(home)?;
     }
     let (arguments, allow_install) = match target {
-        BootstrapTarget::Serve { wake, may_install }
-        | BootstrapTarget::ColdUnix {
-            wake, may_install, ..
-        } => (serve_arguments(wake), may_install),
+        BootstrapTarget::Serve(start) | BootstrapTarget::ColdUnix(start) => {
+            (serve_arguments(start), start == RemoteStart::WakeOrInstall)
+        }
         BootstrapTarget::Admin(mode) => ("machine ssh-admin", mode == SshAdminMode::Enroll),
     };
     let admin = matches!(target, BootstrapTarget::Admin(_));
-    Ok(match system {
+    Ok(match shell.system() {
         RemoteSystem::Unix => {
-            let begin = if login_shell.is_some() {
-                format!("printf '\\n%s\\n' {LOGIN_BEGIN} || exit 1\n")
-            } else {
-                String::new()
-            };
+            let begin = format!("printf '\\n%s\\n' {LOGIN_BEGIN} || exit 1\n");
             let probe = unix_probe_script(
                 r#"report=$("$program" --version </dev/null) || exit 1
                 case "$report" in
@@ -1013,7 +999,7 @@ fn bootstrap_command(
                 String::new()
             };
             let fast_serve = match target {
-                BootstrapTarget::ColdUnix { .. } => format!(
+                BootstrapTarget::ColdUnix(_) => format!(
                     r#"if [ "$report" = {} ]; then
                     IFS= read -r expected_machine_id || exit 1
                     printf '%s\n' {BOOTSTRAP_READY} || exit 1
@@ -1048,11 +1034,7 @@ fn bootstrap_command(
         }
         RemoteSystem::Windows => {
             let read_decision = include_str!("windows-bootstrap-input.ps1");
-            let begin = if login_shell.is_some() {
-                format!("[Console]::WriteLine(); [Console]::WriteLine('{LOGIN_BEGIN}'); ")
-            } else {
-                String::new()
-            };
+            let begin = format!("[Console]::WriteLine(); [Console]::WriteLine('{LOGIN_BEGIN}'); ");
             let probe = windows_probe_script(
                 "$report = & $program --version; if ($LASTEXITCODE -ne 0) { exit 1 }; \
                  if ($report -isnot [string] -or -not $report.StartsWith('facade ')) { \
@@ -1099,7 +1081,7 @@ fn bootstrap_command(
                  & $program {arguments}; exit $LASTEXITCODE",
                 windows_home_script(remote_home),
             );
-            if login_shell == Some(RemoteLoginShell::Cmd) {
+            if shell == RemoteLoginShell::Cmd {
                 cmd_powershell_command(&script)
             } else {
                 powershell_command(&script)
@@ -1346,14 +1328,10 @@ mod tests {
         let version = "0.1.6";
         let build = format!("{version}+1700000000.{}", "d".repeat(40));
         let unix = bootstrap_command(
-            RemoteSystem::Unix,
+            RemoteLoginShell::Unix,
             Some("/qa/selected home"),
             &build,
-            BootstrapTarget::Serve {
-                wake: true,
-                may_install: true,
-            },
-            None,
+            BootstrapTarget::Serve(RemoteStart::WakeOrInstall),
         )
         .unwrap();
         assert!(
@@ -1370,14 +1348,10 @@ mod tests {
         assert!(unix.contains("\"$report\" != \"facade $5\""), "{unix}");
 
         let windows = bootstrap_command(
-            RemoteSystem::Windows,
+            RemoteLoginShell::PowerShell,
             Some("C:\\qa\\selected home"),
             &build,
-            BootstrapTarget::Serve {
-                wake: true,
-                may_install: true,
-            },
-            None,
+            BootstrapTarget::Serve(RemoteStart::WakeOrInstall),
         )
         .unwrap();
         let encoded = windows

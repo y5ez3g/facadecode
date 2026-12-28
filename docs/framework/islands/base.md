@@ -264,7 +264,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and verifies the selected launcher.
   A higher remote build requires a local upgrade. The bootstrap writes `ready` before running
   machine serve on the same streams. The authenticated machine hello checks API compatibility
-  and identity. A passive attempt uses `--no-start` and recognizes exit 3 as sleeping.
+  and identity. A `ConnectOnly` attempt uses `--no-start` and recognizes exit 3 as sleeping.
   After the version report, the Windows bootstrap checks an OpenSSH pipe every 20 ms while it is empty.
   Waiting for available input avoids a stall in the native pipe. It reads the decision line, up to eight
   bytes before the newline, and leaves the following frames to the program that owns them. CMD's line limit

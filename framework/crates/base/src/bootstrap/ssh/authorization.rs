@@ -18,16 +18,16 @@ pub struct AuthorizationFile {
 
 /// SEC-33: an Administrators authorization file needs a different process token to update it.
 #[derive(Debug)]
-pub struct AuthorizationRequiresAdministrator(PathBuf);
+pub struct AdministratorRequiredError(PathBuf);
 
-impl AuthorizationRequiresAdministrator {
+impl AdministratorRequiredError {
     /// Returns the path of the authorization file that requires administrator privileges.
     pub fn path(&self) -> &Path {
         &self.0
     }
 }
 
-impl fmt::Display for AuthorizationRequiresAdministrator {
+impl fmt::Display for AdministratorRequiredError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -37,7 +37,7 @@ impl fmt::Display for AuthorizationRequiresAdministrator {
     }
 }
 
-impl std::error::Error for AuthorizationRequiresAdministrator {}
+impl std::error::Error for AdministratorRequiredError {}
 
 /// Finds the authorization file for this account.
 pub fn authorization_file() -> anyhow::Result<AuthorizationFile> {
@@ -251,7 +251,7 @@ impl AuthorizationFile {
                     || matches!(error.raw_os_error(), Some(1300 | 1307 | 1314))
             })
         {
-            return Err(AuthorizationRequiresAdministrator(self.path.clone()).into());
+            return Err(AdministratorRequiredError(self.path.clone()).into());
         }
         result.with_context(|| format!("updating {}", self.path.display()))
     }

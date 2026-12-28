@@ -28,6 +28,7 @@ use facade_base::model::message::{
     COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
     FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
 };
+use facade_base::ssh::RemoteStart;
 use facade_base::test_points::gate_for_test;
 use facade_base::{
     model::agent::AgentRef, model::machine::ExecutionOutcome, model::message::MessageRef,
@@ -583,7 +584,9 @@ impl Bus {
             // The peer answers after delivery. Keep this connection's order until that answer.
             let _order = control.admission;
             let target = &recipient.machine_id;
-            let route = self.network.open_route(target, caller);
+            let route = self
+                .network
+                .open_route(target, caller, RemoteStart::WakeOnly);
             let routed = tokio::select! {
                 biased;
                 () = cancel.requested() => {
@@ -630,7 +633,8 @@ impl Bus {
                     })
                     && let Ok(Ok(())) = tokio::time::timeout_at(
                         due.instant,
-                        self.network.open_route(target, caller),
+                        self.network
+                            .open_route(target, caller, RemoteStart::WakeOnly),
                     )
                     .await
                     && let Ok(left) = send_time_left(until)
@@ -1697,14 +1701,18 @@ impl Bus {
         args: O::Args,
         until: Instant,
     ) -> Result<Value, ErrorBody> {
-        tokio::time::timeout_at(until, self.network.open_route(target, caller))
-            .await
-            .map_err(|_| {
-                ErrorBody::new(
-                    Reason::OperationTimeout,
-                    "the connection did not open before the deadline",
-                )
-            })??;
+        tokio::time::timeout_at(
+            until,
+            self.network
+                .open_route(target, caller, RemoteStart::WakeOnly),
+        )
+        .await
+        .map_err(|_| {
+            ErrorBody::new(
+                Reason::OperationTimeout,
+                "the connection did not open before the deadline",
+            )
+        })??;
         let left = until.saturating_duration_since(Instant::now());
         self.network
             .call::<O>(target, caller, args, Some(left))

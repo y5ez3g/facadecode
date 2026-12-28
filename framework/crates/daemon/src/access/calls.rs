@@ -18,6 +18,7 @@ use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
 use facade_base::model::terminal::display_name;
 use facade_base::model::terminal::{InputInfo, InputState, ScreenBuffer};
+use facade_base::ssh::RemoteStart;
 use facade_base::task::blocking_in_place;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use serde::Serialize;
@@ -388,7 +389,9 @@ impl Access {
                         .network
                         .select_machine(machine_selector(&args.machine)?)?;
                     if target.machine_id != self.records.machine_id() {
-                        self.network.open_route(&target.machine_id, caller).await?;
+                        self.network
+                            .open_route(&target.machine_id, caller, RemoteStart::WakeOnly)
+                            .await?;
                         return self
                             .network
                             .call::<wire::MachineRename>(&target.machine_id, caller, args, None)
@@ -494,7 +497,7 @@ impl Access {
         };
         if reference.machine_id != self.records.machine_id() {
             self.network
-                .open_route(&reference.machine_id, caller)
+                .open_route(&reference.machine_id, caller, RemoteStart::WakeOnly)
                 .await?;
             let deadline = match &action {
                 AgentAction::Type(_, deadline) => *deadline,
@@ -798,7 +801,9 @@ impl Access {
                 .machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.records.machine_id()
         {
-            self.network.open_route(&id, caller).await?;
+            self.network
+                .open_route(&id, caller, RemoteStart::WakeOnly)
+                .await?;
             args.env = None;
             // Once the route is open, a person's listing waits LIST_DEADLINE, as a query waits
             // for each machine's records. A peer that went silent leaves its session open until
@@ -828,7 +833,9 @@ impl Access {
                 .machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.records.machine_id()
         {
-            self.network.open_route(&id, caller).await?;
+            self.network
+                .open_route(&id, caller, RemoteStart::WakeOnly)
+                .await?;
             return self
                 .network
                 .call::<wire::LocationList>(&id, caller, args, None)
@@ -851,7 +858,9 @@ impl Access {
                 .machine_for(api::single_machine(args.scope.take()).as_deref())?
             && id != self.records.machine_id()
         {
-            self.network.open_route(&id, caller).await?;
+            self.network
+                .open_route(&id, caller, RemoteStart::WakeOnly)
+                .await?;
             return self
                 .network
                 .call::<wire::DaemonStatus>(&id, caller, wire::StatusArgs::default(), None)
@@ -875,7 +884,7 @@ impl Access {
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
                 // Lists what each machine can start, and names the ones that could not be reached.
                 self.network
-                    .probe_machine_queries(None, caller, Query::Status.wakes(caller), None)
+                    .query_machine_states(None, caller, Query::Status.wakes(caller), None)
                     .await?
                     .into_iter()
                     .map(|mut machine| {

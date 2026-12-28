@@ -17,6 +17,7 @@ use facade_base::model::{
     machine::{MachineQueryResult, MachineState},
 };
 use facade_base::process::ProcessState;
+use facade_base::ssh::RemoteStart;
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::gate_for_test;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
@@ -197,7 +198,9 @@ impl Control {
             .as_ref()
             .filter(|id| *id != self.records.machine_id())
         {
-            self.network.open_route(id, caller).await?;
+            self.network
+                .open_route(id, caller, RemoteStart::WakeOnly)
+                .await?;
             let (mut items, mut machines) = if named_records {
                 let reply = self
                     .network
@@ -250,7 +253,7 @@ impl Control {
         let rows = if reachable {
             let wake = Query::Resume.wakes(caller);
             self.network
-                .probe_machine_queries(None, caller, wake, None)
+                .query_machine_states(None, caller, wake, None)
                 .await?
         } else {
             self.network
@@ -864,7 +867,9 @@ impl Control {
                 machine_id: id.into(),
             }),
             key => {
-                self.network.open_route_to_run(id, caller).await?;
+                self.network
+                    .open_route(id, caller, RemoteStart::WakeOrInstall)
+                    .await?;
                 let records = self.network.query_agents(caller, id, false).await?.agents;
                 lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
             }
@@ -969,7 +974,9 @@ impl Control {
         env: Option<wire::Environment>,
         mut wait: StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
-        self.network.open_route_to_run(id, caller).await?;
+        self.network
+            .open_route(id, caller, RemoteStart::WakeOrInstall)
+            .await?;
         let expected_agent = match &target {
             wire::ResumeTarget::Agent { reference } => Some(reference.agent_id.clone()),
             _ => None,

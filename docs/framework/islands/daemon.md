@@ -233,13 +233,14 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   machine's result. A person's reachable resume and `status`, and a model's `list_agents`, wake each
   machine in parallel instead; the editor's queries still probe. `Query::wakes` states which queries
   wake, in one place. A query that names a machine, `list --machine` or `resume --machine`, wakes it the
-  same way. `Network::open_route` only wakes a machine with the build it has, for queries, operations
-  on its agents and machine rename alike; only a start on a machine and a resume onto it take
-  `Network::open_route_to_run`, which installs or upgrades over the direct connection, even where the
-  machine is already connected with an older build. A start whose deadline has passed only reads
-  its receipt there and only wakes the machine (`forward_start_receipt`). An omitted resume
-  scope selects the local machine. Remote stops in those scopes use exact references on live routes. The
-  machine table, local scopes and local removal send no SSH.
+  same way. Callers of `Network::open_route` specify what the daemon may do on the target machine.
+  Starts, resumes and the query before a resume use `WakeOrInstall`. Over a direct connection, this
+  lets the daemon install Facade Framework or upgrade an older build, even if the machine is already
+  connected. Other queries, operations on the machine's agents and requests to rename the machine use
+  `WakeOnly`, which can start the installed build. A start whose deadline has passed only reads its
+  receipt there and only wakes the machine (`forward_start_receipt`). An omitted resume scope selects
+  the local machine. Remote stops in those scopes use exact references on live routes. The machine
+  table, local scopes and local removal send no SSH.
 - The source establishes the caller. The running machine checks the caller's creation-tree root,
   YOLO and the operation's requirements. A stop, input or Attach uses a running managed agent.
   The screen reader can also read the last screen of an ended agent.

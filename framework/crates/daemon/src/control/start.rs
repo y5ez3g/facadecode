@@ -10,6 +10,7 @@ use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{Size, daemon as wire};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessState;
+use facade_base::ssh::RemoteStart;
 use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_base::texts::instructions::{self, Creator, ManagedRun};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
@@ -188,7 +189,9 @@ impl Control {
                 args.folder = None;
             }
             if api::effect_time_left(deadline).is_ok() {
-                self.network.open_route_to_run(&machine, caller).await?;
+                self.network
+                    .open_route(&machine, caller, RemoteStart::WakeOrInstall)
+                    .await?;
             }
             let has_key = args.request_id.is_some();
             let start_result =

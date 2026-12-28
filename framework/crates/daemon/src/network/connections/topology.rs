@@ -11,6 +11,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{ErrorBody, Notification};
 use facade_base::model::machine::MachineIdentity;
+use facade_base::ssh::RemoteStart;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -41,8 +42,8 @@ pub(in crate::network) struct Saved {
     pub(in crate::network) reader: Option<SavedReader>,
     pub(in crate::network) generation: u64,
     pub(in crate::network) stop: watch::Sender<bool>,
-    pub(super) passive_waiters: Vec<Waiter>,
-    pub(super) wake_waiters: Vec<(crate::network::connections::wake::RouteAttempt, Waiter)>,
+    /// Each request that waits for an attempt, with what it needs the attempt to do.
+    pub(super) waiters: Vec<(RemoteStart, Waiter)>,
     pub(super) connecting: bool,
     /// The attempt under way can install or upgrade, for a start or resume that needs it.
     pub(super) installing: bool,
