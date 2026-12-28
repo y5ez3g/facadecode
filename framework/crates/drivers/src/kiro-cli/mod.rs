@@ -14,12 +14,12 @@ use facade_base::files::{ReadError, directory_entries, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
 use facade_base::programs::program_name;
-use facade_base::system::{env_var, home_folder_in};
+use facade_base::system::env_var;
+use facade_kernel::interface::Program;
 use facade_kernel::interface::history::Folder;
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -116,24 +116,6 @@ fn metadata_in(root: &Path, scope: &Folder<'_>) -> Result<Vec<(PathBuf, Meta)>, 
         }
     }
     Ok(result)
-}
-
-fn profile(root: &Path, scope: &Folder<'_>) -> Result<Option<String>, ReadError> {
-    for (_, meta) in metadata_in(root, scope)? {
-        if let Some(mode) = meta.agent_mode {
-            return Ok(Some(mode));
-        }
-    }
-    Ok(None)
-}
-
-/// Looks up the profile associated with a saved Kiro session in this folder.
-fn saved_profile(folder: &Path, environment: &Env, id: &str) -> Option<String> {
-    let home = home_folder_in(environment).map(|home| folder.join(home));
-    let root = config_dir(home.as_deref(), environment)?;
-    profile(&root, &Folder::new(folder, Some(id)))
-        .ok()
-        .flatten()
 }
 
 #[cfg(test)]

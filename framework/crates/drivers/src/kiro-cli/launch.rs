@@ -4,15 +4,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::files::ReadError;
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
+use facade_kernel::interface::Env;
 use facade_kernel::interface::arguments::ArgsGrammar;
+use facade_kernel::interface::history::Folder;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use serde_json::Value;
 
 use super::tools::{AGENT, add, take_out};
-use super::{Driver, RUN_FOLDER, config_dir, saved_profile};
+use super::{Driver, RUN_FOLDER, config_dir, metadata_in};
 
 impl Launch for Driver {
     /// START-36. Selects the project's shared `facade` agent when the run can use it. This also
@@ -114,6 +117,24 @@ fn configured_agent(file: &Path) -> Result<Option<Value>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(unreadable()),
     }
+}
+
+fn profile(root: &Path, scope: &Folder<'_>) -> Result<Option<String>, ReadError> {
+    for (_, meta) in metadata_in(root, scope)? {
+        if let Some(mode) = meta.agent_mode {
+            return Ok(Some(mode));
+        }
+    }
+    Ok(None)
+}
+
+/// Looks up the profile associated with a saved Kiro session in this folder.
+fn saved_profile(folder: &Path, environment: &Env, id: &str) -> Option<String> {
+    let home = home_folder_in(environment).map(|home| folder.join(home));
+    let root = config_dir(home.as_deref(), environment)?;
+    profile(&root, &Folder::new(folder, Some(id)))
+        .ok()
+        .flatten()
 }
 
 /// A session saved with today's or an earlier Facade agent name can use the shared entry.

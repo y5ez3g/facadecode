@@ -602,12 +602,6 @@ pub fn given_file<'a>(launch: &'a CommandLine, flag: &str, name: &str) -> Option
     (launch.command.windows(2).any(|words| words == given)).then(|| file_of(launch, name))?
 }
 
-/// The word that sets `hooks` in the CLI's configuration.
-pub fn hooks_word(launch: &CommandLine) -> Option<&str> {
-    let mut words = launch.command.iter().map(String::as_str);
-    words.find(|word| word.starts_with("hooks="))
-}
-
 /// The launch that resumes session `id`. None for a CLI whose sessions are not resumed.
 pub fn resume(
     cli: &Cli,
@@ -915,9 +909,6 @@ pub fn resumes_the_recorded_session(cli: &str, saved: &[&str], resumed: &str, ke
 
 /// A `facade` entry of the person's own, for another server.
 pub const MINE: &str = r#"{ "command": "mine", "args": [] }"#;
-
-/// A `facade` entry that runs `facade-mcp`, which is Facade Framework's.
-pub const FACADE_MCP: &str = r#"{ "command": "/usr/local/bin/facade-mcp", "args": [] }"#;
 
 /// A configuration whose servers, under `key`, are `entry` as `facade`.
 pub fn servers(key: &str, entry: &str) -> String {
@@ -1270,29 +1261,6 @@ pub fn labeled(cli: &str, folder: &str, file: &str, label: &str) -> Value {
         .into_iter()
         .find(|screen| screen["label"] == label)
         .unwrap_or_else(|| panic!("no screen {label}"))
-}
-
-/// The reading after each output record of the daemon screen log `log` from `cases/state`,
-/// recorded at `cols` by `rows`, with the screen's top row.
-pub fn replay_states(cli: &str, log: &str, (cols, rows): (u16, u16)) -> Vec<(String, String)> {
-    let data = std::fs::read(recorded::case(cli, &format!("state/{log}"))).unwrap();
-    let cli = built_in(cli);
-    let mut rest = data
-        .strip_prefix(b"facade screen log\n".as_slice())
-        .unwrap();
-    let mut screen = facade_screen::Screen::new(cols, rows, 0);
-    let mut readings = Vec::new();
-    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-        let length = std::str::from_utf8(&rest[..end]).unwrap();
-        let length = length.strip_prefix("output ").unwrap().parse().unwrap();
-        let (bytes, after) = rest[end + 1..].split_at(length);
-        screen.feed(bytes);
-        rest = &after[1..];
-        let view = Frame::from(screen.view());
-        let top = view.rows[0].iter().map(|cell| cell.text()).collect();
-        readings.push((written(read_state(cli, &view)), top));
-    }
-    readings
 }
 
 /// Returns the index of the lowest row in `rows` where a dialog control or notice for `cli` starts.

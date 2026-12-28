@@ -20,7 +20,7 @@ use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, RUN_TOKEN, Relay, SERVER};
 use serde_json::{Map, Value, json};
 
-use super::{Driver, PLUGIN_FOLDER, PLUGIN_ROOT};
+use super::Driver;
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -139,6 +139,12 @@ const RULES_FILE: &str = "rules/AGENTS.md";
 fn pretty(value: Value) -> String {
     format!("{value:#}\n")
 }
+
+/// The dedicated Antigravity workspace root inside one run's private folder.
+const PLUGIN_ROOT: &str = "agy-plugin";
+
+/// The path to the `facade` plugin relative to the Antigravity workspace root.
+const PLUGIN_FOLDER: &str = ".agents/plugins/facade";
 
 /// Puts the run's plugin, `files`, in an additional workspace root in the run's private folder,
 /// `run`, and nothing in the project.
@@ -375,7 +381,6 @@ mod tests {
     use facade_base::model::message::MAX_MESSAGE_LINES;
     use facade_kernel::interface::launch::{CommandLine, GivenTools, plan};
 
-    use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
@@ -618,6 +623,31 @@ mod tests {
             refused("agy", &["-resume", "--mode", "-r", "--conversation"]),
             ["0:--resume", "2:-r"]
         );
+    }
+
+    /// Antigravity's title command for the runs of these tests, which reports their session.
+    fn title_hook() -> String {
+        title_hook_before("")
+    }
+
+    /// [`title_hook`], with `theirs`, the person's own title command as a quoted word after a
+    /// space, for the shell Antigravity runs it with.
+    fn title_hook_before(theirs: &str) -> String {
+        const FILE: &str = "'/home/.facade/framework/runs/a3/1f/session'";
+        by_system(
+            &format!("'/opt/facade' hook title {FILE}{theirs} --cli agy --home '/home/.facade'"),
+            &encoded_powershell(&format!(
+                "& '/opt/facade' 'hook' 'title' {FILE}{theirs} '--cli' 'agy' '--home' '/home/.facade'; exit $LASTEXITCODE"
+            )),
+        )
+    }
+
+    /// The command that starts Antigravity with the run's settings and plugin, and with `given` left
+    /// of the person's words.
+    fn agy_command(given: &[&str]) -> Vec<String> {
+        let (settings, plugin) = (in_run("settings.json"), in_run("agy-plugin"));
+        let before = ["agy", "--settings", &settings];
+        words(&[&before[..], given, &["--add-dir", &plugin]].concat())
     }
 
     #[test]

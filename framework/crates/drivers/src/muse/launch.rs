@@ -17,14 +17,14 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::programs::{
     encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
 };
-use facade_base::system::{SYSTEM, System, env_var, same_variable};
+use facade_base::system::{SYSTEM, System, env_var, home_folder_in, same_variable};
 use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
 use facade_kernel::interface::launch::{INSTRUCTIONS_FILE, Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
 use super::tools::hook_command_words;
-use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER, settings_file};
+use super::{Driver, MANAGED_ALIAS, MANAGED_SERVER};
 
 impl Launch for Driver {
     /// The tools, by where the run's `facade` server comes from; the hook at a session's start,
@@ -480,6 +480,16 @@ fn guest_hook(command: &str) -> bool {
     }
 }
 
+/// Locates Muse Code's settings file. Uses `XDG_CONFIG_HOME` if it is an absolute path and
+/// `.config` in the home folder otherwise.
+fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let config = env_var(environment, "XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .or_else(|| Some(home_folder_in(environment)?.join(".config")))?;
+    Some(config.join("muse").join("settings.json"))
+}
+
 /// The person's Muse Code settings, read as Muse Code reads them: an empty object where there is no
 /// settings file, none where it cannot be read.
 fn user_settings(cwd: &Path, environment: &BTreeMap<String, String>) -> Option<Value> {
@@ -766,7 +776,6 @@ mod tests {
     use facade_base::texts::instructions::{Creator, ManagedRun, for_managed};
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
 
-    use super::super::tests::{muse_hook, muse_session_hook, muse_start_hook};
     use super::*;
     use crate::test_support::{
         PERSON, RUN_TOKEN, Server, adds_to_environment, built_in, by_system, choice_args, chosen,
@@ -803,6 +812,31 @@ mod tests {
     fn a_start_is_given_the_tools() {
         let tools = given_tools("muse");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// A Muse Code hook for this run, including the variables Muse Code omits.
+    fn muse_hook(unix_args: &str, windows_args: &str) -> String {
+        by_system(
+            &format!("FACADE_AGENT='a3' '/opt/facade' hook {unix_args} --home '/home/.facade'"),
+            &encoded_powershell(&format!(
+                "$env:FACADE_AGENT='a3'; & '/opt/facade' 'hook' {windows_args} '--home' '/home/.facade'; exit $LASTEXITCODE"
+            )),
+        )
+    }
+
+    fn muse_session_hook() -> String {
+        muse_hook(
+            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse",
+            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse'",
+        )
+    }
+
+    /// The same hook in a run with the tools, which also gives the instructions (START-5).
+    fn muse_start_hook() -> String {
+        muse_hook(
+            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse --instructions",
+            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse' '--instructions'",
+        )
     }
 
     /// START-16, START-5. The `hooks` override configures one `SessionStart` hook, which reports the

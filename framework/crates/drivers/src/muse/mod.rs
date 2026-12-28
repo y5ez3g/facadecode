@@ -5,12 +5,12 @@ mod session;
 mod tools;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use facade_base::model::agent::WaitKind;
 use facade_base::programs::direct_command;
-use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
+use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
@@ -310,20 +310,9 @@ impl<T> NonEmpty<T> {
     }
 }
 
-/// Locates Muse Code's settings file. Uses `XDG_CONFIG_HOME` if it is an absolute path and
-/// `.config` in the home folder otherwise.
-fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let config = env_var(environment, "XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|folder| folder.is_absolute())
-        .or_else(|| Some(home_folder_in(environment)?.join(".config")))?;
-    Some(config.join("muse").join("settings.json"))
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_base::programs::encoded_powershell;
     use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::reading::CliState;
@@ -334,8 +323,8 @@ mod tests {
     use super::*;
     use crate::test_support::recorded;
     use crate::test_support::{
-        breaks_lines_with, built_in, by_system, edited, expected, read_over, read_state,
-        replay_states, wait_on, waits_without_its_composer,
+        breaks_lines_with, built_in, edited, expected, read_over, read_state, wait_on,
+        waits_without_its_composer, written,
     };
 
     /// Muse Code's installer's wrapper starts its selected native version, never another
@@ -521,6 +510,29 @@ mod tests {
             let read = read_state(cli, &recorded::view_of(screen).into());
             assert_eq!(read, Some(state), "{label}");
         }
+    }
+
+    /// The reading after each output record of the daemon screen log `log` from `cases/state`,
+    /// recorded at `cols` by `rows`, with the screen's top row.
+    fn replay_states(cli: &str, log: &str, (cols, rows): (u16, u16)) -> Vec<(String, String)> {
+        let data = std::fs::read(recorded::case(cli, &format!("state/{log}"))).unwrap();
+        let cli = built_in(cli);
+        let mut rest = data
+            .strip_prefix(b"facade screen log\n".as_slice())
+            .unwrap();
+        let mut screen = facade_screen::Screen::new(cols, rows, 0);
+        let mut readings = Vec::new();
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let length = std::str::from_utf8(&rest[..end]).unwrap();
+            let length = length.strip_prefix("output ").unwrap().parse().unwrap();
+            let (bytes, after) = rest[end + 1..].split_at(length);
+            screen.feed(bytes);
+            rest = &after[1..];
+            let view = Frame::from(screen.view());
+            let top = view.rows[0].iter().map(|cell| cell.text()).collect();
+            readings.push((written(read_state(cli, &view)), top));
+        }
+        readings
     }
 
     /// MSG-48: Muse Code 1.4.25 on Windows, 131 columns wide, reasoned about a question. It hung a line
@@ -738,31 +750,6 @@ mod tests {
         let theme = "  ↑↓ move · enter save · esc go back";
         let rows = ["  Theme", "", "⟩ Dark", "  Light", "", theme];
         assert!(wait_on("muse", 80, &rows).is_some());
-    }
-
-    /// A Muse Code hook for this run, including the variables Muse Code omits.
-    pub(super) fn muse_hook(unix_args: &str, windows_args: &str) -> String {
-        by_system(
-            &format!("FACADE_AGENT='a3' '/opt/facade' hook {unix_args} --home '/home/.facade'"),
-            &encoded_powershell(&format!(
-                "$env:FACADE_AGENT='a3'; & '/opt/facade' 'hook' {windows_args} '--home' '/home/.facade'; exit $LASTEXITCODE"
-            )),
-        )
-    }
-
-    pub(super) fn muse_session_hook() -> String {
-        muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse'",
-        )
-    }
-
-    /// The same hook in a run with the tools, which also gives the instructions (START-5).
-    pub(super) fn muse_start_hook() -> String {
-        muse_hook(
-            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse --instructions",
-            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse' '--instructions'",
-        )
     }
 
     #[test]

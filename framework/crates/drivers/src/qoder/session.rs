@@ -13,7 +13,7 @@ use facade_kernel::interface::hooks::hook_transcript;
 use facade_kernel::interface::session::{Reported, Session, SessionChange};
 use serde_json::Value;
 
-use super::{Driver, PROMPT_HOOK, config_dir};
+use super::{Driver, config_dir};
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
@@ -32,6 +32,9 @@ impl Session for Driver {
         conversation(file, folder).map_err(store_error)
     }
 }
+
+/// The hook by which runs that earlier versions started report the session of a submitted prompt.
+const PROMPT_HOOK: &str = "UserPromptSubmit";
 
 /// Returns the main conversation's session ID and transcript path from a [`PROMPT_HOOK`] event.
 /// Ignores subagent prompts, identified by `agent_id`.

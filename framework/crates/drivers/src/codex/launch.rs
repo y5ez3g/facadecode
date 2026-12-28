@@ -517,9 +517,9 @@ mod tests {
     use super::*;
     use crate::test_support::{
         ID, OwnServer, PERSON, RUN_TOKEN, SessionReport, adds_to_environment, built_in,
-        built_in as rule, by_system, choice_args, chosen, given_tools, hook, hooks_word, launch,
-        launch_in, refused, report, reports_its_session, resume, resumes_the_recorded_session,
-        scratch, start, starts_with_report, words, write, yolo_adds,
+        built_in as rule, by_system, choice_args, chosen, given_tools, hook, launch, launch_in,
+        refused, report, reports_its_session, resume, resumes_the_recorded_session, scratch, start,
+        starts_with_report, words, write, yolo_adds,
     };
 
     /// MCP-2. Before loading the tools, Codex shows only the first line of the server's
@@ -557,6 +557,12 @@ mod tests {
     fn a_start_is_given_the_tools() {
         let tools = given_tools("codex");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// The word that sets `hooks` in the CLI's configuration.
+    fn hooks_word(launch: &CommandLine) -> Option<&str> {
+        let mut words = launch.command.iter().map(String::as_str);
+        words.find(|word| word.starts_with("hooks="))
     }
 
     /// START-16. The TOML override sets up a `SessionStart` hook to report the run's session.

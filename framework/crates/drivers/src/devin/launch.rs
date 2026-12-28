@@ -20,10 +20,10 @@ use facade_base::programs::{
 use facade_base::system::{SYSTEM, System, env_var, same_variable};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
+use super::Driver;
 use super::tools::{PROJECT_FILE, add, is_shared, take_out};
-use super::{Driver, object_at};
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -135,6 +135,21 @@ fn read_object(file: &Path) -> Result<Value, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(json!({})),
         Err(error) => Err(format!("Could not read {}: {error}", file.display())),
     }
+}
+
+/// The object at `key` in `value`, added where it is missing; `place` names `value` in an error.
+fn object_at<'a>(
+    value: &'a mut Value,
+    key: &str,
+    place: &str,
+) -> Result<&'a mut Map<String, Value>, String> {
+    value
+        .as_object_mut()
+        .ok_or_else(|| format!("{place} is not an object"))?
+        .entry(key)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| format!("{place} has a {key} value that is not an object"))
 }
 
 /// The `SessionStart` hooks in Devin's `settings`, added where they are missing, which the run's

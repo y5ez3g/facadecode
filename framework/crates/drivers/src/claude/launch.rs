@@ -208,11 +208,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::test_support::{
-        FACADE_MCP, ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER,
-        adds_to_environment, after, built_in as rule, choice_args, chosen, given_tools, hook,
-        in_run, json_of, launch, passed_settings as settings, refused, report, reports_its_session,
-        resume, resumes_the_recorded_session, servers, start, starts_with_report, words, write,
-        yolo_adds,
+        ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER, adds_to_environment,
+        after, built_in as rule, choice_args, chosen, given_tools, hook, in_run, json_of, launch,
+        passed_settings as settings, refused, report, reports_its_session, resume,
+        resumes_the_recorded_session, servers, start, starts_with_report, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -659,6 +658,9 @@ mod tests {
             "the prompt's text stays its own"
         );
     }
+
+    /// A `facade` entry that runs `facade-mcp`, which is Facade Framework's.
+    const FACADE_MCP: &str = r#"{ "command": "/usr/local/bin/facade-mcp", "args": [] }"#;
 
     /// A conflicting `facade` server of the person's own, in any configuration the CLI reads,
     /// leaves the run without Facade Framework's tools, says why, and stays as it is. One that

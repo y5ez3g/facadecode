@@ -16,7 +16,6 @@ use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,21 +64,6 @@ impl Driver {
         let root = named.or_else(|| Some(home_folder_in(environment)?.join(default)))?;
         Some(root.join("devin"))
     }
-}
-
-/// The object at `key` in `value`, added where it is missing; `place` names `value` in an error.
-fn object_at<'a>(
-    value: &'a mut Value,
-    key: &str,
-    place: &str,
-) -> Result<&'a mut Map<String, Value>, String> {
-    value
-        .as_object_mut()
-        .ok_or_else(|| format!("{place} is not an object"))?
-        .entry(key)
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| format!("{place} has a {key} value that is not an object"))
 }
 
 #[cfg(test)]
