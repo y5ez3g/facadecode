@@ -107,8 +107,8 @@ impl StartOrigin {
 pub(crate) struct Started {
     pub(crate) agent: ManagedAgent,
     pub(crate) prompt: Option<facade_base::model::message::Message>,
-    pub(super) result_message_id: Option<String>,
-    pub(super) result_message_machine_id: Option<String>,
+    /// The message that will carry the start's result to its creator.
+    pub(super) result_message: Option<MessageRef>,
     pub(crate) repeated: bool,
 }
 
@@ -317,14 +317,18 @@ impl Control {
     }
 
     fn public_start(&self, started: Started) -> Result<wire::StartResult, ErrorBody> {
+        let (result_message_machine_id, result_message_id) = started
+            .result_message
+            .map(|message| (message.machine_id, message.message_id))
+            .unzip();
         Ok(wire::StartResult {
             agent: self.network.public_agent(started.agent)?,
             prompt: started
                 .prompt
                 .map(|prompt| self.bus.public_message(prompt))
                 .transpose()?,
-            result_message_id: started.result_message_id,
-            result_message_machine_id: started.result_message_machine_id,
+            result_message_id,
+            result_message_machine_id,
             repeated: started.repeated,
             outside_desktop: self.outside_desktop,
         })
@@ -429,11 +433,7 @@ impl Control {
             prompt: kept
                 .prompt
                 .and_then(|number| self.bus.message(&format!("m{number}"))),
-            result_message_machine_id: kept
-                .result
-                .as_ref()
-                .map(|reference| reference.machine_id.clone()),
-            result_message_id: kept.result.map(|reference| reference.message_id),
+            result_message: kept.result,
             repeated: true,
         }))
     }
@@ -491,10 +491,8 @@ impl Control {
                 .await;
         };
         let branch = branch.to_owned();
-        let made = self
-            .locations
-            .create_worktree(Path::new(&destination.cwd), &branch)
-            .await?;
+        let source = Path::new(&destination.cwd);
+        let made = locations::create_worktree(source, &branch, &self.worktree_creations).await?;
         let start = async {
             let destination = Destination {
                 command: configured.command(&made.path, &settings, &args)?,
@@ -754,14 +752,7 @@ impl Control {
                     ..pending_message(sender.clone(), &id, text, None, None)
                 };
                 let owes = creator.is_some();
-                let reserved = args
-                    .result_message_machine_id
-                    .clone()
-                    .zip(args.result_message_id.clone())
-                    .map(|(machine_id, message_id)| MessageRef {
-                        machine_id,
-                        message_id,
-                    });
+                let reserved = args.result_message.clone();
                 api::blocking(move || {
                     store
                         .insert_launch_with_prompt(
@@ -824,7 +815,7 @@ impl Control {
             .and_then(|(prompt, ..)| prompt.watch.clone());
         self.bus.watch_creator(&handle, watch);
         self.follow_run(handle.clone(), events, false);
-        let (prompt, result) = match prompt {
+        let (prompt, result_message) = match prompt {
             Some((prompt, owed, place)) => {
                 let message = prompt.message.clone();
                 tokio::spawn(self.bus.clone().send_start_prompt(handle, prompt, place));
@@ -849,10 +840,7 @@ impl Control {
         Ok(Started {
             agent: info,
             prompt,
-            result_message_machine_id: result
-                .as_ref()
-                .map(|reference| reference.machine_id.clone()),
-            result_message_id: result.map(|reference| reference.message_id),
+            result_message,
             repeated: false,
         })
     }

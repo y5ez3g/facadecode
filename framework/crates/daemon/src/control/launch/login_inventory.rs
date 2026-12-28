@@ -1,6 +1,5 @@
 //! Login defaults for CLI discovery. Launches and explicit environments bypass this snapshot.
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,12 +8,9 @@ use facade_base::model::error::ErrorBody;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-const REFRESH_AFTER: Duration = Duration::from_secs(1);
+use crate::control::launch::LoginContext;
 
-pub(super) struct LoginContext {
-    pub(super) environment: BTreeMap<String, String>,
-    pub(super) home: String,
-}
+const REFRESH_AFTER: Duration = Duration::from_secs(1);
 
 type Probe = Result<Arc<LoginContext>, ErrorBody>;
 
@@ -80,6 +76,8 @@ impl LoginInventory {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use facade_base::model::error::Reason;
     use tokio::sync::oneshot;

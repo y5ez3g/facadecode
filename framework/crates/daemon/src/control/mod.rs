@@ -34,7 +34,7 @@ use crate::bus::Bus;
 use crate::control::guests::Guests;
 #[cfg(unix)]
 use crate::control::launch::LoginInventory;
-use crate::control::locations::Locations;
+use crate::control::locations::Creations;
 use crate::control::start::{SessionKey, StartAnswer};
 use crate::control::startup_slots::StartupSlots;
 use crate::control::stop::StopQueue;
@@ -54,7 +54,7 @@ pub(crate) struct Control {
     startup_slots: Arc<StartupSlots>,
     stops: StopQueue,
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
-    locations: Locations,
+    worktree_creations: Creations,
     guests: Guests,
     #[cfg(unix)]
     login_inventory: LoginInventory,
@@ -76,7 +76,7 @@ impl Control {
             startup_slots: StartupSlots::for_machine(),
             stops: StopQueue::new(),
             claimed_sessions: Mutex::default(),
-            locations: Locations::default(),
+            worktree_creations: Creations::default(),
             guests: Guests::new(records.store().guest_table()),
             #[cfg(unix)]
             login_inventory: LoginInventory::default(),

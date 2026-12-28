@@ -2,34 +2,14 @@
 
 mod worktrees;
 
-pub(super) use worktrees::preflight;
+pub(super) use worktrees::{Creations, create_worktree, preflight};
 
 use std::path::Path;
 
 use facade_base::api_v1::daemon as wire;
 use facade_base::model::error::ErrorBody;
-use facade_base::model::machine::WorkingLocation;
 
 use crate::control::{Control, launch};
-use worktrees::Creations;
-
-/// The worktree creations under way on this machine.
-#[derive(Default)]
-pub(super) struct Locations {
-    creations: Creations,
-}
-
-impl Locations {
-    /// Creates a worktree for a start on this machine. Creations into one `.worktrees` folder
-    /// take turns.
-    pub(super) async fn create_worktree(
-        &self,
-        source: &Path,
-        branch: &str,
-    ) -> Result<WorkingLocation, ErrorBody> {
-        worktrees::create_worktree(source, branch, &self.creations).await
-    }
-}
 
 impl Control {
     /// Lists the locations in `folders` where an agent can start. If `folders` is empty, checks the
@@ -41,10 +21,10 @@ impl Control {
     ) -> Result<Vec<wire::LocationInfo>, ErrorBody> {
         let recent = folders.is_empty();
         if recent {
-            let (_, home) = launch::read_login_environment().await?;
+            let login = launch::read_login_environment().await?;
             let mut stored = self.records.agent_infos();
             stored.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-            folders.push(home);
+            folders.push(login.home);
             for record in stored {
                 if !folders.contains(&record.cwd) && Path::new(&record.cwd).is_dir() {
                     folders.push(record.cwd);

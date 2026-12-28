@@ -46,7 +46,8 @@ use facade_kernel::runtime::{
 };
 use tokio::sync::{OnceCell, broadcast};
 
-use crate::control::{Control, launch};
+use crate::control::Control;
+use crate::control::launch::{self, LoginContext};
 use crate::records::{AgentHandle, AgentRecord, Work, WorkGuard, api, catalog, cli_if_valid, log};
 
 /// The wait before an exit that could not be saved is saved again, doubled each time up to the
@@ -94,8 +95,7 @@ pub(crate) struct RecoveredAgent {
     pub(crate) legacy_relay: Option<ProcessIdentity>,
 }
 
-type LoginEnvironment = (BTreeMap<String, String>, String);
-pub(super) type ResumeLogin = OnceCell<Result<LoginEnvironment, ErrorBody>>;
+pub(super) type ResumeLogin = OnceCell<Result<LoginContext, ErrorBody>>;
 
 enum SessionNameRead {
     /// The committed session ID can reach this task before the actor applies it.
@@ -431,10 +431,10 @@ impl Control {
             let runs = agent.runs().ok()?;
             blocking_in_place(|| runs.environment()).ok().flatten()?
         } else {
-            let (login, _) = self.resume_login(login).await.ok()?;
+            let login = self.resume_login(login).await.ok()?;
             match entry {
-                Some(entry) => entry.environment(login),
-                None => login.clone(),
+                Some(entry) => entry.environment(&login.environment),
+                None => login.environment.clone(),
             }
         };
         let (agent, info) = (agent.clone(), info.clone());
@@ -448,9 +448,9 @@ impl Control {
     pub(super) async fn resume_login<'a>(
         &self,
         login: &'a ResumeLogin,
-    ) -> Result<&'a LoginEnvironment, ErrorBody> {
+    ) -> Result<&'a LoginContext, ErrorBody> {
         login
-            .get_or_init(|| self.launch_context(None, BTreeMap::new()))
+            .get_or_init(|| launch::restored_login_environment(&self.runtime))
             .await
             .as_ref()
             .map_err(Clone::clone)

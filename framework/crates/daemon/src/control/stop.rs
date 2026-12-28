@@ -14,11 +14,10 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::ssh::RemoteStart;
 use facade_base::test_points::pause_for_test;
 use facade_kernel::runtime::StopBy;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 
 use crate::control::Control;
-use crate::control::startup_slots::StartupSlots;
 use crate::network::{
     CallContext, CallProgress, OperationTarget, QueriedAgents, StopNotice, agent_label_of,
     require_person, sender_from,
@@ -27,6 +26,9 @@ use crate::records::api::Cancel;
 use crate::records::{
     AgentHandle, RemovalCause, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, api, log,
 };
+
+/// LIFE-12: how many stops run at once. Starts and resumes have a limit of their own (START-63).
+const STOP_LIMIT: usize = 32;
 
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
@@ -52,14 +54,14 @@ struct Queue {
 
 pub(super) struct StopQueue {
     queue: Mutex<Queue>,
-    slots: Arc<StartupSlots>,
+    slots: Arc<Semaphore>,
 }
 
 impl StopQueue {
     pub(super) fn new() -> Self {
         Self {
             queue: Mutex::default(),
-            slots: StartupSlots::for_stops(),
+            slots: Arc::new(Semaphore::new(STOP_LIMIT)),
         }
     }
 
@@ -135,7 +137,11 @@ impl Control {
                 job.ticket.settle(Ok(ended));
                 continue;
             }
-            let slot = self.stops.slots.acquire_stop().await;
+            let slots = self.stops.slots.clone();
+            let slot = slots
+                .acquire_owned()
+                .await
+                .expect("the stop semaphore stays open");
             let control = self.clone();
             tokio::spawn(async move {
                 let _slot = slot;
@@ -723,7 +729,7 @@ fn failed_item(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{future::poll_fn, task::Poll, time::Duration};
 
     use facade_base::api_v1::{encode_line, keeper};
     use facade_base::model::agent::{
@@ -741,6 +747,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+    use crate::control::startup_slots::StartupWait;
     use crate::test_support::{FIVE_SECONDS, MACHINE, control, exit_with, pixel, run_over};
 
     async fn reads_tools(agent: &AgentHandle, state: ToolsState) {
@@ -870,6 +877,31 @@ mod tests {
         keeper_stop_and_relay_loss(false, false).await;
     }
 
+    #[tokio::test]
+    async fn life_12_at_most_thirty_two_stops_hold_a_place() {
+        let folder = TestFolder::new("stop-slots");
+        let control = control(&folder).await;
+        let slots = &control.stops.slots;
+        let mut held = Vec::new();
+        for _ in 0..32 {
+            held.push(slots.clone().acquire_owned().await.unwrap());
+        }
+        let extra = slots.clone().acquire_owned();
+        tokio::pin!(extra);
+        poll_fn(|cx| {
+            assert!(extra.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        let launch = control
+            .startup_slots
+            .acquire(true, StartupWait::default(), control.records.lifecycle())
+            .await;
+        assert!(launch.is_ok(), "the start pool is independent");
+        drop(held.pop());
+        let _granted = extra.await.unwrap();
+    }
+
     /// DAPI-21: Repeated waits share the queued run's natural exit, even after a new run is installed.
     #[tokio::test]
     async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
@@ -877,7 +909,7 @@ mod tests {
         let control = control(&folder).await;
         let mut permits = Vec::new();
         for _ in 0..32 {
-            permits.push(control.stops.slots.acquire_stop().await);
+            permits.push(control.stops.slots.clone().acquire_owned().await.unwrap());
         }
         let (agent, _cli) = pixel(&control, None, false).await;
         let caller = Caller::Terminal {

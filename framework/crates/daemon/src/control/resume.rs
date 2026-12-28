@@ -73,54 +73,19 @@ struct RestartRequest {
     wait: StartupWait,
 }
 
+/// A resumable agent or saved session as the resume list shows it, and its address here.
 #[derive(Clone)]
-pub(crate) struct ResumeCandidate {
+struct ResumeCandidate {
     address: String,
-    cli: String,
-    folder: String,
-    machine_id: String,
-    session: String,
-    session_selector: Option<String>,
-    agent: Option<AgentRef>,
-    name: Option<String>,
-    stopped: bool,
-    title: Option<String>,
-    session_name: Option<String>,
-    at: Option<String>,
+    listed: wire::ResumeCandidate,
 }
 
 impl ResumeCandidate {
-    pub(crate) fn into_wire(self) -> wire::ResumeCandidate {
-        let agent = self.agent.as_ref().map(api::wire_ref);
-        let target = match &agent {
-            Some(reference) => wire::ResumeTarget::Agent {
-                reference: reference.clone(),
-            },
-            None => wire::ResumeTarget::Session {
-                machine_id: self.machine_id.clone(),
-                cli: self.cli.clone(),
-                session: self.session.clone(),
-                folder: self.folder.clone(),
-            },
-        };
-        wire::ResumeCandidate {
-            target,
-            cli: self.cli,
-            folder: self.folder,
-            machine_id: self.machine_id,
-            session: self.session,
-            session_selector: self.session_selector,
-            agent,
-            name: self.name,
-            stopped: self.stopped,
-            title: self.title,
-            session_name: self.session_name,
-            at: self.at,
-        }
-    }
-
-    fn received(candidate: wire::ResumeCandidate) -> Result<Self, ErrorBody> {
-        let address = match candidate.target {
+    /// Takes a candidate that another machine listed. Its target gives its address here. The
+    /// target this machine passes on is the agent the candidate names, or its session if it names
+    /// none.
+    fn received(mut listed: wire::ResumeCandidate) -> Result<Self, ErrorBody> {
+        let address = match listed.target {
             wire::ResumeTarget::Agent { reference } => api::agent_ref(reference).exact_address(),
             wire::ResumeTarget::Session { cli, session, .. } => format!("{cli}:{session}"),
             wire::ResumeTarget::Selector { .. } => {
@@ -129,20 +94,18 @@ impl ResumeCandidate {
                 ));
             }
         };
-        Ok(Self {
-            address,
-            cli: candidate.cli,
-            folder: candidate.folder,
-            machine_id: candidate.machine_id,
-            session: candidate.session,
-            session_selector: candidate.session_selector,
-            agent: candidate.agent.map(api::agent_ref),
-            name: candidate.name,
-            stopped: candidate.stopped,
-            title: candidate.title,
-            session_name: candidate.session_name,
-            at: candidate.at,
-        })
+        listed.target = match &listed.agent {
+            Some(agent) => wire::ResumeTarget::Agent {
+                reference: agent.clone(),
+            },
+            None => wire::ResumeTarget::Session {
+                machine_id: listed.machine_id.clone(),
+                cli: listed.cli.clone(),
+                session: listed.session.clone(),
+                folder: listed.folder.clone(),
+            },
+        };
+        Ok(Self { address, listed })
     }
 }
 
@@ -245,7 +208,7 @@ impl Control {
                 project_machine_query(row, &visible);
             }
             return Ok(wire::ResumeListResult {
-                items: items.into_iter().map(ResumeCandidate::into_wire).collect(),
+                items: items.into_iter().map(|item| item.listed).collect(),
                 machines: machines.into_iter().map(api::machine_query).collect(),
             });
         }
@@ -263,7 +226,7 @@ impl Control {
                 .collect()
         };
         if reachable && !args.all && args.folder.is_none() {
-            args.folder = Some(launch::read_login_environment().await?.1);
+            args.folder = Some(launch::read_login_environment().await?.home);
         }
         let mut local = self
             .local_resume_candidates(
@@ -305,8 +268,9 @@ impl Control {
                 Ok(items) => {
                     query.status = MachineQueryStatus::Answered;
                     for mut item in items.into_iter().filter(|item| {
-                        item.machine_id == query.machine_id
-                            && (args.all || args.folder.as_deref() == Some(item.folder.as_str()))
+                        item.listed.machine_id == query.machine_id
+                            && (args.all
+                                || args.folder.as_deref() == Some(item.listed.folder.as_str()))
                     }) {
                         self.project_resume_candidate(&mut item, true)?;
                         local.push(item);
@@ -319,10 +283,10 @@ impl Control {
             }
             machines.push(query);
         }
-        local.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.address.cmp(&b.address)));
+        sort_newest_first(&mut local);
         machines.sort_by(|a, b| a.machine_id.cmp(&b.machine_id));
         Ok(wire::ResumeListResult {
-            items: local.into_iter().map(ResumeCandidate::into_wire).collect(),
+            items: local.into_iter().map(|item| item.listed).collect(),
             machines: machines.into_iter().map(api::machine_query).collect(),
         })
     }
@@ -336,10 +300,7 @@ impl Control {
             all: true,
         };
         let records = self.local_resume_candidates(&every, false, false).await?;
-        Ok(records
-            .into_iter()
-            .map(ResumeCandidate::into_wire)
-            .collect())
+        Ok(records.into_iter().map(|item| item.listed).collect())
     }
 
     async fn local_resume_candidates(
@@ -351,7 +312,7 @@ impl Control {
         let login = ResumeLogin::new();
         let folder = match (&args.folder, include_sessions || !args.all) {
             (Some(folder), _) => Some(PathBuf::from(folder)),
-            (None, true) => Some(PathBuf::from(&self.resume_login(&login).await?.1)),
+            (None, true) => Some(PathBuf::from(&self.resume_login(&login).await?.home)),
             (None, false) => None,
         };
         if let Some(folder) = &folder
@@ -411,49 +372,54 @@ impl Control {
             }
             // DAPI-22: use the committed name alongside the details used to check eligibility.
             let info = projection.agent_with_launch(info, launch)?;
-            let reference = api::agent_ref(info.reference);
             items.push(ResumeCandidate {
                 address: info.address,
-                cli: info.cli,
-                folder: info.cwd,
-                machine_id: self.records.machine_id().to_owned(),
-                session,
-                session_selector: None,
-                agent: Some(reference),
-                name: Some(info.name),
-                stopped: stop_pending
-                    || info.state_detail.as_ref().and_then(|detail| detail.how)
-                        == Some(HowEnded::Stopped),
-                title: info.title,
-                session_name: info.session_name,
-                at: match info.exit {
-                    Some(exit) => Some(exit.at),
-                    None => stop_pending.then(facade_base::time::iso_now),
+                listed: wire::ResumeCandidate {
+                    target: wire::ResumeTarget::Agent {
+                        reference: info.reference.clone(),
+                    },
+                    cli: info.cli,
+                    folder: info.cwd,
+                    machine_id: self.records.machine_id().to_owned(),
+                    session,
+                    session_selector: None,
+                    agent: Some(info.reference),
+                    name: Some(info.name),
+                    stopped: stop_pending
+                        || info.state_detail.as_ref().and_then(|detail| detail.how)
+                            == Some(HowEnded::Stopped),
+                    title: info.title,
+                    session_name: info.session_name,
+                    at: match info.exit {
+                        Some(exit) => Some(exit.at),
+                        None => stop_pending.then(facade_base::time::iso_now),
+                    },
                 },
             });
         }
         if let Some(folder) = &folder
             && include_sessions
         {
-            let (environment, _) = self.resume_login(&login).await?;
-            let sessions = self.saved_candidates(folder, environment.clone(), None, true)?;
+            let environment = self.resume_login(&login).await?.environment.clone();
+            let sessions = self.saved_candidates(folder, environment, None, true)?;
             // START-49: even saved sessions already held by an agent count toward collisions.
             let prefixes = saved_session_prefixes(&sessions);
-            let mut listed = BTreeSet::new();
+            let mut seen = BTreeSet::new();
             for (rule, item) in &sessions {
-                let key = (rule.clone(), item.session.clone());
-                if !used.contains(&key) && listed.insert(key) {
+                let key = (rule.clone(), item.listed.session.clone());
+                if !used.contains(&key) && seen.insert(key) {
                     let mut item = item.clone();
-                    item.session_selector = Some(saved_session_selector(&item.session, &prefixes));
+                    let selector = saved_session_selector(&item.listed.session, &prefixes);
+                    item.listed.session_selector = Some(selector);
                     if !include_labels {
-                        item.session_name = None;
+                        item.listed.session_name = None;
                     }
                     self.project_resume_candidate(&mut item, false)?;
                     items.push(item);
                 }
             }
         }
-        items.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.address.cmp(&b.address)));
+        sort_newest_first(&mut items);
         Ok(items)
     }
 
@@ -704,7 +670,7 @@ impl Control {
             let matches: Vec<_> = matching_sessions(&candidates, id, exact_session.is_none())
                 .filter(|(rule, item)| {
                     !held.iter().any(|(held_rule, session, _)| {
-                        held_rule == rule && *session == item.session
+                        held_rule == rule && *session == item.listed.session
                     })
                 })
                 .collect();
@@ -739,6 +705,7 @@ impl Control {
             }
             (Ok(agent), None) => agent,
             (Err(error), Some(session)) if error.data.reason == Reason::NotFound => {
+                let session = session.listed;
                 let origin = StartOrigin {
                     deadline: None,
                     caller: caller.clone(),
@@ -753,7 +720,6 @@ impl Control {
                             cli: session.cli,
                             args: Vec::new(),
                             folder: Some(session.folder),
-
                             worktree: None,
                             model: None,
                             effort: None,
@@ -765,8 +731,7 @@ impl Control {
                             rows: args.rows,
                             colors: args.colors.unwrap_or_default(),
                             call_id: None,
-                            result_message_id: None,
-                            result_message_machine_id: None,
+                            result_message: None,
                             request_id: None,
                         },
                         origin,
@@ -918,10 +883,10 @@ impl Control {
         let mut sessions: Vec<_> = items
             .into_iter()
             .filter(|item| {
-                item.machine_id == id
-                    && item.agent.is_none()
-                    && cli.is_none_or(|cli| cli == item.cli)
-                    && matches_session(&item.session, &session)
+                item.listed.machine_id == id
+                    && item.listed.agent.is_none()
+                    && cli.is_none_or(|cli| cli == item.listed.cli)
+                    && matches_session(&item.listed.session, &session)
             })
             .collect();
         if sessions.len() > 1 || (agent.is_ok() && !sessions.is_empty()) {
@@ -942,12 +907,7 @@ impl Control {
             return Err(error);
         }
         if let Some(session) = sessions.pop() {
-            return Ok(wire::ResumeTarget::Session {
-                machine_id: id.into(),
-                cli: session.cli,
-                session: session.session,
-                folder: session.folder,
-            });
+            return Ok(session.listed.target);
         }
         agent
             .map(|agent| wire::ResumeTarget::Agent {
@@ -1016,10 +976,11 @@ impl Control {
         item: &mut ResumeCandidate,
         remote: bool,
     ) -> Result<(), ErrorBody> {
-        if let Some(agent) = &item.agent {
-            item.address = self.network.agent_address(agent)?;
+        if let Some(agent) = &item.listed.agent {
+            let agent = api::agent_ref(agent.clone());
+            item.address = self.network.agent_address(&agent)?;
         } else if remote {
-            self.network.machine_address_part(&item.machine_id)?;
+            self.network.machine_address_part(&item.listed.machine_id)?;
         }
         Ok(())
     }
@@ -1064,21 +1025,30 @@ impl Control {
                 let options = entry.launch_options(None, None, &[])?;
                 for session in built_in.saved_sessions(folder, &effective, &options.args)? {
                     let folder = session.folder.display().to_string();
+                    let machine_id = self.records.machine_id().to_owned();
                     items.push((
                         built_in.name().to_owned(),
                         ResumeCandidate {
                             address: format!("{}:{}", entry.name, session.id),
-                            cli: entry.name.clone(),
-                            machine_id: self.records.machine_id().to_owned(),
-                            session: session.id,
-                            session_selector: None,
-                            folder,
-                            agent: None,
-                            name: None,
-                            stopped: false,
-                            session_name: session.title.clone(),
-                            title: session.title,
-                            at: session.modified_at.map(facade_base::time::iso_time),
+                            listed: wire::ResumeCandidate {
+                                target: wire::ResumeTarget::Session {
+                                    machine_id: machine_id.clone(),
+                                    cli: entry.name.clone(),
+                                    session: session.id.clone(),
+                                    folder: folder.clone(),
+                                },
+                                cli: entry.name.clone(),
+                                machine_id,
+                                session: session.id,
+                                session_selector: None,
+                                folder,
+                                agent: None,
+                                name: None,
+                                stopped: false,
+                                session_name: session.title.clone(),
+                                title: session.title,
+                                at: session.modified_at.map(facade_base::time::iso_time),
+                            },
                         },
                     ));
                 }
@@ -1279,8 +1249,9 @@ type SavedSessionPrefixes<'a> = HashMap<&'a str, Option<(&'a str, &'a str)>>;
 fn saved_session_prefixes(sessions: &[(String, ResumeCandidate)]) -> SavedSessionPrefixes<'_> {
     let mut prefixes = HashMap::with_capacity(sessions.len());
     for (rule, item) in sessions {
-        if let Some(prefix) = item.session.get(..8) {
-            let identity = Some((rule.as_str(), item.session.as_str()));
+        let session = item.listed.session.as_str();
+        if let Some(prefix) = session.get(..8) {
+            let identity = Some((rule.as_str(), session));
             prefixes
                 .entry(prefix)
                 .and_modify(|unique| {
@@ -1314,8 +1285,9 @@ fn matching_sessions<'a>(
 ) -> impl Iterator<Item = &'a (String, ResumeCandidate)> {
     let mut matched = BTreeSet::new();
     sessions.iter().filter(move |(rule, item)| {
-        (item.session == query || (allow_prefix && matches_session(&item.session, query)))
-            && matched.insert((rule.as_str(), item.session.as_str()))
+        let session = item.listed.session.as_str();
+        (session == query || (allow_prefix && matches_session(session, query)))
+            && matched.insert((rule.as_str(), session))
     })
 }
 
@@ -1325,10 +1297,17 @@ fn matches_session(session: &str, query: &str) -> bool {
 
 fn session_match(candidate: &ResumeCandidate) -> SessionMatch {
     SessionMatch {
-        id: candidate.session.clone(),
-        cli: candidate.cli.clone(),
-        title: candidate.title.clone(),
+        id: candidate.listed.session.clone(),
+        cli: candidate.listed.cli.clone(),
+        title: candidate.listed.title.clone(),
     }
+}
+
+fn sort_newest_first(candidates: &mut [ResumeCandidate]) {
+    candidates.sort_by(|a, b| {
+        let newest = b.listed.at.cmp(&a.listed.at);
+        newest.then_with(|| a.address.cmp(&b.address))
+    });
 }
 
 #[cfg(test)]
@@ -1342,17 +1321,25 @@ mod tests {
                 rule.to_owned(),
                 ResumeCandidate {
                     address: format!("{entry}:{session}"),
-                    cli: entry.to_owned(),
-                    folder: String::new(),
-                    machine_id: String::new(),
-                    session: session.to_owned(),
-                    session_selector: None,
-                    agent: None,
-                    name: None,
-                    stopped: false,
-                    title: None,
-                    session_name: None,
-                    at: None,
+                    listed: wire::ResumeCandidate {
+                        target: wire::ResumeTarget::Session {
+                            machine_id: String::new(),
+                            cli: entry.to_owned(),
+                            session: session.to_owned(),
+                            folder: String::new(),
+                        },
+                        cli: entry.to_owned(),
+                        folder: String::new(),
+                        machine_id: String::new(),
+                        session: session.to_owned(),
+                        session_selector: None,
+                        agent: None,
+                        name: None,
+                        stopped: false,
+                        title: None,
+                        session_name: None,
+                        at: None,
+                    },
                 },
             )
         };
@@ -1392,8 +1379,8 @@ mod tests {
 
         let prefixes = saved_session_prefixes(&sessions);
         for (rule, item) in &sessions {
-            let expected = item
-                .session
+            let session = &item.listed.session;
+            let expected = session
                 .get(..8)
                 .filter(|prefix| {
                     let Some(query) = unqualified_session_id(prefix) else {
@@ -1401,12 +1388,12 @@ mod tests {
                     };
                     let mut matches = matching_sessions(&sessions, &query, true);
                     matches.next().is_some_and(|(matched_rule, matched)| {
-                        matched_rule == rule && matched.session == item.session
+                        matched_rule == rule && matched.listed.session == *session
                     }) && matches.next().is_none()
                 })
-                .unwrap_or(&item.session);
+                .unwrap_or(session);
             assert_eq!(
-                saved_session_selector(&item.session, &prefixes),
+                saved_session_selector(session, &prefixes),
                 expected,
                 "{}",
                 item.address

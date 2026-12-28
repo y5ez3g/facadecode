@@ -17,15 +17,16 @@ use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
+use facade_base::model::message::MessageRef;
 use facade_base::model::terminal::TerminalColors;
 use facade_base::settings::Settings;
 use facade_base::task::blocking_in_place;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
-use facade_kernel::runtime::ProgramRequest;
+use facade_kernel::runtime::{ProgramRequest, Runtime};
 
 use crate::control::Control;
-use crate::records::catalog;
+use crate::records::{api, catalog};
 
 #[cfg(unix)]
 pub(super) use login_inventory::LoginInventory;
@@ -45,6 +46,12 @@ pub(super) fn settings_names() -> Option<Vec<String>> {
         .and_then(|settings| settings.names)
 }
 
+/// This machine's login environment and the user's home folder in it.
+pub(super) struct LoginContext {
+    pub(super) environment: BTreeMap<String, String>,
+    pub(super) home: String,
+}
+
 /// Launch options resolved by the daemon before reserving a run.
 pub(super) struct StartRequest {
     pub(super) cli: String,
@@ -62,8 +69,8 @@ pub(super) struct StartRequest {
     pub(super) rows: u16,
     pub(super) colors: TerminalColors,
     pub(super) call_id: Option<String>,
-    pub(super) result_message_id: Option<String>,
-    pub(super) result_message_machine_id: Option<String>,
+    /// The message reserved on the creator's machine for the result of this start.
+    pub(super) result_message: Option<MessageRef>,
     pub(super) request_id: Option<String>,
 }
 
@@ -246,11 +253,7 @@ impl Control {
             let runtime = self.runtime.clone();
             let login = self
                 .login_inventory
-                .context(async move {
-                    let (mut environment, home) = read_login_environment().await?;
-                    blocking_in_place(|| runtime.restore_environment(&mut environment));
-                    Ok(login_inventory::LoginContext { environment, home })
-                })
+                .context(async move { restored_login_environment(&runtime).await })
                 .await?;
             return Ok(clis_from(
                 &login.environment,
@@ -272,9 +275,13 @@ impl Control {
         let (mut environment, folder) = match (folder, environment.is_empty()) {
             (Some(folder), false) => (environment, folder),
             (folder, empty) => {
-                let (login, home) = read_login_environment().await?;
-                let environment = if empty { login } else { environment };
-                (environment, folder.unwrap_or(home))
+                let login = read_login_environment().await?;
+                let environment = if empty {
+                    login.environment
+                } else {
+                    environment
+                };
+                (environment, folder.unwrap_or(login.home))
             }
         };
         blocking_in_place(|| self.runtime.restore_environment(&mut environment));
@@ -282,10 +289,19 @@ impl Control {
     }
 }
 
+/// The login environment as [`Control::launch_context`] gives it to a launch that brings neither a
+/// folder nor an environment.
+pub(super) async fn restored_login_environment(
+    runtime: &Runtime,
+) -> Result<LoginContext, ErrorBody> {
+    let mut login = read_login_environment().await?;
+    blocking_in_place(|| runtime.restore_environment(&mut login.environment));
+    Ok(login)
+}
+
 /// Reads this machine's login environment and the user's home folder.
-pub(super) async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), ErrorBody>
-{
-    let env = facade_base::system::login_environment(Duration::from_secs(3))
+pub(super) async fn read_login_environment() -> Result<LoginContext, ErrorBody> {
+    let environment = facade_base::system::login_environment(Duration::from_secs(3))
         .await
         .map_err(|error| {
             ErrorBody::new(
@@ -293,7 +309,7 @@ pub(super) async fn read_login_environment() -> Result<(BTreeMap<String, String>
                 format!("Could not read this machine's login environment: {error:#}"),
             )
         })?;
-    let home = facade_base::system::home_folder_in(&env)
+    let home = facade_base::system::home_folder_in(&environment)
         .and_then(|path| path.into_os_string().into_string().ok())
         .ok_or_else(|| {
             ErrorBody::new(
@@ -301,7 +317,7 @@ pub(super) async fn read_login_environment() -> Result<(BTreeMap<String, String>
                 "This machine's login environment has no user home folder",
             )
         })?;
-    Ok((env, home))
+    Ok(LoginContext { environment, home })
 }
 
 /// The CLIs a start with `environment` can run in `folder` (SET-5, SET-9, SET-13, SET-17, SEC-45): the settings
@@ -388,8 +404,7 @@ pub(super) fn start_args(
         colors,
         call_id: args.call_id,
         request_id: args.request_id,
-        result_message_id: result.as_ref().map(|result| result.message_id.clone()),
-        result_message_machine_id: result.map(|result| result.machine_id),
+        result_message: result.map(api::message_ref),
     }
 }
 

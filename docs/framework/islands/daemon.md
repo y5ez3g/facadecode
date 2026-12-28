@@ -259,10 +259,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 - A launch holds a startup slot from admission until its agent's actor settles startup (START-63). The daemon passes the
   slot in with the `LaunchRequest`, and the actor drops it. People queue on the machine where the CLI will run. A model
   gets a full-capacity refusal before worktree or launch preparation. Recovery counts the launches it takes back.
-- Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
-  mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
-  or failure. The Shell and MCP can act on the complete admission result while the holder continues
-  the stop. The `agents` watch shows the run ended by the stop at once, so the editor closes its card
+- Each holder queues stop requests in memory and dispatches them in admission order. Stops use their
+  own pool of 32 slots (LIFE-12). Starts and resumes share a separate pool (START-63). A stop owns
+  its run generation and its slot through exit or failure. The Shell and MCP can act on the complete
+  admission result while the holder continues the stop. The `agents` watch shows the run ended by the stop at once, so the editor closes its card
   and tab; the editor's list and inspection keep the actual run state for Pins (DAPI-13). Its explicit
   Stop Agent command waits for the final response. On window close it waits within the host's shared
   shutdown allowance for the complete admission result, final result or refusal for the same request
