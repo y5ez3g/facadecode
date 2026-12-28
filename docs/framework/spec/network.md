@@ -444,6 +444,21 @@ Code: `framework/crates/base/src/bootstrap/ssh/mod.rs` `bootstrap_action()`, `fr
 - No comparison of operation lists between builds (`framework/crates/base/src/protocol/api_v1/daemon/mod.rs`
   `decode_hello_result()`).
 
+Known limits (LIFE-44, SEC-33, SEC-36, SEC-37):
+
+- A manually configured `facade-mcp` cannot connect to a running daemon if `FACADE_HOME` points to the
+  same folder through a different path. The same applies to `facade machine serve` if the path given to
+  `facade machine add --home` differs from the path the remote daemon uses. For example, `/tmp/facade` and
+  `/private/tmp/facade` on macOS can refer to the same folder. Use the exact path the daemon started with. Other
+  commands and agents started by Facade Framework are unaffected (LIFE-44). We found this by reading the code and
+  have not seen it in use.
+- On Windows, `facade machine add --bidirectional` and `facade machine remove --bidirectional` wait for someone to
+  answer the Windows permission prompt. There is no time limit. If no one can see the prompt, as can happen over SSH,
+  press Ctrl+C and run the command again from an Administrator terminal.
+- If someone adds a machine again while `facade machine remove` is still contacting it, the removal deletes the new
+  connection too. With `--bidirectional`, it also removes the new key. Wait for the removal to finish, then add the
+  machine again. We found this by reading the code and have not seen it in use.
+
 ## Reference
 
 ### Rules

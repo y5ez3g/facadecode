@@ -379,6 +379,8 @@ Known limits of stopping a CLI's processes (LIFE-16):
   or crashes without a stop request, that keeper does not stop the processes the CLI started.
 - On Windows, if a CLI's version check takes longer than 2 seconds at startup, Facade Framework stops only the
   command that checks the version. Processes started by that command can keep running.
+- On macOS, if a CLI exits on its own just as the keeper tries to stop it, the keeper may log the warning
+  `could not send SIGKILL: Operation not permitted (os error 1)`. The CLI and its processes have already ended.
 
 Known limit after a failed startup (LIFE-49):
 
@@ -386,6 +388,20 @@ Known limit after a failed startup (LIFE-49):
   Facade home and its daemon fails to start, the command usually waits 75 seconds before reporting the error. This
   extra delay does not affect the `facade` command on `PATH`, older versions of Facade Extension or relays that were
   already running before the upgrade.
+
+Known limits during agent starts, resumes and upgrades (LIFE-24, LIFE-42, LIFE-43).
+We found the first two cases by reading the code and have not seen either in use.
+
+- If an agent calls `start_agent` and its MCP connection closes before the keeper replies, the new agent's CLI can keep
+  running even though the new agent never appears in the list. A person cannot see, stop or remove that agent through
+  Facade Framework. The daemon stops the CLI when it next connects to a keeper or restarts. The keeper usually replies
+  within a few milliseconds.
+- If a resume times out after 10 seconds and the person immediately tries again, the agent can appear to have ended
+  while its new CLI is still running. This can happen if the daemon receives the exit notice for the first CLI while
+  waiting for the keeper to answer the second request.
+- During an upgrade, the old daemon usually exits less than 0.2 seconds after the launchers switch to the new build. If
+  the keeper crashes in that interval, the old daemon can exit before the replacement keeper takes over the terminals.
+  In that case, all running agents end. We killed the keeper at that point in three tests and saw this every time.
 
 ## Reference
 

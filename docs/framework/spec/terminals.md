@@ -201,6 +201,8 @@ mode it used earlier in the same run. The rest of the message retains its transp
 - Keys typed while Attach was disconnected are never replayed.
 - The daemon stays silent for missing colors, OSC 4 indices above 15, OSC 13 to 19, the kitty keyboard query and ENQ.
 - No scrollback for a CLI's alternate screen; the wheel there becomes arrow keys.
+- If a CLI asks for the cursor position and then sends an OSC 7501 query in the same synchronized update,
+  the reply to the OSC 7501 query arrives first. We found this by reading the code and have not seen it in use.
 - No F-keys, Insert or Alt combinations through `facade type -k` and `press_keys`.
 - The daemon sends no signal to make a CLI repaint; it only changes the terminal's size.
 - Query replies get no queue of their own: they share the CLI's 1 MiB of waiting input, and a batch that does not
