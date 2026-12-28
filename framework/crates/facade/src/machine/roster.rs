@@ -16,7 +16,7 @@ use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
 use crate::errors::{about_machine, repair_command};
-use crate::{single_line, table};
+use crate::output::{println_or_end, single_line, table};
 
 use super::{
     RevocationFailure, machine_command_tip, print_removed, report_unrevoked,

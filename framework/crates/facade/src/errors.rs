@@ -29,7 +29,7 @@ use facade_base::model::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::single_line;
+use crate::output::single_line;
 
 /// The service's refusal of a machine reference that names no machine.
 const NO_MACHINE: &str = "No machine matches that address";
@@ -302,7 +302,7 @@ fn connection_failed(machine: &str, detail: &str, unreached: Option<Unreached>) 
 }
 
 fn candidate_rows(rows: &[Vec<String>]) -> String {
-    let table = crate::table(&["", "", ""], rows);
+    let table = crate::output::table(&["", "", ""], rows);
     table
         .lines()
         .skip(1)

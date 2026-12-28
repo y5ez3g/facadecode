@@ -9,7 +9,7 @@ use anyhow::{Context, anyhow, bail, ensure};
 use facade_base::api_v1::daemon::AgentLabel;
 use facade_base::{install, paths};
 
-use crate::single_line;
+use crate::output::{println_or_end, single_line};
 
 pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
     let home = paths::facade_home()?;

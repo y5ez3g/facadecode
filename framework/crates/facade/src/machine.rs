@@ -25,8 +25,9 @@ use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
 use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
 use serde::Deserialize;
 
+use crate::cli::{MachineAction, ServeArgs, SshTarget};
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
-use crate::{MachineAction, ServeArgs, SshTarget, single_line};
+use crate::output::{println_or_end, single_line};
 
 mod admin;
 mod roster;
@@ -1229,7 +1230,7 @@ impl SshDiagnostics {
         if http_status.is_some() {
             self.installer_http_status = http_status;
         }
-        self.last = crate::single_line(line);
+        self.last = single_line(line);
     }
 
     fn reason(self, status: ExitStatus) -> String {

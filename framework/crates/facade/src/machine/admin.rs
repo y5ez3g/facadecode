@@ -27,7 +27,9 @@ use super::{
     reconnect_tip, removed_route, revoke_key, revoke_key_with_permission, save_ssh, saved_login,
     ssh_destination, ssh_reason,
 };
-use crate::{SshTarget, single_line};
+
+use crate::cli::SshTarget;
+use crate::output::{println_or_end, single_line};
 
 type Connect<'a> = dyn Fn() -> anyhow::Result<DaemonClient> + 'a;
 
@@ -1283,7 +1285,7 @@ fn removal_there(
 #[cfg(test)]
 mod tests {
     use super::{Reply, ReturnReceipt, TrustCleanup, return_diagnostic, return_failure};
-    use crate::SshTarget;
+    use crate::cli::SshTarget;
     use facade_base::ssh::HostTrustCleanupUnconfirmed;
     use serde_json::json;
 

@@ -22,6 +22,7 @@ use facade_base::test_points;
 use facade_base::{install, startup};
 
 use crate::errors::{self, Problem, ServeFailure};
+use crate::output::println_or_end;
 
 /// The wait for the initial connection, including time to start the daemon.
 const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

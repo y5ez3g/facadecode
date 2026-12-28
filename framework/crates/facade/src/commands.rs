@@ -26,10 +26,12 @@ use facade_base::model::{
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
+use crate::cli::StartOptions;
 use crate::errors::{self, AgentCommand, Problem};
-use crate::{
-    ExitText, LaunchConsole, Opening, Shown, StartOptions, agent_address, roster_table, single_line,
+use crate::output::{
+    ExitText, agent_address, print_or_end, println_or_end, roster_table, single_line,
 };
+use crate::{LaunchConsole, Opening, Shown};
 
 const ROSTER_COLUMNS: [&str; 8] = [
     "Name",

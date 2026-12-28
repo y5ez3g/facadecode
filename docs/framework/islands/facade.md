@@ -116,9 +116,10 @@ that paste with Enter.
 `main.rs` parses arguments, opens a connection when the operation needs one, and passes it to the command handler.
 `daemon_client.rs` prints project restore warnings from the local Terminal hello to standard error (SHELL-7, DAPI-8).
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
-stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, and `errors.rs`
-adds Shell guidance to Facade Framework's diagnostics. It takes a start's missing program from the
-error's `program_not_on_path` and the advice for a machine it could not reach from `unreached`.
+stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, `output.rs` prints
+results and formats tables, and `errors.rs` adds Shell guidance to Facade Framework's diagnostics. It takes a start's
+missing program from the error's `program_not_on_path` and the advice for a machine it could not reach from
+`unreached`.
 An explicit configured path that cannot run is described as unable to run, preserving the distinction
 from a program missing on PATH.
 
@@ -406,8 +407,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
 ### Change guide
 
 - **Files.** `framework/crates/facade/src/`: `main.rs` (dispatch), `cli.rs` (syntax), `help.rs` (pages and examples),
-  `errors.rs` (Shell guidance), `commands.rs`, `attach.rs` and `attach/`, `hooks.rs`, `machine.rs`,
-  `daemon_client.rs` and `upgrade.rs`.
+  `output.rs` (command output and table formatting), `errors.rs` (Shell guidance), `commands.rs`, `attach.rs` and
+  `attach/`, `hooks.rs`, `machine.rs`, `daemon_client.rs` and `upgrade.rs`.
 - **Tests.** `cargo test --locked -p facade` and the scenarios
   `cargo test --locked -p facade-scenarios --test cli --test commands` from `framework/`; Attach changes also run
   `--test 'attach*'`. A change to what a person sees or types needs real-terminal acceptance as

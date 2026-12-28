@@ -46,6 +46,8 @@ use facade_kernel::interface::launch::INSTRUCTIONS_FILE;
 use facade_kernel::interface::session::{SESSION_FILE, SessionChange};
 use serde_json::Value;
 
+use crate::output::print_or_end;
+
 /// The most hook input read.
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 /// How long a hook waits for the end of its input.

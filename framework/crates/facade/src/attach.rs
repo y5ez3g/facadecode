@@ -29,9 +29,10 @@ use facade_base::{base64, clipboard, console, system, test_points};
 use facade_screen::{ParsedOutput, Screen, SelectionView};
 use unicode_width::UnicodeWidthChar;
 
+use crate::Opening;
 use crate::daemon_client::{ConnectFailure, Reconnect};
 use crate::errors::{AgentCommand, agent_failed, agent_label, cause, machine_query_detail};
-use crate::{ExitText, Opening, agent_address, single_line};
+use crate::output::{ExitText, agent_address, console_size, single_line};
 
 mod mouse;
 mod palette;
@@ -71,12 +72,6 @@ const ORDINARY_CURSOR_KEYS: &[u8] = b"\x1b[?1l";
 
 /// Owns terminal modes and serializes display writes with terminal handback.
 static TERMINAL: Mutex<Display> = Mutex::new(Display::new());
-
-/// The person's terminal size, when both dimensions are nonzero.
-pub(crate) fn console_size() -> Option<(u16, u16)> {
-    let (cols, rows) = crossterm::terminal::size().ok()?;
-    (cols > 0 && rows > 0).then_some((cols, rows))
-}
 
 /// Prints a shell line with the newline needed by the current console mode.
 pub(crate) fn write_console_warning(args: std::fmt::Arguments<'_>) {
