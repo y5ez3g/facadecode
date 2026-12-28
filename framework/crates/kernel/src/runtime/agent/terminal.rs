@@ -1182,7 +1182,7 @@ mod tests {
 
     use super::*;
     use crate::runtime::agent::typist::Typist;
-    use crate::runtime::ledger::tests::messages;
+    use crate::runtime::test_support::ledger::messages;
 
     fn opened() -> (Terminal, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();

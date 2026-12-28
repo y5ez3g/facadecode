@@ -11,8 +11,6 @@ use facade_kernel::interface::input_box::{CardRead, Shape};
 use facade_kernel::interface::reading::Frame;
 use tokio::time::Instant;
 
-use super::person::{SinceEnter, TypedLine};
-
 /// MSG-60. The most characters of a person's line the card keeps, counted as Unicode code points.
 pub(super) const CARD_CHARS: usize = 256;
 
@@ -20,14 +18,15 @@ pub(super) const CARD_CHARS: usize = 256;
 const LEARN_WITHIN: Duration = Duration::from_secs(4);
 
 /// MSG-58. What the box showed in a frame, for a line after its Enter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Showed {
     /// No box, a question, or a frame the reader did not read.
     Nothing,
     /// The box read empty.
     Empty,
-    /// The box showed a line.
-    Line,
+    /// The text of the line for the card, or `None` if the box still shows the same text as before
+    /// the line's first keystroke.
+    Line(Option<String>),
 }
 
 /// MSG-60. What the box showed of the person's line in the last complete frame.
@@ -156,22 +155,23 @@ impl CardReader {
         (started, line.filter(|_| started))
     }
 
-    /// MSG-58, MSG-60, MSG-61. A complete frame that no synchronized update may still change:
-    /// learns the box where no message stored one, reads the box, and gives a line whose Enter came
-    /// before the CLI drew it what the box shows. A frame of a question learns nothing and shows
-    /// nothing of the box, and one with no box leaves what the box showed last as it was: either
-    /// leaves an Enter before the next frame no line to take.
+    /// MSG-58, MSG-60, MSG-61. Reads the input box in a complete frame that no synchronized update
+    /// can still change. If no message has stored a box, the reader can learn its shape from the
+    /// person's typing. `line` indicates whether a line is awaiting confirmation after Enter. The
+    /// reader never learns a box from a frame that shows a question. If the frame shows a question
+    /// or no box, the reader retains the previous text but returns `Showed::Nothing`. If the person
+    /// then presses Enter before the next frame, the card records no line.
     pub(super) fn frame(
         &mut self,
         stored: Option<&Shape>,
         view: &Frame,
-        line: Option<&mut TypedLine>,
+        line: bool,
         question: bool,
     ) -> Showed {
         // MSG-61. The frame before a line's first key serves until the line ends: after its Enter,
         // until the frames tell what the CLI did with it.
         if stored.is_some()
-            || !self.started && line.is_none()
+            || !self.started && !line
             || self
                 .before
                 .as_ref()
@@ -202,13 +202,7 @@ impl CardReader {
             }
             CardRead::Line { text, cut } => {
                 self.shown.see(Some((text, cut)));
-                if let Some(line) = line.filter(|line| line.since == SinceEnter::Drawing)
-                    && let Some(draft) = self.shown.line_since(&self.base)
-                {
-                    line.draft = Some(draft);
-                    line.drafted = true;
-                }
-                Showed::Line
+                Showed::Line(self.shown.line_since(&self.base))
             }
         }
     }

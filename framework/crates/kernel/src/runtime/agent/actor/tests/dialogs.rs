@@ -1998,12 +1998,13 @@ async fn muse_active_question_survives_replay(
     assert_eq!(old.state.native_wait(), Some(WaitKind::Question));
     let kept = serde_json::from_slice(&serde_json::to_vec(&old.state.kept()).unwrap()).unwrap();
     old.screen_mut().finish().await;
-    let replayed = crate::runtime::agent::screen::recover_after_clean_end(
+    let replayed = crate::runtime::agent::screen::recover_screen(
         &before,
         &old.id,
+        None,
         Some((80, 24)),
+        true,
         &|| {},
-        false,
     );
     assert!(replayed.log.is_some());
     assert_eq!(replayed.screen.is_drawing(), open_sync);

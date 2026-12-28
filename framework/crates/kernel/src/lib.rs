@@ -12,3 +12,5 @@ extern crate self as facade_kernel;
 pub mod interface;
 #[cfg(not(test))]
 pub mod runtime;
+#[cfg(test)]
+mod test_support;

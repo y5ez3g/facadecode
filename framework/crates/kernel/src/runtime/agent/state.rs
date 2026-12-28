@@ -1043,28 +1043,32 @@ fn reported(report: StatusReport) -> Option<EvidenceState> {
 }
 
 /// Returns the facts file within an agent's screen folder.
-pub fn state_file(screen: &Path) -> PathBuf {
-    screen.join("state")
+pub(super) fn state_file(folder: &Path) -> PathBuf {
+    folder.join("state")
 }
 
-/// Loads saved facts, logging unreadable contents and returning empty facts on failure.
-pub fn read_kept(file: &Path) -> Kept {
-    let loaded = std::fs::read(file)
-        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other));
-    match loaded {
-        Ok(facts) => facts,
-        Err(error) => {
-            if error.kind() != io::ErrorKind::NotFound {
-                facade_base::log::write(
-                    "daemon",
-                    "warn",
-                    &format!(
-                        "{} cannot be read, so the agent's state starts anew: {error}",
-                        file.display()
-                    ),
-                );
+impl Kept {
+    /// Reads the agent's saved state from its screen folder. Returns the defaults if the file is
+    /// missing or unreadable. Logs a warning only if the file is unreadable.
+    pub fn read(folder: &Path) -> Kept {
+        let file = state_file(folder);
+        let loaded = std::fs::read(&file)
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other));
+        match loaded {
+            Ok(facts) => facts,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    facade_base::log::write(
+                        "daemon",
+                        "warn",
+                        &format!(
+                            "{} cannot be read, so the agent's state starts anew: {error}",
+                            file.display()
+                        ),
+                    );
+                }
+                Kept::default()
             }
-            Kept::default()
         }
     }
 }
@@ -2995,7 +2999,7 @@ mod tests {
     async fn the_newest_facts_are_kept_privately_and_an_unreadable_file_starts_anew() {
         let dir = facade_base::test_support::TestFolder::new("state-kept");
         let file = state_file(&dir);
-        assert_eq!(read_kept(&file), Kept::default(), "no file keeps nothing");
+        assert_eq!(Kept::read(&dir), Kept::default(), "no file keeps nothing");
         let (kept, changes) = watch::channel(Kept::default());
         let keeping = tokio::spawn(keep(file.clone(), changes));
         for text in ["one", "two", "three"] {
@@ -3013,19 +3017,19 @@ mod tests {
         drop(kept);
         keeping.await.unwrap();
         assert_eq!(
-            read_kept(&file).said.map(|said| said.text).as_deref(),
+            Kept::read(&dir).said.map(|said| said.text).as_deref(),
             Some("three"),
             "the newest change is written last"
         );
         assert!(facade_base::test_support::is_private(&file).unwrap());
         std::fs::write(&file, "{").unwrap();
-        assert_eq!(read_kept(&file), Kept::default());
+        assert_eq!(Kept::read(&dir), Kept::default());
         let (kept, changes) = watch::channel(Kept::new_run(ToolsGiven::Injected));
         let keeping = tokio::spawn(keep(file.clone(), changes));
         drop(kept);
         keeping.await.unwrap();
         assert_eq!(
-            read_kept(&file).tools,
+            Kept::read(&dir).tools,
             ToolsGiven::Injected,
             "the facts a run starts with are kept before anything changes"
         );

@@ -885,7 +885,7 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     let state = StateStart {
         trust_note: None,
         tools_config: None,
-        file: crate::runtime::agent::state::state_file(&dir),
+        folder: dir.clone(),
         kept: Kept::new_run(ToolsGiven::Injected),
         keeper_stopping: false,
         started: Instant::now(),
@@ -901,6 +901,7 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         untouched_input: false,
         rule: None,
         captures: false,
+        allow_auto_trust: false,
         launch_command: None,
         deliveries: messages().0.delivery_handle(),
         state,
@@ -939,7 +940,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let state = StateStart {
         trust_note: None,
         tools_config: None,
-        file: crate::runtime::agent::state::state_file(&dir),
+        folder: dir.clone(),
         kept: Kept::new_run(ToolsGiven::Injected),
         keeper_stopping: false,
         started: Instant::now(),
@@ -956,6 +957,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         untouched_input: false,
         rule: Some("fake".into()),
         captures: false,
+        allow_auto_trust: false,
         launch_command: None,
         deliveries: post.delivery_handle(),
         state,

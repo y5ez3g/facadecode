@@ -449,7 +449,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::interface::catalog::tests::catalog;
+    use crate::test_support::catalog;
 
     const PLAIN: Modes = Modes {
         bracketed_paste: false,

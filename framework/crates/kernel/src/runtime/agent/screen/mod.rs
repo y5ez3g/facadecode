@@ -21,7 +21,8 @@ use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
 use codec::*;
 use disk::*;
-pub use recovery::{load, recover, recover_after_clean_end, saved_size};
+use recovery::recover;
+pub use recovery::{load, recover_screen, saved_size};
 
 /// The most bytes one feed takes; used to bound a complete disk record.
 pub(crate) const MAX_FEED_BYTES: usize = 64 * 1024;
@@ -216,9 +217,9 @@ impl ScreenLog {
         output.write_all(data)
     }
     fn append(&mut self, record: &[u8]) {
-        if self.file.is_none() {
+        let Some(file) = &mut self.file else {
             return;
-        }
+        };
         let length = self.log_bytes + record.len() as u64;
         let result = if length > MAX_LOG_BYTES {
             Err(format!(
@@ -227,7 +228,7 @@ impl ScreenLog {
                 MAX_LOG_BYTES / (1024 * 1024)
             ))
         } else {
-            Self::write_record(self.file.as_mut().unwrap(), record)
+            Self::write_record(file, record)
                 .map_err(|e| format!("could not write screen log {}: {e}", self.generation))
         };
         match result {

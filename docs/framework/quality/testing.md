@@ -277,7 +277,7 @@ The stress test is `facade-stress`; [framework/README](../../../framework/README
 
 | What | Where |
 | --- | --- |
-| Shared test helpers for a crate | `framework/crates/<crate>/src/test_support.rs`; for the kernel, `framework/crates/kernel/src/runtime/test_support.rs` |
+| Shared test helpers for a crate | `framework/crates/<crate>/src/test_support.rs` and, for the kernel's `runtime` module, `framework/crates/kernel/src/runtime/test_support.rs` |
 | Scenario helpers and golden files | `framework/tests/src/` contains helpers for homes, terminals, machines, MCP and providers. Modules such as `builds` group helpers for related scenarios, including installation and takeover. Golden files are in `framework/tests/golden/`. |
 | The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/crates/drivers/src/fake/fake.json`, which the build includes when debug assertions are enabled or the `perf` feature is on |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |

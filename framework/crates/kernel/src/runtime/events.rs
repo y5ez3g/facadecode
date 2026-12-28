@@ -7,7 +7,9 @@ use facade_base::model::agent::Stopper;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use tokio::sync::{mpsc, oneshot};
 
-use super::RunId;
+/// One run of an agent, while one daemon runs. It tells only whether two are the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RunId(pub(super) u64);
 
 /// One report of a run.
 #[derive(Debug)]

@@ -731,7 +731,7 @@ mod tests {
 
     use super::*;
     use crate::interface::catalog::Registration;
-    use crate::interface::catalog::tests::catalog;
+    use crate::test_support::catalog;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

@@ -98,8 +98,8 @@ A run reports six events:
     record.
   - `reserve_start() -> StartReservation` counts a start from then on.
     `StartReservation::start(id, LaunchRequest) -> Started` waits up to 10 seconds for a ready keeper. `LaunchRequest`
-    says what the run is to be: its checked program, the session, YOLO, the instructions, the size and colors, and its
-    `StartSlot`.
+    contains a `RunRequest` with the checked program, the optional session to resume, the YOLO setting and the
+    instructions for the CLI. The outer `LaunchRequest` holds the terminal size and colors along with a `StartSlot`.
   - `Started::install()` and `Recovered::install(SavedRun)` give an `Installed`. `SavedRun` adds the session, the launch
     command, the relay credential and the startup slot that the daemon's records hold. `RecoveredFacts` says whether the
     run is running, still has output to read or ended, and how its session differs from the recorded one.
@@ -126,7 +126,7 @@ A run reports six events:
     launch added. `Runtime::restore_environment(env)` takes that out of an environment that comes from a shell inside a
     run.
   - `Runtime::check_version(ResolvedProgram, left) -> CheckedProgram` refuses a CLI version that its driver does not
-    support (START-68). `LaunchRequest` takes only a `CheckedProgram`, so no start or resume goes unchecked.
+    support (START-68). `RunRequest` takes only a `CheckedProgram`, so no start or resume goes unchecked.
   - `busy()` says why the daemon may not exit, as a `Busy`. `writing_screens()` says whether a screen is being written.
     `close()` waits until none is and every ended run is let go.
 
@@ -150,8 +150,8 @@ A run reports six events:
     then `serve_keeper()`.
   - Before a start: `restore_environment(env)`, `environment_for_child(id, cli)`, `check_version(..)`.
   - A launch, in this order: `reserve_start() -> Reservation`; for a resume,
-    `session_to_resume(id, &LaunchRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
-    run is let go; `prepare(id, &LaunchRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;
+    `session_to_resume(id, &RunRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
+    run is let go; `prepare(id, &RunRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;
     `write_files(id, &mut prepared)`; and `start(reservation, id, number, &prepared, size, RunLinks)`. `StartedRun`
     returns the process identity, the terminal and the optional digest of the relay credential.
     `take_back_files(id, first)` undoes `write_files` for a run that did not start.
@@ -161,7 +161,8 @@ A run reports six events:
     was asked); `stop_in_progress(id, run)`; `creator_stopped(id, process)`, from the keeper's receipt; `holds_ended()`;
     `release(id)`; `retire_files(id)`, once the last session is read or a daemon starts and finds the agent ended;
     `abandon(id)`; `remove(id)`; `remove_folders(id)`.
-  - Sessions: `session_report_path(id)`, `read_session(id)`, `captures(id)`. `runtime` starts a `Follower` for each
+  - Sessions: `session_report_path(id)`, `captures(id)` and `session_update(id, recorded) -> SessionUpdate`. The last
+    method compares the session ID reported by the CLI with `recorded`. `runtime` starts a `Follower` for each
     installed run whose CLI reports its session.
   - Recovery: `take_back(&HeldAgent) -> PtyMaster`, `register_recovered(..)`, `restore_credential(..)`,
     `take_keeper_only(HeldAgent, KeeperOnly::{Unreadable, NoRecord})`, `delete_folders_without_records(&kept)`,
@@ -271,10 +272,10 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 - **Never does:** touch the registry or the keeper; save a session itself.
 - **Interface** (runs only): `ProgramRequest::resolve`, `Preparation::new(home, Arc<HeldPrograms>)`,
   `restore_environment`, `creator_environment`, `check_version`, `session_to_resume`,
-  `prepare(id, &LaunchRequest) -> Result<PreparedRun, ErrorBody>`,
+  `prepare(id, &RunRequest) -> Result<PreparedRun, ErrorBody>`,
   `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
   `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
-  `session_report_path`, `read_session`, `launch_notes`, `captures`; the type `RunFiles`. For
+  `session_report_path`, `session_update`, `launch_notes`, `captures`; the type `RunFiles`. For
   `runtime`: `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and
   `finished()`, where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate
   `before-placed-retire` is passed only when a run that used a 0.0.1 plugin lets go of it.

@@ -421,12 +421,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::catalog::tests::profile_json;
     use crate::interface::catalog::{Program, Registration};
     use crate::interface::launch::Launch;
     use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::{HookOutcome, Session};
+    use crate::test_support::profile_json;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

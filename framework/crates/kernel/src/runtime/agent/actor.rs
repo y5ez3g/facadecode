@@ -6,7 +6,6 @@
 //! and only here are its changes reported: at once for a start, an exit and a CLI that waits for
 //! the person or reports an error, otherwise batched.
 
-use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,16 +33,16 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::card::{CardReader, Showed};
+use super::enter::{EnterFrame, SentEnters, TypedLine};
 use super::frames::Frames;
 use super::glyph::Glyph;
 use super::person::{
-    ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN, HeldEnter, KeyOffset, PersonInput,
-    PersonKeys, SinceEnter, Submitting, TypedLine,
+    ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN, HeldEnter, KeyOffset, PersonInput, PersonKeys,
 };
 use super::readiness::{Press, Readiness, StartView};
 use super::screen::LoggedScreen;
 use super::startup_diagnostic::StartupDiagnostic;
-use super::state::{Kept, StateTracker, UnknownHold, Viewing, keep};
+use super::state::{Kept, StateTracker, UnknownHold, Viewing, keep, state_file};
 use super::terminal::{
     CheckedInput, DeliveryInput, MAX_READ_BYTES, Terminal, TerminalEvent, TerminalWait,
 };
@@ -52,10 +51,10 @@ use super::typist::{BoxWrites, DeliveryWrite, InputObservation, MessageTyping, T
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
     ActorStart, AgentCommand, FIRST_RUN, Input, InputRejection, Inspection, MAX_INPUT_BYTES,
-    ScreenStart, Shared, StartSlot, Submission, ToolsConnections, Trouble,
+    ScreenStart, Shared, StartSlot, ToolsConnections, Trouble,
 };
-use crate::runtime::RunId;
 use crate::runtime::events::Reporter;
+use crate::runtime::events::RunId;
 
 /// How long size, title and state changes wait to go out together.
 const PUBLISH_DELAY: Duration = Duration::from_millis(200);
@@ -109,9 +108,8 @@ pub(super) fn spawn(
     start: ActorStart,
     links: Links,
     commands: mpsc::Receiver<AgentCommand>,
-    allow_auto_trust: bool,
 ) -> anyhow::Result<()> {
-    let colors = start.colors;
+    let (colors, allow_auto_trust) = (start.colors, start.allow_auto_trust);
     let recovered = !matches!(start.screen, ScreenStart::New(_));
     let mut actor = new_actor(start, links, recovered)?;
     // The status shows the state from the start.
@@ -183,7 +181,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         glyph: Glyph::new(cli),
         narrow_selector: super::narrows_selector(rule.as_deref()),
         glyph_at: None,
-        facts: state.file,
+        folder: state.folder,
         kept: None,
         keeping: None,
         state_changed: false,
@@ -205,7 +203,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         escape_may_edit: false,
         held_enter: None,
         typed_line: None,
-        submitting: VecDeque::new(),
+        sent_enters: SentEnters::default(),
         held: VecDeque::new(),
         ordered_input: false,
         cli,
@@ -282,8 +280,8 @@ struct Actor {
     narrow_selector: bool,
     /// When the next working glyph frame is due.
     glyph_at: Option<Instant>,
-    /// The file beside the screen that keeps the state's facts.
-    facts: PathBuf,
+    /// The folder containing the agent's screen files and saved state.
+    folder: PathBuf,
     /// Hands changed facts to the task that keeps them; None while quiet or once removed.
     kept: Option<watch::Sender<Kept>>,
     keeping: Option<JoinHandle<()>>,
@@ -310,7 +308,7 @@ struct Actor {
     /// The line a person last submitted with Enter, until a frame shows the CLI took it.
     typed_line: Option<TypedLine>,
     /// Issued Enters in input order, each waiting for its preceding output to be observed.
-    submitting: VecDeque<Submitting>,
+    sent_enters: SentEnters,
     /// External input in the order it came, with when: each goes on once nothing makes it wait.
     held: VecDeque<HeldInput>,
     /// Keep the held FIFO ordered through a sequence and the input it held back.
@@ -615,7 +613,7 @@ impl Actor {
                 record.status.rows.unwrap_or(DEFAULT_TERMINAL_SIZE.1),
             )
         };
-        let folder = self.facts.parent().map(PathBuf::from).unwrap_or_default();
+        let folder = self.folder.clone();
         let screen_start = self.screen_start.take().expect("the screen starts once");
         let (mut screen, restart_size) = match screen_start {
             ScreenStart::New(folder) => (
@@ -704,7 +702,7 @@ impl Actor {
     fn start_keeping(&mut self) {
         let (kept, changes) = watch::channel(self.state.kept());
         self.kept = Some(kept);
-        self.keeping = Some(tokio::spawn(keep(self.facts.clone(), changes)));
+        self.keeping = Some(tokio::spawn(keep(state_file(&self.folder), changes)));
     }
 
     /// Ends the task keeping the facts once it wrote the last of them.
@@ -1044,7 +1042,7 @@ impl Actor {
                     && self.held.is_empty()
                     && !self.waits(came, &external)
                     && !self.typist.types_calls()
-                    && self.submitting.is_empty()
+                    && self.sent_enters.is_empty()
                     && match &external {
                         Input::Raw(keys) => super::person::menu_keys(keys),
                         Input::Typed(typing) => typing.menu_keys(),
@@ -1427,49 +1425,6 @@ impl Actor {
         self.screen_mut().checkpoint_if_due();
     }
 
-    /// MSG-58. Record a submitted line only if the box clears before the deadline. A missing box, a
-    /// question or an ambiguous Escape cannot confirm submission. After the deadline, keep the line
-    /// for another Enter only while every frame still shows a draft. A delivery that may occupy the
-    /// input cancels the pending line. Returns whether it recorded the line.
-    fn follow_typed_line(
-        line: &mut Option<TypedLine>,
-        typist: &Typist,
-        state: &mut StateTracker,
-        escape_pending: bool,
-        showed: Showed,
-    ) -> bool {
-        let Some(pending) = line else {
-            return false;
-        };
-        if typist.occupies_input() {
-            *line = None;
-            return false;
-        }
-        if escape_pending {
-            return false;
-        }
-        pending.drafted &= showed == Showed::Line;
-        if Instant::now() >= pending.until {
-            if !pending.drafted {
-                *line = None;
-            }
-            return false;
-        }
-        if showed != Showed::Empty {
-            return false;
-        }
-        // MSG-58. The first frame that shows the box empty after the Enter ends the line: the CLI
-        // took what the box showed of it, if it showed any.
-        let Some(text) = line.take().and_then(|taken| taken.draft) else {
-            return false;
-        };
-        state.said(Submission {
-            text,
-            sender: Sender::person(),
-        });
-        true
-    }
-
     /// MSG-58. Keys that go into the input after the person's Enter, a tool's or an Escape of the
     /// person's told from a longer key, end what frames can say of that Enter's line, whatever the
     /// keys are: the line is said only where a frame before them showed the box empty. The
@@ -1477,99 +1432,6 @@ impl Actor {
     fn keys_follow_enter(&mut self, keys: &[ComposerKey]) {
         if !keys.is_empty() {
             self.typed_line = None;
-        }
-    }
-
-    fn observes_submission(&self) -> bool {
-        let before_edit = self
-            .terminal
-            .output_before_following_edit()
-            .is_none_or(|before| self.terminal.output_position() <= before);
-        self.submitting.front().is_some_and(|submission| {
-            submission.cleared_at.is_none()
-                && (before_edit || self.terminal.next_edit_is_provisional())
-        })
-    }
-
-    fn submission_reached_edit(&self) -> bool {
-        self.terminal
-            .output_before_following_edit()
-            .is_some_and(|before| self.terminal.output_position() >= before)
-    }
-
-    fn submission_cut_off(&self) -> bool {
-        !self.terminal.next_edit_is_provisional() && self.submission_reached_edit()
-    }
-
-    fn submission_confirmed(terminal: &Terminal, submission: &Submitting) -> bool {
-        submission.cleared_at.is_some_and(|frame| {
-            terminal.submission_issued_before(submission.through, frame)
-                && terminal
-                    .output_before_following_edit()
-                    .is_none_or(|before| frame <= before)
-        })
-    }
-
-    fn submission_ready(&self, submission: &Submitting) -> bool {
-        Self::submission_confirmed(&self.terminal, submission)
-    }
-
-    fn observe_submissions(
-        submitting: &mut VecDeque<Submitting>,
-        typist: &Typist,
-        read: impl Fn() -> Reading,
-        writes: CursorRowWrites,
-        after_paste: bool,
-        empty_at: Option<u64>,
-        before_next: bool,
-    ) {
-        let reading = OnceCell::new();
-        let frame = || reading.get_or_init(&read).clone();
-        if let Some(first) = submitting.front_mut() {
-            Self::observe_submission(
-                first,
-                typist,
-                frame,
-                after_paste && writes != CursorRowWrites::None,
-                empty_at,
-            );
-        }
-        if before_next && let Some(next) = submitting.get_mut(1) {
-            Self::observe_submission(
-                next,
-                typist,
-                frame,
-                after_paste && writes == CursorRowWrites::Current,
-                None,
-            );
-        }
-    }
-
-    /// The paste and its empty frame may already be waiting together when reads resume. Only a
-    /// complete draft and the Enter's empty frame with no interaction between them count.
-    fn observe_submission(
-        submitting: &mut Submitting,
-        typist: &Typist,
-        read: impl FnOnce() -> Reading,
-        after_paste: bool,
-        empty_at: Option<u64>,
-    ) {
-        let Submitting {
-            over_draft,
-            cleared_at,
-            ..
-        } = submitting;
-        if cleared_at.is_some() || !after_paste && !*over_draft {
-            return;
-        }
-        let frame = read();
-        if frame.info.state == InputState::Interaction {
-            *over_draft = false;
-        } else if after_paste && frame.info.state == InputState::Draft && typist.message_in_input()
-        {
-            *over_draft = true;
-        } else if *over_draft && Submitting::is_taken(&frame) {
-            *cleared_at = empty_at;
         }
     }
 
@@ -1602,17 +1464,17 @@ impl Actor {
         let read_start = self.terminal.output_read_start();
         let after_enter = self.terminal.output_follows_first_submission();
         let before_next = self.terminal.output_between_submissions();
-        let observes_submission = self.observes_submission();
+        let observes_enter = self.sent_enters.watch_frames(&self.terminal);
         let state_changed = &mut self.state_changed;
         let escape_pending = self.person.lone_escape();
         let keys = &self.person.text;
         let (typed_line, quiet) = (&mut self.typed_line, self.quiet);
         let card = &mut self.card;
-        let (state, gate, typist, submitting, terminal) = (
+        let (state, gate, typist, sent_enters, terminal) = (
             &mut self.state,
             &mut self.input_gate,
             &mut self.typist,
-            &mut self.submitting,
+            &mut self.sent_enters,
             &mut self.terminal,
         );
         let mut drew_input = None;
@@ -1638,14 +1500,14 @@ impl Actor {
                     if let Some(start) = evidence {
                         observe_delivery_interaction(typist, terminal, start);
                     }
-                    interrupt_submissions(typist, submitting, terminal, evidence);
+                    interrupt_enters(typist, sent_enters, terminal, evidence);
                 }
             }
             FeedEvent::Frame(screen, terminal_writes) => {
                 let whole = !screen.is_drawing() && !screen.awaiting_sync_end();
                 let watch = gate.blocks_delivery()
                     || typist.reads_input()
-                    || observes_submission
+                    || observes_enter
                     || before_next
                     || state.watches_question_composer();
                 if watch {
@@ -1675,22 +1537,22 @@ impl Actor {
                     observe_gate_frame(
                         gate,
                         typist,
-                        submitting,
+                        sent_enters,
                         terminal,
                         state.native_wait(),
                         &reading,
                         (writes, redrawn, frame_follows_write, whole),
                     );
-                    if !gate.blocks_delivery() && (observes_submission || before_next) {
-                        Self::observe_submissions(
-                            submitting,
-                            typist,
-                            || reading.clone(),
+                    if !gate.blocks_delivery() && (observes_enter || before_next) {
+                        let frame = EnterFrame {
                             writes,
                             after_paste,
-                            (after_enter && writes == CursorRowWrites::Current).then_some(position),
+                            empty_at: (after_enter && writes == CursorRowWrites::Current)
+                                .then_some(position),
                             before_next,
-                        );
+                            message_in_input: typist.message_in_input(),
+                        };
+                        sent_enters.observe(&reading, frame);
                     }
                 }
                 // MSG-60. The card reads the message box of each complete frame that no
@@ -1707,15 +1569,22 @@ impl Actor {
                     showed = card.frame(
                         typist.stored.as_ref(),
                         &frames.of(screen),
-                        typed_line.as_mut(),
+                        typed_line.is_some(),
                         question,
                     );
+                    TypedLine::saw(typed_line, &showed);
                 }
-                if !quiet && typed_line.is_some() && whole {
-                    let said =
-                        Self::follow_typed_line(typed_line, typist, state, escape_pending, showed);
-
-                    *state_changed |= said;
+                if !quiet
+                    && whole
+                    && let Some(said) = TypedLine::follow(
+                        typed_line,
+                        typist.occupies_input(),
+                        escape_pending,
+                        &showed,
+                    )
+                {
+                    state.said(said);
+                    *state_changed = true;
                 }
             }
         };
@@ -1910,7 +1779,7 @@ impl Actor {
             observe_gate_frame(
                 &mut self.input_gate,
                 &mut self.typist,
-                &mut self.submitting,
+                &mut self.sent_enters,
                 &mut self.terminal,
                 self.state.native_wait(),
                 &reading,
@@ -1918,17 +1787,17 @@ impl Actor {
             );
         }
         let before_next = self.terminal.output_between_submissions();
-        if !self.input_gate.blocks_delivery() && (self.observes_submission() || before_next) {
-            Self::observe_submissions(
-                &mut self.submitting,
-                &self.typist,
-                || reading.clone(),
+        let observes_enter = self.sent_enters.watch_frames(&self.terminal);
+        if !self.input_gate.blocks_delivery() && (observes_enter || before_next) {
+            let frame = EnterFrame {
                 writes,
-                self.terminal.output_follows_paste(),
-                (drew_input && self.terminal.output_follows_first_submission())
+                after_paste: self.terminal.output_follows_paste(),
+                empty_at: (drew_input && self.terminal.output_follows_first_submission())
                     .then(|| self.terminal.output_position()),
                 before_next,
-            );
+                message_in_input: self.typist.message_in_input(),
+            };
+            self.sent_enters.observe(&reading, frame);
         }
         // MSG-60. The card reads the message box of each complete frame that no synchronized
         // update may still change, and says a line by the same frames.
@@ -1942,18 +1811,22 @@ impl Actor {
             showed = self.card.frame(
                 self.typist.stored.as_ref(),
                 &logged.frame(),
-                self.typed_line.as_mut(),
+                self.typed_line.is_some(),
                 question,
             );
+            TypedLine::saw(&mut self.typed_line, &showed);
         }
-        if whole && !self.quiet {
-            self.state_changed |= Self::follow_typed_line(
+        if whole
+            && !self.quiet
+            && let Some(said) = TypedLine::follow(
                 &mut self.typed_line,
-                &self.typist,
-                &mut self.state,
+                self.typist.occupies_input(),
                 self.person.lone_escape(),
-                showed,
-            );
+                &showed,
+            )
+        {
+            self.state.said(said);
+            self.state_changed = true;
         }
         if fed.title_change.is_some() {
             self.record_title();
@@ -2289,7 +2162,7 @@ impl Actor {
                 || held
                 || self.person_first(now)
                 || (!pasting && self.terminal.queued() != 0)
-                || (pasting && !self.submitting.is_empty())
+                || (pasting && !self.sent_enters.is_empty())
                 || (self.typist.message_in_input() && self.terminal.draft_is_edited()),
             self.answering(Some(reading.info.state)),
         )
@@ -2605,7 +2478,7 @@ impl Actor {
         self.typed_line = None;
         // MSG-58. The person's line so far ends with their input, as with the run.
         self.card.end_line();
-        self.submitting.clear();
+        self.sent_enters = SentEnters::default();
         // Held calls fail with the others; held keys go with the queued ones.
         for held in std::mem::take(&mut self.held) {
             self.give_typist(held.input);
@@ -2696,7 +2569,7 @@ impl Actor {
     }
 
     fn observe_edit_order(&mut self, first_edit: Option<KeyOffset>, partial: Option<KeyOffset>) {
-        if self.submitting.is_empty() && !self.terminal.observes_delivery_write() {
+        if self.sent_enters.is_empty() && !self.terminal.observes_delivery_write() {
             return;
         }
         let first = self.queued_through() + 1;
@@ -2894,20 +2767,7 @@ impl Actor {
             self.typed_line = None;
             return;
         }
-        let starts = keyed && (card.is_some() || late);
-        if starts || self.typed_line.is_some() {
-            let since = if late {
-                SinceEnter::Drawing
-            } else {
-                SinceEnter::Shown
-            };
-            // With no intervening key, another Enter retries the same draft. An edit starts a new
-            // line.
-            self.typed_line = Some(match self.typed_line.take().filter(TypedLine::goes_on) {
-                Some(earlier) if !keyed => earlier.entered_again(since),
-                _ => TypedLine::new(card.filter(|_| !late), since),
-            });
-        }
+        self.typed_line = TypedLine::entered(self.typed_line.take(), keyed, card, late);
     }
 
     /// Through which byte the input is queued.
@@ -2965,17 +2825,7 @@ impl Actor {
                 .map(|drawn| (drawn + ENTER_DRAWN_AFTER).max(now + ENTER_READ_AGAIN));
             quiet.map_or(enter.release_at, |at| at.min(enter.release_at))
         });
-        let submitted = self
-            .submitting
-            .front()
-            .filter(|_| !self.terminal.delivery_output_pending())
-            .map(|submission| {
-                if self.submission_cut_off() {
-                    now
-                } else {
-                    submission.until
-                }
-            });
+        let submitted = self.sent_enters.wake(&self.terminal, now);
         held.into_iter().chain(submitted).min()
     }
 
@@ -2984,7 +2834,7 @@ impl Actor {
         self.finish_escape(now);
         let finished = self.follow_submitted_enters(now);
         let released = self.follow_held_enter(now);
-        if (finished || (released && self.submitting.is_empty())) && self.typist.reads_input() {
+        if (finished || (released && self.sent_enters.is_empty())) && self.typist.reads_input() {
             self.typist_at = Some(now);
         }
     }
@@ -2994,31 +2844,25 @@ impl Actor {
         if self.terminal.delivery_output_pending() {
             return false;
         }
-        let count = self.submitting.len();
-        while let Some(submission) = self.submitting.front() {
+        let count = self.sent_enters.len();
+        while !self.sent_enters.is_empty() {
             // Give the typist the chance to settle using this Enter and the ready output before
             // removing it. That output may contain a redraw that withdraws confirmation.
-            if Self::submission_confirmed(&self.terminal, submission) && self.typist.pasting() {
+            if self.sent_enters.oldest_is_confirmed(&self.terminal) && self.typist.pasting() {
                 self.type_next();
                 if self.terminal.delivery_output_pending() {
                     break;
                 }
             }
-            let Some(submission) = self.submitting.front() else {
+            let Some(enter) = self.sent_enters.settle_oldest(&self.terminal, now) else {
                 break;
             };
-            let confirmed = self.submission_ready(submission);
-            if !confirmed && now < submission.until && !self.submission_cut_off() {
-                break;
-            }
-            let submission = self.submitting.pop_front().expect("the oldest Enter");
-            self.terminal
-                .finish_observing_submission(submission.through);
-            if !confirmed || !submission.over_draft || self.typed_line.is_some() {
+            self.terminal.finish_observing_submission(enter.through);
+            if !enter.taken || self.typed_line.is_some() {
                 facade_base::test_points::mark_for_test("submission-untaken");
             }
         }
-        self.submitting.len() != count
+        self.sent_enters.len() != count
     }
 
     /// MSG-60. Reads the message box of the frame on the screen, if it is complete and no
@@ -3034,12 +2878,13 @@ impl Actor {
         {
             return;
         }
-        self.card.frame(
+        let showed = self.card.frame(
             self.typist.stored.as_ref(),
             &logged.frame(),
-            self.typed_line.as_mut(),
+            self.typed_line.is_some(),
             question,
         );
+        TypedLine::saw(&mut self.typed_line, &showed);
     }
 
     /// Lets Enter go when the preceding input was drawn, or when its hold expires.
@@ -3099,8 +2944,7 @@ impl Actor {
         }
         if !menu && (over_draft || self.typist.pasting()) {
             self.terminal.observe_output_after(through);
-            self.submitting
-                .push_back(Submitting::sent(over_draft, through));
+            self.sent_enters.sent(over_draft, through);
         }
         true
     }
@@ -3312,9 +3156,9 @@ fn settle_answers(gate: &InputGate, terminal: &mut Terminal) {
     }
 }
 
-fn interrupt_submissions(
+fn interrupt_enters(
     typist: &mut Typist,
-    submitting: &mut VecDeque<Submitting>,
+    sent_enters: &mut SentEnters,
     terminal: &mut Terminal,
     evidence: Option<u64>,
 ) {
@@ -3324,18 +3168,13 @@ fn interrupt_submissions(
     if let Some(start) = evidence {
         terminal.question_took_draft_edits(start);
     }
-    for submission in submitting
-        .iter_mut()
-        .filter(|submission| submission.cleared_at.is_none())
-    {
-        submission.over_draft = false;
-    }
+    sent_enters.interrupt();
 }
 
 fn observe_gate_frame(
     gate: &mut InputGate,
     typist: &mut Typist,
-    submitting: &mut VecDeque<Submitting>,
+    sent_enters: &mut SentEnters,
     terminal: &mut Terminal,
     native_wait: Option<WaitKind>,
     reading: &Reading,
@@ -3356,7 +3195,7 @@ fn observe_gate_frame(
         if redrawn {
             gate.note_menu_redraw(read_start);
         }
-        interrupt_submissions(typist, submitting, terminal, redrawn.then_some(read_start));
+        interrupt_enters(typist, sent_enters, terminal, redrawn.then_some(read_start));
         return;
     }
     if input_was_written {
@@ -3412,14 +3251,14 @@ mod tests {
     use crate::runtime::agent::viewers::{ViewerSnapshot, viewer_channel};
     use crate::runtime::agent::{
         AgentHandle, MAX_QUEUED_COMMANDS, SCROLLBACK_ROWS, SLOWEST_DRAW, START_TIMEOUT, StateStart,
-        Status, ToolsConnection, ToolsStage, screen as screen_log, spawn_with_trust, viewers,
+        Status, Submission, ToolsConnection, ToolsStage, screen as screen_log, spawn, viewers,
     };
     use crate::runtime::events::Events;
     use crate::runtime::ledger::Ledger;
-    use crate::runtime::ledger::tests::{
+    use crate::runtime::runs::ToolsGiven;
+    use crate::runtime::test_support::ledger::{
         Messages, RESPONSE_GRACE, Settled, message, messages, number, post_new,
     };
-    use crate::runtime::runs::ToolsGiven;
 
     /// A message is ready to paste, and the test controls the terminal afterward.
     async fn pending_paste(folder: &Path) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
@@ -3476,13 +3315,14 @@ mod tests {
             colors: TerminalColors::default(),
             rule: Some(rule.into()),
             captures: false,
+            allow_auto_trust: false,
             launch_command: None,
             deliveries: messages.delivery_handle(),
             state: StateStart {
                 trust_note: None,
                 tools_config: None,
-                file: super::super::state::state_file(folder),
-                kept: super::super::state::read_kept(&super::super::state::state_file(folder)),
+                folder: folder.to_owned(),
+                kept: Kept::read(folder),
                 keeper_stopping: false,
                 started: Instant::now(),
                 process: None,
@@ -3595,12 +3435,13 @@ mod tests {
             colors: TerminalColors::default(),
             rule: Some("claude".into()),
             captures: false,
+            allow_auto_trust: false,
             launch_command: None,
             deliveries,
             state: StateStart {
                 trust_note: None,
                 tools_config: None,
-                file: super::super::state::state_file(folder),
+                folder: folder.to_owned(),
                 kept: Kept::default(),
                 keeper_stopping: false,
                 started: Instant::now(),
@@ -4007,7 +3848,7 @@ mod tests {
         let mut key = [0];
         assert_eq!(cli.read_input(&mut key).unwrap(), 1);
         assert_eq!(key, [0x1b]);
-        assert!(actor.held_enter.is_none() && actor.submitting.is_empty());
+        assert!(actor.held_enter.is_none() && actor.sent_enters.is_empty());
     }
 
     async fn read_queued_input(actor: &mut Actor, cli: &mut TestCli) -> Vec<u8> {
@@ -4143,7 +3984,7 @@ mod tests {
             "empty composer must admit the waiting message: state={:?}, held Enter={}, tracked Enters={}, gate={}, output={}, sent={}, typist wake={:?}",
             actor.read_screen_input().info.state,
             actor.held_enter.is_some(),
-            actor.submitting.len(),
+            actor.sent_enters.len(),
             actor.input_gate.blocks_delivery(),
             actor.terminal.output_position(),
             actor.terminal.input_through(),
@@ -4381,7 +4222,7 @@ mod tests {
             let state = StateStart {
                 trust_note: None,
                 tools_config: None,
-                file: crate::runtime::agent::state::state_file(&dir),
+                folder: dir.clone(),
                 kept,
                 keeper_stopping: false,
                 started,
@@ -4400,18 +4241,12 @@ mod tests {
                 untouched_input,
                 rule: rule.map(str::to_string),
                 captures: false,
+                allow_auto_trust,
                 launch_command: None,
                 deliveries: messages.delivery_handle(),
                 state,
             };
-            let handle = spawn_with_trust(
-                start,
-                rx,
-                tx,
-                Reporter::new(RunId(FIRST_RUN)).0,
-                allow_auto_trust,
-            )
-            .unwrap();
+            let handle = spawn(start, rx, tx, Reporter::new(RunId(FIRST_RUN)).0).unwrap();
             Harness {
                 handle,
                 cli,
@@ -4542,7 +4377,7 @@ mod tests {
 
     /// The screen and size recovered from `dir`.
     fn recovered(dir: &Path) -> (Vec<String>, (u16, u16)) {
-        let recovered = screen_log::recover(dir, "a1", None, &|| {}, false);
+        let recovered = screen_log::recover_screen(dir, "a1", None, None, false, &|| {});
         (
             recovered.screen.text(100),
             (recovered.screen.cols(), recovered.screen.rows()),

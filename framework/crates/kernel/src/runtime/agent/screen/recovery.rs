@@ -24,6 +24,27 @@ pub fn load(dir: &Path, agent_id: &str, narrow: bool) -> io::Result<(Screen, Opt
         .map(|saved| (saved.screen, saved.title))
 }
 
+/// Restores the screen of a run held by the keeper. The CLI's `rule` determines how the screen
+/// counts columns (TERM-45). If `log_is_complete` is true, the previous daemon logged everything it
+/// read and new output can go into the same log. Otherwise, recovery starts a new log. Blocks
+/// without taking a lock.
+pub fn recover_screen(
+    dir: &Path,
+    agent_id: &str,
+    rule: Option<&str>,
+    terminal_size: Option<(u16, u16)>,
+    log_is_complete: bool,
+    progress: &dyn Fn(),
+) -> RecoveredScreen {
+    let narrow = super::narrows_selector(rule);
+    let recover = if log_is_complete {
+        recover_after_clean_end
+    } else {
+        recover
+    };
+    recover(dir, agent_id, terminal_size, progress, narrow)
+}
+
 /// Replays and publishes a combined generation for future appends; blocks and takes no lock.
 pub fn recover(
     dir: &Path,

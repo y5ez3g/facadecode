@@ -922,7 +922,7 @@ fn recovered_tools_run(
     let state = StateStart {
         trust_note: None,
         tools_config: None,
-        file: crate::runtime::agent::state::state_file(&dir),
+        folder: dir.clone(),
         kept,
         keeper_stopping,
         started,
@@ -944,6 +944,7 @@ fn recovered_tools_run(
         untouched_input: false,
         rule: None,
         captures: false,
+        allow_auto_trust: false,
         launch_command: None,
         deliveries: messages.delivery_handle(),
         state,

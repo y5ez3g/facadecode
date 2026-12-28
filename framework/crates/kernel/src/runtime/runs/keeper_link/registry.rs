@@ -12,8 +12,8 @@ use facade_base::terminal::PtyMaster;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::runtime::RunId;
 use crate::runtime::events::Event;
+use crate::runtime::events::RunId;
 use crate::runtime::runs::credential_digest;
 
 use super::{Busy, RecordedExit, RunCredential, RunExit, RunIdentity, RunLinks, StopAccepted};

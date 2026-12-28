@@ -13,24 +13,24 @@ use facade_kernel::interface::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::runtime::LaunchRequest;
 use crate::runtime::catalog::catalog;
+use crate::runtime::runs::RunRequest;
 
 const READ_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Which session the resume `launch` of agent `id` continues, of the one that the agent's record
+/// Which session the resume `request` of agent `id` continues, of the one that the agent's record
 /// holds. None where the CLI begins a new one: it takes the ID that Facade Framework picks for a
 /// new session, and it never saved the one it has, so there is nothing to continue (LIFE-24).
 /// `last_command` started the agent's last run, and `report` is that run's session file. Blocking.
 pub(super) fn to_resume<'a>(
     id: &str,
-    launch: &LaunchRequest<'a>,
+    request: &RunRequest<'a>,
     last_command: Option<&str>,
     report: Option<&Path>,
 ) -> Result<Option<&'a str>, ErrorBody> {
-    let program = &launch.program;
+    let program = &request.program;
     let Some(cli) = program.cli() else {
-        return Ok(launch.session);
+        return Ok(request.session);
     };
     let refused = |why: &str| ErrorBody::new(Reason::Unavailable, format!("{id} {why}"));
     let not_saved = || {
@@ -44,7 +44,7 @@ pub(super) fn to_resume<'a>(
         std::fs::metadata(file).is_ok_and(|metadata| metadata.len() > 0)
             && cli_session::read_session_file(catalog(), file) == SessionFile::NoSession
     });
-    let Some(session) = launch.session else {
+    let Some(session) = request.session else {
         return match (reported_unsaved, renews) {
             (true, true) => Ok(None),
             (true, false) => Err(not_saved()),
@@ -86,6 +86,16 @@ pub(crate) enum SessionReport {
     New(Option<String>),
     /// The saved session, for the first time in this run, as a resume does.
     Confirmed,
+}
+
+/// How the session that a recovered agent's CLI reports differs from the recorded one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionUpdate {
+    /// It does not, or the CLI reports none to go by.
+    Unchanged,
+    /// The CLI has no session any more.
+    Cleared,
+    Changed(String),
 }
 
 /// Follows one run's session until the run ends.

@@ -16,9 +16,9 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use super::agent::{self, ActorStart, AgentCommand, FIRST_RUN, ScreenStart, StateStart};
+use super::agent::{self, ActorStart, AgentCommand, FIRST_RUN, Kept, ScreenStart, StateStart};
 use super::events::Reporter;
-use super::runs::{FirstRead, KeeperOnly, RunEvent};
+use super::runs::{FirstRead, KeeperOnly, RunEvent, SessionUpdate};
 use super::{
     EndCause, Events, Installed, Left, RunCredential, RunEnd, RunId, Runtime, StartSlot, Status,
     log, run_links,
@@ -205,16 +205,6 @@ pub enum RecoveredRun {
     Ended,
 }
 
-/// How the session that a recovered agent's CLI reports differs from the recorded one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionUpdate {
-    /// It does not, or the CLI reports none to go by.
-    Unchanged,
-    /// The CLI has no session any more.
-    Cleared,
-    Changed(String),
-}
-
 /// What the daemon's records add to a recovered agent as it is installed.
 #[derive(Default)]
 pub struct SavedRun {
@@ -272,15 +262,14 @@ impl Runtime {
         };
         let terminal = master.as_ref().and_then(PtyMaster::size);
         let folder = self.0.screens.folder(&id);
-        let narrow = agent::narrows_selector(record.rule.as_deref());
         let (screen, size) = if held.is_some() {
             replay_screen(
                 &id,
+                record.rule.clone(),
                 folder.clone(),
                 terminal,
                 unsaved_resume,
                 end,
-                narrow,
                 step,
             )
             .await?
@@ -341,21 +330,14 @@ impl Runtime {
         };
         let running = exit.is_none();
         let captures = running && runs.captures(&id);
-        let reported = if captures {
-            runs.read_session(&id).await
+        let session = if captures {
+            runs.session_update(&id, record.session.as_deref()).await
         } else {
-            None
+            SessionUpdate::Unchanged
         };
-        let session = match reported {
-            Some(session) if session != record.session => {
-                session.map_or(SessionUpdate::Cleared, SessionUpdate::Changed)
-            }
-            _ => SessionUpdate::Unchanged,
-        };
-        let file = agent::state_file(&folder);
         let mut kept = tokio::task::spawn_blocking({
-            let file = file.clone();
-            move || agent::read_kept(&file)
+            let folder = folder.clone();
+            move || Kept::read(&folder)
         })
         .await?;
         // A run with a stop pending ends by that stop; who asked for it is known only for its
@@ -411,12 +393,13 @@ impl Runtime {
                 colors: TerminalColors::default(),
                 rule: record.rule,
                 captures,
+                allow_auto_trust: false,
                 launch_command: None,
                 deliveries: self.0.ledger.clone(),
                 state: StateStart {
                     trust_note: None,
                     tools_config: None,
-                    file,
+                    folder,
                     kept,
                     keeper_stopping,
                     started,
@@ -437,20 +420,17 @@ impl Runtime {
 /// size to take once the screen of the run before is cleared.
 async fn replay_screen(
     id: &str,
+    rule: Option<String>,
     folder: PathBuf,
     terminal: Option<(u16, u16)>,
     unsaved_resume: bool,
     end: DaemonEnd,
-    narrow: bool,
     step: &Step,
 ) -> anyhow::Result<(ScreenStart, (u16, u16))> {
     let (name, step) = (id.to_owned(), step.clone());
-    let recovered = tokio::task::spawn_blocking(move || match end {
-        // The log is whole, and output goes on in it.
-        DaemonEnd::Clean => {
-            agent::recover_after_clean_end(&folder, &name, terminal, &*step, narrow)
-        }
-        DaemonEnd::Unclean => agent::recover(&folder, &name, terminal, &*step, narrow),
+    let clean = end == DaemonEnd::Clean;
+    let recovered = tokio::task::spawn_blocking(move || {
+        agent::recover_screen(&folder, &name, rule.as_deref(), terminal, clean, &*step)
     })
     .await?;
     mark_for_test(&format!("screen-replayed-{id}"));

@@ -741,11 +741,11 @@ fn foreign() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::catalog::tests::profile_json;
     use crate::interface::catalog::{Program, Registration};
     use crate::interface::launch::Launch;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::test_support::profile_json;
 
     /// The table of the tests' TOML entries, where Grok Build places its own.
     const TABLE: &[&str] = &["mcp_servers", "facade"];

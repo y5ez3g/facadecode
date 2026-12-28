@@ -161,11 +161,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     under its original deadline. `LetGoBeforeStop` releases the signal pipe.
 - **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Framework's.
 - **Interface:**
-  - `spawn(ActorStart, rx, tx, events) -> anyhow::Result<AgentHandle>`, and `spawn_with_trust` with the decision about
-    an automatic trust answer. `ActorStart` carries the agent's ID, its first `Status`, `PtyMaster`, `ScreenStart`, rule
-    name, `Ledger`, `StateStart` and initial colors. `events` is the first run's stream. `InstallRun` carries the next
-    run's stream and `Option<TerminalColors>`. `None` leaves the screen's colors in use and `Some` replaces all of them,
-    before the actor reads the run's terminal.
+  - `spawn(ActorStart, rx, tx, events) -> anyhow::Result<AgentHandle>`. `ActorStart` includes the agent's ID, initial
+    `Status`, optional `PtyMaster`, `ScreenStart`, optional rule name, `Ledger`, `StateStart` and initial terminal colors.
+    Its `allow_auto_trust` flag controls whether Facade Framework may answer the CLI's workspace trust prompt. `events` is
+    the first run's stream. `InstallRun` carries the next run's stream and `Option<TerminalColors>`. `None` leaves the
+    screen's colors in use and `Some` replaces all of them, before the actor reads the run's terminal.
   - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
     viewers were told the exit after the run's last output. `mark_status_shown()` also notes the state that clients see
     (MSG-48). `send(AgentCommand)` addresses the actor. `refuse_input(run) -> Option<Refusal>` keeps a run from taking
@@ -177,10 +177,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     `ReadScreen` and `Inspect`, along with run transitions and paste settlement. `Input` is `Raw`
     keys, `Typed` text or keys, or a `Message`.
   - `Screens`: `new(folder)`, `folder(id)`, `remove(id)`, `delete_without_records(kept)`.
-  - For recovery: `recover`, `recover_after_clean_end`, `saved_size`, `screen_writes`, `state_file`, `read_kept`, `instant_of`.
+  - For recovery: `recover_screen`, `saved_size`, `screen_writes`, `Kept::read` and `instant_of`.
 
 The agent layer is `agent/mod.rs` (the interface above), `agent/actor.rs` (the task's loop), `agent/person.rs` (the
-person's keys), `agent/frames.rs` (the frame the readers share) and `agent/card.rs` (the person's line as the message
+person's keys), `agent/enter.rs` (whether the CLI accepted the text the person submitted with Enter), `agent/frames.rs`
+(the frame the readers share) and `agent/card.rs` (the person's line as the message
 box shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what
 each child learns to the next. Its loop waits on commands, the terminal, tools connections and timers. Output goes from
 the terminal into the screen, then to viewers, state, readiness and the typist. Readiness hands the keys it wants
@@ -229,7 +230,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 - **Owns:** the `Screen`, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
 - **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean screen requests a checkpoint slot in arrival order. It keeps logging while it waits. The released slot wakes the oldest eligible request, and that checkpoint holds the slot from capture through publication. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A retry that confirms a published generation still rotates a full log before taking more output. A quiet agent cancels its queued optional request. The exit barrier closes optional admission before counting the writers already active. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
 - **Never does:** touch the terminal; read CLI rules; know viewers; delete the agent's folder.
-- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` and `set_narrow_selector(bool)` (TERM-45), each for the screen it holds and every screen it holds later; reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`; the first two take how the screen counts columns (TERM-45) from `narrows_selector(rule)` before they replay. `Runtime::close` waits for `screen_writes()` to reach 0 before the daemon exits or a newer build takes over.
+- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` and `set_narrow_selector(bool)` (TERM-45), each for the screen it holds and every screen it holds later; reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover_screen` and `saved_size`. Before replaying the log, `recover_screen` calls `narrows_selector(rule)` to determine how the screen counts columns (TERM-45). `Runtime::close` waits for `screen_writes()` to reach 0 before the daemon exits or a newer build takes over.
 - `set_named_colors(&mut self, colors: TerminalColors)` replaces the three named slots, including
   any absent slot, and retains all indexed ANSI slots. Like `set_colors`, it updates the held Screen
   and the sample used when the same Logged Screen opens a Screen again.
@@ -298,7 +299,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
     the stopper and drop it when they save the state again.
 - **Never does:** touch the terminal; change the agent's status; report a change.
-- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
+- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
 
 #### glyph
 
@@ -375,7 +376,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `Typing::sequence(steps)`, and `starting_by(deadline)` says until when the typing may start. `runtime` makes a
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)` of each `PendingMessage`. The actor uses
-  `new(cli, console_typing, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`, `fail_all(written, why)`,
+  `new(cli, console, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`, `fail_all(written, why)`,
   `hold_pastes()`, and
   `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, tool_start_deadline }`. The
   startup deadline accompanies the stroke that the actor will offer to the terminal. `tool_write_issued(offset)`
@@ -450,8 +451,8 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
 ### Change guide
 
 - **Files.** `framework/crates/kernel/src/runtime/agent/`: `mod.rs` (the interface), `actor.rs` (the loop), `person.rs`
-  (the person's keys), `frames.rs` (the frame the readers share), `card.rs` (the person's line from the message box) and
-  one module per child.
+  (the person's keys), `enter.rs` (whether the CLI accepted the text the person submitted with Enter), `frames.rs` (the
+  frame the readers share), `card.rs` (the person's line from the message box) and one module per child.
 - **Tests.** `cargo test --locked -p facade-kernel --test runtime` for the actor's unit tests, and the scenarios that
   type, deliver and attach (`--test reliability`, `--test prompts`, `--test 'attach*'`) from `framework/`. A change to
   delivery or typing for a real CLI needs real-CLI acceptance as [acceptance](../quality/acceptance.md) describes.

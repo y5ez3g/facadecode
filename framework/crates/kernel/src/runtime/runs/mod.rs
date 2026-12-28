@@ -35,19 +35,41 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
 use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::interface::project::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use crate::runtime::events::Reporter;
-use crate::runtime::{LaunchRequest, RunId};
+use crate::runtime::events::{Reporter, RunId};
 use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
-pub use preparation::{CheckedProgram, ProgramRequest, ResolvedProgram};
-pub(crate) use preparation::{FirstRead, Follower, RunFiles, SessionReport, note_automatic_trust};
+use preparation::RunFiles;
+pub use preparation::{CheckedProgram, ProgramRequest, ResolvedProgram, SessionUpdate};
+pub(crate) use preparation::{FirstRead, Follower, SessionReport, note_automatic_trust};
+
+/// The details of a run, including the program, its working folder, the optional session to resume
+/// and who requested the run.
+pub struct RunRequest<'a> {
+    /// The program with its words, environment and folder, from [`Runs::check_version`]. Facade
+    /// Framework's variables go on top.
+    pub program: CheckedProgram,
+    /// Who requested the run.
+    pub origin: LaunchOrigin,
+    /// Whether it starts without a person present.
+    pub unattended: bool,
+    /// Whether YOLO is on for it.
+    pub yolo: bool,
+    /// The session to continue: the one the record of a resumed agent holds, or a start's that
+    /// continues a saved one. None for a start of a new session.
+    pub session: Option<&'a str>,
+    /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
+    pub notes: Vec<String>,
+    /// What Facade Framework tells the CLI's model about itself.
+    pub instructions: String,
+}
 
 /// Where a run's exit goes, and where the run reports, both made before it starts.
 #[derive(Clone)]
@@ -94,20 +116,27 @@ pub(crate) struct PreparedRun {
     launch: LaunchCommand,
     /// The running platform's display command with injected credentials removed.
     pub(crate) launch_command: Option<String>,
-    pub(crate) env: BTreeMap<String, String>,
+    env: BTreeMap<String, String>,
     /// The CLI reports its session to its run folder.
     pub(crate) captures: bool,
     pub(crate) tools: ToolsGiven,
     /// Where the CLI reads an existing server it uses for the run.
     pub(crate) tools_config: Option<PathBuf>,
     /// The run's folder and what goes in it.
-    pub(crate) files: RunFiles,
+    files: RunFiles,
     /// The `facade` server the runs in the run's folder share in a project MCP file.
-    pub(crate) project_entry: Option<ProjectEntry>,
+    project_entry: Option<ProjectEntry>,
     /// What the run loses where that entry cannot be added.
-    pub(crate) withdrawal: Withdrawal,
-    pub(crate) session_entry: Option<ProjectEntry>,
+    withdrawal: Withdrawal,
+    session_entry: Option<ProjectEntry>,
     credential_digest: Option<[u8; 32]>,
+}
+
+impl PreparedRun {
+    /// Returns the path of the run's launch notes file, if the run has a folder.
+    pub(crate) fn launch_notes_file(&self) -> Option<PathBuf> {
+        self.files.launch_notes()
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -328,10 +357,10 @@ impl Runs {
     pub fn session_to_resume<'a>(
         &self,
         id: &str,
-        launch: &LaunchRequest<'a>,
+        request: &RunRequest<'a>,
         last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
-        (self.preparation).session_to_resume(id, launch, last_command)
+        (self.preparation).session_to_resume(id, request, last_command)
     }
 
     /// Composes the command line, environment and files of a run of agent `id`, with its private
@@ -339,9 +368,9 @@ impl Runs {
     pub(crate) fn prepare(
         &self,
         id: &str,
-        launch: &LaunchRequest<'_>,
+        request: &RunRequest<'_>,
     ) -> Result<PreparedRun, ErrorBody> {
-        self.preparation.prepare(id, launch)
+        self.preparation.prepare(id, request)
     }
 
     /// Writes the files of a composed run of agent `id`: its folder, in place of an earlier run's,
@@ -514,9 +543,10 @@ impl Runs {
         }
     }
 
-    /// Reads agent `id`'s session file once: the session it reports, or None where it reports none.
-    pub async fn read_session(&self, id: &str) -> Option<Option<String>> {
-        self.preparation.read_session(id).await
+    /// Reads the session report for agent `id` once and compares the reported session ID with
+    /// `recorded`.
+    pub async fn session_update(&self, id: &str, recorded: Option<&str>) -> SessionUpdate {
+        self.preparation.session_update(id, recorded).await
     }
 
     /// Notes recorded in the current run's private folder.

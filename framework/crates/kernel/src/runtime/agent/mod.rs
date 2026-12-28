@@ -6,10 +6,12 @@
 //! input and exits name the run they are meant for, so nothing meant for an ended run reaches the
 //! run that resumes the agent in the same terminal.
 //!
-//! The parts the actor owns never call one another; `actor.rs` passes what one learns to the next.
+//! The components the actor owns never modify one another. `actor.rs` passes information between
+//! them.
 
 mod actor;
 mod card;
+mod enter;
 mod frames;
 mod glyph;
 mod person;
@@ -30,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use facade_base::api_v1::Size;
-use facade_base::key_input::{PASTE_END, PASTE_START};
+use facade_base::key_input::{MAX_INPUT_BYTES, PASTE_END, PASTE_START};
 use facade_base::model::agent::AttachmentInfo;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::Sender;
@@ -46,26 +48,22 @@ use facade_screen::Screen;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::runtime::RunId;
-use crate::runtime::events::Reporter;
+use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
 pub use frames::release_view_storage;
-pub use screen::{
-    ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,
-    stop_optional_checkpoints,
-};
-pub use state::{Kept, instant_of, read_kept, state_file};
+use screen::{ScreenLog, narrows_selector};
+pub use screen::{recover_screen, saved_size, screen_writes, stop_optional_checkpoints};
+pub use state::{Kept, instant_of};
 pub use typist::{MessageTyping, Typing};
+use viewers::ViewerSender;
 pub use viewers::{
-    ViewerChange, ViewerReceiver, ViewerSender, ViewerSnapshot, viewer_channel,
-    viewer_channel_with_exit,
+    ViewerChange, ViewerReceiver, ViewerSnapshot, viewer_channel, viewer_channel_with_exit,
 };
 
 /// Rows of scrollback each agent's screen keeps.
-pub(crate) const SCROLLBACK_ROWS: usize = 10_000;
+const SCROLLBACK_ROWS: usize = 10_000;
 /// The room of an agent's command channel.
 pub const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
@@ -92,7 +90,7 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 /// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
 /// How long a run may start without evidence of startup progress (START-44, START-46).
-pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
+const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Grace period measured from the first verified relay connection, subject to `MAX_START_TIME`
 /// (START-44, START-46).
 const RELAY_GRACE: Duration = Duration::from_secs(120);
@@ -154,7 +152,7 @@ pub struct Inspection {
 }
 
 /// Says whether input was taken.
-pub type InputReply = oneshot::Sender<Result<(), InputRejection>>;
+type InputReply = oneshot::Sender<Result<(), InputRejection>>;
 
 /// Why input was not taken.
 #[derive(Debug)]
@@ -316,6 +314,9 @@ pub struct ActorStart {
     pub rule: Option<String>,
     /// Whether the running CLI reports its session.
     pub captures: bool,
+    /// Whether Facade Framework may answer the CLI's workspace trust prompt for this run.
+    /// Otherwise, the person must answer it.
+    pub allow_auto_trust: bool,
     pub launch_command: Option<String>,
     /// Where the typist settles the messages it delivers.
     pub deliveries: Arc<dyn Ledger>,
@@ -328,8 +329,8 @@ pub struct StateStart {
     pub trust_note: Option<PathBuf>,
     /// A configuration file that names a Facade server, for connection diagnostics.
     pub tools_config: Option<PathBuf>,
-    /// The file beside the screen that keeps the state's facts.
-    pub file: PathBuf,
+    /// The folder containing the agent's screen files and saved state.
+    pub folder: PathBuf,
     /// What an earlier daemon kept there.
     pub kept: Kept,
     /// The keeper reported that it had begun stopping this recovered run.
@@ -357,25 +358,14 @@ pub enum ScreenStart {
     Released,
 }
 
-/// Starts the actor of an agent at run [`FIRST_RUN`], which reports to `events`. `rx` and `tx` are
-/// made before the CLI starts or is recovered, so that an exit sent meanwhile waits for the actor.
-/// Trust stays with the person.
+/// Starts the agent's actor at run [`FIRST_RUN`]. The actor reports events through `events`. The
+/// caller creates `rx` and `tx` before starting or recovering the CLI so the channel can queue an
+/// exit notification until the actor starts.
 pub fn spawn(
     start: ActorStart,
     rx: mpsc::Receiver<AgentCommand>,
     tx: mpsc::Sender<AgentCommand>,
     events: Reporter,
-) -> anyhow::Result<AgentHandle> {
-    spawn_with_trust(start, rx, tx, events, false)
-}
-
-/// Starts the actor with an explicit decision for this run's native trust prompt.
-pub fn spawn_with_trust(
-    start: ActorStart,
-    rx: mpsc::Receiver<AgentCommand>,
-    tx: mpsc::Sender<AgentCommand>,
-    events: Reporter,
-    allow_auto_trust: bool,
 ) -> anyhow::Result<AgentHandle> {
     let shared = Arc::new(Shared::new(start.status.clone()));
     let room = Arc::new(Notify::new());
@@ -409,7 +399,7 @@ pub fn spawn_with_trust(
         tools,
         tools_connections: tools_rx,
     };
-    actor::spawn(start, links, rx, allow_auto_trust)?;
+    actor::spawn(start, links, rx)?;
     Ok(handle)
 }
 

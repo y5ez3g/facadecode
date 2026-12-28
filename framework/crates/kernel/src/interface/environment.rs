@@ -582,12 +582,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::catalog::tests::{catalog, profile_json};
     use crate::interface::catalog::{Profile, Program, Registration};
     use crate::interface::launch::{Launch, LaunchPlan, Run};
     use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::test_support::{catalog, profile_json};
 
     fn built(inherited: Env, id: &str) -> (Env, Vec<String>) {
         let home = Path::new("/me/.facade");

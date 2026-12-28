@@ -1517,7 +1517,7 @@ mod tests {
     use facade_kernel::interface::input_box::new_symbol;
 
     use super::*;
-    use crate::runtime::ledger::tests::{
+    use crate::runtime::test_support::ledger::{
         self as kept, DELIVERY_LIMIT, Messages, Settled, messages, number, post_new,
     };
 

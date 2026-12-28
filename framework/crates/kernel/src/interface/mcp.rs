@@ -424,7 +424,7 @@ fn session_variable(cli: &Cli) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::catalog::tests::catalog;
+    use crate::test_support::catalog;
 
     #[test]
     fn truncation_marks_come_from_every_cli_that_has_one() {

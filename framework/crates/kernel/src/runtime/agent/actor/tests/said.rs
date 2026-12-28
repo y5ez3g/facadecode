@@ -774,7 +774,7 @@ async fn msg_58_keys_no_box_showed_are_not_said() {
             .said
             .clone();
         actor.stop_keeping().await;
-        let saved = std::fs::read_to_string(&actor.facts).unwrap();
+        let saved = std::fs::read_to_string(state_file(&actor.folder)).unwrap();
         if said(&actor).is_some() || public.is_some() || saved.contains(WORDS) {
             wrong.push(keys);
         }

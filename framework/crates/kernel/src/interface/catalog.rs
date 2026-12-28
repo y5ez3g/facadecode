@@ -33,7 +33,7 @@ static INSTALLED: OnceLock<&'static Catalog> = OnceLock::new();
 
 /// The version of the rule file format that this build reads. It goes up with each change to the
 /// format that would make an earlier build refuse or misread a file (SET-19).
-const FORMAT: u64 = 1;
+pub(crate) const FORMAT: u64 = 1;
 
 /// An environment: each variable and its value.
 pub type Env = BTreeMap<String, String>;
@@ -375,7 +375,7 @@ impl Catalog {
     }
 
     /// Every CLI's driver.
-    pub(crate) fn drivers(&self) -> impl Iterator<Item = &dyn Driver> {
+    pub(super) fn drivers(&self) -> impl Iterator<Item = &dyn Driver> {
         self.clis().iter().map(|cli| cli.driver())
     }
 
@@ -426,7 +426,7 @@ impl Cli {
         &self.profile
     }
 
-    pub(crate) fn driver(&self) -> &dyn Driver {
+    pub(super) fn driver(&self) -> &dyn Driver {
         &*self.driver
     }
 }
@@ -634,53 +634,14 @@ fn is_cmd_file(file: &Path) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::fmt::Write as _;
 
     use serde_json::json;
 
     use super::*;
     use crate::interface::entries;
-
-    /// The least JSON a CLI can have, with `more` merged into it.
-    pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
-        let mut profile = json!({
-            "format": FORMAT,
-            "catalog": { "cli": cli, "display_name": cli, "order": 1 },
-            "program": { "name": cli },
-            "launch": { "arguments": { "reserved": [] } },
-            "project": {},
-            "mcp": {},
-            "session": { "capture": "none" },
-            "typing": {},
-            "reading": {},
-        });
-        merge(&mut profile, more);
-        profile
-    }
-
-    fn merge(into: &mut Value, more: &Value) {
-        match (into, more) {
-            (Value::Object(into), Value::Object(more)) => {
-                for (key, value) in more {
-                    merge(into.entry(key).or_insert(Value::Null), value);
-                }
-            }
-            (into, more) => *into = more.clone(),
-        }
-    }
-
-    /// A catalog of CLIs, each its name and what its JSON has beyond the least.
-    pub(crate) fn catalog(clis: &[(&'static str, Value)]) -> Catalog {
-        let registrations: Vec<_> = clis
-            .iter()
-            .map(|(cli, more)| {
-                let json = profile_json(cli, more).to_string().leak();
-                Registration::rule_only(cli, json)
-            })
-            .collect();
-        Catalog::new(registrations.leak())
-    }
+    use crate::test_support::{catalog, merge, profile_json};
 
     fn read(json: &str) -> Result<Profile, String> {
         let read = Profile::read(json).map(|(profile, _)| profile);

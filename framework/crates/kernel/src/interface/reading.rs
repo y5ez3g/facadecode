@@ -1102,7 +1102,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::catalog::{Catalog, tests::catalog};
+    use crate::interface::catalog::Catalog;
+    use crate::test_support::catalog;
 
     #[test]
     fn a_capture_pattern_has_exactly_one_capture() {

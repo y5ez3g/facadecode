@@ -1137,11 +1137,11 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::interface::catalog::tests::profile_json;
     use crate::interface::catalog::{Program, Registration};
     use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::test_support::profile_json;
 
     /// Gives the tools and reports its session, or cannot, as its fields say.
     #[derive(Deserialize)]

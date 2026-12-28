@@ -111,7 +111,7 @@ production code, excluding `catalog`.
 | 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `hooks`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
 | 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `hooks`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
 | 8 | `runtime::agent` | Holds a running agent's terminal, screen and state, and types into it | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
-| 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both parts use its `RunId`, `LaunchRequest`, `Ledger` and event stream | `agent`, `history`, `launch`, `runs` | [runtime](kernel-runs.md#runtime) |
+| 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both `agent` and `runs` use the runtime's `RunId` and event stream. `agent` also uses the runtime's `Ledger` | `agent`, `history`, `launch`, `runs` | [runtime](kernel-runs.md#runtime) |
 
 Each `Cli` pairs a validated `Profile` with the CLI's `Driver`. Two rules govern how the modules share these
 definitions.

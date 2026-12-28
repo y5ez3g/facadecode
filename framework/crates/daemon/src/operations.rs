@@ -19,7 +19,9 @@ use facade_base::{
     model::message::{Message, Sender},
 };
 use facade_kernel::interface::launch::LaunchOrigin;
-use facade_kernel::runtime::{LaunchRequest, ProgramRequest, ResolvedProgram, StartSlot};
+use facade_kernel::runtime::{
+    LaunchRequest, ProgramRequest, ResolvedProgram, RunRequest, StartSlot,
+};
 use std::path::Path;
 use tokio::sync::watch;
 
@@ -526,13 +528,15 @@ impl Daemon {
         let started = match instructions {
             Ok(instructions) => {
                 let launch = LaunchRequest {
-                    program,
-                    origin: origin.launch,
-                    unattended: origin.unattended,
-                    yolo,
-                    session: session.as_deref(),
-                    notes,
-                    instructions,
+                    run: RunRequest {
+                        program,
+                        origin: origin.launch,
+                        unattended: origin.unattended,
+                        yolo,
+                        session: session.as_deref(),
+                        notes,
+                        instructions,
+                    },
                     size: Size {
                         cols: args.cols,
                         rows: args.rows,
@@ -1019,13 +1023,15 @@ impl Daemon {
             creator_name.as_deref(),
         )?;
         let launch = LaunchRequest {
-            program,
-            origin: LaunchOrigin::Person,
-            unattended: args.unattended,
-            yolo,
-            session: info.session.as_deref(),
-            notes: Vec::new(),
-            instructions,
+            run: RunRequest {
+                program,
+                origin: LaunchOrigin::Person,
+                unattended: args.unattended,
+                yolo,
+                session: info.session.as_deref(),
+                notes: Vec::new(),
+                instructions,
+            },
             size: Size {
                 cols: args.cols,
                 rows: args.rows,

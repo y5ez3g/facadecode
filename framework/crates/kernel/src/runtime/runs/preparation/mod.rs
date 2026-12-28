@@ -27,12 +27,13 @@ use facade_kernel::interface::project::{
 use facade_kernel::interface::session as cli_session;
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
-use crate::runtime::LaunchRequest;
 use crate::runtime::catalog;
+use crate::runtime::runs::RunRequest;
 
-pub(crate) use folder::RunFiles;
+pub(super) use folder::RunFiles;
 pub use folder::note_automatic_trust;
 pub use program::{CheckedProgram, ProgramRequest, ResolvedProgram};
+pub use session::SessionUpdate;
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
 /// Owns preparation's folders and the uses of project files. Its locks are leaves.
@@ -94,7 +95,7 @@ impl Preparation {
     pub(crate) fn session_to_resume<'a>(
         &self,
         id: &str,
-        request: &LaunchRequest<'a>,
+        request: &RunRequest<'a>,
         last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
         let report = self.session_report_path(id);
@@ -106,7 +107,7 @@ impl Preparation {
     pub(crate) fn prepare(
         &self,
         id: &str,
-        request: &LaunchRequest<'_>,
+        request: &RunRequest<'_>,
     ) -> Result<PreparedRun, ErrorBody> {
         self.compose(id, request, new_credential)
     }
@@ -114,7 +115,7 @@ impl Preparation {
     fn compose(
         &self,
         id: &str,
-        request: &LaunchRequest<'_>,
+        request: &RunRequest<'_>,
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = &self.home;
@@ -380,10 +381,19 @@ impl Preparation {
         Some(folder::session_file(&folder))
     }
 
-    /// Reads the current run's reported session once, logging an unreadable file once per read.
-    pub(crate) async fn read_session(&self, id: &str) -> Option<Option<String>> {
-        let folder = folder::find(&self.folders, id)?;
-        session::read(id, folder::session_file(&folder), &mut false).await
+    /// Reads the current run's session file once and compares the reported session ID with
+    /// `recorded`. A missing or unreadable file leaves the session unchanged. Logs a warning if the
+    /// file is unreadable.
+    pub(crate) async fn session_update(&self, id: &str, recorded: Option<&str>) -> SessionUpdate {
+        let Some(folder) = folder::find(&self.folders, id) else {
+            return SessionUpdate::Unchanged;
+        };
+        match session::read(id, folder::session_file(&folder), &mut false).await {
+            Some(session) if session.as_deref() != recorded => {
+                session.map_or(SessionUpdate::Cleared, SessionUpdate::Changed)
+            }
+            _ => SessionUpdate::Unchanged,
+        }
     }
 
     /// Configuration notes recorded in the current run's private folder.
@@ -432,11 +442,9 @@ fn new_credential() -> String {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::api_v1::Size;
     use facade_kernel::interface::catalog::{Catalog, Registration};
 
     use super::*;
-    use crate::runtime::StartSlot;
 
     /// The entries that the runs of `cli` in one project share.
     fn entries(cli: &str) -> ProjectEntries {
@@ -506,8 +514,8 @@ mod tests {
     }
 
     /// A person's launch of `found`, its version not asked.
-    fn request(found: ResolvedProgram) -> LaunchRequest<'static> {
-        LaunchRequest {
+    fn request(found: ResolvedProgram) -> RunRequest<'static> {
+        RunRequest {
             program: CheckedProgram(found),
             origin: launch::LaunchOrigin::Person,
             unattended: false,
@@ -515,9 +523,6 @@ mod tests {
             session: None,
             notes: Vec::new(),
             instructions: String::new(),
-            size: Size { cols: 80, rows: 24 },
-            colors: None,
-            slot: StartSlot::new(()),
         }
     }
 
@@ -848,7 +853,7 @@ mod tests {
         let wrapper = project.join("muse.cmd");
         std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
         let cwd = project.to_str().unwrap();
-        let request = LaunchRequest {
+        let request = RunRequest {
             unattended: true,
             ..request(resolved("{}", "muse", &project, &[("PATH", cwd)]))
         };

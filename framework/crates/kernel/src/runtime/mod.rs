@@ -48,6 +48,7 @@ use facade_base::api_v1::daemon::KeeperInfo;
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::api_v1::{ApiVersion, Size};
 use facade_base::install::HeldPrograms;
+use facade_base::key_input::MAX_INPUT_BYTES;
 use facade_base::model::agent::{AttachmentInfo, ManagedAgentState, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::DeliveryFailure;
@@ -59,14 +60,13 @@ use facade_base::terminal::PtyMaster;
 use facade_base::test_points::{gate_for_test, mark_for_test};
 use facade_kernel::interface::catalog::Cli;
 use facade_kernel::interface::history::SavedSession;
-use facade_kernel::interface::launch::LaunchOrigin;
 use facade_screen::LastLines;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use agent::{
-    ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MAX_INPUT_BYTES,
-    MessageTyping, ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,
+    ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MessageTyping,
+    ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,
 };
 use events::Reporter;
 use ledger::Ledger;
@@ -79,14 +79,14 @@ pub use agent::{
     Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, ToolsConnection,
     ToolsStage, Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
 };
-pub use events::{EndCause, Event, Events, Receipt, RunEnd};
+pub use events::{EndCause, Event, Events, Receipt, RunEnd, RunId};
 pub use recovery::{
     DaemonEnd, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredFacts, RecoveredRun,
-    Recovery, SavedRun, SessionUpdate,
+    Recovery, SavedRun,
 };
 pub use runs::{
     Busy, CheckedProgram, EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential,
-    RunIdentity,
+    RunIdentity, RunRequest, SessionUpdate,
 };
 
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
@@ -99,10 +99,6 @@ const CLOSE_RECHECK: Duration = Duration::from_millis(20);
 fn log(level: &str, message: &str) {
     facade_base::log::write("daemon", level, message);
 }
-
-/// One run of an agent, while one daemon runs. It tells only whether two are the same.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RunId(u64);
 
 /// All that runs in one Facade home. A copy is the same runtime.
 #[derive(Clone)]
@@ -177,24 +173,10 @@ impl Connected {
     }
 }
 
-/// What a run is to be: what it runs and where, and who starts it.
+/// The run request, terminal size and colors, and startup slot for a launch.
 pub struct LaunchRequest<'a> {
-    /// The program with its words, environment and folder, from [`Runtime::check_version`]. Facade
-    /// Framework's variables go on top.
-    pub program: CheckedProgram,
-    /// Who requested the run.
-    pub origin: LaunchOrigin,
-    /// Whether it starts without a person present.
-    pub unattended: bool,
-    /// Whether YOLO is on for it.
-    pub yolo: bool,
-    /// The session to continue: the one the record of a resumed agent holds, or a start's that
-    /// continues a saved one. None for a start of a new session.
-    pub session: Option<&'a str>,
-    /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
-    pub notes: Vec<String>,
-    /// What Facade Framework tells the CLI's model about itself.
-    pub instructions: String,
+    pub run: RunRequest<'a>,
+    /// The size of the run's terminal.
     pub size: Size,
     /// The colors its screen answers color queries with. None leaves a resumed screen's in use.
     pub colors: Option<TerminalColors>,
@@ -234,7 +216,7 @@ impl Runtime {
     }
 
     /// START-68: refuses a version of the CLI in `found` that its driver does not support. A
-    /// [`LaunchRequest`] takes only what passed. A CLI that does not say its version within two
+    /// [`RunRequest`] takes only what passed. A CLI that does not say its version within two
     /// seconds, or `left` where that is less, may start.
     pub async fn check_version(
         &self,
@@ -266,7 +248,7 @@ impl Runtime {
         let runs = &self.0.runs;
         let size = launch.size;
         let first = matches!(of, RunOf::New { .. });
-        let mut prepared = blocking_in_place(|| runs.prepare(id, &launch))?;
+        let mut prepared = blocking_in_place(|| runs.prepare(id, &launch.run))?;
         reserved.wait_for_keeper().await?;
         let start = async move {
             blocking_in_place(|| runs.write_files(id, &mut prepared))?;
@@ -289,12 +271,12 @@ impl Runtime {
                 run: Some(NewRun {
                     number,
                     of,
-                    rule: launch.program.cli().map(|cli| cli.name().to_owned()),
-                    session: launch.session.map(str::to_owned),
+                    rule: launch.run.program.cli().map(|cli| cli.name().to_owned()),
+                    session: launch.run.session.map(str::to_owned),
                     size,
                     colors: launch.colors,
                     slot: launch.slot,
-                    allow_auto_trust: launch.yolo && launch.unattended,
+                    allow_auto_trust: launch.run.yolo && launch.run.unattended,
                     master: started.master,
                     prepared,
                     reporter,
@@ -521,7 +503,7 @@ impl Started {
         let started = started_at(&process);
         let launch_command = run.prepared.launch_command.take();
         let tools_config = run.prepared.tools_config.take();
-        let trust_note = run.prepared.files.launch_notes();
+        let trust_note = run.prepared.launch_notes_file();
         let (agent, follows, status) = match run.of {
             RunOf::New { commands, mailbox } => {
                 let screen = runtime.0.screens.folder(id);
@@ -542,12 +524,13 @@ impl Started {
                     colors: run.colors.unwrap_or_default(),
                     rule: run.rule,
                     captures: run.prepared.captures,
+                    allow_auto_trust: run.allow_auto_trust,
                     launch_command,
                     deliveries: runtime.0.ledger.clone(),
                     state: StateStart {
                         trust_note,
                         tools_config,
-                        file: agent::state_file(&screen),
+                        folder: screen,
                         kept: Kept::new_run(run.prepared.tools),
                         keeper_stopping: false,
                         started,
@@ -555,16 +538,11 @@ impl Started {
                         start_slot: Some(run.slot),
                     },
                 };
-                let handle = agent::spawn_with_trust(
-                    start,
-                    mailbox,
-                    commands,
-                    run.reporter.clone(),
-                    run.allow_auto_trust,
-                )
-                .map_err(|err| {
-                    ErrorBody::internal(format!("Could not read agent {id}'s terminal: {err}"))
-                })?;
+                let handle = agent::spawn(start, mailbox, commands, run.reporter.clone()).map_err(
+                    |err| {
+                        ErrorBody::internal(format!("Could not read agent {id}'s terminal: {err}"))
+                    },
+                )?;
                 let agent = runtime.agent(handle, cli);
                 (agent, runtime.0.runs.captures(id), status)
             }
@@ -1305,7 +1283,8 @@ impl DrainedRun<'_> {
         let (id, runtime) = (self.agent.id(), &self.agent.runtime);
         let runs = &runtime.0.runs;
         let reserved = runs.reserve_start();
-        launch.session = blocking_in_place(|| runs.session_to_resume(id, &launch, last_command))?;
+        launch.run.session =
+            blocking_in_place(|| runs.session_to_resume(id, &launch.run, last_command))?;
         let of = RunOf::Resumed(self.agent.clone());
         runtime.launch(reserved, id, launch, of).await
     }
