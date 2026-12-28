@@ -22,7 +22,7 @@
 			"never": "Makes exceptions for individual CLIs or decides which agents a caller may reach.",
 			"uses": ["daemon", "drivers", "kernel", "keeper", "screen", "base"],
 			"islands": {
-				"cli": {
+				"arguments": {
 					"does": "Defines Shell commands and their arguments. Reports usage errors before the Shell connects to the daemon."
 				},
 				"help": {

@@ -30,7 +30,7 @@ use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
 use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
 use serde::Deserialize;
 
-use crate::cli::{MachineAction, ServeArgs, SshTarget};
+use crate::arguments::{MachineAction, ServeArgs, SshTarget};
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
 use crate::output::{println_or_end, single_line};
 

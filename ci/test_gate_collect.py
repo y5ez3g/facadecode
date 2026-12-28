@@ -161,7 +161,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
         self.assertIn('source receipt refers to a different artifact', stale['blockers'][0]['reason'])
 
     def test_framework_collection_uses_both_pilots_and_native_source_receipts(self):
-        self.create_collection_fixture('framework/crates/facade/src/cli.rs')
+        self.create_collection_fixture('framework/crates/facade/src/arguments.rs')
         result = self.collect_fixture('success')
         self.assertEqual(set(result['verified_workflows']), {SHADOW, FRAMEWORK, EXTENSION})
         self.assertEqual(result['verified_workflows'][SHADOW]['shadow_replay']['verified_cases'],

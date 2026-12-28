@@ -60,7 +60,7 @@ def kebab(variant):
 
 
 def shell(root, add):
-    cli = SHELL / "cli.rs"
+    cli = SHELL / "arguments.rs"
     hooks = SHELL / "hooks.rs"
     cli_text = (root / cli).read_text(encoding="utf-8")
     # Lexical commands are parsed before their validated Command variants are dispatched.

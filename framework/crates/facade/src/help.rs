@@ -447,7 +447,7 @@ installed version. Running agents keep running during the upgrade."#,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{Command, ParseError, parse_from};
+    use crate::arguments::{Command, ParseError, parse_from};
     use std::ffi::OsString;
 
     const MACHINE: &str = "laptop";

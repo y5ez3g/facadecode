@@ -234,7 +234,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/base/src/platform/start/mod.rs` | Startup stage names and errors for the keeper and daemon |
 | `framework/crates/base/src/platform/system/mod.rs` | Errors locating the Windows system folder |
 | `framework/crates/facade/src/help.rs` | Shell help |
-| `framework/crates/facade/src/cli.rs` | Shell arguments and usage |
+| `framework/crates/facade/src/arguments.rs` | Shell arguments and usage |
 | `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |
 | `framework/crates/facade/src/commands.rs` | Shell command output |
 | `framework/crates/facade/src/output.rs` | Shell tables, agent addresses and exit information |

@@ -26,8 +26,8 @@ use facade_base::model::{
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
+use crate::arguments::StartOptions;
 use crate::attach::{LaunchConsole, Opening, Shown, write_console_warning};
-use crate::cli::StartOptions;
 use crate::errors::{self, AgentCommand, Problem};
 use crate::output::{
     ExitText, agent_address, print_or_end, println_or_end, roster_table, single_line,

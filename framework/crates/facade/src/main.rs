@@ -2,8 +2,8 @@
 
 #![warn(unreachable_pub)]
 
+mod arguments;
 mod attach;
-mod cli;
 mod commands;
 mod daemon_client;
 mod errors;
@@ -24,8 +24,8 @@ use facade_base::api_v1::NoArgs;
 use facade_base::api_v1::daemon::{AgentTarget, MachineList, Scope, StopSelection};
 use facade_base::api_v1::daemon_client::DaemonClient;
 
+use arguments::{Command, MachineAction, ParseError, StartOptions, Target};
 use attach::{LaunchConsole, Opening, Shown};
-use cli::{Command, MachineAction, ParseError, StartOptions, Target};
 use daemon_client::{connect_or_start, reconnect};
 use output::{print_or_end, println_or_end};
 
@@ -54,7 +54,7 @@ fn main() {
     if given.is_none() {
         select_home(facade_base::service::installed_facade_home());
     }
-    let arguments = match cli::parse() {
+    let arguments = match arguments::parse() {
         Ok(arguments) => arguments,
         Err(ParseError::Usage(message)) => {
             eprintln!("{message}");

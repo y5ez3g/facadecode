@@ -496,7 +496,7 @@ mod tests {
 
     use std::path::Path;
 
-    use crate::cli::SshTarget;
+    use crate::arguments::SshTarget;
     use crate::machine::{reconnect_tip, ssh_failure};
 
     const FACADE_OPTIONS: [&str; 6] = [

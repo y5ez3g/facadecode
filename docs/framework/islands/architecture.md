@@ -238,7 +238,7 @@ An island lists its child islands under `islands`. Each child must have a `does`
 
 The [facade](facade.md) crate has these child islands:
 
-- `facade/cli`: Defines Shell commands and their arguments. Reports usage errors before the Shell connects to the daemon.
+- `facade/arguments`: Defines Shell commands and their arguments. Reports usage errors before the Shell connects to the daemon.
 - `facade/help`: Provides help pages and examples for public commands.
 - `facade/output`: Prints results to standard output and formats tables, agent addresses and exit information.
 - `facade/errors`: Turns failures into error messages, tips and exit codes.

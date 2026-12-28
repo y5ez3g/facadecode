@@ -116,7 +116,7 @@ that paste with Enter.
 `main.rs` parses arguments, opens a connection when the operation needs one, and passes it to the command handler.
 `daemon_client.rs` prints project restore warnings from the local Terminal hello to standard error (SHELL-7, DAPI-8).
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
-stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, `output.rs` prints
+stable reference to Attach. `arguments.rs` owns command parsing, `help.rs` owns the examples and groups, `output.rs` prints
 results and formats tables, and `errors.rs` adds Shell guidance to Facade Framework's diagnostics. It takes a start's
 missing program from the error's `program_not_on_path` and the advice for a machine it could not reach from
 `unreached`.
@@ -174,7 +174,7 @@ and report the selected build and launcher folder when available. An SSH install
 
 | Entry | What it is | Defined in |
 | --- | --- | --- |
-| `facade <command>` | The Shell commands and their exit codes | [Shell interface](../spec/interfaces/shell.md), `framework/crates/facade/src/cli.rs`, `help.rs` |
+| `facade <command>` | The Shell commands and their exit codes | [Shell interface](../spec/interfaces/shell.md), `framework/crates/facade/src/arguments.rs`, `help.rs` |
 | `facade hook <event> …` | What a CLI's hooks run | [hooks](#hooks) |
 | `facade daemon`, `facade keeper` | The service entry points | [daemon](daemon.md), [keeper](keeper.md) |
 | `facade daemon --detach`, `--takeover`, `--install-only` | Startup for the editor and relay; the installer's takeover | [Connections and installation](#connections-and-installation) |
@@ -405,7 +405,7 @@ Connect take their logout warning from the verified peer flag in the confirmed `
 
 ### Change guide
 
-- **Files.** `framework/crates/facade/src/`: `main.rs` (dispatch), `cli.rs` (syntax), `help.rs` (pages and examples),
+- **Files.** `framework/crates/facade/src/`: `main.rs` (dispatch), `arguments.rs` (syntax), `help.rs` (pages and examples),
   `output.rs` (command output and table formatting), `errors.rs` (Shell guidance), `commands.rs`, `attach/`,
   `hooks.rs`, `machine/`, `daemon_client.rs` and `upgrade.rs`.
 - **Tests.** `cargo test --locked -p facade` and the scenarios

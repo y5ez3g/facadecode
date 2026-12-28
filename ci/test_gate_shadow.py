@@ -209,7 +209,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('pending', SHADOW, 'missing')
 
     def test_framework_change_proves_both_pilots_on_the_exact_test_merge(self):
-        self.prepare('framework/crates/facade/src/cli.rs')
+        self.prepare('framework/crates/facade/src/arguments.rs')
         self.assertEqual(self.plan['route'], 'framework')
         self.assertEqual(set(self.plan['workflows']), {SHADOW, FRAMEWORK, EXTENSION})
         self.git('checkout', '--detach', '-q', self.plan['merge'])
