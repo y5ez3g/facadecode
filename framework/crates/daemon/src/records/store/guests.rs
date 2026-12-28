@@ -1,12 +1,13 @@
 //! The `guests` table: each guest's record, so that a daemon started anew lists it again with its
 //! number, its inbox and its YOLO. A guest's row is written as it joins and goes with its inbox when
-//! the guest ends (`Store::delete_guest`). Its environment stays in memory.
+//! the guest ends (`GuestTable::delete_guest`). Its environment stays in memory.
 
 use std::sync::Arc;
 
 use rusqlite::{Connection, params};
 
-use crate::records::store::Store;
+use crate::records::store::{Gone, Store, messages};
+use crate::records::time_limits;
 
 /// A guest's record as the store keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +113,18 @@ impl GuestTable {
             },
         )
     }
+
+    /// Deletes a guest's record and its inbox, in one transaction. The messages it sent stay in
+    /// their recipients' inboxes. Returns the messages deleted. Blocks.
+    pub(crate) fn delete_guest(&self, agent_id: &str) -> anyhow::Result<Vec<Gone>> {
+        self.0.transaction(
+            || format!("delete the record of guest {agent_id}"),
+            |transaction| {
+                transaction.execute("DELETE FROM guests WHERE agent_id = ?1", [agent_id])?;
+                messages::delete_inbox(transaction, agent_id, &time_limits::an_hour_ago())
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -158,7 +171,7 @@ mod tests {
         store
             .insert_message(&crate::test_support::message(0, "a9"), None)
             .unwrap();
-        store.delete_guest("a9").unwrap();
+        store.guest_table().delete_guest("a9").unwrap();
         assert_eq!(store.guest_table().guests().unwrap().len(), 1);
         assert!(
             store.message_table().inbox("a9").unwrap().is_empty(),

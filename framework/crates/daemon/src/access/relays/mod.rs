@@ -622,7 +622,7 @@ impl Access {
         let actor = BoundActor::managed(&run, self.records.machine_id());
         let current = actor.current(self, &evidence.process)?;
         if needs_binding {
-            blocking_in_place(|| self.relay_bindings.remember(&evidence.process, &run))?;
+            self.relay_bindings.remember(&evidence.process, &run)?;
         }
         if evidence.reconnect && credential.is_none() {
             facade_base::perf_count!(
@@ -741,7 +741,7 @@ impl Access {
         };
         let Some(kept) = self
             .records
-            .store()
+            .agent_table()
             .relay_run(&info.agent_id)
             .map_err(ErrorBody::internal)?
         else {

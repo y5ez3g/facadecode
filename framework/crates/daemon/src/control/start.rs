@@ -29,7 +29,7 @@ use crate::control::{Control, locations};
 use crate::network::{CallContext, CallProgress, sender_from, session_open_in};
 use crate::records::{
     AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, StartKey, Work, blocking, log,
-    number_of, time_limits,
+    number_of,
 };
 use crate::request::{check_request_id, effect_time_left, request_words};
 
@@ -430,10 +430,11 @@ impl Control {
     /// repeat answers it: as it stands now, with its prompt as it stands, and the result an
     /// agent's start is owed.
     fn started_before(&self, key: &StartKey) -> Result<Option<Started>, ErrorBody> {
-        let since = time_limits::an_hour_ago();
-        let found =
-            facade_base::task::blocking_in_place(|| self.records.store().find_start(key, &since))
-                .map_err(ErrorBody::internal)?;
+        let found = self
+            .records
+            .agent_table()
+            .find_start(key)
+            .map_err(ErrorBody::internal)?;
         let Some(kept) = found else {
             return Ok(None);
         };
@@ -729,7 +730,7 @@ impl Control {
         };
         // The prompt is committed with the record, so that a start answered with it never loses
         // it; its delivery time begins once the CLI's tools connected or will not.
-        let store = self.records.store().clone();
+        let table = self.records.agent_table();
         let source = origin.source();
         let options = configured.saved_options();
         let launch_command = run.launch_command.clone();
@@ -740,7 +741,7 @@ impl Control {
         let kept = match args.prompt.clone() {
             None => {
                 blocking(move || {
-                    store
+                    table
                         .insert_launch(
                             &record,
                             Some(&InitialLaunch {
@@ -764,7 +765,7 @@ impl Control {
                 let owes = creator.is_some();
                 let reserved = args.result_message.clone();
                 blocking(move || {
-                    store
+                    table
                         .insert_launch_with_prompt(
                             &record,
                             &message,
@@ -794,8 +795,8 @@ impl Control {
             Ok(installed) => installed,
             Err(error) => {
                 release_name();
-                let (store, removed) = (self.records.store().clone(), id.clone());
-                let _ = blocking(move || store.delete(&removed, None)).await;
+                let (table, removed) = (self.records.agent_table(), id.clone());
+                let _ = blocking(move || table.delete(&removed, None)).await;
                 return Err(error);
             }
         };
@@ -943,11 +944,12 @@ impl Control {
         &self,
         info: &ManagedAgent,
     ) -> Result<String, ErrorBody> {
-        let source = facade_base::task::blocking_in_place(|| {
-            self.records.store().launch_details(&info.agent_id)
-        })
-        .map_err(ErrorBody::internal)?
-        .source;
+        let source = self
+            .records
+            .agent_table()
+            .launch_details(&info.agent_id)
+            .map_err(ErrorBody::internal)?
+            .source;
         let (creator, creator_name) = self.recorded_creator(info);
         self.run_instructions(
             &info.agent_id,

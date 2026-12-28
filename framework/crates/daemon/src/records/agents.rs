@@ -13,6 +13,7 @@ use facade_base::model::agent::{
 };
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::task::blocking_in_place;
 use facade_kernel::runtime::{Agent, Incident, Refusal, RunId, Status, ToolsConnection};
 use tokio::sync::{broadcast, watch};
 
@@ -463,25 +464,29 @@ impl Records {
     }
 
     /// Saves and announces the new name of Guest `id`. Returns the updated record and the previous
-    /// name.
+    /// name. Blocks.
     pub(crate) fn rename_guest(
         &self,
         id: &str,
         name: &str,
     ) -> Result<(ManagedAgent, String), ErrorBody> {
-        let agents = self.agents.lock().unwrap();
-        let gone = || ErrorBody::new(Reason::NotFound, "The guest is no longer connected");
-        let guest = agents.get(id).ok_or_else(gone)?;
-        let previous = guest.info().name;
-        if !self
-            .store
-            .guest_table()
-            .rename_guest(id, name)
-            .map_err(ErrorBody::internal)?
-        {
-            return Err(gone());
-        }
-        Ok((guest.rename(name.to_owned()), previous))
+        // A rename holds the agent list lock while saving the new name. Another rename can block on
+        // that lock before it reaches the store.
+        blocking_in_place(|| {
+            let agents = self.agents.lock().unwrap();
+            let gone = || ErrorBody::new(Reason::NotFound, "The guest is no longer connected");
+            let guest = agents.get(id).ok_or_else(gone)?;
+            let previous = guest.info().name;
+            if !self
+                .store
+                .guest_table()
+                .rename_guest(id, name)
+                .map_err(ErrorBody::internal)?
+            {
+                return Err(gone());
+            }
+            Ok((guest.rename(name.to_owned()), previous))
+        })
     }
 
     /// An agent that `runs` runs, started by the CLI rule named `rule` and, where its installed run
@@ -643,6 +648,19 @@ const DEFAULT_NAMES: [&str; 140] = [
 mod tests {
 
     use super::*;
+    use crate::records::Store;
+    use crate::test_support::{MACHINE, assert_lets_other_tasks_run};
+
+    /// Even with one worker, the runtime can run another task while a request to rename a Guest
+    /// waits for the agent list lock.
+    #[test]
+    fn a_guest_rename_that_waits_for_the_list_lets_other_tasks_run() {
+        let records = Arc::new(Records::new(MACHINE.into(), Store::in_memory()));
+        let renaming = records.clone();
+        assert_lets_other_tasks_run(records.agents.lock().unwrap(), move || {
+            renaming.rename_guest("a1", "Ada").unwrap_err();
+        });
+    }
 
     /// A name is one no agent has while one is left, ignoring case and surrounding spaces.
     /// A full pool can repeat a name, and an empty configured pool uses the built-in names.

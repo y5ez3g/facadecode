@@ -9,7 +9,6 @@ use facade_base::model::message::{
     DEFAULT_MESSAGES, Delivery, DeliveryFailure, DeliveryStatus, FACADE, MAX_MESSAGES, Message,
     MessageRef, MessagesSnapshot, TextWritten, message_number,
 };
-use facade_base::task::blocking_in_place;
 use facade_base::test_points::pause_for_test;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
@@ -109,9 +108,10 @@ impl Messages {
                     reply_to,
                     now: &at,
                 };
-                let mut messages =
-                    blocking_in_place(|| deliveries.table.readable_inbox(owner, &page))
-                        .map_err(ErrorBody::internal)?;
+                let mut messages = deliveries
+                    .table
+                    .readable_inbox(owner, &page)
+                    .map_err(ErrorBody::internal)?;
                 if !messages.is_empty() || wait.is_none() {
                     let next_cursor = page_cursor(&mut messages, last.unwrap_or(limit));
                     for message in &mut messages {
@@ -212,7 +212,9 @@ impl Messages {
         let Some(number) = stored_number(&reference.message_id) else {
             return Ok(None);
         };
-        blocking_in_place(|| deliveries.table.command_request(owner, number))
+        deliveries
+            .table
+            .command_request(owner, number)
             .map_err(ErrorBody::internal)
     }
 
@@ -228,7 +230,10 @@ impl Messages {
         let Some(number) = message_number(&reference.message_id) else {
             return Ok(None);
         };
-        let kept = blocking_in_place(|| self.deliveries.table.inbox_message(owner, number))
+        let kept = self
+            .deliveries
+            .table
+            .inbox_message(owner, number)
             .map_err(ErrorBody::internal)?;
         Ok(kept.map(|kept| kept.message))
     }
@@ -236,7 +241,7 @@ impl Messages {
     /// Every message in `owner`'s inbox as it stands, oldest first, delivering none.
     #[cfg(test)]
     pub(crate) fn inbox(&self, owner: &str) -> Vec<Message> {
-        blocking_in_place(|| self.deliveries.table.inbox(owner)).unwrap_or_else(|err| {
+        self.deliveries.table.inbox(owner).unwrap_or_else(|err| {
             warn(&format!("{err:#}"));
             Vec::new()
         })
@@ -257,13 +262,7 @@ impl Messages {
     pub(in crate::bus) fn expire(&self, now: SystemTime) -> anyhow::Result<usize> {
         let before = time_limits::kept_since(now);
         let _open = self.deliveries.lock();
-        let gone = blocking_in_place(|| {
-            self.deliveries.table.expire_messages(
-                &before,
-                time_limits::an_hour_ago,
-                time_limits::send_route_cutoff,
-            )
-        })?;
+        let gone = self.deliveries.table.expire_messages(&before)?;
         let count = gone.len();
         for message in gone {
             self.deliveries.changed(&message.to);
@@ -302,7 +301,9 @@ impl Deliveries {
             .iter()
             .map(|message| (number_of(message), &message.delivery))
             .collect();
-        let recorded = blocking_in_place(|| self.table.record_unstarted_reads(&writes))
+        let recorded = self
+            .table
+            .record_unstarted_reads(&writes)
             .map_err(ErrorBody::internal)?;
         pause_for_test("after-read-commit");
         for message in delivered {

@@ -97,7 +97,7 @@ impl Guests {
 
     /// Commits a guest's record before the daemon lists it.
     fn keep_member(&self, record: &GuestRecord) -> Result<(), ErrorBody> {
-        blocking_in_place(|| self.table.keep_guest(record)).map_err(ErrorBody::internal)
+        self.table.keep_guest(record).map_err(ErrorBody::internal)
     }
 
     /// The environment of guest `id`, as its relay gave it.
@@ -109,7 +109,7 @@ impl Guests {
     pub(super) fn restore(&self) -> anyhow::Result<Restored> {
         let started = process::boot_time().map(facade_base::time::iso_time);
         let mut restored = Restored::default();
-        for record in blocking_in_place(|| self.table.guests())? {
+        for record in self.table.guests()? {
             let rebooted = started
                 .as_deref()
                 .is_some_and(|started| record.heard_at.as_str() < started);

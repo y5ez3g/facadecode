@@ -78,7 +78,7 @@ pub(crate) fn add_earlier_start(records: &Records) {
         created_at: facade_base::time::iso_now(),
         ..record("a1")
     };
-    records.store().insert(&saved).unwrap();
+    records.agent_table().insert(&saved).unwrap();
     let info = agent("a1", "Pixel", None, "a1", true);
     let started = records.for_record(info, "claude".into());
     records.list([started], None, || ());
@@ -124,11 +124,11 @@ pub(crate) async fn pixel(
     let (records, runtime) = control.parts();
     if let Some(creator) = creator {
         let record = record(creator);
-        records.store().insert(&record).unwrap();
+        records.agent_table().insert(&record).unwrap();
     }
     let mut record = record("a1");
     record.creator = creator.map(str::to_owned);
-    records.store().insert(&record).unwrap();
+    records.agent_table().insert(&record).unwrap();
 
     let (master, mut cli) = test_terminal(80, 24).unwrap();
     let border = "─".repeat(80);
@@ -175,10 +175,10 @@ pub(crate) fn holder_with_records(count: usize) -> (Arc<Records>, Arc<Network>) 
         if number == count {
             saved.created_at = "2026-11-13T00:00:00.000Z".into();
         }
-        records.store().insert(&saved).unwrap();
+        records.agent_table().insert(&saved).unwrap();
         if number % 2 == 1 {
             records
-                .store()
+                .agent_table()
                 .record_session_name(
                     &id,
                     &session,
@@ -234,6 +234,29 @@ pub(crate) fn agent(
         tools_reason: None,
         guest: false,
     }
+}
+
+/// Runs `call` on a runtime with one worker and checks that another task can run while `call`
+/// waits for the lock held by this thread.
+pub(crate) fn assert_lets_other_tasks_run<T>(lock: T, call: impl FnOnce() + Send + 'static) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let (calling, called) = std::sync::mpsc::channel();
+    let waiting = runtime.spawn(async move {
+        calling.send(()).unwrap();
+        call();
+    });
+    called.recv_timeout(FIVE_SECONDS).expect("the call starts");
+    // The first task has started on the only worker. This thread still holds `lock`.
+    let (running, ran) = std::sync::mpsc::channel();
+    runtime.spawn(async move { running.send(()) });
+    // Use `recv_timeout` here. The runtime's timers cannot fire if its only worker blocks.
+    let other = ran.recv_timeout(FIVE_SECONDS);
+    drop(lock);
+    runtime.block_on(waiting).unwrap();
+    other.expect("another task runs while the call waits");
 }
 
 pub(crate) fn framework(test: &str) -> facade_base::test_support::TestFolder {

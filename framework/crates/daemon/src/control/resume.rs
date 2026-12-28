@@ -1131,10 +1131,9 @@ impl Control {
         // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16).
         let settings = launch::read_settings()?;
         let yolo = settings.yolo;
-        let details = blocking_in_place(|| self.records.store().launch_details(&id))
-            .map_err(ErrorBody::internal)?;
-        let last_command = blocking_in_place(|| self.records.store().launch_command(&id))
-            .map_err(ErrorBody::internal)?;
+        let table = self.records.agent_table();
+        let details = table.launch_details(&id).map_err(ErrorBody::internal)?;
+        let last_command = table.launch_command(&id).map_err(ErrorBody::internal)?;
         let options = details.options.ok_or_else(|| {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
@@ -1180,13 +1179,13 @@ impl Control {
         };
         let started = drained.resume(launch, last_command.as_deref()).await?;
         gate_for_test("before-restart-commit");
-        let (store, committed) = (self.records.store().clone(), id.clone());
+        let committed = id.clone();
         let started_at = facade_base::time::iso_now();
         let run = started.facts();
         let (process, digest) = (run.process.clone(), run.credential_digest);
         let launch_command = run.launch_command.clone();
         blocking(move || {
-            store.record_restart(
+            table.record_restart(
                 &committed,
                 &process,
                 yolo,

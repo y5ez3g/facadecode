@@ -171,12 +171,12 @@ fn read_send_route(row: &Row<'_>) -> rusqlite::Result<SendRoute> {
     })
 }
 
-/// A send's own ID as its sender gave it, and the earliest time at which a kept message still
-/// answers it.
+/// The sender's request ID and the earliest timestamp that can match it. The table sets the
+/// one-hour cutoff before waiting for the connection, so the wait cannot shift the cutoff.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RequestId<'a> {
-    pub(crate) id: &'a str,
-    pub(crate) since: &'a str,
+struct RequestId<'a> {
+    id: &'a str,
+    since: &'a str,
 }
 
 /// The origin of a command-line send that requested a reply.
@@ -710,16 +710,18 @@ impl MessageTable {
         )
     }
 
-    /// Takes the next number and writes `message` under it, in one transaction, with `request`,
-    /// its send's request ID, where it had one. Where that transaction finds a message the sender
-    /// kept with the same ID within its hour, it keeps nothing and answers that message.
+    /// Assigns the next number and saves `message` with `request_id`, if supplied, in one
+    /// transaction. If the same sender used that ID for the same recipient within the past hour,
+    /// returns the original message without assigning a new number or saving another message.
     pub(crate) fn insert_message(
         &self,
         message: &Message,
-        request: Option<RequestId>,
+        request_id: Option<&str>,
         notify_failure: bool,
         binding: Option<&SendRouteBinding>,
     ) -> anyhow::Result<Kept> {
+        let since = time_limits::an_hour_ago();
+        let request = request_id.map(|id| RequestId { id, since: &since });
         self.0
             .transaction(
                 || "save a message".to_string(),
@@ -765,8 +767,13 @@ impl MessageTable {
         from_machine_id: &str,
         from: &str,
         to: &str,
-        request: RequestId,
+        request_id: &str,
     ) -> anyhow::Result<Option<KeptMessage>> {
+        let since = time_limits::an_hour_ago();
+        let request = RequestId {
+            id: request_id,
+            since: &since,
+        };
         self.0.with(
             || "read messages".to_string(),
             |connection| find_request(connection, Some(from_machine_id), from, to, request),
@@ -804,8 +811,10 @@ impl MessageTable {
     pub(crate) fn keep_command_reply(
         &self,
         message: &Message,
-        request: Option<RequestId<'_>>,
+        request_id: Option<&str>,
     ) -> anyhow::Result<Message> {
+        let since = time_limits::an_hour_ago();
+        let request = request_id.map(|id| RequestId { id, since: &since });
         self.0.transaction(
             || "save a command-line reply receipt".to_string(),
             |transaction| {
@@ -1087,17 +1096,15 @@ impl MessageTable {
 
     /// Deletes the messages sent before `before`, a time as `facade_base::time` writes it. Returns
     /// what it deleted.
-    pub(crate) fn expire_messages(
-        &self,
-        before: &str,
-        receipt_cutoff: impl FnOnce() -> String,
-        route_cutoff: impl FnOnce() -> String,
-    ) -> anyhow::Result<Vec<Gone>> {
+    pub(crate) fn expire_messages(&self, before: &str) -> anyhow::Result<Vec<Gone>> {
         self.0.with(
             || "delete expired messages".to_string(),
             |connection| {
-                let since = receipt_cutoff();
-                connection.execute("DELETE FROM send_routes WHERE at < ?1", [route_cutoff()])?;
+                let since = time_limits::an_hour_ago();
+                connection.execute(
+                    "DELETE FROM send_routes WHERE at < ?1",
+                    [time_limits::send_route_cutoff()],
+                )?;
                 connection.execute(
                     "DELETE FROM messages WHERE (withdrawn OR private_receipt) AND at < ?1",
                     [since],
@@ -1165,6 +1172,21 @@ mod tests {
             .iter()
             .map(|message| message.message_id.clone())
             .collect()
+    }
+
+    /// Returns the timestamp for `minutes` minutes ago in the format used for stored messages.
+    fn minutes_ago(minutes: u64) -> String {
+        let ago = std::time::Duration::from_secs(minutes * 60);
+        facade_base::time::iso_time(std::time::SystemTime::now() - ago)
+    }
+
+    /// Sets the send time of message `number` to `at`.
+    fn send_at(store: &Store, number: u64, at: &str) {
+        let changed = store.connection.lock().unwrap().execute(
+            "UPDATE messages SET at = ?1 WHERE number = ?2",
+            params![at, number as i64],
+        );
+        assert_eq!(changed.unwrap(), 1);
     }
 
     fn failure(reason: DeliveryFailure) -> Delivery {
@@ -1297,18 +1319,16 @@ mod tests {
             .unwrap();
         assert_eq!(retained.recipient, route.recipient);
         assert_eq!(retained.reply, route.reply);
-        // The messages are sent at 2026-11-10T00:00:00.000Z, within the hour since this.
-        let within = "2026-11-09T23:00:00.000Z";
-        let keep = |message: &Message, id, since| {
-            store
-                .insert_message(message, Some(RequestId { id, since }))
-                .unwrap()
+        let sent = |to: &str| Message {
+            at: minutes_ago(0),
+            ..message(0, to)
         };
+        let keep = |message: &Message| store.insert_message(message, Some("r1")).unwrap();
         assert!(matches!(
-            keep(&message(0, "a2"), "r1", within),
+            keep(&sent("a2")),
             Kept::New(first) if first.message_id == "m1"
         ));
-        let again = keep(&message(0, "a2"), "r1", within);
+        let again = keep(&sent("a2"));
         assert!(
             matches!(
                 &again,
@@ -1317,29 +1337,16 @@ mod tests {
             "the first as it was: {again:?}"
         );
         assert_eq!(
-            keep(
-                &Message {
-                    from: "a4".into(),
-                    ..message(0, "a2")
-                },
-                "r1",
-                within
-            )
+            keep(&Message {
+                from: "a4".into(),
+                ..sent("a2")
+            })
             .into_message()
             .message_id,
             "m2",
             "another sender's own"
         );
-        let found = store
-            .find_request(
-                "a1",
-                "a2",
-                RequestId {
-                    id: "r1",
-                    since: within,
-                },
-            )
-            .unwrap();
+        let found = store.find_request("a1", "a2", "r1").unwrap();
         assert_eq!(found.map(|kept| kept.message.message_id), Some("m1".into()));
         let table = store.message_table();
         let stopped = failure(DeliveryFailure::Timeout);
@@ -1353,28 +1360,18 @@ mod tests {
         assert!(table.message(1).unwrap().is_none());
         assert!(table.inbox_message("a2", 1).unwrap().is_none());
         assert_eq!(numbers(&table.inbox("a2").unwrap()), ["m2"]);
-        let repeated = store
-            .find_request(
-                "a1",
-                "a2",
-                RequestId {
-                    id: "r1",
-                    since: within,
-                },
-            )
-            .unwrap()
-            .unwrap();
+        send_at(&store, 1, &minutes_ago(59));
+        let repeated = store.find_request("a1", "a2", "r1").unwrap().unwrap();
         assert!(repeated.withdrawn);
         assert!(repeated.message.text.is_empty());
         assert_eq!(repeated.message.message_id, "m1");
         assert_eq!(repeated.message.delivery, stopped);
-        assert!(matches!(keep(&message(0, "a2"), "r1", within),
+        assert!(matches!(keep(&sent("a2")),
                 Kept::Earlier(kept) if kept.withdrawn && kept.message.message_id == "m1"));
-        let after_the_hour = keep(&message(0, "a2"), "r1", "2026-11-10T00:00:00.001Z");
-        assert!(matches!(after_the_hour, Kept::New(new) if new.message_id == "m3"));
-        assert!(
-            matches!(keep(&message(0, "a3"), "r1", within), Kept::New(new) if new.message_id == "m4")
-        );
+        send_at(&store, 1, &minutes_ago(61));
+        assert!(store.find_request("a1", "a2", "r1").unwrap().is_none());
+        assert!(matches!(keep(&sent("a2")), Kept::New(new) if new.message_id == "m3"));
+        assert!(matches!(keep(&sent("a3")), Kept::New(new) if new.message_id == "m4"));
     }
 
     /// The first local Shell send keeps its route, message and number together (MSG-2, MSG-4, MSG-10).
@@ -1384,12 +1381,10 @@ mod tests {
         let message = Message {
             from: "command_line".into(),
             from_name: None,
+            at: minutes_ago(0),
             ..message(0, "a2")
         };
-        let request = RequestId {
-            id: "routed",
-            since: "2000-01-01T00:00:00.000Z",
-        };
+        let request = "routed";
         let binding = SendRouteBinding {
             target: "worker".into(),
             route: SendRoute {
@@ -1402,7 +1397,7 @@ mod tests {
         };
         let retained = |routes: &MessageTable| {
             routes
-                .send_target(&message.from, request.id, &binding.target)
+                .send_target(&message.from, request, &binding.target)
                 .unwrap()
         };
         {
@@ -1480,13 +1475,7 @@ mod tests {
         };
         let kept = [
             store
-                .insert_message(
-                    &command,
-                    Some(RequestId {
-                        id: "command-request",
-                        since: &command.at,
-                    }),
-                )
+                .insert_message(&command, Some("command-request"))
                 .unwrap()
                 .into_message(),
             store
@@ -1673,8 +1662,12 @@ mod tests {
     fn a_prompt_owes_one_result_written_in_the_transaction_that_settles_it() {
         let framework = Facade::new("prompt");
         let store = framework.open();
-        store.insert(&crate::test_support::record("a1")).unwrap();
+        store
+            .agent_table()
+            .insert(&crate::test_support::record("a1"))
+            .unwrap();
         let (kept, owed_number) = store
+            .agent_table()
             .insert_with_prompt(&crate::test_support::record("a2"), &prompt(), true, None)
             .unwrap();
         let reference = owed_number.unwrap();
@@ -1750,8 +1743,12 @@ mod tests {
     #[test]
     fn a_prompt_whose_result_cannot_be_written_is_not_settled() {
         let store = Store::in_memory();
-        store.insert(&crate::test_support::record("a1")).unwrap();
+        store
+            .agent_table()
+            .insert(&crate::test_support::record("a1"))
+            .unwrap();
         let (kept, reference) = store
+            .agent_table()
             .insert_with_prompt(&crate::test_support::record("a2"), &prompt(), true, None)
             .unwrap();
         let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON messages WHEN NEW.\"from\" = 'facade' \
@@ -1799,14 +1796,18 @@ mod tests {
             at: "t".into(),
         };
         for (caller, went) in [("removed", true), ("ended", false)] {
-            store.insert(&crate::test_support::record("a1")).unwrap();
+            store
+                .agent_table()
+                .insert(&crate::test_support::record("a1"))
+                .unwrap();
             let (kept, owed_number) = store
+                .agent_table()
                 .insert_with_prompt(&crate::test_support::record("a2"), &prompt(), true, None)
                 .unwrap();
             let number = super::number_of(&kept);
             match went {
-                true => drop(store.delete("a1", None).unwrap()),
-                false => drop(store.record_exit("a1", &exit, None).unwrap()),
+                true => drop(store.agent_table().delete("a1", None).unwrap()),
+                false => drop(store.agent_table().record_exit("a1", &exit, None).unwrap()),
             }
             let reference = owed_number.unwrap();
             let owed_result = result(&reference, &kept, &timeout);
@@ -1830,10 +1831,11 @@ mod tests {
                 "{caller}"
             );
             assert_eq!(owed(&store, number), None, "{caller}");
-            store.delete("a1", None).unwrap();
-            store.delete("a2", None).unwrap();
+            store.agent_table().delete("a1", None).unwrap();
+            store.agent_table().delete("a2", None).unwrap();
         }
         let (kept, owed_number) = store
+            .agent_table()
             .insert_with_prompt(&crate::test_support::record("a3"), &prompt(), false, None)
             .unwrap();
         assert_eq!(
@@ -1843,6 +1845,7 @@ mod tests {
         );
         assert!(
             store
+                .agent_table()
                 .insert_with_prompt(&crate::test_support::record("a3"), &prompt(), true, None)
                 .is_err(),
             "a record already kept"
@@ -1923,7 +1926,10 @@ mod tests {
     #[test]
     fn an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays() {
         let store = Store::in_memory();
-        store.insert(&crate::test_support::record("a1")).unwrap();
+        store
+            .agent_table()
+            .insert(&crate::test_support::record("a1"))
+            .unwrap();
         store
             .insert_message(&message(0, "a1"), None)
             .unwrap()
@@ -1938,7 +1944,7 @@ mod tests {
             )
             .unwrap()
             .into_message();
-        store.delete("a1", None).unwrap();
+        store.agent_table().delete("a1", None).unwrap();
         assert!(store.message_table().inbox("a1").unwrap().is_empty());
         assert_eq!(numbers(&store.message_table().inbox("a2").unwrap()), ["m2"]);
         store.delete_inbox("a2").unwrap();
@@ -1949,11 +1955,12 @@ mod tests {
     #[test]
     fn expiry_deletes_by_when_a_message_was_sent_and_numbers_go_on() {
         let store = Store::in_memory();
-        for at in ["2026-10-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z"] {
+        let days_ago = |days: u64| minutes_ago(days * 24 * 60);
+        for days in [4, 2] {
             store
                 .insert_message(
                     &Message {
-                        at: at.into(),
+                        at: days_ago(days),
                         ..message(0, "a2")
                     },
                     None,
@@ -1964,6 +1971,7 @@ mod tests {
         let table = store.message_table();
         let number = table.reserve_result_number().unwrap();
         let reply = Message {
+            at: minutes_ago(0),
             reply_to: Some("m1".into()),
             delivery: Delivery {
                 delivered_via: Some(DeliveredVia::ReturnedToRequest),
@@ -1971,50 +1979,40 @@ mod tests {
             },
             ..message(number, "#c1")
         };
-        let request = RequestId {
-            id: "confirmed-reply",
-            since: "2026-11-09T23:00:00.000Z",
+        let keep_reply = || {
+            table
+                .keep_command_reply(&reply, Some("confirmed-reply"))
+                .unwrap()
         };
-        assert_eq!(
-            table.keep_command_reply(&reply, Some(request)).unwrap(),
-            reply
-        );
+        assert_eq!(keep_reply(), reply);
         assert!(table.message(number).unwrap().is_none());
         assert!(table.inbox("#c1").unwrap().is_empty());
-        assert_eq!(
+        let receipt_kept = || -> bool {
             store
-                .message_table()
-                .expire_messages(
-                    "2026-10-12T00:00:00.000Z",
-                    || request.since.to_string(),
-                    time_limits::send_route_cutoff
+                .connection
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM messages WHERE number = ?1 AND private_receipt)",
+                    [number as i64],
+                    |row| row.get(0),
                 )
-                .unwrap(),
+                .unwrap()
+        };
+        send_at(&store, number, &minutes_ago(59));
+        assert_eq!(
+            table.expire_messages(&days_ago(3)).unwrap(),
             [Gone {
                 number: 1,
                 to: "a2".into()
             }]
         );
         assert!(table.message(1).unwrap().is_none() && table.message(2).unwrap().is_some());
-        assert_eq!(
-            table.keep_command_reply(&reply, Some(request)).unwrap(),
-            reply
-        );
-        store
-            .message_table()
-            .expire_messages(
-                "2026-12-01T00:00:00.000Z",
-                || "2026-11-10T00:00:00.001Z".to_string(),
-                time_limits::send_route_cutoff,
-            )
-            .unwrap();
-        let local = local_machine(&store.connection.lock().unwrap()).unwrap();
-        assert!(
-            table
-                .find_request(&local, &reply.from, &reply.to, request)
-                .unwrap()
-                .is_none()
-        );
+        assert!(receipt_kept(), "the receipt answers a retry for its hour");
+        assert_eq!(keep_reply().message_id, reply.message_id);
+        send_at(&store, number, &minutes_ago(61));
+        table.expire_messages(&days_ago(1)).unwrap();
+        assert!(!receipt_kept());
         assert_eq!(
             store
                 .insert_message(&message(0, "a2"), None)

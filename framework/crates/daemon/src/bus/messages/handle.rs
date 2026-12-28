@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use crate::bus::messages::{Deliveries, warn};
 use crate::records::time_limits;
-use facade_base::{task::blocking_in_place, test_points::pause_for_test};
+use facade_base::test_points::pause_for_test;
 use facade_kernel::runtime::ledger::{Ledger, Outcome, PasteDecision, Settlement};
 
 /// What a typist may ask of the messages: whether a message is still to be typed, leave to paste
@@ -37,7 +37,7 @@ impl DeliveryHandle {
             "c1.commit.paste.start",
             facade_base::perf::MessageKey(granted[0])
         );
-        if let Err(err) = blocking_in_place(|| self.0.table.begin_paste(&granted)) {
+        if let Err(err) = self.0.table.begin_paste(&granted) {
             warn(&format!("{err:#}; it is not typed now"));
             return None;
         }
@@ -95,7 +95,7 @@ impl Ledger for DeliveryHandle {
 
     fn give_back(&self, number: u64) -> bool {
         let mut open = self.0.lock();
-        if let Err(err) = blocking_in_place(|| self.0.table.release_unissued_paste(&[number])) {
+        if let Err(err) = self.0.table.release_unissued_paste(&[number]) {
             warn(&format!("{err:#}; retaining the paste reservation"));
             return false;
         }

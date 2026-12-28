@@ -15,7 +15,6 @@ use facade_base::model::error::{AgentRemoval, ErrorBody, Reason};
 use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::ssh::RemoteStart;
-use facade_base::task::blocking_in_place;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
@@ -545,7 +544,7 @@ impl Access {
                                 AgentsChange::Updated { agent: Box::new(agent) }
                             }
                             Ok(AgentsUpdate::Removed { machine_id, agent_id }) if listed.remove(&agent_id) => {
-                                let cause = blocking_in_place(|| access.records.store().removal_cause(&agent_id));
+                                let cause = access.records.agent_table().removal_cause(&agent_id);
                                 let cause = match cause {
                                     Ok(Some(RemovalCause::Expired)) => AgentRemoval::Expired,
                                     Ok(Some(RemovalCause::Removed)) | Ok(None) => AgentRemoval::Removed,

@@ -7,7 +7,6 @@ use facade_base::model::message::{
     StartOutcome, TextWritten, failure_warning,
 };
 use facade_base::process::ProcessExit;
-use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::{AgentRef, ManagedAgent},
     model::message::AgentDeliverStartResultArgs,
@@ -20,14 +19,14 @@ use crate::bus::messages::{
     Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
     RESPONSE_GRACE, Settled, warn,
 };
-use crate::records::{Settlement, Store, Withdrawal};
+use crate::records::{AgentTable, Settlement, Withdrawal};
 use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
     /// Saves an exit with its local notice or the result owed by its failed first prompt.
     pub(in crate::bus) fn record_exit(
         &self,
-        store: &Store,
+        agents: &AgentTable,
         id: &str,
         exit: &ProcessExit,
         first_prompt: Option<u64>,
@@ -56,7 +55,7 @@ impl Messages {
                 "could not save the prompt result"
             );
         }
-        let (saved, notice) = store.record_exit(id, exit, notice.as_ref())?;
+        let (saved, notice) = agents.record_exit(id, exit, notice.as_ref())?;
         if let Some(notice) = notice {
             self.deliveries.hand_local_result(&mut open, notice, due);
         }
@@ -296,14 +295,12 @@ impl Deliveries {
             "c1.commit.result.start",
             facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
         );
-        let recorded = blocking_in_place(|| {
-            let withdrawal = if unissued {
-                Withdrawal::UnissuedPaste(&withdrawals)
-            } else {
-                Withdrawal::Unstarted(&withdrawals)
-            };
-            self.table.settle_messages(&writes, &results, withdrawal)
-        });
+        let withdrawal = if unissued {
+            Withdrawal::UnissuedPaste(&withdrawals)
+        } else {
+            Withdrawal::Unstarted(&withdrawals)
+        };
+        let recorded = self.table.settle_messages(&writes, &results, withdrawal);
         facade_base::perf_mark!(
             "c1.commit.result.end",
             facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())

@@ -48,9 +48,7 @@ use tokio::sync::{OnceCell, broadcast};
 
 use crate::control::Control;
 use crate::control::launch::{self, LoginContext};
-use crate::records::{
-    AgentHandle, AgentRecord, Work, WorkGuard, blocking, catalog, cli_if_valid, log,
-};
+use crate::records::{AgentHandle, AgentRecord, Work, WorkGuard, catalog, cli_if_valid, log};
 
 /// The wait before an exit that could not be saved is saved again, doubled each time up to the
 /// longest.
@@ -178,6 +176,7 @@ impl Control {
         recovered: Recovered,
         mut record: AgentRecord,
     ) -> anyhow::Result<(AgentHandle, Installed, bool)> {
+        let table = self.records.agent_table();
         let id = record.agent_id.clone();
         let facts = recovered.facts();
         let (mut credential, mut slot) = (None, None);
@@ -189,17 +188,13 @@ impl Control {
         {
             if *unsaved_resume {
                 // The keeper's run is the agent's now, with the last committed YOLO setting.
-                blocking_in_place(|| {
-                    self.records
-                        .store()
-                        .record_restart(&id, process, record.yolo, None, None, None)
-                })?;
+                table.record_restart(&id, process, record.yolo, None, None, None)?;
                 log(
                     "info",
                     &format!("committed the resumed run of {id}, process {}", process.pid),
                 );
             }
-            let kept = blocking_in_place(|| self.records.store().relay_run(&id))?;
+            let kept = table.relay_run(&id)?;
             credential = kept.and_then(|kept| {
                 Some(RunCredential {
                     digest: kept.digest?,
@@ -210,8 +205,7 @@ impl Control {
         }
         if facts.session != record.session {
             let session = facts.session.clone();
-            match blocking_in_place(|| self.records.store().record_session(&id, session.as_deref()))
-            {
+            match table.record_session(&id, session.as_deref()) {
                 Ok(()) => record.session = session,
                 Err(error) => log("warn", &format!("{error:#}; trying again on the next read")),
             }
@@ -219,7 +213,7 @@ impl Control {
         let draining = facts.run == RecoveredRun::Draining;
         let installed = recovered.install(SavedRun {
             session: record.session,
-            launch_command: blocking_in_place(|| self.records.store().launch_command(&id))?,
+            launch_command: table.launch_command(&id)?,
             credential,
             slot,
         })?;
@@ -281,19 +275,11 @@ impl Control {
         receipt: Receipt,
     ) {
         gate_for_test("before-session-commit");
-        let (store, id, saving) = (
-            self.records.store().clone(),
-            agent.id().to_owned(),
-            session.clone(),
-        );
-        if let Err(error) = blocking(move || store.record_session(&id, saving.as_deref())).await {
+        let table = self.records.agent_table();
+        if let Err(error) = table.record_session(agent.id(), session.as_deref()) {
             log(
                 "warn",
-                &format!(
-                    "could not save the session of {}: {}",
-                    agent.id(),
-                    error.message
-                ),
+                &format!("could not save the session of {}: {error:#}", agent.id()),
             );
             return;
         }
@@ -336,12 +322,11 @@ impl Control {
     }
 
     /// Gives unused database storage back once every run is let go.
-    async fn release_store_cache(&self) {
-        if !self.runtime.busy() {
-            let store = self.records.store().clone();
-            if let Err(error) = blocking(move || store.release_cache()).await {
-                log("warn", &error.message);
-            }
+    fn release_store_cache(&self) {
+        if !self.runtime.busy()
+            && let Err(error) = self.records.release_cache()
+        {
+            log("warn", &format!("{error:#}"));
         }
     }
 
@@ -358,8 +343,8 @@ impl Control {
         let Some(session) = info.session.as_deref() else {
             return;
         };
-        let launch = blocking_in_place(|| self.records.store().launch_details(agent.id()))
-            .unwrap_or_default();
+        let table = self.records.agent_table();
+        let launch = table.launch_details(agent.id()).unwrap_or_default();
         if only_missing && launch.session_name.is_some() {
             return;
         }
@@ -369,24 +354,15 @@ impl Control {
         else {
             return;
         };
-        let (store, id, session) = (
-            self.records.store().clone(),
-            agent.id().to_owned(),
-            session.to_owned(),
-        );
-        match blocking(move || {
-            store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
-        })
-        .await
-        {
+        let title = saved.title.as_deref();
+        match table.record_session_name(agent.id(), session, title, only_missing) {
             Ok(true) => agent.publish(),
             Ok(false) => {}
             Err(error) => log(
                 "warn",
                 &format!(
-                    "could not save the session name of {}: {}",
-                    agent.id(),
-                    error.message
+                    "could not save the session name of {}: {error:#}",
+                    agent.id()
                 ),
             ),
         }
@@ -482,7 +458,7 @@ async fn take_events(
                         control.learn_session_name(&agent, last).await;
                     });
                 }
-                control.release_store_cache().await;
+                control.release_store_cache();
                 ending = None;
             }
         }
@@ -562,7 +538,7 @@ mod tests {
     fn exit_is_saved(control: &Control, agent: &AgentHandle) -> bool {
         let another = control
             .records
-            .store()
+            .agent_table()
             .record_exit(agent.id(), &exit_with(99), None);
         !another.unwrap().0
     }
@@ -634,12 +610,7 @@ mod tests {
         let due = Instant::now() + Duration::from_secs(30);
         assert!(control.bus.hand_to_typist(&agent, &sent, due, false).await);
         cli_reads(&cli, "\x1b[200~📨\x1b[201~".as_bytes()).await;
-        let pending = control
-            .records
-            .store()
-            .message_table()
-            .pending_messages()
-            .unwrap();
+        let pending = control.records.message_table().pending_messages().unwrap();
         let [pasted] = pending.as_slice() else {
             panic!("one message is pending");
         };

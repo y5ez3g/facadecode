@@ -24,11 +24,11 @@ pub(crate) use lifecycle::{
 #[cfg(feature = "perf")]
 pub(crate) use store::perf_number;
 pub(crate) use store::{
-    AgentRecord, CommandRequest, CreationSource, Gone, GuestRecord, GuestTable, InboxPage,
-    InitialLaunch, Kept, KeptMessage, LaunchDetails, MachineObservation, MessageTable,
-    NativeRelayBinding, NativeRelayTable, RelayRunRecord, RemovalCause, RequestId, SavedConnection,
-    SavedReader, SavedSsh, SendRoute, SendRouteBinding, Settlement, StartKey, Store, Withdrawal,
-    number_of,
+    AgentRecord, AgentTable, CommandRequest, CreationSource, Gone, GuestRecord, GuestTable,
+    InboxPage, InitialLaunch, Kept, KeptMessage, LaunchDetails, MachineObservation, MachineTable,
+    MessageTable, NativeRelayBinding, NativeRelayTable, RelayRunRecord, RemovalCause,
+    SavedConnection, SavedReader, SavedSsh, SendRoute, SendRouteBinding, Settlement, StartKey,
+    Store, Withdrawal, number_of,
 };
 
 pub use store::saved;
@@ -67,6 +67,33 @@ impl Records {
         &self.machine_id
     }
 
+    pub(crate) fn agent_table(&self) -> AgentTable {
+        self.store.agent_table()
+    }
+
+    pub(crate) fn machine_table(&self) -> MachineTable {
+        self.store.machine_table()
+    }
+
+    pub(crate) fn message_table(&self) -> MessageTable {
+        self.store.message_table()
+    }
+
+    pub(crate) fn guest_table(&self) -> GuestTable {
+        self.store.guest_table()
+    }
+
+    pub(crate) fn native_relay_table(&self) -> NativeRelayTable {
+        self.store.native_relay_table()
+    }
+
+    /// Releases unused memory from SQLite's page cache. Blocks.
+    pub(crate) fn release_cache(&self) -> anyhow::Result<()> {
+        self.store.release_cache()
+    }
+
+    /// Returns the store so tests can simulate failures or count reads.
+    #[cfg(test)]
     pub(crate) fn store(&self) -> &Arc<Store> {
         &self.store
     }

@@ -5,7 +5,6 @@ use std::sync::atomic::AtomicBool;
 
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::ErrorBody;
-use facade_base::task::blocking_in_place;
 use facade_base::test_points::{gate_for_test, mark_for_test};
 
 use crate::control::guests::{GuestJoin, RelayProcess};
@@ -22,7 +21,7 @@ impl Control {
         guest.mark_ended();
         // Its record and inbox go before anything else can settle: a result its start's prompt
         // owes it is then never written.
-        let gone = match blocking_in_place(|| self.records.store().delete_guest(id)) {
+        let gone = match self.guests.table.delete_guest(id) {
             Ok(gone) => gone,
             Err(err) => {
                 log("warn", &format!("{err:#}"));
@@ -41,7 +40,7 @@ impl Control {
     pub(crate) fn restore_guests(&self) -> anyhow::Result<()> {
         let restored = self.guests.restore()?;
         for record in restored.ended {
-            blocking_in_place(|| self.records.store().delete_guest(&record.agent_id))?;
+            self.guests.table.delete_guest(&record.agent_id)?;
         }
         let guests = restored.listed.into_iter();
         let guests = guests.map(|info| self.records.guest(self.project_guest(info)));

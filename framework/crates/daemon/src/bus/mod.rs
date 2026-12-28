@@ -46,7 +46,7 @@ pub(crate) struct Bus {
 
 impl Bus {
     pub(crate) fn new(records: Arc<Records>, network: Arc<Network>) -> Self {
-        let table = records.store().message_table();
+        let table = records.message_table();
         let messages = Messages::new(table, records.machine_id().to_owned());
         Self {
             records,

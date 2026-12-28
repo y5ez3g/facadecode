@@ -26,7 +26,6 @@ use facade_base::model::agent::{AgentKind, ManagedAgent};
 use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::OutsideDesktop;
 use facade_base::process::ProcessState;
-use facade_base::task::blocking_in_place;
 use facade_kernel::runtime::{BegunPastes, RunIdentity, Runtime};
 use tokio::sync::watch;
 
@@ -77,7 +76,7 @@ impl Control {
             stops: StopQueue::new(),
             claimed_sessions: Mutex::default(),
             worktree_creations: Creations::default(),
-            guests: Guests::new(records.store().guest_table()),
+            guests: Guests::new(records.guest_table()),
             #[cfg(unix)]
             login_inventory: LoginInventory::default(),
             outside_desktop,
@@ -128,7 +127,7 @@ impl Control {
             name => name.to_string(),
         };
         if agent.is_guest() {
-            let renamed = blocking_in_place(|| self.records.rename_guest(&id, &name));
+            let renamed = self.records.rename_guest(&id, &name);
             if reserved {
                 self.records.release_name(&name);
             }
@@ -136,8 +135,8 @@ impl Control {
         }
         let _changing = agent.lock_run_change().await;
         let previous = agent.info().name;
-        let (store, saved, saving) = (self.records.store().clone(), id.clone(), name.clone());
-        let renamed = blocking(move || store.rename(&saved, &saving)).await;
+        let (table, saved, saving) = (self.records.agent_table(), id.clone(), name.clone());
+        let renamed = blocking(move || table.rename(&saved, &saving)).await;
         let renamed = renamed.map(|()| agent.rename(name.clone()));
         if reserved {
             self.records.release_name(&name);

@@ -454,13 +454,12 @@ impl Bus {
                 }
             };
             let target = target.trim_matches(facade_base::model::space::is_space);
-            let table = self.records.store().message_table();
+            let table = self.records.message_table();
             let retained = if let Some(request) = request {
                 let _store = self.send_store_turn(control.relay.as_deref()).await;
-                facade_base::task::blocking_in_place(|| {
-                    table.send_target(&sender.from, request, target)
-                })
-                .map_err(ErrorBody::internal)?
+                table
+                    .send_target(&sender.from, request, target)
+                    .map_err(ErrorBody::internal)?
             } else {
                 None
             };
@@ -525,10 +524,9 @@ impl Bus {
                         if route.recipient.machine_id == self.records.machine_id() {
                             // Recheck under the save turn. An earlier attempt with this ID may
                             // have saved while the address was being resolved (MSG-4).
-                            let retained = facade_base::task::blocking_in_place(|| {
-                                table.send_target(&sender.from, request, target)
-                            })
-                            .map_err(ErrorBody::internal)?;
+                            let retained = table
+                                .send_target(&sender.from, request, target)
+                                .map_err(ErrorBody::internal)?;
                             if let Some(retained) = retained {
                                 (retained, true)
                             } else {
@@ -546,10 +544,9 @@ impl Bus {
                         } else {
                             // A remote inbox may accept the message before we see its answer.
                             // Make the route durable before forwarding (MSG-45).
-                            let pinned = facade_base::task::blocking_in_place(|| {
-                                table.keep_send_target(&sender.from, request, target, &route)
-                            })
-                            .map_err(ErrorBody::internal)?;
+                            let pinned = table
+                                .keep_send_target(&sender.from, request, target, &route)
+                                .map_err(ErrorBody::internal)?;
                             drop(turn);
                             pinned
                         }
@@ -1068,15 +1065,15 @@ impl Bus {
                 drop(admission);
                 if let Some(binding) = binding {
                     // A receipt from before route retention can still name this exact recipient.
-                    facade_base::task::blocking_in_place(|| {
-                        self.records.store().message_table().keep_send_target(
+                    self.records
+                        .message_table()
+                        .keep_send_target(
                             &inbox,
                             request_id,
                             &binding.route.target,
                             &binding.route.route,
                         )
-                    })
-                    .map_err(ErrorBody::internal)?;
+                        .map_err(ErrorBody::internal)?;
                 }
                 let label = self
                     .records

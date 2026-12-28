@@ -1,6 +1,7 @@
 //! Durable facts about this home's machine connections and the names it has seen.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -91,9 +92,17 @@ fn read_saved_ssh(row: &Row<'_>) -> rusqlite::Result<SavedSsh> {
     })
 }
 
-impl Store {
+/// A handle to the tables owned by `network`. They store this machine's name, saved SSH connections
+/// and the machines and routes the daemon has seen. Every method blocks.
+pub(crate) struct MachineTable(Arc<Store>);
+
+impl MachineTable {
+    pub(super) fn new(store: Arc<Store>) -> MachineTable {
+        MachineTable(store)
+    }
+
     pub(crate) fn saved_ssh(&self) -> anyhow::Result<Vec<SavedSsh>> {
-        self.with(
+        self.0.with(
             || "read saved SSH connections".into(),
             |connection| {
                 connection
@@ -116,7 +125,7 @@ impl Store {
         let args = serde_json::to_string(&saved.argv)?;
         let config = &saved.config;
         let replace = expected_machine_id == Some(config.machine_id.as_str());
-        self.transaction(
+        self.0.transaction(
             || format!("save the SSH connection to {}", config.machine_id),
             |connection| {
                 let existed = connection
@@ -169,7 +178,7 @@ impl Store {
             SavedReader::UnixShell => "unix_shell",
             SavedReader::WindowsShell => "windows_shell",
         };
-        self.with(
+        self.0.with(
             || "remember a saved SSH reader".into(),
             |connection| {
                 connection.execute(
@@ -198,7 +207,7 @@ impl Store {
         if observed.is_empty() && retired_routes.is_empty() {
             return Ok(());
         }
-        self.transaction(|| "remember the machine topology".into(), |transaction| {
+        self.0.transaction(|| "remember the machine topology".into(), |transaction| {
             if !retired_routes.is_empty() {
                 let mut retire = transaction.prepare_cached("DELETE FROM remembered_routes WHERE machine_id = ?1")?;
                 for id in retired_routes {
@@ -227,7 +236,7 @@ impl Store {
     }
 
     pub(crate) fn remembered_routes(&self) -> anyhow::Result<Vec<(String, Vec<String>)>> {
-        self.with(
+        self.0.with(
             || "read saved routes".into(),
             |connection| {
                 connection
@@ -249,14 +258,14 @@ impl Store {
     }
 
     pub(crate) fn machine_last_seen(&self) -> anyhow::Result<HashMap<String, String>> {
-        self.with(|| "read machine contact times".into(), |connection| {
+        self.0.with(|| "read machine contact times".into(), |connection| {
             connection.prepare("SELECT machine_id, last_seen FROM known_machines WHERE last_seen IS NOT NULL")?
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
         })
     }
 
     pub(crate) fn rename_machine(&self, name: &str) -> anyhow::Result<()> {
-        self.with(
+        self.0.with(
             || "save this machine's name".to_string(),
             |connection| {
                 connection.execute("UPDATE machine SET name = ?1 WHERE singleton = 1", [name])
@@ -266,7 +275,7 @@ impl Store {
     }
 
     pub(crate) fn delete_connection(&self, machine_id: &str) -> anyhow::Result<Option<SavedSsh>> {
-        self.transaction(
+        self.0.transaction(
             || format!("delete the saved connection to {machine_id}"),
             |connection| {
                 connection
@@ -283,14 +292,14 @@ impl Store {
 
     /// Remembers the name now advertised for a machine. Returns true on first sighting.
     pub(crate) fn remember_machine(&self, machine_id: &str, name: &str) -> anyhow::Result<bool> {
-        self.transaction(
+        self.0.transaction(
             || format!("remember the name of machine {machine_id}"),
             |transaction| remember_machine(transaction, machine_id, name),
         )
     }
 
     pub(crate) fn known_machine_names(&self) -> anyhow::Result<HashMap<String, String>> {
-        self.with(
+        self.0.with(
             || "read the known machine names".to_string(),
             |connection| {
                 connection
@@ -336,8 +345,12 @@ mod tests {
         let new_path = ["new-hop".into(), "leaf".into()];
         let retired_path = ["old-hop".into(), "former".into()];
         let store = open();
-        store.remember_machine("offline", "offline").unwrap();
         store
+            .machine_table()
+            .remember_machine("offline", "offline")
+            .unwrap();
+        store
+            .machine_table()
             .remember_topology(
                 [
                     MachineObservation {
@@ -373,8 +386,8 @@ mod tests {
                 },
             )
             .unwrap();
-        let update = |store: &Store| {
-            store.remember_topology(
+        let update = |table: &MachineTable| {
+            table.remember_topology(
                 [
                     MachineObservation {
                         machine_id: "direct",
@@ -392,21 +405,26 @@ mod tests {
             )
         };
 
-        let error = update(&store).unwrap_err();
+        let error = update(&store.machine_table()).unwrap_err();
         assert!(
             error.to_string().contains("test route refusal"),
             "{error:#}"
         );
         drop(store);
         let store = open();
-        let names = store.known_machine_names().unwrap();
+        let names = store.machine_table().known_machine_names().unwrap();
         assert_eq!(names["direct"], "old-direct");
         assert_eq!(names["leaf"], "old-leaf");
-        let saved: HashMap<_, _> = store.remembered_routes().unwrap().into_iter().collect();
+        let saved: HashMap<_, _> = store
+            .machine_table()
+            .remembered_routes()
+            .unwrap()
+            .into_iter()
+            .collect();
         assert_eq!(saved.len(), 2);
         assert_eq!(saved["leaf"], old_path);
         assert_eq!(saved["former"], retired_path);
-        for contact in store.machine_last_seen().unwrap().values() {
+        for contact in store.machine_table().machine_last_seen().unwrap().values() {
             assert_eq!(contact, old_contact);
         }
         store
@@ -415,20 +433,20 @@ mod tests {
                 |db| db.execute_batch("DROP TRIGGER reject_test_route"),
             )
             .unwrap();
-        update(&store).unwrap();
+        update(&store.machine_table()).unwrap();
         drop(store);
 
         let store = open();
-        let names = store.known_machine_names().unwrap();
+        let names = store.machine_table().known_machine_names().unwrap();
         assert_eq!(names["direct"], "new-direct");
         assert_eq!(names["leaf"], "new-leaf");
         assert_eq!(names["offline"], "offline");
         assert_eq!(names["former"], "former-peer");
         assert_eq!(
-            store.remembered_routes().unwrap(),
+            store.machine_table().remembered_routes().unwrap(),
             [("leaf".into(), new_path.to_vec())]
         );
-        let contacts = store.machine_last_seen().unwrap();
+        let contacts = store.machine_table().machine_last_seen().unwrap();
         assert!(contacts["direct"].as_str() > old_contact);
         assert_eq!(contacts["leaf"], contacts["direct"]);
         assert_eq!(contacts["offline"], old_contact);
@@ -479,7 +497,12 @@ mod tests {
         let store = Store::open(&framework, &[]).unwrap().store;
         let machine_id = "5b0f3c2e-8a8e-4c55-9d1b-6f0d3e5a7c11";
         // Another machine's routes showed this one before it had a connection of its own.
-        assert!(store.remember_machine(machine_id, "ssh-eu").unwrap());
+        assert!(
+            store
+                .machine_table()
+                .remember_machine(machine_id, "ssh-eu")
+                .unwrap()
+        );
         let ssh = SavedSsh {
             config: SavedConnection {
                 machine_id: machine_id.into(),
@@ -489,9 +512,15 @@ mod tests {
             argv: vec!["tester@eu".into()],
             reader: None,
         };
-        let (_, first) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
+        let (_, first) = store
+            .machine_table()
+            .save_verified_ssh(&ssh, "ssh-eu", None)
+            .unwrap();
         assert!(first, "a newly saved connection is the first direct one");
-        let (_, again) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();
+        let (_, again) = store
+            .machine_table()
+            .save_verified_ssh(&ssh, "ssh-eu", None)
+            .unwrap();
         assert!(!again, "saving the same connection again is not");
     }
 
@@ -518,6 +547,7 @@ mod tests {
                 reader: None,
             };
             let (kept, first) = store
+                .machine_table()
                 .save_verified_ssh(&ssh, &connection.ssh_destination, None)
                 .unwrap();
             assert_eq!(kept.config, *connection);
@@ -526,9 +556,11 @@ mod tests {
         }
         // NET-54. Replacing one route clears its learned reader.
         store
+            .machine_table()
             .remember_ssh_reader(&saved[0].machine_id, SavedReader::UnixCommand)
             .unwrap();
         store
+            .machine_table()
             .remember_ssh_reader(&saved[1].machine_id, SavedReader::UnixCommand)
             .unwrap();
         let replacement = SavedSsh {
@@ -541,33 +573,45 @@ mod tests {
             reader: None,
         };
         let (kept, _) = store
+            .machine_table()
             .save_verified_ssh(&replacement, "new-desk", None)
             .unwrap();
         assert_eq!(kept.config, saved[0]);
         let (_, first) = store
+            .machine_table()
             .save_verified_ssh(&replacement, "new-desk", Some(&saved[0].machine_id))
             .unwrap();
         assert!(!first);
 
         drop(store);
         let store = Store::open(&framework, &[]).unwrap().store;
-        let restored = store.saved_ssh().unwrap();
+        let restored = store.machine_table().saved_ssh().unwrap();
         assert_eq!(restored[0].config, replacement.config);
         assert_eq!(restored[0].argv, replacement.argv);
         assert_eq!(restored[0].reader, None);
         assert_eq!(restored[1].config, saved[1]);
         assert_eq!(restored[1].reader, Some(SavedReader::UnixCommand));
         assert_eq!(
-            store.known_machine_names().unwrap()[&saved[0].machine_id],
+            store.machine_table().known_machine_names().unwrap()[&saved[0].machine_id],
             "new-desk"
         );
         for connection in restored {
             let id = &connection.config.machine_id;
-            let removed = store.delete_connection(id).unwrap().unwrap();
+            let removed = store
+                .machine_table()
+                .delete_connection(id)
+                .unwrap()
+                .unwrap();
             assert_eq!(removed.config, connection.config);
             assert_eq!(removed.argv, connection.argv);
-            assert!(store.delete_connection(id).unwrap().is_none());
+            assert!(
+                store
+                    .machine_table()
+                    .delete_connection(id)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        assert!(store.saved_ssh().unwrap().is_empty());
+        assert!(store.machine_table().saved_ssh().unwrap().is_empty());
     }
 }

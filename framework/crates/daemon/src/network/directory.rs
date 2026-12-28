@@ -15,7 +15,6 @@ use facade_base::model::machine::MachineState;
 use facade_base::model::message::Sender;
 use facade_base::process::ProcessState;
 use facade_base::ssh::RemoteStart;
-use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::AgentRef,
     model::machine::{ExecutionOutcome, MachineIdentity, MachineQueryStatus, Unavailable},
@@ -639,17 +638,19 @@ impl Network {
             let address = self.agent_address(reference)?;
             let mut error = lookup::no_agent(&address);
             if !matches!(caller, Caller::Agent { .. }) {
-                error.data.record_removal =
-                    blocking_in_place(|| self.records.store().removal_cause(&reference.agent_id))
-                        .map_err(ErrorBody::internal)?
-                        .map(|cause| match cause {
-                            crate::records::RemovalCause::Expired => {
-                                facade_base::model::error::AgentRemoval::Expired
-                            }
-                            crate::records::RemovalCause::Removed => {
-                                facade_base::model::error::AgentRemoval::Removed
-                            }
-                        });
+                error.data.record_removal = self
+                    .records
+                    .agent_table()
+                    .removal_cause(&reference.agent_id)
+                    .map_err(ErrorBody::internal)?
+                    .map(|cause| match cause {
+                        crate::records::RemovalCause::Expired => {
+                            facade_base::model::error::AgentRemoval::Expired
+                        }
+                        crate::records::RemovalCause::Removed => {
+                            facade_base::model::error::AgentRemoval::Removed
+                        }
+                    });
             }
             return Err(error);
         };
@@ -722,7 +723,10 @@ impl Network {
             .filter(|info| info.machine_id == self.records.machine_id())
             .map(|info| info.agent_id.as_str())
             .collect();
-        let launches = blocking_in_place(|| self.records.store().launch_details_for(&ids))
+        let launches = self
+            .records
+            .agent_table()
+            .launch_details_for(&ids)
             .map_err(ErrorBody::internal)?;
         Ok(AgentProjection {
             network: self,
@@ -733,7 +737,9 @@ impl Network {
 
     pub(crate) fn public_agent(&self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
         let fields = if info.machine_id == self.records.machine_id() {
-            blocking_in_place(|| self.records.store().launch_details(&info.agent_id))
+            self.records
+                .agent_table()
+                .launch_details(&info.agent_id)
                 .map_err(ErrorBody::internal)?
         } else {
             LaunchDetails::default()

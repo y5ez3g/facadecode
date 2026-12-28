@@ -19,7 +19,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use facade_base::api_v1::daemon::{AgentsChange, ConnectedMachine, MachineInfo};
-use facade_base::task::blocking_in_place;
 use tokio::sync::{broadcast, mpsc};
 
 use self::activity::SessionHold;
@@ -105,11 +104,9 @@ impl Network {
         self.connections.set_target(on_request);
         // The names machines were last seen with, for errors about one that is not in the live
         // table.
-        let store = self.records.store().clone();
+        let table = self.records.machine_table();
         self.connections.set_machine_names(move |machine_id| {
-            blocking_in_place(|| store.known_machine_names())
-                .ok()?
-                .remove(machine_id)
+            table.known_machine_names().ok()?.remove(machine_id)
         });
         self.restore_machine_connections()?;
         tokio::spawn(follow_network(self.clone(), events));
@@ -161,12 +158,11 @@ async fn follow_network(network: Arc<Network>, mut events: mpsc::UnboundedReceiv
                         name: &row.name,
                         remembered_route: remembered_routes.get(&row.machine_id).map(Vec::as_slice),
                     });
-                if let Err(error) = blocking_in_place(|| {
-                    network
-                        .records
-                        .store()
-                        .remember_topology(observations, &retired_routes)
-                }) {
+                if let Err(error) = network
+                    .records
+                    .machine_table()
+                    .remember_topology(observations, &retired_routes)
+                {
                     log(
                         "warn",
                         &format!("could not save the machine topology: {error:#}"),
@@ -190,12 +186,10 @@ async fn follow_network(network: Arc<Network>, mut events: mpsc::UnboundedReceiv
                 if let Some(reader) = network
                     .connections
                     .saved_ssh_reader(&machine_id, generation)
-                    && let Err(error) = blocking_in_place(|| {
-                        network
-                            .records
-                            .store()
-                            .remember_ssh_reader(&machine_id, reader)
-                    })
+                    && let Err(error) = network
+                        .records
+                        .machine_table()
+                        .remember_ssh_reader(&machine_id, reader)
                 {
                     log("warn", &format!("could not save an SSH reader: {error:#}"));
                 }

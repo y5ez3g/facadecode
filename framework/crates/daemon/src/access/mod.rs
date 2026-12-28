@@ -49,7 +49,7 @@ impl Access {
         control: Arc<Control>,
     ) -> Self {
         Self {
-            relay_bindings: Bindings::new(records.store().native_relay_table()),
+            relay_bindings: Bindings::new(records.native_relay_table()),
             watch_ends: Mutex::default(),
             records,
             network,

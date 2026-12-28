@@ -3,7 +3,6 @@
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::message::{DeliveryFailure, Message, TextWritten};
-use facade_base::task::blocking_in_place;
 use tokio::sync::watch;
 
 use crate::bus::messages::{Deliveries, Messages, OwedResult, Settled};
@@ -14,7 +13,7 @@ impl Messages {
     /// The messages the daemon before this one left pending, oldest first, each with the paste it
     /// went in.
     pub(in crate::bus) fn pending(&self) -> anyhow::Result<Vec<KeptMessage>> {
-        blocking_in_place(|| self.deliveries.table.pending_messages())
+        self.deliveries.table.pending_messages()
     }
 
     /// Opens again the delivery of `message`, which the daemon before left pending: its paste begun

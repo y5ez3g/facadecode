@@ -252,12 +252,13 @@ impl Network {
                                     (first, Some(saved))
                                 }
                                 _ => {
-                                    let first = blocking_in_place(|| {
-                                        self.records
-                                            .store()
-                                            .remember_machine(&remote.machine_id, &remote.name)
-                                    })
-                                    .map_err(|error| project_error(ErrorBody::internal(error)))?;
+                                    let first = self
+                                        .records
+                                        .machine_table()
+                                        .remember_machine(&remote.machine_id, &remote.name)
+                                        .map_err(|error| {
+                                            project_error(ErrorBody::internal(error))
+                                        })?;
                                     (first, None)
                                 }
                             };
@@ -271,15 +272,18 @@ impl Network {
     }
 
     fn saved_ssh(&self) -> Result<Vec<SavedSsh>, ErrorBody> {
-        blocking_in_place(|| self.records.store().saved_ssh()).map_err(ErrorBody::internal)
+        self.records
+            .machine_table()
+            .saved_ssh()
+            .map_err(ErrorBody::internal)
     }
 
     pub(super) fn restore_machine_connections(&self) -> anyhow::Result<()> {
-        for saved in blocking_in_place(|| self.records.store().saved_ssh())? {
+        for saved in self.records.machine_table().saved_ssh()? {
             let name = self.connections.kept_name(&saved.config.machine_id);
             self.connections.restore_saved_ssh(saved, name);
         }
-        for (id, route) in blocking_in_place(|| self.records.store().remembered_routes())? {
+        for (id, route) in self.records.machine_table().remembered_routes()? {
             self.connections.remember_route(id, route);
         }
         Ok(())
@@ -291,12 +295,11 @@ impl Network {
         name: &str,
         expected_machine_id: Option<&str>,
     ) -> Result<(bool, SavedSsh), ErrorBody> {
-        let (kept, first) = blocking_in_place(|| {
-            self.records
-                .store()
-                .save_verified_ssh(&saved, name, expected_machine_id)
-        })
-        .map_err(ErrorBody::internal)?;
+        let (kept, first) = self
+            .records
+            .machine_table()
+            .save_verified_ssh(&saved, name, expected_machine_id)
+            .map_err(ErrorBody::internal)?;
         if kept.config != saved.config || kept.argv != saved.argv {
             return Err(ErrorBody::refused(format!(
                 "This machine already has a saved SSH connection through {}",
@@ -318,7 +321,10 @@ impl Network {
         &self,
         disclose_ssh: bool,
     ) -> Result<Vec<wire::MachineInfo>, ErrorBody> {
-        let last_contact = blocking_in_place(|| self.records.store().machine_last_seen())
+        let last_contact = self
+            .records
+            .machine_table()
+            .machine_last_seen()
             .map_err(ErrorBody::internal)?;
         let mut rows = if disclose_ssh {
             self.connections.machines_for_person()
@@ -377,7 +383,10 @@ impl Network {
         if found.is_empty() {
             // A selector can name a machine seen before by any of its kept names, so this reads
             // them all rather than one by ID through `Connections::kept_name`.
-            let known = blocking_in_place(|| self.records.store().known_machine_names())
+            let known = self
+                .records
+                .machine_table()
+                .known_machine_names()
                 .map_err(ErrorBody::internal)?;
             found.extend(known.into_iter().filter_map(|(machine_id, name)| {
                 let identity = MachineIdentity { machine_id, name };
@@ -518,7 +527,10 @@ impl Network {
             }
             target => target?,
         };
-        let saved = blocking_in_place(|| self.records.store().saved_ssh())
+        let saved = self
+            .records
+            .machine_table()
+            .saved_ssh()
             .map_err(ErrorBody::internal)?
             .into_iter()
             .find(|saved| saved.config.machine_id == id);
@@ -596,7 +608,10 @@ impl Network {
             .find(|machine| machine.machine_id == *machine_id);
         let known = known || live.is_some();
         let name = live.map_or(name, |machine| machine.name);
-        let saved = blocking_in_place(|| self.records.store().delete_connection(machine_id))
+        let saved = self
+            .records
+            .machine_table()
+            .delete_connection(machine_id)
             .map_err(ErrorBody::internal)?;
         if saved.is_none() && !known && !unseen_too {
             return Err(self.machine_failure(
@@ -699,7 +714,9 @@ impl Network {
             .into_iter()
             .find(|machine| machine.machine_id == self.records.machine_id())
             .map(|machine| machine.name);
-        blocking_in_place(|| self.records.store().rename_machine(&name))
+        self.records
+            .machine_table()
+            .rename_machine(&name)
             .map_err(ErrorBody::internal)?;
         self.connections.rename_local(name.clone());
         Ok(wire::MachineRenameResult {

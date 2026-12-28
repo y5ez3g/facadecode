@@ -122,9 +122,10 @@ mod tests {
         let store = Store::open(&framework, &[]).unwrap().store;
         let mut agent = record("a1");
         agent.rule = Some("grok".into());
-        store.insert(&agent).unwrap();
+        store.agent_table().insert(&agent).unwrap();
         assert!(super::run_process_in(&framework, "a1", "grok").is_none());
         store
+            .agent_table()
             .record_restart(
                 "a1",
                 &identity,
@@ -165,6 +166,7 @@ mod tests {
             "a hook does not change the database or its WAL/shared memory"
         );
         store
+            .agent_table()
             .record_exit(
                 "a1",
                 &ProcessExit {
@@ -190,7 +192,7 @@ mod tests {
         for (id, rule) in [("a1", Some("kiro-cli")), ("a2", None)] {
             let mut agent = record(id);
             agent.rule = rule.map(str::to_string);
-            store.insert(&agent).unwrap();
+            store.agent_table().insert(&agent).unwrap();
             assert_eq!(agent_cli_in(&framework, id).as_deref(), rule);
         }
         assert!(agent_cli_in(&framework, "a3").is_none());

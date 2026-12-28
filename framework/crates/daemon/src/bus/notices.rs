@@ -151,9 +151,9 @@ impl Bus {
         let (bus, id, exit) = (self.clone(), ending.agent_id.clone(), ending.exit.clone());
         let first_prompt = ending.first_prompt;
         let saved = blocking(move || {
-            let store = bus.records.store();
+            let agents = bus.records.agent_table();
             bus.messages
-                .record_exit(store, &id, &exit, first_prompt, local, &due)
+                .record_exit(&agents, &id, &exit, first_prompt, local, &due)
         })
         .await?;
         if saved

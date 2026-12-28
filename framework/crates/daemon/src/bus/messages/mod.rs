@@ -32,7 +32,6 @@ use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::message_number;
-use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::AgentRef,
     model::message::{AgentDeliverStartResultArgs, MessageRef},
@@ -45,8 +44,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::records::{
-    Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, Withdrawal, number_of,
-    time_limits,
+    Kept, KeptMessage, MessageTable, SendRouteBinding, Withdrawal, number_of, time_limits,
 };
 
 pub(crate) use format::render_start_result;
@@ -252,13 +250,9 @@ impl Deliveries {
         notify_failure: bool,
         binding: Option<&SendRouteBinding>,
     ) -> Result<Kept, ErrorBody> {
-        let since = time_limits::an_hour_ago();
-        let request = request_id.map(|id| RequestId { id, since: &since });
-        blocking_in_place(|| {
-            self.table
-                .insert_message(message, request, notify_failure, binding)
-        })
-        .map_err(ErrorBody::internal)
+        self.table
+            .insert_message(message, request_id, notify_failure, binding)
+            .map_err(ErrorBody::internal)
     }
 
     fn posted(&self, open: &mut OpenMap, kept: Kept) -> Posted {
@@ -368,17 +362,11 @@ impl Messages {
         request_id: &str,
     ) -> Result<Option<Earlier>, ErrorBody> {
         let open = self.deliveries.lock();
-        let since = time_limits::an_hour_ago();
-        let request = RequestId {
-            id: request_id,
-            since: &since,
-        };
-        let found = blocking_in_place(|| {
-            self.deliveries
-                .table
-                .find_request(from_machine_id, from, to, request)
-        })
-        .map_err(ErrorBody::internal)?;
+        let found = self
+            .deliveries
+            .table
+            .find_request(from_machine_id, from, to, request_id)
+            .map_err(ErrorBody::internal)?;
         Ok(found.map(|kept| self.deliveries.earlier(&open, kept)))
     }
 
@@ -389,11 +377,11 @@ impl Messages {
         request_id: Option<&str>,
     ) -> Result<Message, ErrorBody> {
         let _open = self.deliveries.lock();
-        let since = time_limits::an_hour_ago();
-        let request = request_id.map(|id| RequestId { id, since: &since });
-        let mut kept =
-            blocking_in_place(|| self.deliveries.table.keep_command_reply(message, request))
-                .map_err(ErrorBody::internal)?;
+        let mut kept = self
+            .deliveries
+            .table
+            .keep_command_reply(message, request_id)
+            .map_err(ErrorBody::internal)?;
         self.deliveries.identify(&mut kept);
         Ok(kept)
     }
@@ -401,7 +389,10 @@ impl Messages {
     /// Commits a local number for a start result or command reply before handoff.
     pub(super) fn reserve_result(&self) -> Result<MessageRef, ErrorBody> {
         let _open = self.deliveries.lock();
-        let number = blocking_in_place(|| self.deliveries.table.reserve_result_number())
+        let number = self
+            .deliveries
+            .table
+            .reserve_result_number()
             .map_err(ErrorBody::internal)?;
         Ok(self.deliveries.reference(format!("m{number}")))
     }
@@ -418,12 +409,11 @@ impl Messages {
             ));
         }
         let mut open = self.deliveries.lock();
-        let kept = blocking_in_place(|| {
-            self.deliveries
-                .table
-                .insert_reserved_result(recipient, message)
-        })
-        .map_err(ErrorBody::internal)?;
+        let kept = self
+            .deliveries
+            .table
+            .insert_reserved_result(recipient, message)
+            .map_err(ErrorBody::internal)?;
         Ok(kept.map(|kept| self.deliveries.posted(&mut open, kept)))
     }
 
@@ -446,13 +436,11 @@ impl Messages {
             delivered_via: None,
             delivered_at: None,
         };
-        match blocking_in_place(|| {
-            deliveries.table.settle_messages(
-                &[(number, &cancelled)],
-                &[],
-                Withdrawal::Unstarted(&[number]),
-            )
-        }) {
+        match deliveries.table.settle_messages(
+            &[(number, &cancelled)],
+            &[],
+            Withdrawal::Unstarted(&[number]),
+        ) {
             Ok(written) if written.settled.contains(&number) => {}
             Ok(_) => return false,
             Err(err) => {
@@ -493,9 +481,7 @@ impl Messages {
         let mut open = self.deliveries.lock();
         let prompt = &mut open.get_mut(&number)?.message;
         let table = &self.deliveries.table;
-        if let Err(err) =
-            blocking_in_place(|| table.begin_prompt(number, deadline, from_name.as_deref()))
-        {
+        if let Err(err) = table.begin_prompt(number, deadline, from_name.as_deref()) {
             warn(&format!("{err:#}"));
         }
         prompt.delivery.deadline = Some(deadline.to_string());
@@ -509,7 +495,10 @@ impl Messages {
     /// Message `id` as it stands, where it is kept.
     pub(super) fn message(&self, id: &str) -> Option<Message> {
         let number = message_number(id)?;
-        let mut message = blocking_in_place(|| self.deliveries.table.message(number))
+        let mut message = self
+            .deliveries
+            .table
+            .message(number)
             .unwrap_or_else(|err| {
                 warn(&format!("{err:#}"));
                 None
@@ -1026,7 +1015,7 @@ mod tests {
         let waiting = self::post(&post, 1, "a2");
         self::post(&post, 2, "a3");
         let mut changes = post.subscribe();
-        post.drop_inbox("a2", store.delete("a2", None).unwrap());
+        post.drop_inbox("a2", store.agent_table().delete("a2", None).unwrap());
         assert!(post.message("m1").is_none() && post.message("m2").is_some());
         assert_eq!(changes.try_recv().unwrap(), "a2");
         assert!(
@@ -1192,7 +1181,7 @@ mod tests {
         let (post, store) = messages();
         let mut settled = self::post(&post, 1, "a2");
         let started = Instant::now();
-        post.drop_inbox("a2", store.delete("a2", None).unwrap());
+        post.drop_inbox("a2", store.agent_table().delete("a2", None).unwrap());
         post.settle_by_deadline(1, &mut settled, started + Duration::from_secs(29))
             .await;
         assert_eq!(Instant::now(), started);
@@ -1238,7 +1227,7 @@ mod tests {
 
     /// A start's prompt from `caller` to `to`, kept with `to`'s record and delivered, which owes
     /// `caller` a result for call 7. Returns the prompt's number and the result's.
-    fn prompt(post: &Messages, store: &Store, caller: &str, to: &str) -> (u64, u64) {
+    fn prompt(post: &Messages, store: &Arc<Store>, caller: &str, to: &str) -> (u64, u64) {
         let prompt = Message {
             from: caller.into(),
             call_id: Some("7".into()),
@@ -1249,6 +1238,7 @@ mod tests {
             ..message(0, to)
         };
         let (kept, owed) = store
+            .agent_table()
             .insert_with_prompt(&record(to), &prompt, true, None)
             .unwrap();
         let owed = owed.expect("a prompt from an agent owes it a result");
@@ -1275,7 +1265,7 @@ mod tests {
         let mut results = post.take_results().unwrap();
         assert!(post.take_results().is_none(), "the results go to one taker");
         for caller in ["a1", "a3", "a5"] {
-            store.insert(&record(caller)).unwrap();
+            store.agent_table().insert(&record(caller)).unwrap();
         }
         let (typed, owed) = prompt(&post, &store, "a1", "a2");
         let begun = post
@@ -1346,7 +1336,7 @@ mod tests {
     async fn a_prompt_read_before_its_delivery_begins_is_not_typed() {
         let folder = TestFolder::new("messages-prompt-read");
         let (post, store) = messages_on_disk(&folder);
-        store.insert(&record("a1")).unwrap();
+        store.agent_table().insert(&record("a1")).unwrap();
         let (number, _) = prompt(&post, &store, "a1", "a2");
         read(&post, "a2", InboxRead::default()).await.unwrap();
         assert_eq!(
