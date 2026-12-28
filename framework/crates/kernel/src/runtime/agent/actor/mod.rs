@@ -2235,16 +2235,17 @@ mod tests {
         /// Asks the trust question as Claude Code 2.1.322 does as it starts: it draws the question,
         /// its selection on the answer that refuses, asks the terminal what it supports, and draws
         /// the question again 150 ms later, its selection reset, losing the keys that came before.
-        /// Returns what the CLI read before then, with all of the terminal's reply to its question,
-        /// and when it drew the question again. The reply, which ends in `c`, comes before any key,
-        /// as the actor answers the question as it reads it; a loaded machine can take longer than
-        /// 150 ms over it.
+        /// Returns the bytes the CLI read and the time it began to redraw the trust question. The
+        /// CLI reads for 150 ms before the redraw and finishes reading the terminal's reply
+        /// afterward if necessary. The actor answers the capability query as it reads it, so the
+        /// reply, which ends in `c`, comes before any key.
         pub(super) fn claude_trust_at_start(&mut self) -> (Vec<u8>, std::time::Instant) {
             self.claude_trust(false);
             self.cli.write_all(b"\x1b[c").unwrap();
             let mut before = self.cli_reads_within(64, Duration::from_millis(150));
-            self.claude_trust(false);
+            // Start timing before the redraw so a delay cannot make the wait look too short.
             let drawn = std::time::Instant::now();
+            self.claude_trust(false);
             while !before.contains(&b'c') {
                 let more = self.cli_reads(1);
                 assert!(

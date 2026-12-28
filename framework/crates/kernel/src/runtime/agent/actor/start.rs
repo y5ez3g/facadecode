@@ -1912,8 +1912,8 @@ mod tests {
                 .is_empty(),
             "Enter waits for the selection to show on Yes"
         );
-        harness.claude_trust(true);
         let selected = std::time::Instant::now();
+        harness.claude_trust(true);
         assert_eq!(harness.cli_reads(1), b"\r", "then Enter");
         assert!(
             selected.elapsed() >= TRUST_STILL,

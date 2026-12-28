@@ -1893,34 +1893,48 @@ mod tests {
 
     /// Held keys go on as separate as they came: an Escape let go with the key after it would reach
     /// the CLI as Alt and that key.
-    #[tokio::test(flavor = "multi_thread")]
+    #[tokio::test]
     async fn held_keys_go_on_as_far_apart_as_they_came() {
+        // Advance Tokio's clock explicitly so scheduling delays cannot affect the timing.
+        let (keep, held) = hold_clock();
         let home = home("keysapart");
-        let mut harness = started_claude(&home);
-        harness.plain_claude_input("", "");
-        let message = harness.message_pasted("a message").await;
-        for keys in [&b"x"[..], b"\x1b", b"\x03", b"y"] {
-            harness.type_bytes(keys).await.unwrap();
-            tokio::time::sleep(Duration::from_millis(120)).await;
+        let (messages, _) = messages();
+        let (mut actor, mut cli, settled) = pending_paste_in(&home, &messages).await;
+        issue_message(&mut actor, &mut cli).await;
+        let keys = [&b"x"[..], b"\x1b", b"\x03", b"y"];
+        for key in keys {
+            actor
+                .take_input(Input::Raw(key.to_vec()), actor.run)
+                .unwrap();
+            advance_delivery(&mut actor, 120).await;
         }
-        harness.plain_claude_input("a message", "");
-        assert_eq!(harness.cli_reads(1), b"\r");
-        harness.plain_claude_input("", "");
-        let mut came = Vec::new();
-        for key in [&b"x"[..], b"\x1b", b"\x03", b"y"] {
-            assert_eq!(harness.cli_reads(1), key, "in the order they came");
-            came.push(std::time::Instant::now());
+        let pasted = plain_claude_frame("a message ", "");
+        read_output(&mut actor, &mut cli, pasted.as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        let empty = plain_claude_frame("", "");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        advance_delivery(&mut actor, 200).await;
+        assert!(was_delivered(&settled));
+
+        actor.release_held();
+        for (index, key) in keys.into_iter().enumerate() {
+            if index > 0 {
+                // Check when the actor is due to wake up for the next held key.
+                let wake = actor
+                    .held_wake()
+                    .expect("another held key needs a wake-up time");
+                assert_eq!(wake - Instant::now(), Duration::from_millis(50));
+                tokio::time::advance(Duration::from_millis(49)).await;
+                actor.release_held();
+                assert_eq!(actor.terminal.queued(), 0, "{key:?} was queued too early");
+                tokio::time::advance(Duration::from_millis(1)).await;
+                actor.release_held();
+            }
+            let read = read_queued_input(&mut actor, &mut cli).await;
+            assert_eq!(read, key, "one key at a time, in the order they came");
         }
-        for pair in came.windows(2) {
-            assert!(
-                pair[1] - pair[0] >= Duration::from_millis(30),
-                "a pause between them: {:?}",
-                pair[1] - pair[0]
-            );
-        }
-        assert_delivered(message).await;
-        harness.stop().await;
-        std::fs::remove_dir_all(&home).unwrap();
+        drop(keep);
+        held.await.unwrap();
     }
 
     /// MSG-30. A question that takes the box's place after the paste holds the message's Enter and
