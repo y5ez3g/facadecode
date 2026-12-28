@@ -530,7 +530,7 @@
       "assertion": "Send over the relay, cancel the request after its inbox receipt, and verify the recipient can read the accepted message once without typing over its draft. Confirm one later terminal submission. Framework MCP tests still cover cancellation before admission.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:593",
+        "framework/tests/tests/mcp_relay.rs:774",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ],
       "test": {
@@ -2743,7 +2743,7 @@
       "assertion": "Cancel a pending send over the relay using its requestId; verify the cancelled response and confirm nothing was typed or retained for later delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:593",
+        "framework/tests/tests/mcp_relay.rs:774",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {

@@ -42,7 +42,7 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 | Type | What the daemon does with it |
 | --- | --- |
 | `Connected`, `Recovery`, `KeeperReports` | The steps of a daemon's start. Each gives the next, so none can be left out or come too early |
-| `Runtime` | All that runs in one Facade home. Starts runs (`resolve`, `reserve_start`), learns whose run a relay's credential is of (`verify_credential`), hands over to a newer build (`pause_pastes`, `quiesce`) and ends (`busy`, `close`) |
+| `Runtime` | Manages runs in one Facade home. Starts runs (`resolve`, `reserve_start`), identifies the run a relay credential belongs to (`verify_credential`), waits for runs already starting (`starts_settled`), hands over to a newer build (`pause_pastes`, `quiesce`) and shuts down (`busy`, `close`) |
 | `ProgramRequest`, `ResolvedProgram` | `ProgramRequest` describes what a start or resume asks to run. `ProgramRequest::command()` finds the program and returns the command to start it. It returns an error if the working folder is unavailable or the program is missing or cannot run. `Runtime::resolve()` takes that command and returns a `ResolvedProgram` containing the command, arguments, environment and working folder. It rejects arguments that managed runs cannot use and CLI versions that the driver does not support |
 | `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save, and `install` gives the `Installed`. A `Started` that is dropped is undone: the keeper stops the run |
 | `Installed` | An installed run that nobody can find yet. Gives its `Agent`, holds the place of its start prompt and, once it is listed, gives its `Events` |
@@ -158,7 +158,8 @@ A run reports five events:
     returns the process identity, the terminal and the optional digest of the relay credential.
     `take_back_files(id, first)` undoes `write_files` for a run that did not start.
   - Once the run is saved and listed, `installed(id, number)` lets its credential count, and
-    `verify_credential(credential) -> Option<RunIdentity>` waits for that.
+    `verify_credential(credential) -> Option<RunIdentity>` waits for that. `starts_settled()` waits up to 10 seconds in
+    total for runs already starting. It stops waiting for a run once it is listed, fails to start or ends.
   - Stop and end: `stop(id, run, caller, by_creator) -> Result<bool, ErrorBody>` (true: it was running and the keeper
     was asked); `stop_in_progress(id, run)`; `creator_stopped(id, process)`, from the keeper's receipt; `holds_ended()`;
     `release(id)`; `retire_files(id)`, once the last session is read or a daemon starts and finds the agent ended;
@@ -209,11 +210,11 @@ The keeper connection, the run registry, and starts not yet registered.
 - **Interface** (runs only): `KeeperLink::new(home, events)`, `find_at_startup`, `serve`, `reserve_start`,
   `send_start(..)`, `stop`, `stop_in_progress`, `confirm_stop`, `creator_stopped`,
   `record_exit -> RecordedExit::{Unknown, Repeated, Kept, Dropped}`, `installed`, `holds_ended`, `verify_credential`,
-  `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`, `running_process`, the recovery calls
-  (`take_back -> PtyMaster`, `register_recovered(&HeldAgent, &PtyMaster, ..)`, `restore_credential`,
-  `take_keeper_only`), `busy`, `unreadable_record`, `keeper_info`, `keeper_api_version`. `busy` returns `true` during
-  a handover to the keeper, while any run is registered, while the keeper starts or while a start is pending. A run
-  stays registered until the daemon saves its exit and drains its output.
+  `starts_settled`, `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`, `running_process`, the
+  recovery calls (`take_back -> PtyMaster`, `register_recovered(&HeldAgent, &PtyMaster, ..)`, `restore_credential`,
+  `take_keeper_only`), `busy`, `unreadable_record`, `keeper_info`, `keeper_api_version`. `busy` returns `true`
+  during a handover to the keeper, while any run is registered, while the keeper starts or while a start is pending.
+  A run stays registered until the daemon saves its exit and drains its output.
 
 ### preparation
 

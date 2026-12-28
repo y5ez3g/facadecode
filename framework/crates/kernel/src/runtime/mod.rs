@@ -299,6 +299,13 @@ impl Runtime {
         self.0.runs.verify_credential(credential).await
     }
 
+    /// Waits up to 10 seconds in total for runs already starting. Stops waiting for a run when its
+    /// agent is listed, its start fails or is canceled, or the run ends. Later starts do not extend
+    /// the wait.
+    pub async fn starts_settled(&self) {
+        self.0.runs.starts_settled().await;
+    }
+
     /// Whether a registered run, a pending start, keeper startup or a handover to the keeper
     /// prevents an idle exit.
     pub fn busy(&self) -> bool {

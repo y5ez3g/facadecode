@@ -109,6 +109,12 @@ impl Control {
         self.runtime.verify_credential(credential).await
     }
 
+    /// Waits up to 10 seconds in total for runs already starting. Stops waiting for a run when its
+    /// agent is listed, its start fails or is canceled, or the run ends.
+    pub(crate) async fn starts_settled(&self) {
+        self.runtime.starts_settled().await;
+    }
+
     /// Renames an agent and returns its record. A blank name gets a default name, as a start
     /// without one does (LIFE-9, LIFE-19).
     pub(crate) async fn rename(

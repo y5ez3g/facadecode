@@ -90,7 +90,8 @@ pub(crate) struct KeeperLink {
 pub(crate) struct Reservation {
     link: Arc<KeeperLink>,
     keeper: Mutex<Option<Arc<KeeperClient>>>,
-    sent: bool,
+    /// The agent whose start was sent to the keeper.
+    sent: Option<String>,
 }
 
 impl Reservation {
@@ -112,9 +113,14 @@ impl Drop for Reservation {
         {
             let mut state = self.link.connection.lock().unwrap();
             state.reservations -= 1;
-            if self.sent {
+            if self.sent.is_some() {
                 state.sent -= 1;
             }
+        }
+        // If the start is still pending here, it failed or the caller stopped waiting for the
+        // keeper's reply.
+        if let Some(id) = &self.sent {
+            self.link.runs.cancel(id);
         }
         self.link.wake();
     }
@@ -153,7 +159,7 @@ impl KeeperLink {
         Reservation {
             link: Arc::clone(self),
             keeper: Mutex::new(None),
-            sent: false,
+            sent: None,
         }
     }
 
@@ -181,7 +187,7 @@ impl KeeperLink {
             }
         };
         self.runs.begin(id, number, sink.clone(), credential_digest);
-        reservation.sent = true;
+        reservation.sent = Some(id.to_owned());
         self.connection.lock().unwrap().sent += 1;
         let response = keeper.start(&args).await;
         let started = match response {
@@ -227,9 +233,6 @@ impl KeeperLink {
                 }
             },
         };
-        if started.is_err() {
-            self.runs.cancel(id);
-        }
         drop(reservation);
         if started.is_ok() {
             test_points::pause_for_test("after-run-start");
@@ -356,6 +359,11 @@ impl KeeperLink {
         credential: &str,
     ) -> Result<Option<RunIdentity>, ErrorBody> {
         self.runs.verify_credential(credential, READY_WAIT).await
+    }
+
+    /// Waits for runs already starting, using the same timeout as the keeper readiness check.
+    pub(crate) async fn starts_settled(&self) {
+        self.runs.starts_settled(READY_WAIT).await;
     }
 
     /// Releases an ended run synchronously; a running run remains held.
@@ -913,5 +921,54 @@ impl KeeperLink {
             .context("could not read the keeper lock")?
             .context("no keeper holds the keeper lock")?;
         Ok(self.connect(&holder).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::test_support::TestFolder;
+    use tokio::io::AsyncBufReadExt;
+
+    use super::*;
+
+    /// START-4. A start whose caller stops waiting for the keeper no longer counts as starting. The
+    /// daemon does not know the CLI that the keeper may still start for it.
+    #[tokio::test]
+    async fn a_start_dropped_before_the_keeper_replies_is_canceled() {
+        let home = TestFolder::new("dropped-start");
+        let link = KeeperLink::new(home.to_path_buf(), mpsc::unbounded_channel().0);
+        let mut keeper = link.connect_test_keeper().await;
+        let args = StartArgs {
+            agent_id: "a1".into(),
+            command: vec!["cli".into()],
+            env: Default::default(),
+            cwd: home.to_string_lossy().into_owned(),
+            size: facade_base::api_v1::Size { cols: 80, rows: 24 },
+        };
+        tokio::select! {
+            biased;
+            _ = link.send_start(link.reserve_start(), "a1", 1, args, Arc::new(|_| {}), None) => {
+                panic!("the keeper has not replied")
+            }
+            () = std::future::ready(()) => {}
+        }
+        let mut asked = String::new();
+        let sent = tokio::time::timeout(READY_WAIT, keeper.read_line(&mut asked)).await;
+        sent.expect("the start was sent").unwrap();
+        assert!(asked.contains("agent.start"), "{asked}");
+
+        let dropped = Instant::now();
+        link.starts_settled().await;
+        assert!(dropped.elapsed() < READY_WAIT, "the start still counts");
+        let exit = ProcessExit {
+            code: Some(0),
+            signal: None,
+            reason: None,
+            at: "2026-12-28T00:00:00.000Z".into(),
+        };
+        assert!(matches!(
+            link.record_exit("a1", exit),
+            RecordedExit::Unknown
+        ));
     }
 }

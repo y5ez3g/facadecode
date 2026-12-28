@@ -41,6 +41,9 @@ struct RelayEvidence {
     reconnect: bool,
     actor: OnceLock<BoundActor>,
     authenticating: tokio::sync::Mutex<()>,
+    /// Whether the daemon has already waited on this connection for runs that were starting
+    /// (START-4).
+    waited_for_starts: AtomicBool,
     verified_run: VerifiedRelayRun,
     /// The daemon has logged that this relay's run credential matches no run (SEC-19).
     unknown_credential_logged: AtomicBool,
@@ -186,6 +189,7 @@ impl Access {
             reconnect: hello.reconnect(),
             actor: OnceLock::new(),
             authenticating: tokio::sync::Mutex::new(()),
+            waited_for_starts: AtomicBool::new(false),
             verified_run,
             unknown_credential_logged: AtomicBool::new(false),
             connected_at: tokio::time::Instant::now(),
@@ -649,7 +653,19 @@ impl Access {
                     .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
                 false,
             ),
-            None => blocking_in_place(|| self.prove_native_relay(evidence, meta))?,
+            None => {
+                let mut proof = blocking_in_place(|| self.prove_native_relay(evidence, meta))?;
+                if matches!(proof.0, RelayRole::Guest)
+                    && !evidence.waited_for_starts.swap(true, Ordering::Relaxed)
+                    && blocking_in_place(|| self.may_be_below_keeper(&evidence.process))
+                {
+                    // The relay's agent may still be starting or may have been listed since the
+                    // first check. Later requests on this connection do not wait again.
+                    self.control.starts_settled().await;
+                    proof = blocking_in_place(|| self.prove_native_relay(evidence, meta))?;
+                }
+                proof
+            }
         };
         let run = match proof {
             RelayRole::Managed(run) => run,
@@ -687,6 +703,14 @@ impl Access {
             current,
             generation: run.run,
         }))
+    }
+
+    /// Whether the keeper is or could be an ancestor of `relay`. The keeper starts every run. This
+    /// check also returns `true` if the daemon does not know the keeper's process ID or cannot trace
+    /// the full chain of parent processes.
+    fn may_be_below_keeper(&self, relay: &RelayProcess) -> bool {
+        let keeper = self.control.keeper();
+        keeper.is_none_or(|keeper| Ancestry::new(relay).may_include(keeper.pid))
     }
 
     /// A saved binding names the only possible run. A relay from the pre-binding store may

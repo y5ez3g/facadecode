@@ -66,6 +66,7 @@ if [ "${1:-}" = --nested-probe ]; then
     sleep 300
     exit
 fi
+while [ ! -f "$QA_PROBE/listed" ]; do sleep 0.05; done
 probe native
 "$0" --nested-probe 3>&- 4<&- &
 while [ ! -f "$QA_PROBE/reconnect" ]; do sleep 0.05; done
@@ -95,6 +96,7 @@ sleep 120
         .output()
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
+    std::fs::write(home.folder().join("listed"), "").unwrap();
 
     let read = |name| {
         let output = home.folder().join(format!("{name}.json"));
@@ -267,6 +269,183 @@ sleep 120
     assert_eq!(process_identity(relay_pid), relay);
 }
 
+/// START-4. A relay without a credential asks for instructions before its agent is listed. The
+/// daemon waits until it lists the agent, then replies with the agent's instructions and address.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn start_4_a_native_relay_that_connects_before_its_agent_is_listed_acts_for_it() {
+    let home = TestHome::new("mcp-native-early");
+    let [gate, connected] = ["after-start-record", "before-relay-hello"];
+    home.start_facade_with(&[("FACADE_TEST_GATES", &format!("{gate},{connected}"))]);
+    let native = install_script(
+        home.folder(),
+        "qoder-fixture",
+        r#"#!/bin/sh
+set -eu
+mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
+"$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
+exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
+request() {
+    printf '%s\n' "$2" >&3
+    : >"$QA_PROBE/$1.asked"
+    IFS= read -r response <&4
+    printf '%s\n' "$response" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+request instructions '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qoder-fixture","version":"1"}}}'
+request agents '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+sleep 60
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"qoder":{"type":"qoder","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let mut start = home
+        .command(&test_binaries().facade)
+        .env("QA_PROBE", home.folder())
+        .env("QA_RELAY", &test_binaries().mcp)
+        .args(["start", "-d", "--name", "early", "qoder"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    home.wait_for_gate(gate);
+    let probe = |name: &str| home.folder().join(name);
+    assert!(wait_until(LOADED_TIMEOUT, || probe("instructions.asked").exists()));
+    // Wait until the daemon has received the relay's `hello` request.
+    home.wait_for_gate(connected);
+    home.release_gate(connected);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        !probe("instructions.json").exists(),
+        "answered before the agent was listed: {}",
+        std::fs::read_to_string(probe("instructions.json")).unwrap()
+    );
+    home.release_gate(gate);
+    assert!(start.wait().unwrap().success());
+
+    let read = |name: &str| {
+        let answer = probe(name);
+        assert!(wait_until(LOADED_TIMEOUT, || answer.is_file()), "{name}");
+        facade_scenarios::serde_json::from_slice::<Value>(&std::fs::read(answer).unwrap()).unwrap()
+    };
+    let agent = home.listed_agent("early").unwrap();
+    let address = format!("Your address is {}.", agent["address"].as_str().unwrap());
+    let instructions = read("instructions.json")["result"]["instructions"].clone();
+    assert!(
+        instructions
+            .as_str()
+            .is_some_and(|text| text.contains(&address)),
+        "{address}\n{instructions}"
+    );
+    let listed = read("agents.json");
+    let agents = listed["result"]["structuredContent"]["data"]["agents"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(agents.len(), 1, "{listed}");
+    assert_eq!(agents[0]["type"], "managed", "{listed}");
+}
+
+/// START-4. While a run is starting, the daemon answers two relays that belong to no run without
+/// waiting for it. One runs inside another run and has already made its first request. The other
+/// runs outside Facade Framework and connects only now.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn start_4_only_the_first_request_of_a_relay_below_the_keeper_waits_for_starting_runs() {
+    let home = TestHome::new("mcp-guest-later-start");
+    let gate = "after-start-record";
+    // The first run passes the gate.
+    home.fault(&format!("release-{gate}"), "");
+    home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    let native = install_script(
+        home.folder(),
+        "qoder-fixture",
+        r#"#!/bin/sh
+set -eu
+if [ "${1:-}" != --nested ]; then
+    "$0" --nested &
+    sleep 120
+    exit
+fi
+mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
+"$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
+exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
+request() {
+    printf '%s\n' "$2" >&3
+    IFS= read -r response <&4
+    printf '%s\n' "$response" >"$QA_PROBE/$1.tmp"
+    mv "$QA_PROBE/$1.tmp" "$QA_PROBE/$1.json"
+}
+request instructions '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"qoder-fixture","version":"1"}}}'
+while [ ! -f "$QA_PROBE/later-starts" ]; do sleep 0.05; done
+request catalog '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+request agents '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+sleep 120
+"#,
+    );
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({"yolo":true,"clis":{"qoder":{"type":"qoder","program":native}}}).to_string(),
+    )
+    .unwrap();
+    let probe = |name: &str| home.folder().join(name);
+    let start = |name: &str, cli: &str| {
+        let mut command = home.command(&test_binaries().facade);
+        command
+            .env("QA_PROBE", home.folder())
+            .env("QA_RELAY", &test_binaries().mcp)
+            .env("PATH", home.path_with_test_programs())
+            .args(["start", "-d", "--name", name, cli])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command.spawn().unwrap()
+    };
+    assert!(start("outer", "qoder").wait().unwrap().success());
+    let first = probe("instructions.json");
+    assert!(wait_until(LOADED_TIMEOUT, || first.is_file()));
+
+    // The next run stays at the gate.
+    for marker in ["release", "reached"] {
+        std::fs::remove_file(home.path.join(format!("framework/{marker}-{gate}"))).unwrap();
+    }
+    let mut later = start("later", "fake");
+    home.wait_for_gate(gate);
+    // The gate stays closed, so any wait for this run would last the full 10 seconds.
+    let check_unwaited = |relay: &str, asked: std::time::Instant| {
+        let took = asked.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(10),
+            "the {relay} relay waited {took:?}"
+        );
+    };
+    let asked = std::time::Instant::now();
+    std::fs::write(probe("later-starts"), "").unwrap();
+    let answer = probe("agents.json");
+    assert!(wait_until(LOADED_TIMEOUT, || answer.is_file()));
+    check_unwaited("nested", asked);
+    let nested: Value =
+        facade_scenarios::serde_json::from_slice(&std::fs::read(answer).unwrap()).unwrap();
+    let nested = &nested["result"]["structuredContent"];
+    let asked = std::time::Instant::now();
+    let outside = McpTestClient::open_guest(&home, "claude", &[]).call("list_agents", json!({}));
+    check_unwaited("outside", asked);
+    for (listed, types) in [
+        (nested, &["guest", "managed"][..]),
+        (&outside, &["guest", "guest", "managed"][..]),
+    ] {
+        let agents = listed["data"]["agents"].as_array().unwrap();
+        let mut found: Vec<_> = agents.iter().map(|agent| &agent["type"]).collect();
+        found.sort_by_key(|kind| kind.as_str());
+        assert_eq!(found, types, "{listed}");
+    }
+    home.release_gate(gate);
+    assert!(later.wait().unwrap().success());
+}
+
 #[cfg(unix)]
 #[test]
 fn sec_25_a_native_relay_waits_for_session_evidence_and_the_catalog_can_establish_its_run() {
@@ -278,6 +457,7 @@ fn sec_25_a_native_relay_waits_for_session_evidence_and_the_catalog_can_establis
         r#"#!/bin/sh
 set -eu
 test -n "$FACADE_AGENT"
+while [ ! -f "$QA_PROBE/listed" ]; do sleep 0.05; done
 mkfifo "$QA_PROBE/input" "$QA_PROBE/output"
 "$QA_RELAY" <"$QA_PROBE/input" >"$QA_PROBE/output" &
 exec 3>"$QA_PROBE/input" 4<"$QA_PROBE/output"
@@ -314,6 +494,7 @@ sleep 60
         .output()
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
+    std::fs::write(home.folder().join("listed"), "").unwrap();
     let read = |name| {
         let output = home.folder().join(format!("{name}.json"));
         assert!(wait_until(LOADED_TIMEOUT, || output.is_file()), "{name}");

@@ -103,6 +103,8 @@ pub(super) struct Ancestry {
     /// The ancestors found so far, starting with the relay's parent.
     pub(super) parents: Vec<ProcessIdentity>,
     reached_end: bool,
+    /// The chain ended because the system could not read the next parent.
+    unreadable: bool,
 }
 
 impl Ancestry {
@@ -114,6 +116,7 @@ impl Ancestry {
             },
             parents: Vec::new(),
             reached_end: false,
+            unreadable: false,
         }
     }
 
@@ -130,6 +133,11 @@ impl Ancestry {
         None
     }
 
+    /// Whether the chain of parent processes includes `pid` or could not be read in full.
+    pub(super) fn may_include(&mut self, pid: u32) -> bool {
+        self.position(pid).is_some() || self.unreadable
+    }
+
     /// Reads the next parent and appends it to `parents`. Returns `false` if no further parent can
     /// be read.
     fn read_next(&mut self) -> bool {
@@ -137,7 +145,10 @@ impl Ancestry {
             let child = self.parents.last().unwrap_or(&self.relay);
             match process::parent_identity(child) {
                 Ok(Some(parent)) => self.parents.push(parent),
-                _ => self.reached_end = true,
+                end => {
+                    self.reached_end = true;
+                    self.unreadable = end.is_err();
+                }
             }
         }
         !self.reached_end
@@ -159,6 +170,7 @@ mod tests {
         };
         let mut ancestry = Ancestry::new(&relay);
         assert_eq!(ancestry.position(own.pid), None, "the relay itself");
+        assert_eq!(ancestry.may_include(own.pid), ancestry.unreadable);
         let all = ancestry.parents.clone();
         assert_eq!(
             all.first(),
@@ -169,6 +181,9 @@ mod tests {
             assert_eq!(fresh.position(process.pid), Some(at));
             assert_eq!(fresh.parents, all[..=at], "nothing above it is read");
             assert_eq!(ancestry.position(process.pid), Some(at));
+            assert!(ancestry.may_include(process.pid));
         }
+        ancestry.unreadable = true;
+        assert!(ancestry.may_include(own.pid), "the rest is not known");
     }
 }

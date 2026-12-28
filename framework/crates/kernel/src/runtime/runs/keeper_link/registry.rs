@@ -165,6 +165,41 @@ impl RunRegistry {
         }
     }
 
+    /// Waits up to `timeout` in total for runs already starting. Stops waiting for a run when its
+    /// agent is listed, its start fails or is canceled, or the run ends. Later starts do not extend
+    /// the wait.
+    pub(super) async fn starts_settled(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut waited_for = self.starting();
+        while !waited_for.is_empty() {
+            let changed = self.changed.notified();
+            let starting = self.starting();
+            waited_for.retain(|start| starting.contains(start));
+            if waited_for.is_empty() || tokio::time::timeout_at(deadline, changed).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Returns the agent ID and run number for each run still starting. This includes requests
+    /// awaiting the keeper's reply and registered runs that have neither been listed nor ended.
+    fn starting(&self) -> HashSet<(String, u64)> {
+        let runs = self.runs.lock().unwrap();
+        let pending = self.pending.lock().unwrap();
+        let registered = runs
+            .iter()
+            .filter(|(_, run)| run.role == RunRole::Agent && !run.installed && run.exit.is_none())
+            .map(|(id, run)| (id, run.number));
+        let asked_for = pending
+            .iter()
+            .filter(|(_, start)| start.exit.is_none())
+            .map(|(id, start)| (id, start.number));
+        registered
+            .chain(asked_for)
+            .map(|(id, number)| (id.clone(), number))
+            .collect()
+    }
+
     fn credential_state(&self, digest: &[u8; 32]) -> Option<CredentialState> {
         let runs = self.runs.lock().unwrap();
         if let Some((id, run)) = runs
@@ -508,5 +543,76 @@ impl RunRegistry {
             ));
         }
         Ok(terminals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    /// Creates a test run with the given run number and a test terminal, as if the keeper had just
+    /// replied.
+    fn run(number: u64) -> Run {
+        let (master, _cli) = facade_base::terminal::test_terminal(80, 24).unwrap();
+        Run {
+            identity: facade_base::process::own_identity().unwrap(),
+            master,
+            exit: None,
+            stop: StopState::None,
+            role: RunRole::Agent,
+            installed: false,
+            number,
+            sink: None,
+            credential_digest: None,
+        }
+    }
+
+    /// START-4. The wait ends when all runs that were starting have been listed, canceled or ended,
+    /// or when the timeout expires. Later starts do not extend the wait.
+    #[tokio::test(start_paused = true)]
+    async fn starts_settled_waits_only_for_the_runs_already_starting() {
+        let runs = Arc::new(RunRegistry::default());
+        let begin = |id: &str, number| runs.begin(id, number, Arc::new(|_| {}), None);
+        begin("listed", 1);
+        begin("canceled", 2);
+        begin("ended", 3);
+        let began = Instant::now();
+        let wait = tokio::spawn({
+            let runs = Arc::clone(&runs);
+            async move { runs.starts_settled(LIMIT).await }
+        });
+        let still_waits = async || {
+            tokio::task::yield_now().await;
+            !wait.is_finished()
+        };
+        assert!(still_waits().await);
+        begin("later", 4);
+        runs.register("listed", run(1));
+        assert!(still_waits().await, "registered, and not listed yet");
+        runs.installed("listed", 1);
+        assert!(still_waits().await, "two runs are still starting");
+        runs.cancel("canceled");
+        assert!(still_waits().await, "one run is still starting");
+        let exit = ProcessExit {
+            code: Some(0),
+            signal: None,
+            reason: None,
+            at: "2026-11-10T00:00:00.000Z".into(),
+        };
+        runs.exit("ended", exit);
+        wait.await.unwrap();
+        assert_eq!(
+            began.elapsed(),
+            Duration::ZERO,
+            "\"later\" is not waited for"
+        );
+
+        runs.starts_settled(LIMIT).await;
+        assert_eq!(began.elapsed(), LIMIT, "\"later\" is still starting");
+        runs.cancel("later");
+        runs.starts_settled(LIMIT).await;
+        assert_eq!(began.elapsed(), LIMIT, "no run is starting");
     }
 }

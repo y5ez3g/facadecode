@@ -162,7 +162,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   checks the process chain and the session evidence again. Another session on the same
   connection cannot borrow or replace that connection's managed actor. Initialization, the catalog
   and valid tool calls share that binding. A matching native host with incomplete session evidence
-  can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
+  can load the catalog and cannot register as a Guest. When a relay first connects without a credential and its process
+  ancestry matches no listed run, the daemon checks whether the keeper is an ancestor of the relay. If so, or if the
+  daemon cannot tell, it waits up to 10 seconds in total for the runs already starting, then checks the list exactly
+  once more. It waits at most once per connection (START-4). A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
 - The MCP envelope formats recognized missing-program login-shell advice on its cloned error only
