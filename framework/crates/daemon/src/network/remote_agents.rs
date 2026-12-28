@@ -314,7 +314,6 @@ impl Network {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::test_support::TestFolder;
     use serde_json::json;
 
     use super::*;
@@ -359,17 +358,14 @@ mod tests {
 
     #[tokio::test]
     async fn life_9_a_default_name_avoids_those_of_agents_running_on_connected_machines() {
-        let folder = TestFolder::new("default-names");
-        let daemon = holder_with_records(&folder, 1);
+        let (records, network) = holder_with_records(1);
         let names = ["Worker 1", "Ada", "Bo"].map(String::from);
-        *daemon.network.remote_agents.lock().unwrap() = RemoteAgents(BTreeMap::from([
+        *network.remote_agents.lock().unwrap() = RemoteAgents(BTreeMap::from([
             machine("devbox", Some(&[("ada", "running"), ("Bo", "ended")])),
             machine("just-connected", None),
         ]));
         assert_eq!(
-            daemon
-                .records
-                .reserve_name(daemon.network.running_names(), Some(&names)),
+            records.reserve_name(network.running_names(), Some(&names)),
             "Bo",
             "Worker 1 runs here and Ada on devbox, where Bo has ended"
         );

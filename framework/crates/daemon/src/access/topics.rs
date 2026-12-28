@@ -11,6 +11,7 @@ use facade_base::api_v1::{
 };
 use facade_base::model::agent::{AgentRef, AgentsUpdate, AttachmentInfo, AttachmentKind};
 use facade_base::model::error::{AgentRemoval, ErrorBody, Reason};
+use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::task::blocking_in_place;
 use serde_json::{Value, json};
@@ -18,8 +19,8 @@ use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::Daemon;
-use crate::access::calls::{check_size, terminal_colors};
 use crate::access::server::{ShellWatch, Watch, WatchChange};
+use crate::control::check_size;
 use crate::network::{AgentAddresses, OperationTarget, Reach, WatchRoute};
 use crate::records::api::decode_value;
 use crate::records::{AgentHandle, RemovalCause, api};
@@ -683,6 +684,42 @@ impl Daemon {
             changes: sent,
         })
     }
+}
+
+fn terminal_colors(
+    caller: &Caller,
+    colors: Option<wire::TerminalColors>,
+) -> Result<Option<TerminalColors>, ErrorBody> {
+    match colors {
+        Some(colors) if matches!(caller, Caller::Ide { .. }) => parse_colors(&colors).map(Some),
+        Some(_) => Err(ErrorBody::refused("Only an editor sets terminal colors")),
+        None => Ok(None),
+    }
+}
+
+/// `colors` as the screen replies with them; a color that is not `#` and six hexadecimal digits
+/// is refused.
+fn parse_colors(colors: &wire::TerminalColors) -> Result<TerminalColors, ErrorBody> {
+    let color = |name: &str, text: &Option<String>| -> Result<Option<[u8; 3]>, ErrorBody> {
+        let Some(text) = text else {
+            return Ok(None);
+        };
+        let digits = text.strip_prefix('#').filter(|digits| {
+            digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        let Some(digits) = digits else {
+            let message = format!("the {name} color {text:?} is not # and six hexadecimal digits");
+            return Err(ErrorBody::invalid_argument(message));
+        };
+        let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).expect("hex digits");
+        Ok(Some([channel(0), channel(2), channel(4)]))
+    };
+    Ok(TerminalColors {
+        foreground: color("foreground", &colors.foreground)?,
+        background: color("background", &colors.background)?,
+        cursor: color("cursor", &colors.cursor)?,
+        ..TerminalColors::default()
+    })
 }
 
 fn viewer_ended() -> ErrorBody {

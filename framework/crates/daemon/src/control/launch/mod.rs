@@ -13,8 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::control::start::StartRequest;
-use facade_base::api_v1::daemon as wire;
+use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
@@ -25,12 +24,11 @@ use facade_kernel::interface::catalog::Cli;
 use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
 use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
 
+use crate::control::Control;
 use crate::records::catalog;
 
-use crate::Daemon;
-
 #[cfg(unix)]
-pub(crate) use login_inventory::LoginInventory;
+pub(super) use login_inventory::LoginInventory;
 
 /// The settings file, read for a start or a resume: its problems refuse either.
 pub(crate) fn read_settings() -> Result<Settings, ErrorBody> {
@@ -41,25 +39,47 @@ pub(crate) fn read_settings() -> Result<Settings, ErrorBody> {
 /// The settings file's `names`, for an agent named outside a start: a guest, or an agent renamed
 /// to a blank name (LIFE-9, LIFE-19). A file that cannot be read gives none, and the built-in names
 /// stand in.
-pub(crate) fn settings_names() -> Option<Vec<String>> {
+pub(super) fn settings_names() -> Option<Vec<String>> {
     blocking_in_place(facade_base::settings::read)
         .ok()
         .and_then(|settings| settings.names)
 }
 
+/// Launch options resolved by the daemon before reserving a run.
+pub(super) struct StartRequest {
+    pub(super) cli: String,
+    pub(super) args: Vec<String>,
+    pub(super) folder: Option<String>,
+    pub(super) worktree: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) name: Option<String>,
+    pub(super) prompt: Option<String>,
+    pub(super) env: BTreeMap<String, String>,
+    /// `env` came from this machine's login shell rather than from a terminal.
+    pub(super) from_login_shell: bool,
+    pub(super) cols: u16,
+    pub(super) rows: u16,
+    pub(super) colors: TerminalColors,
+    pub(super) call_id: Option<String>,
+    pub(super) result_message_id: Option<String>,
+    pub(super) result_message_machine_id: Option<String>,
+    pub(super) request_id: Option<String>,
+}
+
 /// What a start runs (SET-6 to SET-9, SET-10 to SET-12, SET-16).
-pub(crate) struct Configured {
+pub(super) struct Configured {
     /// The CLI its agent records: the configured entry's name.
-    pub(crate) cli: String,
+    pub(super) cli: String,
     /// The built-in it runs as: its entry's type; none for a program.
-    pub(crate) built_in: Option<&'static Cli>,
+    pub(super) built_in: Option<&'static Cli>,
     /// The settings file entry that supplies this CLI.
     entry: Entry,
     options: LaunchOptions,
 }
 
 /// Selects the configured CLI for a start. Unknown entries get the choices available here.
-pub(crate) fn configure(
+pub(super) fn configure(
     settings: &Settings,
     args: &StartRequest,
     folder: &str,
@@ -123,7 +143,7 @@ fn with_available_clis(mut error: ErrorBody, available: &[String]) -> ErrorBody 
 impl Configured {
     /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
     /// session and without its start prompt, which the CLI still gets at start (START-64).
-    pub(crate) fn saved_options(&self) -> LaunchOptions {
+    pub(super) fn saved_options(&self) -> LaunchOptions {
         let mut options = self.options.clone();
         if let Some(cli) = self.built_in {
             options.args = cli.replayable(&options.args);
@@ -134,7 +154,7 @@ impl Configured {
     /// Finds what the start `args` runs in `cwd`, once that folder is made (a worktree it asks for:
     /// SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry or its type
     /// names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45), with the CLIs that can.
-    pub(crate) fn resolve(
+    pub(super) fn resolve(
         &self,
         cwd: &str,
         settings: &Settings,
@@ -155,7 +175,7 @@ impl Configured {
 }
 
 /// Checks session support before the configured CLI starts.
-pub(crate) fn check_session(configured: &Configured) -> Result<(), ErrorBody> {
+pub(super) fn check_session(configured: &Configured) -> Result<(), ErrorBody> {
     match configured.built_in {
         Some(cli) if cli.resumes() => Ok(()),
         _ => {
@@ -177,7 +197,7 @@ fn by_entry(mut error: ErrorBody, entry: &Entry) -> ErrorBody {
 /// The entry with which an agent of `built_in` that ran entry `cli` resumes in `cwd` with `env`
 /// (SET-16, LIFE-25). Refused where `settings`, as they are now, no longer have it, its settings
 /// stop it or it runs another CLI now.
-pub(crate) fn resume_entry(
+pub(super) fn resume_entry(
     settings: &Settings,
     built_in: &'static Cli,
     cli: &str,
@@ -219,8 +239,10 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).expect("a string is JSON")
 }
 
-impl Daemon {
-    pub(crate) async fn cli_list(
+impl Control {
+    /// Lists the configured CLIs and reports whether each can start in `folder` with `environment`.
+    /// Defaults to the user's home folder and this machine's login environment.
+    pub(crate) async fn list_clis(
         &self,
         folder: Option<String>,
         environment: BTreeMap<String, String>,
@@ -248,7 +270,7 @@ impl Daemon {
 
     /// Carries the initiating environment on local starts and queries. An absent folder or
     /// environment uses the login defaults of the machine that will run the CLI.
-    pub(crate) async fn launch_context(
+    pub(super) async fn launch_context(
         &self,
         folder: Option<String>,
         environment: BTreeMap<String, String>,
@@ -256,7 +278,7 @@ impl Daemon {
         let (mut environment, folder) = match (folder, environment.is_empty()) {
             (Some(folder), false) => (environment, folder),
             (folder, empty) => {
-                let (login, home) = self.login_environment().await?;
+                let (login, home) = read_login_environment().await?;
                 let environment = if empty { login } else { environment };
                 (environment, folder.unwrap_or(home))
             }
@@ -264,15 +286,11 @@ impl Daemon {
         blocking_in_place(|| self.runtime.restore_environment(&mut environment));
         Ok((environment, folder))
     }
-
-    pub(crate) async fn login_environment(
-        &self,
-    ) -> Result<(BTreeMap<String, String>, String), ErrorBody> {
-        read_login_environment().await
-    }
 }
 
-async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), ErrorBody> {
+/// Reads this machine's login environment and the user's home folder.
+pub(super) async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), ErrorBody>
+{
     let env = facade_base::system::login_environment(Duration::from_secs(3))
         .await
         .map_err(|error| {
@@ -355,7 +373,7 @@ fn cli_problem(
     Some(program.map(|_| ()))
 }
 
-pub(crate) fn start_args(
+pub(super) fn start_args(
     args: wire::StartArgs,
     result: Option<wire::MessageRef>,
     colors: TerminalColors,
@@ -378,5 +396,94 @@ pub(crate) fn start_args(
         request_id: args.request_id,
         result_message_id: result.as_ref().map(|result| result.message_id.clone()),
         result_message_machine_id: result.map(|result| result.machine_id),
+    }
+}
+
+pub(crate) fn check_size(cols: u16, rows: u16) -> Result<(), ErrorBody> {
+    if cols < 2 || rows < 1 {
+        let message = "Terminal size must be at least 2 columns and 1 row";
+        return Err(ErrorBody::invalid_argument(message));
+    }
+    Ok(())
+}
+
+pub(super) fn start_folder(
+    supplied: Option<String>,
+    caller_folder: Option<String>,
+    login_folder: Option<String>,
+) -> Result<String, ErrorBody> {
+    let folder = match (supplied, caller_folder) {
+        (Some(folder), Some(caller)) if !folder.is_empty() && Path::new(&folder).is_relative() => {
+            Path::new(&caller)
+                .join(folder)
+                .to_string_lossy()
+                .into_owned()
+        }
+        (Some(folder), _) => folder,
+        (None, caller) => caller.or(login_folder).unwrap_or_default(),
+    };
+    if !Path::new(&folder).is_absolute() {
+        return Err(ErrorBody::invalid_argument(format!(
+            "folder must be an absolute path; received {folder}"
+        )));
+    }
+    Ok(folder)
+}
+
+/// Takes the launch context out of any caller's environment and returns a Terminal caller's colors.
+pub(super) fn shell_launch_colors(
+    caller: &Caller,
+    env: Option<&mut BTreeMap<String, String>>,
+) -> Option<TerminalColors> {
+    env.and_then(facade_base::launch::take_terminal_colors)
+        .filter(|_| matches!(caller, Caller::Terminal { .. }))
+}
+
+/// Takes the private Shell launch choice from the environment before a CLI can inherit it.
+pub(super) fn shell_unattended(
+    caller: &Caller,
+    env: Option<&mut BTreeMap<String, String>>,
+) -> bool {
+    env.is_some_and(facade_base::launch::take_unattended)
+        && matches!(caller, Caller::Terminal { .. })
+}
+
+/// The only environment a start or resume forwards to another machine.
+pub(crate) fn launch_environment(
+    colors: Option<&TerminalColors>,
+    unattended: bool,
+) -> Option<BTreeMap<String, String>> {
+    let mut env = BTreeMap::new();
+    if let Some(colors) = colors {
+        facade_base::launch::carry_terminal_colors(&mut env, colors);
+    }
+    facade_base::launch::carry_unattended(&mut env, unattended);
+    (!env.is_empty()).then_some(env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_folders_default_only_when_omitted() {
+        let (caller, login) = if cfg!(windows) {
+            (r"C:\caller", r"D:\login")
+        } else {
+            ("/caller", "/login")
+        };
+        let from_caller = |folder| start_folder(folder, Some(caller.into()), None);
+        let on_remote = |folder| start_folder(folder, None, Some(login.into()));
+        assert_eq!(from_caller(None).unwrap(), caller);
+        assert_eq!(
+            Path::new(&from_caller(Some("inside".into())).unwrap()),
+            Path::new(caller).join("inside")
+        );
+        assert_eq!(on_remote(None).unwrap(), login);
+        assert_eq!(on_remote(Some(caller.into())).unwrap(), caller);
+        assert!(on_remote(Some("inside".into())).is_err());
+        assert!(on_remote(Some(String::new())).is_err());
+        assert!(from_caller(Some(String::new())).is_err());
+        assert!(start_folder(None, None, None).is_err());
     }
 }

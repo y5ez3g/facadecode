@@ -419,7 +419,10 @@ fn worktree_failed(message: String) -> ErrorBody {
 }
 
 /// Checks the selected folder on the running machine. Git is only needed for a new worktree.
-pub(crate) async fn preflight(source: &Path, branch: Option<&str>) -> Result<(), ErrorBody> {
+pub(in crate::control) async fn preflight(
+    source: &Path,
+    branch: Option<&str>,
+) -> Result<(), ErrorBody> {
     check_source_folder(source).await?;
     if let Some(branch) = branch {
         let repository = Repository::read(source).await?;
@@ -430,7 +433,7 @@ pub(crate) async fn preflight(source: &Path, branch: Option<&str>) -> Result<(),
 }
 
 /// Creates a branch at the source checkout's current HEAD and uses its name as the worktree path.
-pub(crate) async fn create_worktree(
+pub(in crate::control) async fn create_worktree(
     source: &Path,
     branch: &str,
     creations: &Creations,

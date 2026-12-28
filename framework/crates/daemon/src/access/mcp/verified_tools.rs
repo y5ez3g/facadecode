@@ -17,7 +17,7 @@ use facade_base::model::terminal::DEFAULT_TERMINAL_SIZE;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::access::calls::{CallResult, launch_environment};
+use crate::access::calls::CallResult;
 use crate::access::mcp::daemon_calls::{
     CALL_TIMEOUT, call as daemon_call, call_stop, query, result,
 };
@@ -26,6 +26,7 @@ use crate::access::mcp::{
     message_tools, optional, terminal_tools, text, validate,
 };
 use crate::bus::{InboxRead, SendTurn, read_before_deadline};
+use crate::control::launch_environment;
 use crate::records::api;
 use crate::records::api::decode_value;
 

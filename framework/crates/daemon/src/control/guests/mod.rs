@@ -4,13 +4,16 @@
 //!   process, the `facade-mcp` it started, which lasts as long as the client is there.
 //! - A CLI session that joined through its CLI's hooks is listed again from the store until it ends.
 //!
-//! The daemon numbers and names a guest and lists it; this module keeps what it knows of each
-//! guest in memory and in the `guests` table through [`GuestTable`]. A daemon started anew
-//! recovers a relay guest only while the same relay process still runs. The guest keeps its
-//! number, inbox and YOLO, and the relay supplies its environment again on reconnect.
+//! `presence` assigns each Guest a number and a name and adds it to the agent list. [`Guests`]
+//! keeps Guest records in memory and uses [`GuestTable`] to store them in the `guests` table. After
+//! a restart, the daemon recovers a relay Guest only if the same relay process is still running.
+//! The Guest keeps its number, inbox and YOLO setting. The relay supplies its environment again
+//! when it reconnects.
+//!
+//! This module never calls another island while holding the Guest list lock. An inbox read in `bus`
+//! can acquire the Guest list lock while holding the delivery lock.
 
-pub(crate) mod presence;
-
+mod presence;
 mod roster;
 
 use std::collections::BTreeMap;
@@ -59,15 +62,15 @@ impl GuestJoin {
 }
 
 /// The kept guests a daemon started anew found.
-pub(crate) struct Restored {
+pub(super) struct Restored {
     /// The records the daemon can list again.
-    pub(crate) listed: Vec<ManagedAgent>,
+    pub(super) listed: Vec<ManagedAgent>,
     /// Those that ended while no daemon ran: the daemon deletes them with their inbox.
-    pub(crate) ended: Vec<GuestRecord>,
+    pub(super) ended: Vec<GuestRecord>,
 }
 
 /// The guests listed.
-pub(crate) struct Guests {
+pub(super) struct Guests {
     roster: Arc<Mutex<Roster>>,
     /// Held while a relay joins, so that it gets one guest record.
     joining: tokio::sync::Mutex<()>,
@@ -78,7 +81,7 @@ pub(crate) struct Guests {
 const ANY_CLIENT: &str = "mcp";
 
 impl Guests {
-    pub(crate) fn new(guests: GuestTable) -> Guests {
+    pub(super) fn new(guests: GuestTable) -> Guests {
         Guests {
             roster: Arc::default(),
             joining: tokio::sync::Mutex::new(()),
@@ -87,35 +90,35 @@ impl Guests {
     }
 
     /// Held by the daemon while it joins a session.
-    pub(crate) async fn joining(&self) -> tokio::sync::MutexGuard<'_, ()> {
+    async fn joining(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.joining.lock().await
     }
 
     /// Commits a relay guest and its first YOLO together, before the daemon lists it.
-    pub(crate) fn keep_member(&self, record: &GuestRecord, yolo: bool) -> Result<(), ErrorBody> {
+    fn keep_member(&self, record: &GuestRecord, yolo: bool) -> Result<(), ErrorBody> {
         blocking_in_place(|| self.table.keep_snapshot(record, Some(yolo)))
             .map_err(ErrorBody::internal)
     }
 
     /// Whether a guest is listed.
-    pub(crate) fn any_guest(&self) -> bool {
+    pub(super) fn any_guest(&self) -> bool {
         let roster = self.roster.lock().unwrap();
         !roster.sessions.is_empty() || !roster.members.is_empty()
     }
 
     /// The environment of guest `id`, as its relay gave it.
-    pub(crate) fn environment(&self, id: &str) -> Option<BTreeMap<String, String>> {
+    pub(super) fn environment(&self, id: &str) -> Option<BTreeMap<String, String>> {
         self.roster.lock().unwrap().environments.get(id).cloned()
     }
 
     /// Lets go of `cli`'s hook session. The daemon then unlists the guest and deletes it with its
     /// inbox.
-    pub(crate) fn end(&self, cli: &str, session: &str) -> Option<String> {
+    pub(super) fn end(&self, cli: &str, session: &str) -> Option<String> {
         self.roster.lock().unwrap().end(cli, session)
     }
 
     /// Restores live relay guests and the hook sessions still within their retention period.
-    pub(crate) fn restore(&self, kept_since: &str) -> anyhow::Result<Restored> {
+    pub(super) fn restore(&self, kept_since: &str) -> anyhow::Result<Restored> {
         let started = process::boot_time().map(facade_base::time::iso_time);
         let mut restored = Restored {
             listed: Vec::new(),
@@ -151,10 +154,7 @@ impl Guests {
     }
 
     /// Restores rows whose relay the daemon has found still running.
-    pub(crate) fn restore_members(
-        &self,
-        records: Vec<GuestRecord>,
-    ) -> Result<Vec<ManagedAgent>, ErrorBody> {
+    fn restore_members(&self, records: Vec<GuestRecord>) -> Result<Vec<ManagedAgent>, ErrorBody> {
         let mut listed = Vec::with_capacity(records.len());
         let mut migration_yolo = None;
         for record in records {
@@ -179,7 +179,7 @@ impl Guests {
     }
 
     /// The hook sessions Facade Framework has not heard from since `before`.
-    pub(crate) fn unheard(&self, before: &str) -> Vec<(String, String)> {
+    fn unheard(&self, before: &str) -> Vec<(String, String)> {
         let records = match blocking_in_place(|| self.table.guests_heard_before(before)) {
             Ok(records) => records,
             Err(err) => {
@@ -204,7 +204,7 @@ impl Guests {
     }
 
     /// The member whose relay is `relay`.
-    pub(crate) fn member_of(&self, relay: &RelayProcess) -> Option<String> {
+    fn member_of(&self, relay: &RelayProcess) -> Option<String> {
         self.roster
             .lock()
             .unwrap()
@@ -214,16 +214,16 @@ impl Guests {
     }
 
     /// Associates a new or returning guest with its verified relay and current environment.
-    pub(crate) fn register_join(&self, id: &str, join: GuestJoin) {
+    fn register_join(&self, id: &str, join: &GuestJoin) {
         let mut roster = self.roster.lock().unwrap();
         roster
             .members
             .insert(member_session(&join.process), id.to_string());
-        roster.environments.insert(id.to_string(), join.env);
+        roster.environments.insert(id.to_string(), join.env.clone());
     }
 
     /// Lets go of the member whose relay is `relay`: the member it was, if any.
-    pub(crate) fn end_member(&self, relay: &RelayProcess) -> Option<String> {
+    fn end_member(&self, relay: &RelayProcess) -> Option<String> {
         self.roster
             .lock()
             .unwrap()
@@ -233,7 +233,7 @@ impl Guests {
 
 /// The YOLO a guest takes from this machine's settings when it joins. If the settings cannot be
 /// read, the guest reaches only its own tree.
-pub(crate) fn guest_yolo() -> bool {
+fn guest_yolo() -> bool {
     match blocking_in_place(facade_base::settings::read) {
         Ok(settings) => settings.yolo,
         Err(problems) => {

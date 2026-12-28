@@ -27,7 +27,7 @@ struct State {
 }
 
 #[derive(Default)]
-pub(crate) struct LoginInventory {
+pub(in crate::control) struct LoginInventory {
     state: Arc<Mutex<State>>,
 }
 

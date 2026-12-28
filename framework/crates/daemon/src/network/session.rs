@@ -31,6 +31,7 @@ use crate::network::activity::{Activity, BeginSessionWork, SessionActivity, Sess
 use crate::network::wire::{
     self, Deadline, Reader, SessionWork, deadline_after, expires, is_uuid_v4,
 };
+use crate::records::api::Cancel;
 
 type Change = Result<Value, ErrorBody>;
 type Answer = Result<Reply, RequestFailure>;
@@ -136,6 +137,15 @@ impl CallProgress {
             Self::StartupQueued(_) => None,
         }
     }
+}
+
+/// A call's cancellation signal, deadline, forwarding details and progress callback.
+pub(crate) struct CallContext {
+    pub(crate) cancel: Cancel,
+    pub(crate) deadline: Option<std::time::Instant>,
+    /// Details of a forwarded call, or `None` for a local call.
+    pub(crate) incoming: Option<Forwarded>,
+    pub(crate) progress: Option<CallProgress>,
 }
 
 pub(crate) struct ReceivedChange {

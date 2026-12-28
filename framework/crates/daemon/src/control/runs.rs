@@ -1,3 +1,6 @@
+//! Tracks each run, saves its session and exit, and looks up the session name. Recovers runs from
+//! the previous daemon.
+//!
 //! Startup recovery: before any client is served, every agent the store keeps comes back. The
 //! messages the daemon before this one left pending are taken up after that, in `bus/mod.rs`.
 //!
@@ -22,24 +25,32 @@
 //! is saved in a task of its own, so that changes go out meanwhile. The run waits for it: no resume
 //! and no removal begins before the exit is saved.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use facade_base::model::agent::{AgentRef, ManagedAgent, ManagedAgentState, Stopper, ToolsState};
+use facade_base::model::agent::{
+    AgentRef, AgentsUpdate, ManagedAgent, ManagedAgentState, Stopper, ToolsState,
+};
+use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::{gate_for_test, pause_for_test};
+use facade_kernel::interface::entries;
+use facade_kernel::interface::history::SavedSession;
 use facade_kernel::runtime::{
     DaemonEnd, Event, Events, Installed, KeeperReports, KnownAgent, KnownAgents, Receipt,
     Recovered, RecoveredRun, Recovery, RunCredential, RunEnd, RunId, SavedRun, SessionUpdate,
     StartSlot,
 };
+use tokio::sync::{OnceCell, broadcast};
 
-use crate::Daemon;
-use crate::control::resume::SessionNameRead;
-use crate::records::{AgentHandle, AgentRecord, Work, WorkGuard, api, log};
+use crate::control::{Control, launch};
+use crate::records::{
+    AgentHandle, AgentRecord, Work, WorkGuard, api, catalog, cli_if_valid, handed_over_cleanly, log,
+};
 
 /// The wait before an exit that could not be saved is saved again, doubled each time up to the
 /// longest.
@@ -81,9 +92,22 @@ pub(crate) struct RecoveredAgent {
     pub(crate) events: Events,
     /// Its exit is saved, and its last output is still to be read.
     pub(crate) draining: bool,
+    /// The process identity of a committed run whose saved identity matches the keeper's. A relay
+    /// that predates relay bindings may still serve this run (SEC-25).
+    pub(crate) legacy_relay: Option<ProcessIdentity>,
 }
 
-impl Daemon {
+type LoginEnvironment = (BTreeMap<String, String>, String);
+pub(super) type ResumeLogin = OnceCell<Result<LoginEnvironment, ErrorBody>>;
+
+enum SessionNameRead {
+    /// The committed session ID can reach this task before the actor applies it.
+    Captured(String),
+    Refresh,
+    IfMissing,
+}
+
+impl Control {
     /// Recovers and lists every readable agent at once. Takes every run the keeper holds, those of
     /// unreadable records too, and stops the ones without a record; deletes screen and run folders
     /// without records. What the keeper reports waits until it is served. Fails where a terminal
@@ -102,7 +126,7 @@ impl Daemon {
                 .cloned()
                 .collect(),
         };
-        let end = if crate::records::handed_over_cleanly() {
+        let end = if handed_over_cleanly() {
             DaemonEnd::Clean
         } else {
             DaemonEnd::Unclean
@@ -121,11 +145,14 @@ impl Daemon {
         let agents: Vec<_> = installed.iter().map(|(agent, ..)| agent.clone()).collect();
         let recovered = self.records.list(agents, None, || {
             let listed = installed.into_iter();
-            let listed = listed.map(|(agent, installed, draining)| RecoveredAgent {
-                agent,
-                events: installed.mark_listed(),
-                draining,
-            });
+            let listed = listed.map(
+                |(agent, installed, draining, legacy_relay)| RecoveredAgent {
+                    agent,
+                    events: installed.mark_listed(),
+                    draining,
+                    legacy_relay,
+                },
+            );
             listed.collect()
         });
         Ok((recovered, reports))
@@ -155,17 +182,17 @@ impl Daemon {
         }
     }
 
-    /// Commits what `recovered` says that its record does not, then installs the agent: a resume
-    /// the daemon before left uncommitted, and the session its CLI reported meanwhile. Says as well
-    /// whether its exit is saved, and its last output still to be read.
+    /// Commits any resume the previous daemon left unsaved, tries to save any session change and
+    /// installs the recovered agent. Also reports whether the exit is saved but output remains to
+    /// be read, and returns the run's process identity if a legacy relay may still serve it.
     fn install_recovered(
         &self,
         recovered: Recovered,
         mut record: AgentRecord,
-    ) -> anyhow::Result<(AgentHandle, Installed, bool)> {
+    ) -> anyhow::Result<(AgentHandle, Installed, bool, Option<ProcessIdentity>)> {
         let id = record.agent_id.clone();
         let facts = recovered.facts();
-        let (mut credential, mut slot) = (None, None);
+        let (mut credential, mut slot, mut legacy_relay) = (None, None, None);
         if let RecoveredRun::Running {
             process,
             unsaved_resume,
@@ -194,8 +221,7 @@ impl Daemon {
                 && record.run_birth.as_deref() == Some(process.birth.as_str())
                 && !unsaved_resume
             {
-                self.relay_bindings
-                    .remember_legacy_run(&id, process, record.rule.as_deref());
+                legacy_relay = Some(process.clone());
             }
             credential = kept.and_then(|kept| {
                 Some(RunCredential {
@@ -258,7 +284,7 @@ impl Daemon {
         };
         let runs = installed.agent().clone();
         let agent = (self.records).managed(runs, agent, record.rule, record.prompt);
-        Ok((agent, installed, draining))
+        Ok((agent, installed, draining, legacy_relay))
     }
 
     /// Takes what the run that `agent` has installed now reports, until nothing reports of it any
@@ -268,6 +294,11 @@ impl Daemon {
             .then(|| self.records.lifecycle().begin(Work::ExitCommit))
             .flatten();
         tokio::spawn(take_events(Arc::downgrade(self), agent, events, ending));
+    }
+
+    /// Looks up session names as agents take turns (DAPI-17).
+    pub(crate) fn follow_session_names(self: &Arc<Self>) {
+        tokio::spawn(learn_session_names(self.clone(), self.records.subscribe()));
     }
 
     /// Saves the session that the CLI reports in `agent`'s run `run`, then learns its name.
@@ -354,12 +385,110 @@ impl Daemon {
             }
         }
     }
+
+    /// Saves and publishes the CLI's native name for this session (DAPI-17).
+    async fn learn_session_name(self: &Arc<Self>, agent: &AgentHandle, read: SessionNameRead) {
+        if cli_if_valid(agent.rule()).is_none() {
+            return;
+        }
+        let only_missing = !matches!(read, SessionNameRead::Refresh);
+        let mut info = agent.info();
+        if let SessionNameRead::Captured(session) = read {
+            info.session = Some(session);
+        }
+        let Some(session) = info.session.as_deref() else {
+            return;
+        };
+        let launch = blocking_in_place(|| self.records.store().launch_details(agent.id()))
+            .unwrap_or_default();
+        if only_missing && launch.session_name.is_some() {
+            return;
+        }
+        let Some(saved) = self
+            .native_session(agent, &info, &ResumeLogin::new(), launch.options.as_ref())
+            .await
+        else {
+            return;
+        };
+        let (store, id, session) = (
+            self.records.store().clone(),
+            agent.id().to_owned(),
+            session.to_owned(),
+        );
+        match api::blocking(move || {
+            store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
+        })
+        .await
+        {
+            Ok(true) => agent.publish(),
+            Ok(false) => {}
+            Err(error) => log(
+                "warn",
+                &format!(
+                    "could not save the session name of {}: {}",
+                    agent.id(),
+                    error.message
+                ),
+            ),
+        }
+    }
+
+    pub(super) async fn native_session(
+        &self,
+        agent: &AgentHandle,
+        info: &ManagedAgent,
+        login: &ResumeLogin,
+        launch: Option<&entries::LaunchOptions>,
+    ) -> Option<SavedSession> {
+        info.session.as_ref()?;
+        let settings = launch::read_settings().ok();
+        let configured = settings
+            .as_ref()
+            .map(|settings| entries::read(catalog(), settings))
+            .unwrap_or_default();
+        let entry = entries::find(&configured, &info.cli);
+        let args = launch
+            .map(|options| options.args.clone())
+            .or_else(|| {
+                entry
+                    .and_then(|entry| entry.launch_options(None, None, &[]).ok())
+                    .map(|options| options.args)
+            })
+            .unwrap_or_default();
+        let environment = if info.process == ProcessState::Running {
+            let runs = agent.runs().ok()?;
+            blocking_in_place(|| runs.environment()).ok().flatten()?
+        } else {
+            let (login, _) = self.resume_login(login).await.ok()?;
+            match entry {
+                Some(entry) => entry.environment(login),
+                None => login.clone(),
+            }
+        };
+        let (agent, info) = (agent.clone(), info.clone());
+        tokio::task::spawn_blocking(move || saved_session(&agent, &info, &environment, &args))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+    }
+
+    pub(super) async fn resume_login<'a>(
+        &self,
+        login: &'a ResumeLogin,
+    ) -> Result<&'a LoginEnvironment, ErrorBody> {
+        login
+            .get_or_init(|| self.launch_context(None, BTreeMap::new()))
+            .await
+            .as_ref()
+            .map_err(Clone::clone)
+    }
 }
 
 /// Takes the events of a run of `agent` in order. The daemon stays while `ending`, from the run's
 /// exit until its last output was read.
 async fn take_events(
-    daemon: Weak<Daemon>,
+    control: Weak<Control>,
     agent: AgentHandle,
     mut events: Events,
     mut ending: Option<WorkGuard>,
@@ -367,40 +496,96 @@ async fn take_events(
     let run = events.run();
     let mut ended = false;
     while let Some(event) = events.recv().await {
-        let Some(daemon) = daemon.upgrade() else {
+        let Some(control) = control.upgrade() else {
             return;
         };
         match event {
             Event::StatusChanged => agent.publish(),
             Event::SessionChanged { session, receipt } => {
-                tokio::spawn(daemon.save_session(agent.clone(), run, session, receipt));
+                tokio::spawn(control.save_session(agent.clone(), run, session, receipt));
             }
             Event::SessionConfirmed => {
                 let read = SessionNameRead::Refresh;
-                tokio::spawn(daemon.learn_name_in_run(agent.clone(), run, read));
+                tokio::spawn(control.learn_name_in_run(agent.clone(), run, read));
             }
-            Event::CreatorStopAccepted(process) => daemon.save_creator_stop(agent.id(), &process),
+            Event::CreatorStopAccepted(process) => control.save_creator_stop(agent.id(), &process),
             Event::Exited { end, receipt } => {
                 ended = true;
-                ending = daemon.records.lifecycle().begin(Work::ExitCommit);
+                ending = control.records.lifecycle().begin(Work::ExitCommit);
                 agent.keep_end(run);
-                tokio::spawn(daemon.save_exit(agent.clone(), end, receipt));
+                tokio::spawn(control.save_exit(agent.clone(), end, receipt));
             }
             Event::Drained => {
                 if ended {
                     // DAPI-17: the agent's end is the last moment its session name is read.
-                    let (daemon, agent) = (daemon.clone(), agent.clone());
+                    let (control, agent) = (control.clone(), agent.clone());
                     tokio::spawn(async move {
                         let last = SessionNameRead::Refresh;
-                        daemon.learn_session_name(&agent, last).await;
+                        control.learn_session_name(&agent, last).await;
                     });
                 }
-                daemon.release_store_cache().await;
+                control.release_store_cache().await;
                 ending = None;
             }
         }
     }
     drop(ending);
+}
+
+/// Reads the exact recorded session of `agent` using the supplied launch choices. Blocking.
+fn saved_session(
+    agent: &AgentHandle,
+    info: &ManagedAgent,
+    environment: &BTreeMap<String, String>,
+    args: &[String],
+) -> Result<Option<SavedSession>, ErrorBody> {
+    let Some(id) = info.session.as_deref() else {
+        return Ok(None);
+    };
+    let folder = Path::new(&info.cwd);
+    agent.runs()?.saved_session(id, folder, environment, args)
+}
+
+/// DAPI-17: Refreshes the name at turn end and fills a missing name on the first submission or
+/// on entering Error. The name's own publication does not trigger another read.
+async fn learn_session_names(
+    control: Arc<Control>,
+    mut changes: broadcast::Receiver<AgentsUpdate>,
+) {
+    let mut previous = HashMap::new();
+    loop {
+        match changes.recv().await {
+            Ok(AgentsUpdate::Updated { agent }) if !agent.guest => {
+                let submitted = agent.said.is_some();
+                let (state, had_submission) = previous
+                    .insert(agent.agent_id.clone(), (agent.state, submitted))
+                    .unwrap_or((ManagedAgentState::Starting, false));
+                let read = if state == ManagedAgentState::Working
+                    && matches!(
+                        agent.state,
+                        ManagedAgentState::Idle | ManagedAgentState::JustDone
+                    ) {
+                    SessionNameRead::Refresh
+                } else if agent.process == ProcessState::Running
+                    && ((submitted && !had_submission)
+                        || (agent.state == ManagedAgentState::Error && state != agent.state))
+                {
+                    SessionNameRead::IfMissing
+                } else {
+                    continue;
+                };
+                if let Some(agent) = control.records.agent(&agent.agent_id) {
+                    let control = control.clone();
+                    tokio::spawn(async move { control.learn_session_name(&agent, read).await });
+                }
+            }
+            Ok(AgentsUpdate::Removed { agent_id, .. }) => {
+                previous.remove(&agent_id);
+            }
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -414,11 +599,11 @@ mod tests {
 
     use super::*;
     use crate::bus::Change;
-    use crate::test_support::{FIVE_SECONDS, daemon, exit_with, message, pixel, run_over};
+    use crate::test_support::{FIVE_SECONDS, control, exit_with, message, pixel, run_over};
 
     /// Whether the store holds an exit of `agent`: it takes only the first one.
-    fn exit_is_saved(daemon: &Daemon, agent: &AgentHandle) -> bool {
-        let another = daemon
+    fn exit_is_saved(control: &Control, agent: &AgentHandle) -> bool {
+        let another = control
             .records
             .store()
             .record_exit(agent.id(), &exit_with(99), None);
@@ -451,22 +636,22 @@ mod tests {
     #[tokio::test]
     async fn a_run_is_held_until_the_store_takes_its_exit() {
         let folder = TestFolder::new("exit-refused-by-store");
-        let daemon = daemon(&folder).await;
-        let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
+        let control = control(&folder).await;
+        let (agent, _cli) = pixel(&control, Some("a2"), false).await;
 
-        daemon.records.store().set_read_only(true);
-        report_exit(&daemon.runtime, "a1", exit_with(23));
+        control.records.store().set_read_only(true);
+        report_exit(&control.runtime, "a1", exit_with(23));
         // Longer than the output drains and than the first wait before another try.
         let refused = EXIT_RETRY * 5 / 2;
         let over = timeout(refused, agent.runs().unwrap().wait_drained()).await;
         assert!(over.is_err(), "the run was let go of with its exit unsaved");
         assert_eq!(agent.exit(), Some(exit_with(23)));
-        assert!(daemon.bus.messages().inbox("a2").is_empty());
+        assert!(control.bus.messages().inbox("a2").is_empty());
 
-        daemon.records.store().set_read_only(false);
+        control.records.store().set_read_only(false);
         let drained = run_over(&agent).await;
-        assert!(exit_is_saved(&daemon, &agent));
-        let notices = daemon.bus.messages().inbox("a2");
+        assert!(exit_is_saved(&control, &agent));
+        let notices = control.bus.messages().inbox("a2");
         let [notice] = notices.as_slice() else {
             panic!("the exit is saved with one notice: {notices:?}");
         };
@@ -480,19 +665,19 @@ mod tests {
     #[tokio::test]
     async fn a_message_cut_off_by_an_exit_is_settled_before_the_exit_is_saved() {
         let folder = TestFolder::new("exit-after-settlement");
-        let daemon = daemon(&folder).await;
-        let (agent, mut cli) = pixel(&daemon, Some("a2"), false).await;
+        let control = control(&folder).await;
+        let (agent, mut cli) = pixel(&control, Some("a2"), false).await;
         // The CLI reports that it has started: a message no longer waits for that (MSG-28).
         cli.write_output(b"\x1b]7501;state=idle\x07").unwrap();
         let sent = Message {
             from: "a2".into(),
             ..message(0, "a1")
         };
-        let (sent, _settled) = daemon.bus.messages().post_new(sent);
+        let (sent, _settled) = control.bus.messages().post_new(sent);
         let due = Instant::now() + Duration::from_secs(30);
-        assert!(daemon.bus.hand_to_typist(&agent, &sent, due, false).await);
+        assert!(control.bus.hand_to_typist(&agent, &sent, due, false).await);
         cli_reads(&cli, "\x1b[200~📨\x1b[201~".as_bytes()).await;
-        let pending = daemon
+        let pending = control
             .records
             .store()
             .message_table()
@@ -505,8 +690,8 @@ mod tests {
         assert!(pasted.paste.is_some(), "the paste is recorded");
 
         // The notice to the creator is committed with the exit.
-        let mut changes = daemon.bus.messages().subscribe();
-        report_exit(&daemon.runtime, "a1", exit_with(0));
+        let mut changes = control.bus.messages().subscribe();
+        report_exit(&control.runtime, "a1", exit_with(0));
         let mut result = None;
         let notice = timeout(FIVE_SECONDS, async {
             loop {
@@ -526,7 +711,7 @@ mod tests {
             (DeliveryStatus::Failure, Some(DeliveryFailure::Ended))
         );
         let drained = run_over(&agent).await;
-        assert!(exit_is_saved(&daemon, &agent));
+        assert!(exit_is_saved(&control, &agent));
         drained.remove().await;
     }
 
@@ -535,15 +720,15 @@ mod tests {
     #[tokio::test]
     async fn msg_25_life_31_an_exit_after_the_actor_stopped_by_itself_reaches_the_creator() {
         let folder = TestFolder::new("exit-without-actor");
-        let daemon = daemon(&folder).await;
-        let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
+        let control = control(&folder).await;
+        let (agent, _cli) = pixel(&control, Some("a2"), false).await;
         lose_actor(agent.runs().unwrap()).await;
         assert_eq!(agent.info().process, ProcessState::Running);
 
-        report_exit(&daemon.runtime, "a1", exit_with(0));
+        report_exit(&control.runtime, "a1", exit_with(0));
         let drained = run_over(&agent).await;
-        assert!(exit_is_saved(&daemon, &agent));
-        let notices = daemon.bus.messages().inbox("a2");
+        assert!(exit_is_saved(&control, &agent));
+        let notices = control.bus.messages().inbox("a2");
         let [notice] = notices.as_slice() else {
             panic!("the exit is saved with one notice: {notices:?}");
         };

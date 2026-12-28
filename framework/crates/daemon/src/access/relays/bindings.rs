@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{self, ProcessIdentity};
 
-use crate::control::guests::RelayProcess;
+use crate::control::RelayProcess;
 use crate::records::NativeRelayTable;
 use facade_kernel::runtime::RunIdentity;
 

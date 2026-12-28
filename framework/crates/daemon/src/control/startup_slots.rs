@@ -19,22 +19,22 @@ const START_LIMIT: u32 = 32;
 const STOP_LIMIT: u32 = 32;
 
 #[derive(Default)]
-pub(crate) struct StartupWait {
-    pub(crate) cancel: Cancel,
-    pub(crate) queued: Option<StartupNotice>,
+pub(super) struct StartupWait {
+    pub(super) cancel: Cancel,
+    pub(super) queued: Option<StartupNotice>,
 }
 
-pub(crate) struct StartupSlots {
+pub(super) struct StartupSlots {
     available: Semaphore,
     limit: u32,
     /// A previous build may have started more CLIs than this build allows.
     restored_excess: Mutex<usize>,
 }
 
-pub(crate) struct StartupSlot(Arc<StartupSlots>);
+pub(super) struct StartupSlot(Arc<StartupSlots>);
 
 impl StartupSlots {
-    pub(crate) fn for_machine() -> Arc<Self> {
+    pub(super) fn for_machine() -> Arc<Self> {
         let limit = limit_for(std::thread::available_parallelism().map_or(1, NonZeroUsize::get));
         #[cfg(debug_assertions)]
         let limit = std::env::var("FACADE_TEST_START_LIMIT")
@@ -46,7 +46,7 @@ impl StartupSlots {
     }
 
     /// LIFE-12: Stops wait in a separate pool of their own.
-    pub(crate) fn for_stops() -> Arc<Self> {
+    pub(super) fn for_stops() -> Arc<Self> {
         Self::new(STOP_LIMIT)
     }
 
@@ -58,7 +58,7 @@ impl StartupSlots {
         })
     }
 
-    pub(crate) async fn acquire(
+    pub(super) async fn acquire(
         self: &Arc<Self>,
         by_model: bool,
         wait: StartupWait,
@@ -97,7 +97,7 @@ impl StartupSlots {
         Ok(self.hold(permit))
     }
 
-    pub(crate) async fn acquire_stop(self: &Arc<Self>) -> StartupSlot {
+    pub(super) async fn acquire_stop(self: &Arc<Self>) -> StartupSlot {
         self.hold(
             self.available
                 .acquire()
@@ -112,7 +112,7 @@ impl StartupSlots {
     }
 
     /// Reclaims a slot for an already launching CLI while the new daemon recovers its agents.
-    pub(crate) fn restore(self: &Arc<Self>) -> StartupSlot {
+    pub(super) fn restore(self: &Arc<Self>) -> StartupSlot {
         let mut excess = self.restored_excess.lock().unwrap();
         if self.available.forget_permits(1) == 0 {
             *excess += 1;

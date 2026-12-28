@@ -11,12 +11,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use facade_base::api_v1::daemon as wire;
-use facade_base::model::agent::{AgentRef, AgentsUpdate, ManagedAgent};
+use facade_base::model::agent::{AgentRef, ManagedAgent};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::{agent::AgentKind, machine::CliListResult};
-use facade_base::process::{ProcessIdentity, ProcessState};
+use facade_base::process::{self, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
-use facade_base::{process, system};
 use facade_kernel::interface::catalog::Cli;
 use facade_kernel::interface::mcp::NativeRelayHost;
 use serde_json::{Value, json};
@@ -29,7 +28,7 @@ use crate::access::mcp::{
 };
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::bus::{InboxRead, InboxSelection, missing_reply_inbox, render_start_result};
-use crate::control::guests::{GuestJoin, RelayProcess};
+use crate::control::{GuestJoin, RelayProcess};
 use crate::network::agent_caller;
 use crate::records::api::Cancel;
 use crate::records::{AgentHandle, RelayLink, api, catalog, log};
@@ -55,6 +54,20 @@ impl RelayEvidence {
         self.actor
             .get()
             .ok_or_else(|| ErrorBody::internal("The relay has no verified caller"))
+    }
+
+    /// Builds a request for this relay to join as a Guest. `app` is the name supplied by the
+    /// relay's client.
+    fn guest_join(&self, app: Option<&str>) -> GuestJoin {
+        GuestJoin {
+            process: self.process.clone(),
+            app: app
+                .map(|name| name.trim_matches(facade_base::texts::is_space))
+                .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+                .map(str::to_owned),
+            cwd: self.cwd.clone(),
+            env: self.env.clone(),
+        }
     }
 }
 
@@ -136,7 +149,7 @@ impl BoundActor {
             None => {
                 info.guest
                     && info.process == ProcessState::Running
-                    && daemon.guests.member_of(process).as_ref() == Some(&self.reference.agent_id)
+                    && daemon.control.guest_of(process).as_ref() == Some(&self.reference.agent_id)
             }
         };
         current
@@ -250,7 +263,8 @@ impl Daemon {
                                 }
                                 RelayRole::Guest => {
                                     if evidence.actor.get().is_none() {
-                                        let id = daemon.join_relay_guest(&evidence, app).await?;
+                                        let join = evidence.guest_join(app);
+                                        let id = daemon.control.join_guest(join).await?;
                                         let actor = BoundActor {
                                             reference: AgentRef {
                                                 machine_id: daemon.records.machine_id().to_owned(),
@@ -320,8 +334,8 @@ impl Daemon {
                                 && error == missing
                             {
                                 blocking_in_place(|| {
-                                    daemon.log_guest_warning(
-                                        &evidence,
+                                    daemon.control.log_guest_warning(
+                                        &evidence.guest_join(None),
                                         &reference.agent_id,
                                         managed_cli,
                                     )
@@ -411,8 +425,9 @@ impl Daemon {
                         // MCP-2, START-5: The run's own channel supplies its instructions.
                         (Some(String::new()), handle)
                     } else {
-                        let instructions =
-                            blocking_in_place(|| daemon.instructions_for_current_run(&info))?;
+                        let instructions = blocking_in_place(|| {
+                            daemon.control.instructions_for_current_run(&info)
+                        })?;
                         let current = evidence
                             .bound_actor()?
                             .current(&daemon, &evidence.process)?;
@@ -552,11 +567,11 @@ impl Daemon {
                 let lookup = async {
                     if local {
                         let environment = if managed_folder.is_some() {
-                            daemon.environment_of(&agent_id).await?
+                            daemon.control.environment_of(&agent_id).await?
                         } else {
                             BTreeMap::new()
                         };
-                        daemon.cli_list(managed_folder, environment).await
+                        daemon.control.list_clis(managed_folder, environment).await
                     } else {
                         let value = daemon
                             .network
@@ -631,13 +646,13 @@ impl Daemon {
                 generation,
             }));
         }
-        if self.guests.member_of(&evidence.process).is_some() {
+        if self.control.guest_of(&evidence.process).is_some() {
             return Ok(RelayRole::Guest);
         }
         let began = facade_base::perf_now!();
         let (proof, needs_binding) = match credential {
             Some(credential) => (
-                self.runtime
+                self.control
                     .verify_credential(credential)
                     .await?
                     .map_or(RelayRole::UnknownCredential, RelayRole::Managed),
@@ -843,87 +858,6 @@ impl Daemon {
             .find_map(|handle| self.relay_ancestor(&handle, ancestry).ok().flatten())
             .map(|ancestor| ancestor.cli)
     }
-
-    /// Explains a project Guest, when it joins and when a linked reply misses its inbox, if its
-    /// relay is descended from a managed run in the same project.
-    fn log_guest_warning(&self, evidence: &RelayEvidence, guest: &str, managed_cli: &Cli) {
-        let (Some(cwd), Some(home)) = (
-            evidence.cwd.as_deref(),
-            system::env_var(&evidence.env, "FACADE_HOME"),
-        ) else {
-            return;
-        };
-        let parents = process::ancestors(evidence.process.pid);
-        let managed = self.records.agent_infos().into_iter().find(|info| {
-            !info.guest
-                && info.cli == managed_cli.name()
-                && info.cwd == cwd
-                && info.process == ProcessState::Running
-                && info.pid.is_some_and(|pid| {
-                    parents.contains(&pid)
-                        && self
-                            .records
-                            .store()
-                            .relay_run(&info.agent_id)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|kept| {
-                                kept.process.pid == pid
-                                    && process::birth(pid).ok().flatten().as_ref()
-                                        == Some(&kept.process.birth)
-                            })
-                })
-        });
-        if let Some(managed) = managed
-            && let Some(why) = managed_cli.guest_warning(Path::new(cwd), Path::new(home))
-        {
-            log(
-                "warn",
-                &format!("#{}: {why} (Guest #{guest})", managed.agent_id),
-            );
-        }
-    }
-
-    async fn join_relay_guest(
-        self: &Arc<Self>,
-        evidence: &RelayEvidence,
-        app: Option<&str>,
-    ) -> Result<String, ErrorBody> {
-        let _joining = self.guests.joining().await;
-        let join = GuestJoin {
-            process: evidence.process.clone(),
-            app: app
-                .map(|name| name.trim_matches(facade_base::texts::is_space))
-                .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
-                .map(str::to_owned),
-            cwd: evidence.cwd.clone(),
-            env: evidence.env.clone(),
-        };
-        if let Some(id) = self.guests.member_of(&evidence.process) {
-            self.guests.register_join(&id, join);
-            return Ok(id);
-        }
-        let id = self.records.next_id().await?;
-        let names = crate::control::launch::settings_names();
-        let remote_names = self.network.running_names();
-        let name = self.records.reserve_name(remote_names, names.as_deref());
-        let (info, record) = join.info(&id, &name);
-        let info = self.project_guest(info);
-        if let Err(err) = self.guests.keep_member(&record, info.yolo) {
-            self.records.release_name(&name);
-            return Err(err);
-        }
-        let guest = self.records.guest(info.clone());
-        self.records.list([guest], Some(&name), || ());
-        self.guests.register_join(&id, join);
-        if let Some(managed_cli) = catalog().project_host(&info.cli) {
-            blocking_in_place(|| self.log_guest_warning(evidence, &id, managed_cli));
-        }
-        self.records.announce(AgentsUpdate::Updated {
-            agent: Box::new(info),
-        });
-        Ok(id)
-    }
 }
 
 fn relay_host_matches(
@@ -1002,8 +936,8 @@ impl RelayLines for RelayConnection {
 
     fn ended(&self, closing_answered: bool) {
         self.relay.close_presence();
-        if !closing_answered && let Some(id) = self.daemon.guests.end_member(&self.process) {
-            self.daemon.end_listed_guest(&id);
+        if !closing_answered {
+            self.daemon.control.end_relay_guest(&self.process);
         }
     }
 }

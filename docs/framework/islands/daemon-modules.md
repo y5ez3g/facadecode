@@ -241,12 +241,12 @@ agent ID and CLI process identity across daemon replacements. Reconnect reads on
 verifies the original run. On an established connection the relay verifies the live run directly
 without looking up its binding again (SEC-25, MCP-4).
 
-During schema 8 recovery, `control/runs.rs` indexes committed native runs whose process identity agrees
-with the keeper and predates the saved migration cutoff. An unknown reconnect from before that cutoff
-checks the index by its live ancestor identities. Its rule still determines the exact parent, host
-executables and session evidence. After proof the daemon commits the same durable binding used for
-new native relays. The sweep releases rows for ended relay processes without retiring a live relay's
-binding when its managed run ends (STORE-13).
+After a migration from schema version 8, `control/runs.rs` identifies committed native runs whose recorded process
+identities match those reported by the keeper. During recovery, `access/relays/bindings.rs` indexes those runs that
+started before the saved migration cutoff. An unknown reconnect from before that cutoff checks the index by its live
+ancestor identities. Its rule still determines the exact parent, host executables and session evidence. After proof the
+daemon commits the same durable binding used for new native relays. The sweep releases rows for ended relay processes
+without retiring a live relay's binding when its managed run ends (STORE-13).
 
 ### lifecycle
 

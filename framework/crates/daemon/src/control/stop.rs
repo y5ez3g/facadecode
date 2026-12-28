@@ -1,6 +1,8 @@
 //! LIFE-10 to LIFE-12: the daemon that holds a run owns its accepted stop.
 //!
 //! DAPI-21: settle admission across machines before reporting the complete batch.
+//!
+//! Deletes an agent's record and inbox before removing the agent from the list.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -9,25 +11,26 @@ use std::time::Instant;
 use facade_base::api_v1::{self, daemon as wire, daemon::Caller};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentRef, ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::test_points::pause_for_test;
 use facade_kernel::runtime::StopBy;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use crate::Daemon;
+use crate::control::Control;
 use crate::control::startup_slots::StartupSlots;
 use crate::network::{
-    CallProgress, OperationTarget, QueriedAgents, StopNotice, agent_label_of, require_person,
-    sender_from,
+    CallContext, CallProgress, OperationTarget, QueriedAgents, StopNotice, agent_label_of,
+    require_person, sender_from,
 };
 use crate::records::api::Cancel;
-use crate::records::{AgentHandle, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, api, log};
+use crate::records::{
+    AgentHandle, RemovalCause, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, api, log,
+};
 
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
     match caller {
-        Caller::Agent { agent, .. } => {
-            Stopper::agent(&crate::records::api::agent_ref(agent.clone()))
-        }
+        Caller::Agent { agent, .. } => Stopper::agent(&api::agent_ref(agent.clone())),
         Caller::Terminal { .. } => Stopper::CommandLine,
         Caller::Ide { .. } => Stopper::VsCode,
     }
@@ -46,13 +49,13 @@ struct Queue {
     dispatching: bool,
 }
 
-pub(crate) struct StopQueue {
+pub(super) struct StopQueue {
     queue: Mutex<Queue>,
     slots: Arc<StartupSlots>,
 }
 
 impl StopQueue {
-    pub(crate) fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             queue: Mutex::default(),
             slots: StartupSlots::for_stops(),
@@ -75,9 +78,9 @@ impl StopQueue {
     }
 }
 
-impl Daemon {
+impl Control {
     /// DAPI-21: Admission is synchronous. Once it succeeds, the caller only owns its wait.
-    pub(crate) fn accept_stop(
+    fn accept_stop(
         self: &Arc<Self>,
         agent: &AgentHandle,
         caller: Option<&Caller>,
@@ -132,10 +135,10 @@ impl Daemon {
                 continue;
             }
             let slot = self.stops.slots.acquire_stop().await;
-            let daemon = self.clone();
+            let control = self.clone();
             tokio::spawn(async move {
                 let _slot = slot;
-                let result = daemon.execute_stop(&job).await;
+                let result = control.execute_stop(&job).await;
                 if let Err(error) = &result {
                     log(
                         "warn",
@@ -175,7 +178,7 @@ impl Daemon {
                 "info",
                 &format!(
                     "#{} stopped #{}",
-                    crate::network::sender_from(caller, None).from,
+                    sender_from(caller, None).from,
                     job.agent.id()
                 ),
             );
@@ -253,17 +256,21 @@ struct StopRequest {
     deadline: Option<Instant>,
 }
 
-impl Daemon {
-    pub(crate) async fn stop_selection(
+impl Control {
+    /// Stops the agents in `selection` on behalf of `caller`, each on its own machine.
+    pub(crate) async fn stop(
         self: &Arc<Self>,
         caller: &wire::Caller,
         selection: wire::StopSelection,
-        mut cancel: Cancel,
-        deadline: Option<Instant>,
-        forwarded: bool,
-        notice: Option<StopNotice>,
+        context: CallContext,
     ) -> Result<wire::BatchStopResult, ErrorBody> {
-        if forwarded
+        let CallContext {
+            mut cancel,
+            deadline,
+            incoming,
+            progress,
+        } = context;
+        if incoming.is_some()
             && !matches!(&selection, wire::StopSelection::Targets { targets }
             if targets.iter().all(|target| matches!(target, wire::AgentTarget::Reference(reference)
                 if reference.machine_id == self.records.machine_id())))
@@ -278,6 +285,7 @@ impl Daemon {
             cancel: cancel.clone(),
             deadline,
         };
+        let notice = progress.and_then(CallProgress::stop);
         let waiting = self.run_stop_batch(request, selection, notice);
         tokio::select! {
             biased;
@@ -306,13 +314,13 @@ impl Daemon {
         for (machine, targets) in groups {
             let (send, receive) = oneshot::channel();
             admissions.push(receive);
-            let daemon = self.clone();
+            let control = self.clone();
             let request = request.clone();
             jobs.spawn(async move {
-                let result = if machine == daemon.records.machine_id() {
-                    daemon.stop_local_group(&targets, &request, send).await
+                let result = if machine == control.records.machine_id() {
+                    control.stop_local_group(&targets, &request, send).await
                 } else {
-                    daemon
+                    control
                         .stop_remote_group(&machine, &targets, &request, send)
                         .await
                 };
@@ -630,6 +638,71 @@ impl Daemon {
         }
         Ok(items)
     }
+
+    /// Removes an agent: stops it first, as `caller` asked, then deletes its record with its inbox
+    /// in one transaction, then its actor, run, screen and run folders.
+    pub(crate) async fn remove(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        caller: &Caller,
+    ) -> Result<(), ErrorBody> {
+        let changing = agent.lock_run_change().await;
+        if agent.exit().is_some() {
+            return self.remove_stopped(agent, RemovalCause::Removed).await;
+        }
+        let stop = match self.accept_stop(agent, Some(caller), &Cancel::default(), None) {
+            Ok((stop, _)) => stop,
+            Err(error) if error.data.reason == Reason::Ended && agent.exit().is_some() => {
+                return self.remove_stopped(agent, RemovalCause::Removed).await;
+            }
+            Err(error) => return Err(error),
+        };
+        drop(changing);
+        stop.wait().await?;
+        let _changing = agent.lock_run_change().await;
+        if agent.run() != Some(stop.run) {
+            return Err(ErrorBody::agent_unavailable(agent.id()));
+        }
+        self.remove_stopped(agent, RemovalCause::Removed).await
+    }
+
+    /// Expires stopped records under the same run lock that protects a resume.
+    pub(crate) async fn expire_agents(self: &Arc<Self>, before: &str) {
+        let expired =
+            |agent: &AgentHandle| agent.exit().is_some_and(|exit| exit.at.as_str() < before);
+        for agent in self.records.agents().into_iter().filter(expired) {
+            let _changing = agent.lock_run_change().await;
+            if expired(&agent)
+                && self.records.agent(agent.id()).is_some()
+                && let Err(error) = self.remove_stopped(&agent, RemovalCause::Expired).await
+            {
+                log(
+                    "warn",
+                    &format!("could not expire agent {}: {}", agent.id(), error.message),
+                );
+            }
+        }
+    }
+
+    /// Removes the record and files of an agent whose run lock the caller holds.
+    async fn remove_stopped(
+        &self,
+        agent: &AgentHandle,
+        cause: RemovalCause,
+    ) -> Result<(), ErrorBody> {
+        let id = agent.id().to_string();
+        let drained = agent.runs()?.wait_drained().await?;
+        let (store, deleted) = (self.records.store().clone(), id.clone());
+        api::blocking(move || store.delete_listed(&deleted, cause)).await?;
+        pause_for_test("after-record-delete");
+        if self.records.unlist(&id).is_some() {
+            agent.removed();
+        }
+        drained.remove().await;
+        // The transaction deleted the inbox already: nothing to tell watchers.
+        self.bus.drop_inbox(&id, Vec::new());
+        Ok(())
+    }
 }
 
 fn error_label(error: &ErrorBody) -> Option<&AgentLabel> {
@@ -673,7 +746,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::test_support::{FIVE_SECONDS, MACHINE, daemon, exit_with, pixel, run_over};
+    use crate::test_support::{FIVE_SECONDS, MACHINE, control, exit_with, pixel, run_over};
 
     async fn reads_tools(agent: &AgentHandle, state: ToolsState) {
         timeout(FIVE_SECONDS, async {
@@ -687,23 +760,23 @@ mod tests {
 
     async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
         let folder = TestFolder::new("keeper-stop-and-relay-loss");
-        let daemon = daemon(&folder).await;
-        let (agent, _cli) = pixel(&daemon, None, true).await;
+        let control = control(&folder).await;
+        let (agent, _cli) = pixel(&control, None, true).await;
         let runs = agent.runs().unwrap();
         let mut relay = runs.hold_tools_connection(runs.input_run(), ToolsStage::Listed);
         assert!(relay.is_some());
         reads_tools(&agent, ToolsState::Available).await;
 
-        let mut keeper = connect_keeper(&daemon.runtime).await;
+        let mut keeper = connect_keeper(&control.runtime).await;
         // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
-        let mut published = daemon.records.subscribe();
+        let mut published = control.records.subscribe();
         let stopped = tokio::spawn({
-            let (daemon, agent) = (daemon.clone(), agent.clone());
+            let (control, agent) = (control.clone(), agent.clone());
             async move {
                 let caller = Caller::Terminal {
                     machine_id: MACHINE.into(),
                 };
-                daemon
+                control
                     .accept_stop(&agent, Some(&caller), &Cancel::default(), None)?
                     .0
                     .wait()
@@ -785,7 +858,7 @@ mod tests {
             assert!(holds_tools_to_the_end(runs));
             assert_eq!(agent.info().tools_state, ToolsState::Available);
         }
-        report_exit(&daemon.runtime, "a1", exit_with(0));
+        report_exit(&control.runtime, "a1", exit_with(0));
         run_over(&agent).await.remove().await;
     }
 
@@ -806,13 +879,13 @@ mod tests {
     #[tokio::test]
     async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
         let folder = TestFolder::new("queued-stop-exit");
-        let daemon = daemon(&folder).await;
+        let control = control(&folder).await;
         let mut permits = Vec::new();
         for _ in 0..32 {
-            permits.push(daemon.stops.slots.acquire_stop().await);
+            permits.push(control.stops.slots.acquire_stop().await);
         }
-        let (agent, _cli) = pixel(&daemon, None, false).await;
-        let accept = || daemon.accept_stop(&agent, None, &Cancel::default(), None);
+        let (agent, _cli) = pixel(&control, None, false).await;
+        let accept = || control.accept_stop(&agent, None, &Cancel::default(), None);
         let (ticket, accepted) = accept().unwrap();
         let (repeated, _) = accept().unwrap();
         assert_eq!(accepted.name, "Pixel");
@@ -821,13 +894,13 @@ mod tests {
 
         agent.rename("Renamed before exit".into());
         let exit = exit_with(23);
-        report_exit(&daemon.runtime, "a1", exit.clone());
+        report_exit(&control.runtime, "a1", exit.clone());
         let _drained = run_over(&agent).await;
         let runs = agent.runs().unwrap();
         let (master, _next_cli) = test_terminal(80, 24).unwrap();
         let resumed = resume_on(runs, false, master).await.unwrap();
         let events = resumed.install().await.unwrap().mark_listed();
-        daemon.follow_run(agent.clone(), events, false);
+        control.follow_run(agent.clone(), events, false);
         let next_run = runs.input_run();
         assert_ne!(next_run, ticket.run);
         agent.rename("Replacement run".into());
@@ -848,7 +921,37 @@ mod tests {
         assert_eq!(run, Some(next_run));
         assert_eq!(record.name, "Replacement run");
         assert_eq!(record.process, ProcessState::Running);
-        report_exit(&daemon.runtime, "a1", exit_with(0));
+        report_exit(&control.runtime, "a1", exit_with(0));
         run_over(&agent).await.remove().await;
+    }
+
+    /// An agent whose record the store does not delete stays as it was: listed, with its screen.
+    #[tokio::test]
+    async fn an_agent_whose_record_is_not_deleted_stays_listed_with_its_screen() {
+        let folder = TestFolder::new("removal-refused-by-store");
+        let control = control(&folder).await;
+        let (agent, _cli) = pixel(&control, None, false).await;
+        let screen = folder.join("framework").join("screens").join("a1");
+        report_exit(&control.runtime, "a1", exit_with(0));
+        let _drained = run_over(&agent).await;
+        assert!(screen.is_dir());
+
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        let mut published = control.records.subscribe();
+        control.records.store().set_read_only(true);
+        let refused = control.remove(&agent, &caller).await;
+        assert_eq!(refused.unwrap_err().data.reason, Reason::Internal);
+        assert!(control.records.agent("a1").is_some());
+        assert!(screen.is_dir());
+        while let Ok(update) = published.try_recv() {
+            assert!(matches!(update, AgentsUpdate::Updated { .. }), "{update:?}");
+        }
+
+        control.records.store().set_read_only(false);
+        control.remove(&agent, &caller).await.unwrap();
+        assert!(control.records.agent("a1").is_none());
+        assert!(!screen.exists());
     }
 }

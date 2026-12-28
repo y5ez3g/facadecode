@@ -242,6 +242,9 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
 | `framework/crates/facade/src/daemon_client.rs` | Startup and installation errors |
 | `framework/crates/daemon/src/access/calls.rs` | Errors the daemon gives a person, such as a removal's |
+| `framework/crates/daemon/src/access/topics.rs` | Subscription and terminal viewer errors |
+| `framework/crates/daemon/src/control/start.rs` | Agent startup errors |
+| `framework/crates/daemon/src/control/launch/mod.rs` | CLI, folder and terminal size errors when starting or resuming an agent |
 | `framework/crates/daemon/src/network/machines.rs` | Machine errors |
 | `framework/crates/daemon/src/network/directory.rs` | Agent lookup errors and errors from calls to other machines |
 | `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |

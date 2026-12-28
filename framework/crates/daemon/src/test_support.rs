@@ -1,4 +1,4 @@
-//! Builds daemons, agents, records and messages for tests in several modules.
+//! Builds agents, records, messages and a `Control` instance for tests in several modules.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -11,49 +11,61 @@ use facade_base::model::machine::WindowRef;
 use facade_base::model::message::{Delivery, DeliveryStatus, Message, TextWritten};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
-use facade_kernel::runtime::DrainedRun;
 use facade_kernel::runtime::test_support::{start_on, unconnected};
+use facade_kernel::runtime::{DrainedRun, Recovery};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use crate::Daemon;
-use crate::control::runs::RecoveryProgress;
+use crate::bus::Bus;
+use crate::control::{Control, RecoveryProgress};
 use crate::network::Network;
 use crate::records::{AgentHandle, AgentRecord, Records, Store};
 
 pub(crate) const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 pub(crate) const FIVE_SECONDS: Duration = Duration::from_secs(5);
 
-/// A daemon of the Facade home `folder` over an empty store that has recovered, with no keeper
-/// and no process started.
-pub(crate) async fn daemon(folder: &Path) -> Arc<Daemon> {
+/// Creates a `Control` for the Facade home `folder` and completes recovery with an empty store.
+/// Starts no keeper or CLI.
+pub(crate) async fn control(folder: &Path) -> Arc<Control> {
     // The kernel finds an agent's CLI among those a test installs here.
     crate::records::catalog();
-    let machine = ConnectedMachine {
-        machine_id: MACHINE.into(),
-        boot_id: facade_base::system::random_uuid(),
-        name: "keeper-fixture".into(),
-        build: facade_base::build::id(),
-        ssh_cleans_processes: None,
-    };
+    let (records, network) = home_of("keeper-fixture");
+    let (control, recovery) = control_of(folder, records, network);
+    let progress = RecoveryProgress::start();
+    let unreadable = HashSet::new();
+    let recovering = control.recover(recovery, Vec::new(), &unreadable, &progress);
+    let (recovered, _reports) = recovering.await.unwrap();
+    assert!(recovered.is_empty());
+    control
+}
+
+/// Creates a `Control` for `records` in the Facade home `folder` and returns it with the `Recovery`
+/// handle.
+pub(crate) fn control_of(
+    folder: &Path,
+    records: Arc<Records>,
+    network: Arc<Network>,
+) -> (Arc<Control>, Recovery) {
     let program = folder.join("facade-fixture");
     std::fs::write(&program, []).unwrap();
     let held = Arc::new(facade_base::test_support::hold_programs(&program, "fixture").unwrap());
-    let framework = folder.join("framework");
-    std::fs::create_dir_all(&framework).unwrap();
-    let (records, network) = home_of(machine);
-    let (daemon, recovery) = Daemon::new(&framework, records, network, unconnected(folder, held));
-    let progress = RecoveryProgress::start();
-    let unreadable = HashSet::new();
-    let recovering = daemon.recover(recovery, Vec::new(), &unreadable, &progress);
-    let (recovered, _reports) = recovering.await.unwrap();
-    assert!(recovered.is_empty());
-    Arc::new(daemon)
+    std::fs::create_dir_all(folder.join("framework")).unwrap();
+    let bus = Arc::new(Bus::new(records.clone(), network.clone()));
+    let (runtime, recovery) = unconnected(folder, held).open(Arc::new(bus.delivery_handle()));
+    let control = Control::new(records, network, bus, runtime, None);
+    (Arc::new(control), recovery)
 }
 
-/// Creates an empty in-memory store and a network with no connections for `machine`.
-fn home_of(machine: ConnectedMachine) -> (Arc<Records>, Network) {
-    let records = Arc::new(Records::new(machine.machine_id.clone(), Store::in_memory()));
+/// Creates an empty in-memory store and a network with no connections for the machine named `name`.
+fn home_of(name: &str) -> (Arc<Records>, Arc<Network>) {
+    let machine = ConnectedMachine {
+        machine_id: MACHINE.into(),
+        boot_id: facade_base::system::random_uuid(),
+        name: name.into(),
+        build: facade_base::build::id(),
+        ssh_cleans_processes: None,
+    };
+    let records = Arc::new(Records::new(MACHINE.into(), Store::in_memory()));
     let network = Network::new(
         records.clone(),
         machine,
@@ -61,36 +73,37 @@ fn home_of(machine: ConnectedMachine) -> (Arc<Records>, Network) {
         mpsc::unbounded_channel().0,
         |_, _, _, _| unreachable!("no test removes a machine"),
     );
-    (records, network)
+    (records, Arc::new(network))
 }
 
 /// Agent #a1 Pixel, a Claude Code at its empty input, saved, listed and followed, with the
 /// CLI's end of its terminal. `creator` started it, and has a record of its own. `tools` says
 /// whether the CLI was given Facade Framework's tools.
 pub(crate) async fn pixel(
-    daemon: &Arc<Daemon>,
+    control: &Arc<Control>,
     creator: Option<&str>,
     tools: bool,
 ) -> (AgentHandle, TestCli) {
+    let (records, runtime) = control.parts();
     if let Some(creator) = creator {
         let record = record(creator);
-        daemon.records.store().insert(&record).unwrap();
+        records.store().insert(&record).unwrap();
     }
     let mut record = record("a1");
     record.creator = creator.map(str::to_owned);
-    daemon.records.store().insert(&record).unwrap();
+    records.store().insert(&record).unwrap();
 
     let (master, mut cli) = test_terminal(80, 24).unwrap();
     let border = "─".repeat(80);
     let input = format!("\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}\r\n{border}\x1b[2;3H");
     cli.write_output(input.as_bytes()).unwrap();
-    let started = start_on(&daemon.runtime, "a1", "claude", tools, master);
+    let started = start_on(runtime, "a1", "claude", tools, master);
     let installed = started.install().await.unwrap();
     let info = agent("a1", "Pixel", creator, "a1", true);
     let runs = installed.agent().clone();
-    let agent = (daemon.records).managed(runs, info, Some("claude".into()), None);
-    let events = (daemon.records).list([agent.clone()], None, || installed.mark_listed());
-    daemon.follow_run(agent.clone(), events, false);
+    let agent = records.managed(runs, info, Some("claude".into()), None);
+    let events = records.list([agent.clone()], None, || installed.mark_listed());
+    control.follow_run(agent.clone(), events, false);
     (agent, cli)
 }
 
@@ -111,24 +124,10 @@ pub(crate) async fn run_over(agent: &AgentHandle) -> DrainedRun<'_> {
         .unwrap()
 }
 
-pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
-    let (records, network) = home_of(ConnectedMachine {
-        machine_id: MACHINE.into(),
-        boot_id: facade_base::system::random_uuid(),
-        name: "holder".into(),
-        build: facade_base::build::id(),
-        ssh_cleans_processes: None,
-    });
-    // Hold a fixture file for the run registry. No processes or background tasks are started.
-    let program = folder.join("bin").join("test-build").join("facade");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::write(&program, []).unwrap();
-    let held = Arc::new(facade_base::test_support::hold_programs(&program, "test-build").unwrap());
-    let framework = folder.join("framework");
-    std::fs::create_dir_all(&framework).unwrap();
-    let connected = unconnected(folder, held);
-    let (daemon, _recovery) = Daemon::new(&framework, records, network, connected);
-    let daemon = Arc::new(daemon);
+/// Creates records and a network for a machine with `count` listed agents. Each agent has a
+/// session. Only odd-numbered agents have a saved session name.
+pub(crate) fn holder_with_records(count: usize) -> (Arc<Records>, Arc<Network>) {
+    let (records, network) = home_of("holder");
     for number in 1..=count {
         let id = format!("a{number}");
         let name = format!("Worker {number}");
@@ -139,10 +138,9 @@ pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
         if number == count {
             saved.created_at = "2026-11-13T00:00:00.000Z".into();
         }
-        daemon.records.store().insert(&saved).unwrap();
+        records.store().insert(&saved).unwrap();
         if number % 2 == 1 {
-            daemon
-                .records
+            records
                 .store()
                 .record_session_name(
                     &id,
@@ -156,10 +154,10 @@ pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
         info.cli = "claude".into();
         info.session = Some(session);
         info.created_at = saved.created_at;
-        let agent = daemon.records.for_record(info, "claude".into());
-        daemon.records.list([agent], None, || ());
+        let agent = records.for_record(info, "claude".into());
+        records.list([agent], None, || ());
     }
-    daemon
+    (records, network)
 }
 
 /// Agent `id`, named `name`, started by `creator` in the tree of `root`, its run's YOLO `yolo`.

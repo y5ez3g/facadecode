@@ -18,39 +18,30 @@ use facade_base::model::{
 };
 use facade_base::process::ProcessState;
 use facade_base::task::blocking_in_place;
+use facade_base::test_points::gate_for_test;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use facade_kernel::interface::entries;
-use facade_kernel::interface::history::SavedSession;
 use facade_kernel::interface::launch::LaunchOrigin;
-
-use crate::records::api::decode_value;
-use crate::records::{AgentHandle, api, catalog};
-use tokio::sync::OnceCell;
+use facade_kernel::runtime::{LaunchRequest, ProgramRequest, RunRequest, StartSlot};
 use tokio::task::JoinSet;
 
-use crate::access::calls::{check_size, launch_environment, shell_launch_colors, shell_unattended};
-use crate::control::start::{RestartRequest, StartOrigin, StartRequest};
+use crate::control::launch::StartRequest;
+use crate::control::runs::ResumeLogin;
+use crate::control::start::StartOrigin;
+use crate::control::startup_slots::StartupWait;
+use crate::control::{Control, launch};
 use crate::network::{
-    LIST_DEADLINE, OperationTarget, Query, Reach, is_uuid_v4, lookup, lookup_matches,
-    machine_query_failure, machine_query_result, project_machine_query, require_person,
-    sender_from,
+    CallContext, CallProgress, LIST_DEADLINE, OperationTarget, Query, Reach, is_uuid_v4, lookup,
+    lookup_matches, machine_query_failure, machine_query_result, project_machine_query,
+    require_person, sender_from,
 };
-use crate::{Daemon, control::launch};
+use crate::records::api::decode_value;
+use crate::records::{AgentHandle, Work, api, catalog, cli_if_valid};
 
 #[derive(Default)]
-pub(crate) struct ResumeFilter {
-    pub(crate) folder: Option<String>,
-    pub(crate) all: bool,
-}
-
-type LoginEnvironment = (BTreeMap<String, String>, String);
-type ResumeLogin = OnceCell<Result<LoginEnvironment, ErrorBody>>;
-
-pub(crate) enum SessionNameRead {
-    /// The committed session ID can reach this task before the actor applies it.
-    Captured(String),
-    Refresh,
-    IfMissing,
+struct ResumeFilter {
+    folder: Option<String>,
+    all: bool,
 }
 
 struct ResumeSelector {
@@ -67,6 +58,18 @@ struct ResumeRequest {
     unattended: bool,
     cols: u16,
     rows: u16,
+}
+
+struct RestartRequest {
+    env: BTreeMap<String, String>,
+    /// `env` came from this machine's login shell rather than from a terminal.
+    from_login_shell: bool,
+    unattended: bool,
+    cols: u16,
+    rows: u16,
+    /// None keeps the colors the agent's screen already has.
+    colors: Option<TerminalColors>,
+    wait: StartupWait,
 }
 
 #[derive(Clone)]
@@ -155,8 +158,9 @@ struct ResumeListReply {
     machines: Vec<MachineQueryResult>,
 }
 
-impl Daemon {
-    pub(crate) async fn api_resume_candidates(
+impl Control {
+    /// Lists the agents and saved sessions that `caller` can resume within the scope of `request`.
+    pub(crate) async fn resume_candidates(
         self: &Arc<Self>,
         caller: &Caller,
         request: wire::ResumeListArgs,
@@ -256,7 +260,7 @@ impl Daemon {
                 .collect()
         };
         if reachable && !args.all && args.folder.is_none() {
-            args.folder = Some(self.login_environment().await?.1);
+            args.folder = Some(launch::read_login_environment().await?.1);
         }
         let mut local = self
             .local_resume_candidates(
@@ -276,9 +280,9 @@ impl Daemon {
                     machines.push(row);
                     continue;
                 }
-                let (daemon, caller) = (self.clone(), caller.clone());
+                let (control, caller) = (self.clone(), caller.clone());
                 jobs.spawn(async move {
-                    let reply = daemon
+                    let reply = control
                         .network
                         .call::<wire::InternalResumeRecords>(
                             &row.machine_id,
@@ -320,7 +324,22 @@ impl Daemon {
         })
     }
 
-    pub(crate) async fn local_resume_candidates(
+    /// Returns resumable agents from all folders on this machine for another machine's list.
+    pub(crate) async fn resume_records(
+        self: &Arc<Self>,
+    ) -> Result<Vec<wire::ResumeCandidate>, ErrorBody> {
+        let every = ResumeFilter {
+            folder: None,
+            all: true,
+        };
+        let records = self.local_resume_candidates(&every, false, false).await?;
+        Ok(records
+            .into_iter()
+            .map(ResumeCandidate::into_wire)
+            .collect())
+    }
+
+    async fn local_resume_candidates(
         self: &Arc<Self>,
         args: &ResumeFilter,
         include_sessions: bool,
@@ -367,7 +386,7 @@ impl Daemon {
             }
             // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
             // resumed, so it is not offered (LIFE-23).
-            let Some(cli) = crate::records::cli_if_valid(Some(rule_name)) else {
+            let Some(cli) = cli_if_valid(Some(rule_name)) else {
                 continue;
             };
             candidates.push((agent, info, session, cli, stop_pending));
@@ -435,119 +454,22 @@ impl Daemon {
         Ok(items)
     }
 
-    async fn resume_login<'a>(
-        &self,
-        login: &'a ResumeLogin,
-    ) -> Result<&'a LoginEnvironment, ErrorBody> {
-        login
-            .get_or_init(|| self.launch_context(None, BTreeMap::new()))
-            .await
-            .as_ref()
-            .map_err(Clone::clone)
-    }
-
-    /// Saves and publishes the CLI's native name for this session (DAPI-17).
-    pub(crate) async fn learn_session_name(
-        self: &Arc<Self>,
-        agent: &AgentHandle,
-        read: SessionNameRead,
-    ) {
-        if crate::records::cli_if_valid(agent.rule()).is_none() {
-            return;
-        }
-        let only_missing = !matches!(read, SessionNameRead::Refresh);
-        let mut info = agent.info();
-        if let SessionNameRead::Captured(session) = read {
-            info.session = Some(session);
-        }
-        let Some(session) = info.session.as_deref() else {
-            return;
-        };
-        let launch = blocking_in_place(|| self.records.store().launch_details(agent.id()))
-            .unwrap_or_default();
-        if only_missing && launch.session_name.is_some() {
-            return;
-        }
-        let Some(saved) = self
-            .native_session(agent, &info, &ResumeLogin::new(), launch.options.as_ref())
-            .await
-        else {
-            return;
-        };
-        let (store, id, session) = (
-            self.records.store().clone(),
-            agent.id().to_owned(),
-            session.to_owned(),
-        );
-        match api::blocking(move || {
-            store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
-        })
-        .await
-        {
-            Ok(true) => agent.publish(),
-            Ok(false) => {}
-            Err(error) => crate::records::log(
-                "warn",
-                &format!(
-                    "could not save the session name of {}: {}",
-                    agent.id(),
-                    error.message
-                ),
-            ),
-        }
-    }
-
-    async fn native_session(
-        &self,
-        agent: &AgentHandle,
-        info: &ManagedAgent,
-        login: &ResumeLogin,
-        launch: Option<&entries::LaunchOptions>,
-    ) -> Option<SavedSession> {
-        info.session.as_ref()?;
-        let settings = launch::read_settings().ok();
-        let configured = settings
-            .as_ref()
-            .map(|settings| entries::read(catalog(), settings))
-            .unwrap_or_default();
-        let entry = entries::find(&configured, &info.cli);
-        let args = launch
-            .map(|options| options.args.clone())
-            .or_else(|| {
-                entry
-                    .and_then(|entry| entry.launch_options(None, None, &[]).ok())
-                    .map(|options| options.args)
-            })
-            .unwrap_or_default();
-        let environment = if info.process == ProcessState::Running {
-            let runs = agent.runs().ok()?;
-            blocking_in_place(|| runs.environment()).ok().flatten()?
-        } else {
-            let (login, _) = self.resume_login(login).await.ok()?;
-            match entry {
-                Some(entry) => entry.environment(login),
-                None => login.clone(),
-            }
-        };
-        let (agent, info) = (agent.clone(), info.clone());
-        tokio::task::spawn_blocking(move || saved_session(&agent, &info, &environment, &args))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .flatten()
-    }
-
-    pub(crate) async fn api_resume(
+    /// Resumes an agent or saved session for `caller` on the machine that holds it.
+    pub(crate) async fn resume(
         self: &Arc<Self>,
         caller: &Caller,
         mut args: wire::ResumeArgs,
-        forwarded: bool,
-        wait: crate::control::startup_slots::StartupWait,
+        context: CallContext,
     ) -> Result<wire::ResumeResult, ErrorBody> {
+        let forwarded = context.incoming.is_some();
+        let wait = StartupWait {
+            cancel: context.cancel,
+            queued: context.progress.and_then(CallProgress::startup),
+        };
         require_person(caller)?;
-        check_size(args.size.cols, args.size.rows)?;
-        let colors = shell_launch_colors(caller, args.env.as_mut());
-        let unattended = shell_unattended(caller, args.env.as_mut());
+        launch::check_size(args.size.cols, args.size.rows)?;
+        let colors = launch::shell_launch_colors(caller, args.env.as_mut());
+        let unattended = launch::shell_unattended(caller, args.env.as_mut());
         let exact_machine = match &args.target {
             wire::ResumeTarget::Agent { reference } => Some(reference.machine_id.clone()),
             wire::ResumeTarget::Session { machine_id, .. } => Some(machine_id.clone()),
@@ -577,7 +499,7 @@ impl Daemon {
                     caller,
                     args.target,
                     args.size,
-                    launch_environment(colors.as_ref(), unattended),
+                    launch::launch_environment(colors.as_ref(), unattended),
                     wait,
                 )
                 .await;
@@ -662,7 +584,7 @@ impl Daemon {
         args: ResumeRequest,
         forwarded: bool,
         exact_session: Option<(String, String)>,
-        wait: crate::control::startup_slots::StartupWait,
+        wait: StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         let size = Size {
             cols: args.cols,
@@ -688,7 +610,7 @@ impl Daemon {
                     caller,
                     target,
                     size,
-                    launch_environment(args.colors.as_ref(), args.unattended),
+                    launch::launch_environment(args.colors.as_ref(), args.unattended),
                     wait,
                 )
                 .await;
@@ -833,7 +755,7 @@ impl Daemon {
                     wait,
                 };
                 let started = self
-                    .start_saved_session(
+                    .start_once(
                         StartRequest {
                             cli: session.cli,
                             args: Vec::new(),
@@ -855,7 +777,7 @@ impl Daemon {
                             request_id: None,
                         },
                         origin,
-                        session.session,
+                        Some(session.session),
                     )
                     .await?;
                 return Ok(wire::ResumeResult {
@@ -884,7 +806,7 @@ impl Daemon {
                     caller,
                     target,
                     size,
-                    launch_environment(args.colors.as_ref(), args.unattended),
+                    launch::launch_environment(args.colors.as_ref(), args.unattended),
                     wait,
                 )
                 .await;
@@ -896,7 +818,7 @@ impl Daemon {
         let (given, from_login_shell) = resume_environment(forwarded, &args.env);
         let (env, _) = self.launch_context(Some(handle.info().cwd), given).await?;
         let resumed = self
-            .resume(
+            .resume_agent(
                 &handle,
                 RestartRequest {
                     env,
@@ -1058,7 +980,7 @@ impl Daemon {
         target: wire::ResumeTarget,
         size: Size,
         env: Option<wire::Environment>,
-        mut wait: crate::control::startup_slots::StartupWait,
+        mut wait: StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         self.network.open_route_to_run(id, caller).await?;
         let expected_agent = match &target {
@@ -1071,9 +993,7 @@ impl Daemon {
             id,
             request,
             None,
-            wait.queued
-                .take()
-                .map(crate::network::CallProgress::StartupQueued),
+            wait.queued.take().map(CallProgress::StartupQueued),
         );
         let reply = tokio::select! {
             biased;
@@ -1172,6 +1092,144 @@ impl Daemon {
             Ok(items)
         })
     }
+
+    /// Resumes an ended agent in its recorded folder and session. An overlapping request returns
+    /// the current record if a new run was installed while it waited.
+    async fn resume_agent(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        args: RestartRequest,
+    ) -> Result<ManagedAgent, ErrorBody> {
+        let id = agent.id().to_string();
+        let unavailable = |message: String| ErrorBody::new(Reason::Unavailable, message);
+        let busy = || unavailable(format!("Agent {id} is running or already resuming"));
+        let (mut when_called, mut then) = agent.installed_record();
+        // SHELL-14: a resume right after an accepted stop waits until that stop settles.
+        if then.process == ProcessState::Running
+            && let Some(stop) = agent.pending_stop(when_called)
+        {
+            let _ = stop.wait().await;
+            (when_called, then) = agent.installed_record();
+        }
+        if then.process == ProcessState::Running {
+            return Err(busy());
+        }
+        let _changing = agent.lock_run_change().await;
+        if self.records.agent(&id).is_none() {
+            return Err(ErrorBody::new(
+                Reason::NotFound,
+                format!("Agent {id} is no longer listed"),
+            ));
+        }
+        let (installed, info) = agent.installed_record();
+        if installed != when_called {
+            return Ok(info);
+        }
+        let Some(_starting) = self.records.lifecycle().begin(Work::Start) else {
+            return Err(unavailable(
+                "Facade Framework is shutting down; resume the agent after it is available".into(),
+            ));
+        };
+        let Some(rule_name) = agent.rule() else {
+            return Err(unavailable(format!(
+                "{id} was not started by a CLI rule, so Facade Framework cannot resume it"
+            )));
+        };
+        let cli = (catalog().get(rule_name))
+            .map_err(|error| unavailable(format!("cannot resume the agent because {error}")))?
+            .ok_or_else(|| {
+                unavailable(format!("{id}'s CLI rule {rule_name} is not in this build"))
+            })?;
+        // LIFE-25: a resume continues the session that the ended run saved last, so the record is
+        // read once that run is over.
+        let drained = agent.runs()?.wait_drained().await?;
+        let info = agent.info();
+        let _session_claim = (info.session.as_deref())
+            .map(|session| self.claim_session(&id, rule_name, session, true))
+            .transpose()?;
+        if !Path::new(&info.cwd).is_dir() {
+            return Err(unavailable(format!(
+                "The folder {} no longer exists",
+                info.cwd
+            )));
+        }
+        // A resume is a new launch: YOLO and the entry come from the settings file as it is now,
+        // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16).
+        let settings = launch::read_settings()?;
+        let yolo = settings.yolo;
+        let details = blocking_in_place(|| self.records.store().launch_details(&id))
+            .map_err(ErrorBody::internal)?;
+        let last_command = blocking_in_place(|| self.records.store().launch_command(&id))
+            .map_err(ErrorBody::internal)?;
+        let options = details.options.ok_or_else(|| {
+            ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
+        })?;
+        let entry = launch::resume_entry(&settings, cli, &info.cli, &info.cwd, &args.env)?;
+        let want = ProgramRequest {
+            entry: &entry,
+            options,
+            env: &args.env,
+            from_login_shell: args.from_login_shell,
+            folder: &info.cwd,
+        };
+        let resolved = blocking_in_place(|| want.resolve())?;
+        // START-68: the CLI may be another version than the one the agent ran.
+        let program = self.runtime.check_version(resolved, None).await?;
+        let slot = self
+            .startup_slots
+            .acquire(false, args.wait, self.records.lifecycle())
+            .await?;
+        let (creator, creator_name) = self.recorded_creator(&info);
+        let instructions = self.run_instructions(
+            &id,
+            &info.cwd,
+            yolo,
+            details.source,
+            creator.as_ref(),
+            creator_name.as_deref(),
+        )?;
+        let launch = LaunchRequest {
+            run: RunRequest {
+                program,
+                origin: LaunchOrigin::Person,
+                unattended: args.unattended,
+                yolo,
+                session: info.session.as_deref(),
+                notes: Vec::new(),
+                instructions,
+            },
+            size: Size {
+                cols: args.cols,
+                rows: args.rows,
+            },
+            colors: args.colors,
+            slot: StartSlot::new(slot),
+        };
+        let started = drained.resume(launch, last_command.as_deref()).await?;
+        gate_for_test("before-restart-commit");
+        let (store, committed) = (self.records.store().clone(), id.clone());
+        let started_at = facade_base::time::iso_now();
+        let run = started.facts();
+        let (process, digest) = (run.process.clone(), run.credential_digest);
+        let launch_command = run.launch_command.clone();
+        api::blocking(move || {
+            store.record_restart(
+                &committed,
+                &process,
+                yolo,
+                Some(&started_at),
+                digest.as_ref(),
+                launch_command.as_deref(),
+            )
+        })
+        .await?;
+        agent.set_yolo(yolo);
+        let installed = started.install().await?;
+        let status = installed.status().clone();
+        let events = self.records.list([], None, || installed.mark_listed());
+        self.follow_run(agent.clone(), events, false);
+        Ok(agent.info_at(&status))
+    }
 }
 
 /// The environment a saved session resumes with, for `launch_context`, and whether that takes this
@@ -1219,20 +1277,6 @@ fn unqualified_session_id(input: &str) -> Option<String> {
             }
         })
     })
-}
-
-/// Reads the exact recorded session of `agent` using the supplied launch choices. Blocking.
-pub(crate) fn saved_session(
-    agent: &AgentHandle,
-    info: &ManagedAgent,
-    environment: &BTreeMap<String, String>,
-    args: &[String],
-) -> Result<Option<SavedSession>, ErrorBody> {
-    let Some(id) = info.session.as_deref() else {
-        return Ok(None);
-    };
-    let folder = Path::new(&info.cwd);
-    agent.runs()?.saved_session(id, folder, environment, args)
 }
 
 /// The unique (rule, session ID) for each literal prefix. `None` records a collision.

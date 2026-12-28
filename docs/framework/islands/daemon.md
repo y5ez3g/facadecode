@@ -99,15 +99,16 @@ flowchart LR
 | `lib.rs` | Starts the daemon for this Facade home, schedules hourly cleanup and serves clients. |
 | `records/agents.rs` | Maintains the list of local agents and their numbers and names. Combines each agent's record and any accepted stop request with the status of its run and publishes the result. See [the listed record](#the-listed-record). |
 | `records/store/` | Owns SQLite schema, migrations, table handles and transactions. `saved.rs` lets programs read the store without starting the daemon. The daemon publishes saved connections after the store commits. |
-| `control/start.rs` | Starts, resumes, renames and removes agents. |
-| `control/stop.rs` | Accepts stops, for one agent or a batch across machines, carries them out in admission order and answers everyone who waits for one. |
-| `control/resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
+| `control/mod.rs` | Renames agents and reports agent and run activity to the daemon's lifecycle manager. |
+| `control/start.rs` | Starts agents and supplies each run's environment and instructions. Takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
+| `control/stop.rs` | Accepts stops, for one agent or a batch across machines, carries them out in admission order and answers everyone who waits for one. Removes agents on request and removes ended agents when their records expire. |
+| `control/resume.rs` | Finds ended agents and saved sessions, routes resume requests and resumes the selected agent or session. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
 | `bus/mod.rs`, `bus/delivery/mod.rs`, `bus/command_replies.rs` | Deliver messages, initial prompts and command-line replies, and take up the messages that the daemon before this one left pending. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
-| `control/guests/presence.rs` | Recovers Guests, retires their inboxes and validates an editor's terminal colors. |
-| `access/topics.rs`, `network/remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
+| `control/guests/presence.rs` | Lists new and returning Guests and removes their records and inboxes when they leave. |
+| `access/topics.rs`, `network/remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. `access/topics.rs` validates an editor's terminal colors. |
 | `network/machines.rs`, `network/directory.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
-| `access/relays/mod.rs`, `access/calls.rs` | Establish relay actors and serve both local and forwarded operations. `access/calls.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
-| `control/runs.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. Tracks each run and saves the session and exit it reports. |
+| `access/relays/mod.rs`, `access/calls.rs` | Establish relay actors and serve both local and forwarded operations. |
+| `control/runs.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. Tracks each run, saves its session and exit, and looks up the session name. |
 | `control/launch/mod.rs`, `control/launch/login_inventory.rs` | Resolve launch environment and settings, and pick the CLI entry of a start or resume. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately. Both find the program with the runtime's `ProgramRequest::resolve`, which names the file the login shell reads when that context came from it. |
 | `bus/notices.rs` | Writes and delivers what Facade Framework itself tells an agent or a Guest, including across machines: a managed run's lasting trouble or its end to its live agent creator, a failed send to its sender, and a start's result. |
 
@@ -349,7 +350,7 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/records
 [Message insertion](../../../framework/crates/daemon/src/records/store/messages.rs) (`MessageTable::insert_message`) and
 [result reservation](../../../framework/crates/daemon/src/records/store/messages.rs) (`MessageTable::reserve_result_number`) ·
 [Message settlement](../../../framework/crates/daemon/src/records/store/messages.rs) (`MessageTable::settle_messages`) ·
-[Managed removal](../../../framework/crates/daemon/src/control/start.rs) (`Daemon::remove`) ·
+[Managed removal](../../../framework/crates/daemon/src/control/stop.rs) (`Control::remove`) ·
 [Saved SSH admission](../../../framework/crates/daemon/src/network/machines.rs) (`Network::serve_machine_stream`)
 
 #### Opening and upgrading a store
@@ -429,7 +430,8 @@ Read the code in this order:
 1. `lib.rs`: `serve`, `start_and_serve` and the `Daemon` value.
 2. `access/calls.rs` dispatches protocol operations and projects public records.
 3. `records/agents.rs`: `AgentHandle` represents one listed agent. The methods on `Records` manage the list.
-4. `control/start.rs` starts a run in `start_in` and handles `resume` and `remove`.
+4. `control/start.rs` starts a run in `start_in`. `control/resume.rs` handles `resume`, and `control/stop.rs` handles
+   `stop` and `remove`.
 5. `bus/delivery/mod.rs` routes sends in `Bus::send`, and `bus/mod.rs` takes up pending messages in `take_up_messages`.
 6. `records/store/mod.rs`: `Store::open` and the cross-table transactions.
 7. `control/runs.rs`: `recover` lists agents before the daemon serves clients. `follow_run` handles the events each run

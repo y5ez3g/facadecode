@@ -38,7 +38,8 @@ pub(crate) use machines::{
     machine_query_failure, machine_query_result, machine_selector, project_machine_query,
 };
 pub(crate) use session::{
-    CallProgress, Forwarded, StartupNotice, StopNotice, TargetReply, TargetRequest, WatchRoute,
+    CallContext, CallProgress, Forwarded, StartupNotice, StopNotice, TargetReply, TargetRequest,
+    WatchRoute,
 };
 pub(crate) use wire::is_uuid_v4;
 

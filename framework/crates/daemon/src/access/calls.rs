@@ -1,6 +1,5 @@
 //! Daemon operations after the server has authenticated the caller.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,7 +21,6 @@ use facade_base::model::terminal::{InputInfo, InputState, ScreenBuffer};
 use facade_base::sockets::{ServerReader, ServerWriter};
 use facade_base::task::blocking_in_place;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_kernel::interface::launch::LaunchOrigin;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::BufReader;
@@ -31,11 +29,9 @@ use tokio::sync::{mpsc, watch};
 use crate::Daemon;
 use crate::access::server::{self, CallStatus, Client, Watch, WatchChange, WhenFull};
 use crate::bus::SendControl;
-use crate::control::start::StartOrigin;
-use crate::control::startup_slots::StartupWait;
 use crate::network::{
-    CallProgress, Forwarded, LIST_DEADLINE, MachineStream, OperationTarget, Query, StopNotice,
-    TargetReply, TargetRequest, machine_query_result, machine_selector, require_person,
+    CallContext, CallProgress, Forwarded, LIST_DEADLINE, MachineStream, OperationTarget, Query,
+    StopNotice, TargetReply, TargetRequest, machine_query_result, machine_selector, require_person,
     sender_from,
 };
 use crate::records::api::{Cancel, decode_value};
@@ -43,12 +39,6 @@ use crate::records::{AgentHandle, Work, WorkGuard, api};
 use facade_kernel::runtime::{InputWait, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-struct CallRoute {
-    incoming: Option<Forwarded>,
-    deadline: Option<Instant>,
-    progress: Option<CallProgress>,
-}
 
 struct CallControl {
     send: SendControl,
@@ -175,13 +165,13 @@ impl server::Service for Daemon {
             machine_id: self.records.machine_id().to_owned(),
             pid: std::process::id(),
             agent_count: self.records.active_count() as u64,
-            keeper: self.runtime.keeper(),
+            keeper: self.control.keeper(),
             machine: None,
             topics: wire::topic_names(hello.kind),
             ops: wire::operation_names(hello.kind),
             // DAPI-8, STORE-16. Recovery paths are for the local Shell.
             project_restore_warnings: if hello.kind == wire::ClientKind::Terminal {
-                self.runtime.project_restore_warnings()
+                self.control.project_restore_warnings()
             } else {
                 Vec::new()
             },
@@ -374,7 +364,7 @@ impl Daemon {
                 return self
                     .records
                     .lifecycle()
-                    .take_over(args, self.clone())
+                    .take_over(args, self.control.clone())
                     .await
                     .map(CallResult::serialized);
             }
@@ -423,12 +413,13 @@ impl Daemon {
                     .and_then(|forward| forward.remaining)
                     .map(|left| Instant::now() + left)
             });
-            let route = CallRoute {
-                incoming,
+            let context = CallContext {
+                cancel,
                 deadline,
+                incoming,
                 progress,
             };
-            self.dispatch_api_call(caller, call, when_full, cancel, route)
+            self.dispatch_api_call(caller, call, when_full, context)
                 .await
                 .map_err(api::project_error)
         })
@@ -439,21 +430,15 @@ impl Daemon {
         caller: &Caller,
         call: wire::DaemonCall,
         when_full: WhenFull,
-        cancel: Cancel,
-        route: CallRoute,
+        context: CallContext,
     ) -> Result<CallResult, ErrorBody> {
         use wire::DaemonCall::*;
-        let CallRoute {
-            incoming,
-            deadline,
-            progress,
-        } = route;
-        let forwarded = incoming.is_some();
+        let forwarded = context.incoming.is_some();
         match call {
             AgentList(args) => {
                 let scope = args.scope.unwrap_or(wire::Scope::Reachable);
                 // A caller with a deadline, such as list_agents, gets what answered by then.
-                let until = deadline.map(tokio::time::Instant::from_std);
+                let until = context.deadline.map(tokio::time::Instant::from_std);
                 let result = self
                     .network
                     .list_scoped_agents(caller, scope, until)
@@ -461,32 +446,17 @@ impl Daemon {
                 Ok(CallResult::Listed(result))
             }
             AgentStop(args) => {
-                let result = self
-                    .stop_selection(
-                        caller,
-                        args.selection,
-                        cancel,
-                        deadline,
-                        forwarded,
-                        progress.and_then(CallProgress::stop),
-                    )
-                    .await?;
+                let result = self.control.stop(caller, args.selection, context).await?;
                 Ok(CallResult::Stopped(result))
             }
             AgentResumeList(args) => self
-                .api_resume_candidates(caller, args, forwarded)
+                .control
+                .resume_candidates(caller, args, forwarded)
                 .await
                 .map(CallResult::serialized),
             AgentResume(args) => self
-                .api_resume(
-                    caller,
-                    args,
-                    forwarded,
-                    StartupWait {
-                        cancel,
-                        queued: progress.and_then(CallProgress::startup),
-                    },
-                )
+                .control
+                .resume(caller, args, context)
                 .await
                 .map(CallResult::serialized),
             AgentStart(args) => {
@@ -496,18 +466,10 @@ impl Daemon {
                         "A forwarded start needs local scope",
                     ));
                 }
-                self.start_request(
-                    caller,
-                    args,
-                    incoming,
-                    StartupWait {
-                        cancel,
-                        queued: progress.and_then(CallProgress::startup),
-                    },
-                    deadline,
-                )
-                .await
-                .map(|result| CallResult::Started(Box::new(result)))
+                self.control
+                    .start(caller, args, context)
+                    .await
+                    .map(|result| CallResult::Started(Box::new(result)))
             }
             AgentSend(_) => unreachable!("sends own their wait before general dispatch"),
             AgentInspect(args) => {
@@ -516,21 +478,13 @@ impl Daemon {
                     AgentAction::Inspect,
                     args.target,
                     when_full,
-                    cancel,
-                    incoming,
+                    context,
                 )
                 .await
             }
             AgentRemove(args) => {
-                self.agent_operation(
-                    caller,
-                    AgentAction::Remove,
-                    args.target,
-                    when_full,
-                    cancel,
-                    incoming,
-                )
-                .await
+                self.agent_operation(caller, AgentAction::Remove, args.target, when_full, context)
+                    .await
             }
             AgentRename(args) => {
                 self.agent_operation(
@@ -538,8 +492,7 @@ impl Daemon {
                     AgentAction::Rename(args.name),
                     args.target,
                     when_full,
-                    cancel,
-                    incoming,
+                    context,
                 )
                 .await
             }
@@ -549,19 +502,17 @@ impl Daemon {
                     AgentAction::Screen(args.lines),
                     args.target,
                     when_full,
-                    cancel,
-                    incoming,
+                    context,
                 )
                 .await
             }
             AgentType(args) => {
                 self.agent_operation(
                     caller,
-                    AgentAction::Type(args.input, deadline),
+                    AgentAction::Type(args.input, context.deadline),
                     args.target,
                     when_full,
-                    cancel,
-                    incoming,
+                    context,
                 )
                 .await
             }
@@ -619,22 +570,7 @@ impl Daemon {
             )),
             InternalResumeRecords(_) if forwarded => {
                 require_person(caller)?;
-                let records = self
-                    .local_resume_candidates(
-                        &crate::control::resume::ResumeFilter {
-                            all: true,
-                            ..Default::default()
-                        },
-                        false,
-                        matches!(caller, Caller::Terminal { .. }),
-                    )
-                    .await?;
-                Ok(CallResult::serialized(
-                    records
-                        .into_iter()
-                        .map(crate::control::resume::ResumeCandidate::into_wire)
-                        .collect::<Vec<_>>(),
-                ))
+                Ok(CallResult::serialized(self.control.resume_records().await?))
             }
             InternalAttachResize(args) if forwarded => {
                 self.resize_forwarded_viewer(caller, args).await?;
@@ -642,7 +578,11 @@ impl Daemon {
             }
             InternalDeliverStartResult(args) if forwarded => {
                 self.bus
-                    .accept_start_result(caller, args, incoming.and_then(|call| call.remaining))
+                    .accept_start_result(
+                        caller,
+                        args,
+                        context.incoming.and_then(|call| call.remaining),
+                    )
                     .await?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
@@ -651,14 +591,18 @@ impl Daemon {
                     .deliver_wait_notice(
                         caller,
                         decode_value(api::value_of(args))?,
-                        incoming.and_then(|call| call.remaining),
+                        context.incoming.and_then(|call| call.remaining),
                     )
                     .await?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             InternalDeliverNotice(args) if forwarded => {
                 self.bus
-                    .deliver_notice(caller, args, incoming.and_then(|call| call.remaining))
+                    .deliver_notice(
+                        caller,
+                        args,
+                        context.incoming.and_then(|call| call.remaining),
+                    )
                     .await?;
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
@@ -672,181 +616,17 @@ impl Daemon {
         }
     }
 
-    async fn start_request(
-        self: &Arc<Self>,
-        caller: &Caller,
-        mut args: wire::StartArgs,
-        incoming: Option<Forwarded>,
-        mut wait: StartupWait,
-        deadline: Option<Instant>,
-    ) -> Result<wire::StartResult, ErrorBody> {
-        let by_model = matches!(caller, Caller::Agent { .. });
-        let unattended = shell_unattended(caller, args.env.as_mut());
-        if by_model && !args.args.is_empty() {
-            return Err(ErrorBody::invalid_argument(
-                "start_agent requires a configured CLI name without command-line arguments",
-            ));
-        }
-        // A managed MCP start carries the verified caller's terminal colors.
-        let colors = args
-            .env
-            .as_mut()
-            .and_then(facade_base::launch::take_terminal_colors)
-            .filter(|_| matches!(caller, Caller::Terminal { .. } | Caller::Agent { .. }));
-        let machine = api::single_machine(args.scope.take());
-        let name = incoming
-            .as_ref()
-            .and_then(|call| call.from_name.clone())
-            .or_else(|| match caller {
-                Caller::Agent { agent, .. } if agent.machine_id == self.records.machine_id() => {
-                    self.records
-                        .agent(&agent.agent_id)
-                        .map(|agent| agent.info().name)
-                }
-                _ => None,
-            });
-        if incoming.is_none()
-            && let Some(machine) = self.network.machine_for(machine.as_deref())?
-            && machine != self.records.machine_id()
-        {
-            args.env = Some(launch_environment(colors.as_ref(), unattended).unwrap_or_default());
-            if args.folder_is_default {
-                args.folder = None;
-            }
-            if api::effect_time_left(deadline).is_ok() {
-                self.network.open_route_to_run(&machine, caller).await?;
-            }
-            let has_key = args.request_id.is_some();
-            let start_result =
-                if by_model && args.prompt.is_some() && api::effect_time_left(deadline).is_ok() {
-                    Some(wire::MessageRef {
-                        message_id: self.bus.reserve_result()?.message_id,
-                        machine_id: self.records.machine_id().to_owned(),
-                    })
-                } else {
-                    None
-                };
-            let call = api::call::<wire::AgentStart>(args);
-            let owed = start_result.clone();
-            let result = match api::effect_time_left(deadline) {
-                Ok(_) => {
-                    let request = wire::ForwardParams {
-                        start_result,
-                        ..api::forward(caller, call, name)
-                    };
-                    let forwarding = self.network.forward(
-                        &machine,
-                        request,
-                        deadline.map(tokio::time::Instant::from_std),
-                        wait.queued.take().map(CallProgress::StartupQueued),
-                    );
-                    tokio::select! {
-                        biased;
-                        () = wait.cancel.requested() => {
-                            return Err(ErrorBody::new(Reason::Cancelled, "The start call was cancelled"));
-                        }
-                        result = forwarding => result?,
-                    }
-                }
-                Err(_) if has_key => {
-                    self.network
-                        .forward_start_receipt(&machine, caller, call)
-                        .await?
-                }
-                Err(error) => return Err(error),
-            };
-            let mut result: wire::StartResult = decode_value(result)?;
-            // Over a one-way connection, the start result can arrive only while it stays open.
-            if let Some(owed) = &owed {
-                self.bus
-                    .keep_for_result(self.bus.hold_for_result(&machine, owed));
-            }
-            result.agent.address = self
-                .network
-                .agent_address(&api::agent_ref(result.agent.reference.clone()))?;
-            return Ok(result);
-        }
-        let start_result = incoming.as_ref().and_then(|call| call.start_result.clone());
-        if let Some(result) = &start_result
-            && (!by_model || args.prompt.is_none() || result.machine_id != caller.machine_id())
-        {
-            return Err(ErrorBody::invalid_argument(
-                "The start result has no reservation on the creator's machine",
-            ));
-        }
-        // The creator waits for this start's result over the connection the start came on. A
-        // failed start owes none, and drops the hold as it returns.
-        let owed = start_result
-            .as_ref()
-            .and_then(|result| self.bus.hold_for_result(&result.machine_id, result));
-        if incoming.is_some() {
-            args.env = None;
-            if args.folder_is_default {
-                args.folder = None;
-            }
-        }
-        let mut args =
-            crate::control::launch::start_args(args, start_result, colors.unwrap_or_default());
-        let origin = StartOrigin {
-            caller: caller.clone(),
-            sender: sender_from(caller, name),
-            deadline,
-            unattended: by_model || unattended,
-            launch: if by_model {
-                LaunchOrigin::Agent
-            } else {
-                LaunchOrigin::Person
-            },
-            wait,
-        };
-        if api::effect_time_left(deadline).is_err() {
-            // A keyed retry after its deadline can read a receipt without preparing a launch.
-            let started = self.start(args, origin).await?;
-            self.bus.keep_for_result(owed);
-            return self.public_start(started);
-        }
-        let caller_folder = if let Caller::Agent { agent, .. } = caller
-            && agent.machine_id == self.records.machine_id()
-        {
-            let handle = self
-                .records
-                .agent(&agent.agent_id)
-                .ok_or_else(|| not_listed(&agent.agent_id))?;
-            args.env = self.environment_of(&agent.agent_id).await?;
-            (!handle.is_guest()).then(|| handle.info().cwd)
-        } else {
-            None
-        };
-        let folder = match (args.folder.take(), caller_folder) {
-            (Some(folder), caller_folder) => Some(start_folder(Some(folder), caller_folder, None)?),
-            (None, caller_folder) => caller_folder,
-        };
-        args.from_login_shell = args.env.is_empty();
-        let (env, folder) = self.launch_context(folder, args.env).await?;
-        args.folder = Some(folder);
-        args.env = env;
-
-        // Once a start has a run, let it install even if its call is cancelled.
-        if origin.wait.cancel.is_requested() {
-            return Err(ErrorBody::new(
-                Reason::Cancelled,
-                "The start was cancelled before execution",
-            ));
-        }
-        let started = self.start(args, origin).await?;
-        self.bus.keep_for_result(owed);
-        self.public_start(started)
-    }
-
     async fn agent_operation(
         self: &Arc<Self>,
         caller: &Caller,
         action: AgentAction,
         target: wire::AgentTarget,
         when_full: WhenFull,
-        cancel: Cancel,
-        incoming: Option<Forwarded>,
+        context: CallContext,
     ) -> Result<CallResult, ErrorBody> {
+        let CallContext {
+            cancel, incoming, ..
+        } = context;
         let (operation, capability) = action.operation();
         let sequence = matches!(
             action,
@@ -908,14 +688,14 @@ impl Daemon {
             let result = match action {
                 AgentAction::Inspect => self.inspect(&agent, caller).await?,
                 AgentAction::Remove => {
-                    self.remove(&agent, caller).await?;
+                    self.control.remove(&agent, caller).await?;
                     CallResult::serialized(wire::RemoveResult {
                         reference: api::wire_ref(&reference),
                         address,
                     })
                 }
                 AgentAction::Screen(lines) => {
-                    CallResult::Screen(self.read_screen_of(&agent, lines, address).await?)
+                    CallResult::Screen(read_screen_of(&agent, lines, address).await?)
                 }
                 AgentAction::Type(input, deadline) => {
                     let label = if matches!(input, wire::TerminalInput::Raw { .. }) {
@@ -940,7 +720,7 @@ impl Daemon {
                     })
                 }
                 AgentAction::Rename(name) => {
-                    let (renamed, previous_name) = self.rename(&agent, &name).await?;
+                    let (renamed, previous_name) = self.control.rename(&agent, &name).await?;
                     CallResult::serialized(wire::RenameResult {
                         agent: self.network.public_agent(renamed)?,
                         previous_name: Some(previous_name),
@@ -1020,23 +800,6 @@ impl Daemon {
         }
         label.address = self.network.agent_address(reference)?;
         Ok(())
-    }
-
-    fn public_start(
-        &self,
-        started: crate::control::start::Started,
-    ) -> Result<wire::StartResult, ErrorBody> {
-        Ok(wire::StartResult {
-            agent: self.network.public_agent(started.agent)?,
-            prompt: started
-                .prompt
-                .map(|prompt| self.bus.public_message(prompt))
-                .transpose()?,
-            result_message_id: started.result_message_id,
-            result_message_machine_id: started.result_message_machine_id,
-            repeated: started.repeated,
-            outside_desktop: self.outside_desktop,
-        })
     }
 
     fn started_by(&self, agent: &wire::AgentInfo) -> Result<Option<AgentCreator>, ErrorBody> {
@@ -1147,43 +910,6 @@ impl Daemon {
         Ok(CallResult::Inspected(Box::new(result), facts.colors))
     }
 
-    async fn read_screen_of(
-        &self,
-        agent: &AgentHandle,
-        lines: Option<u16>,
-        address: String,
-    ) -> Result<wire::ScreenText, ErrorBody> {
-        let lines = lines.unwrap_or(DEFAULT_SCREEN_LINES);
-        if !(1..=MAX_SCREEN_LINES).contains(&lines) {
-            return Err(ErrorBody::invalid_argument(format!(
-                "lines must be between 1 and {}",
-                MAX_SCREEN_LINES
-            )));
-        }
-        let (screen, status) = agent.runs()?.read_screen(lines as usize).await?;
-        let info = agent.info_at(&status);
-        let observed_at = info
-            .exit
-            .as_ref()
-            .map_or_else(facade_base::time::iso_now, |exit| exit.at.clone());
-        Ok(wire::ScreenText {
-            reference: api::wire_ref(&info.reference()),
-            address,
-            name: Some(info.name),
-            process: info.process.into(),
-            observed_at,
-            buffer: if screen.alternate {
-                ScreenBuffer::Alternate
-            } else {
-                ScreenBuffer::Normal
-            },
-            text: screen.text,
-            line_count: screen.lines as u32,
-            older_lines: screen.older,
-            trimmed: screen.trimmed,
-        })
-    }
-
     async fn type_into_agent(
         &self,
         agent: &AgentHandle,
@@ -1244,7 +970,8 @@ impl Daemon {
                 .await;
         }
         Ok(api::value_of(
-            self.cli_list(args.folder, args.env.unwrap_or_default())
+            self.control
+                .list_clis(args.folder, args.env.unwrap_or_default())
                 .await?,
         ))
     }
@@ -1267,40 +994,7 @@ impl Daemon {
                 .call::<wire::LocationList>(&id, caller, args, None)
                 .await;
         }
-        let recent = args.folders.is_empty();
-        if recent {
-            let (_, home) = self.login_environment().await?;
-            let mut stored = self.records.agent_infos();
-            stored.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-            args.folders.push(home);
-            for record in stored {
-                if !args.folders.contains(&record.cwd) && Path::new(&record.cwd).is_dir() {
-                    args.folders.push(record.cwd);
-                }
-            }
-        }
-        let mut locations = Vec::new();
-        for folder in args.folders {
-            let path = Path::new(&folder);
-            crate::control::locations::preflight(path, None).await?;
-            let catalog = crate::control::locations::read_locations(
-                std::slice::from_ref(&folder),
-                &Default::default(),
-            )
-            .await;
-            locations.extend(
-                catalog
-                    .locations()
-                    .iter()
-                    .map(|location| wire::LocationInfo {
-                        location_id: location.location_id.clone(),
-                        label: location.label.clone(),
-                        path: location.path.clone(),
-                        kind: location.kind,
-                        source_folder: (!recent).then(|| folder.clone()),
-                    }),
-            );
-        }
+        let locations = self.control.list_locations(args.folders).await?;
         Ok(api::value_of(wire::LocationListResult { locations }))
     }
 
@@ -1336,7 +1030,7 @@ impl Daemon {
             },
             build: facade_base::build::id(),
             daemon_pid: std::process::id(),
-            keeper_pid: self.runtime.keeper().map(|keeper| keeper.pid),
+            keeper_pid: self.control.keeper().map(|keeper| keeper.pid),
             agent_count: self.records.active_count() as u64,
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
                 // Lists what each machine can start, and names the ones that could not be reached.
@@ -1472,48 +1166,40 @@ impl Daemon {
     }
 }
 
-/// Takes the launch context out of any caller's environment and returns a Terminal caller's colors.
-pub(crate) fn shell_launch_colors(
-    caller: &Caller,
-    env: Option<&mut std::collections::BTreeMap<String, String>>,
-) -> Option<TerminalColors> {
-    env.and_then(facade_base::launch::take_terminal_colors)
-        .filter(|_| matches!(caller, Caller::Terminal { .. }))
-}
-
-/// Takes the private Shell launch choice from the environment before a CLI can inherit it.
-pub(crate) fn shell_unattended(
-    caller: &Caller,
-    env: Option<&mut std::collections::BTreeMap<String, String>>,
-) -> bool {
-    env.is_some_and(facade_base::launch::take_unattended)
-        && matches!(caller, Caller::Terminal { .. })
-}
-
-/// The only environment a start or resume forwards to another machine.
-pub(crate) fn launch_environment(
-    colors: Option<&TerminalColors>,
-    unattended: bool,
-) -> Option<std::collections::BTreeMap<String, String>> {
-    let mut env = std::collections::BTreeMap::new();
-    if let Some(colors) = colors {
-        facade_base::launch::carry_terminal_colors(&mut env, colors);
+async fn read_screen_of(
+    agent: &AgentHandle,
+    lines: Option<u16>,
+    address: String,
+) -> Result<wire::ScreenText, ErrorBody> {
+    let lines = lines.unwrap_or(DEFAULT_SCREEN_LINES);
+    if !(1..=MAX_SCREEN_LINES).contains(&lines) {
+        return Err(ErrorBody::invalid_argument(format!(
+            "lines must be between 1 and {}",
+            MAX_SCREEN_LINES
+        )));
     }
-    facade_base::launch::carry_unattended(&mut env, unattended);
-    (!env.is_empty()).then_some(env)
-}
-
-pub(crate) fn terminal_colors(
-    caller: &Caller,
-    colors: Option<wire::TerminalColors>,
-) -> Result<Option<TerminalColors>, ErrorBody> {
-    match colors {
-        Some(colors) if matches!(caller, Caller::Ide { .. }) => {
-            crate::control::guests::presence::terminal_colors(&colors).map(Some)
-        }
-        Some(_) => Err(ErrorBody::refused("Only an editor sets terminal colors")),
-        None => Ok(None),
-    }
+    let (screen, status) = agent.runs()?.read_screen(lines as usize).await?;
+    let info = agent.info_at(&status);
+    let observed_at = info
+        .exit
+        .as_ref()
+        .map_or_else(facade_base::time::iso_now, |exit| exit.at.clone());
+    Ok(wire::ScreenText {
+        reference: api::wire_ref(&info.reference()),
+        address,
+        name: Some(info.name),
+        process: info.process.into(),
+        observed_at,
+        buffer: if screen.alternate {
+            ScreenBuffer::Alternate
+        } else {
+            ScreenBuffer::Normal
+        },
+        text: screen.text,
+        line_count: screen.lines as u32,
+        older_lines: screen.older,
+        trimmed: screen.trimmed,
+    })
 }
 
 /// Refuses an `agent.type` call of more `bytes` than one call may take.
@@ -1527,81 +1213,21 @@ fn check_input_bytes(bytes: usize) -> Result<(), ErrorBody> {
     Ok(())
 }
 
-pub(crate) fn check_size(cols: u16, rows: u16) -> Result<(), ErrorBody> {
-    if cols < 2 || rows < 1 {
-        let message = "Terminal size must be at least 2 columns and 1 row";
-        return Err(ErrorBody::invalid_argument(message));
-    }
-    Ok(())
-}
-
-fn start_folder(
-    supplied: Option<String>,
-    caller_folder: Option<String>,
-    login_folder: Option<String>,
-) -> Result<String, ErrorBody> {
-    let folder = match (supplied, caller_folder) {
-        (Some(folder), Some(caller)) if !folder.is_empty() && Path::new(&folder).is_relative() => {
-            Path::new(&caller)
-                .join(folder)
-                .to_string_lossy()
-                .into_owned()
-        }
-        (Some(folder), _) => folder,
-        (None, caller) => caller.or(login_folder).unwrap_or_default(),
-    };
-    if !Path::new(&folder).is_absolute() {
-        return Err(ErrorBody::invalid_argument(format!(
-            "folder must be an absolute path; received {folder}"
-        )));
-    }
-    Ok(folder)
-}
-
-#[cfg(test)]
-#[test]
-fn start_folders_default_only_when_omitted() {
-    let (caller, login) = if cfg!(windows) {
-        (r"C:\caller", r"D:\login")
-    } else {
-        ("/caller", "/login")
-    };
-    let from_caller = |folder| start_folder(folder, Some(caller.into()), None);
-    let on_remote = |folder| start_folder(folder, None, Some(login.into()));
-    assert_eq!(from_caller(None).unwrap(), caller);
-    assert_eq!(
-        Path::new(&from_caller(Some("inside".into())).unwrap()),
-        Path::new(caller).join("inside")
-    );
-    assert_eq!(on_remote(None).unwrap(), login);
-    assert_eq!(on_remote(Some(caller.into())).unwrap(), caller);
-    assert!(on_remote(Some("inside".into())).is_err());
-    assert!(on_remote(Some(String::new())).is_err());
-    assert!(from_caller(Some(String::new())).is_err());
-    assert!(start_folder(None, None, None).is_err());
-}
-
-pub(crate) fn not_listed(id: &str) -> ErrorBody {
-    facade_base::test_points::mark_for_test("refused-mcp-hello");
-    let message = format!("The agent this client acts for, {id}, is not listed");
-    ErrorBody::new(Reason::NotFound, message)
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
     use tokio::time::timeout;
 
     use super::*;
-    use crate::test_support::{FIVE_SECONDS, daemon, pixel};
+    use crate::test_support::{FIVE_SECONDS, control, pixel};
 
     /// `older_lines` means more lines are available above the ones returned. Only `trimmed`
     /// indicates that the screen has discarded rows.
     #[tokio::test]
     async fn term_11_lines_above_the_ones_read_are_not_lines_lost() {
         let folder = TestFolder::new("lines-above-none-lost");
-        let daemon = daemon(&folder).await;
-        let (agent, mut cli) = pixel(&daemon, None, false).await;
+        let control = control(&folder).await;
+        let (agent, mut cli) = pixel(&control, None, false).await;
         // Write enough lines to scroll past the terminal's 24 rows without filling the scrollback
         // buffer.
         let lines: Vec<_> = (1..=40).map(|line| format!("line {line}")).collect();
@@ -1609,7 +1235,7 @@ mod tests {
         cli.write_output(output.as_bytes()).unwrap();
         let read = timeout(FIVE_SECONDS, async {
             loop {
-                let read = daemon.read_screen_of(&agent, Some(4), String::new());
+                let read = read_screen_of(&agent, Some(4), String::new());
                 let read = read.await.unwrap();
                 if read.text.ends_with("line 40") {
                     break read;

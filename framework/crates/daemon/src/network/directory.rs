@@ -1081,8 +1081,7 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::control::resume::ResumeFilter;
-    use crate::test_support::{MACHINE, holder_with_records};
+    use crate::test_support::{MACHINE, control_of, holder_with_records};
     use facade_base::test_support::TestFolder;
 
     /// DAPI-11, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
@@ -1094,12 +1093,13 @@ mod tests {
         };
         for count in [0, 1, 500] {
             let folder = TestFolder::new(&format!("launch-projection-{count}"));
-            let daemon = holder_with_records(&folder, count);
-            let selects = daemon.records.store().count_selects();
+            let (records, network) = holder_with_records(count);
+            let (control, _recovery) = control_of(&folder, records.clone(), network.clone());
+            let selects = records.store().count_selects();
             let reads = || {
                 (
                     selects.load(Ordering::Relaxed),
-                    daemon.records.store().connection_locks(),
+                    records.store().connection_locks(),
                 )
             };
             let assert_reads = |label, before: (usize, usize)| {
@@ -1114,14 +1114,13 @@ mod tests {
             };
             let local_scope = || {
                 vec![machine_query_result(
-                    daemon.network.machines().into_iter().next().unwrap(),
+                    network.machines().into_iter().next().unwrap(),
                     MachineQueryStatus::Unavailable,
                 )]
             };
 
             let before = reads();
-            let roster = daemon
-                .network
+            let roster = network
                 .read_agent_records(&person, local_scope(), true, false, None)
                 .await
                 .unwrap();
@@ -1141,8 +1140,7 @@ mod tests {
             }
 
             let before = reads();
-            let lookup = daemon
-                .network
+            let lookup = network
                 .read_agent_records(&person, local_scope(), false, false, None)
                 .await
                 .unwrap();
@@ -1170,15 +1168,13 @@ mod tests {
                     },
                     yolo: false,
                 };
-                let filtered = daemon
-                    .network
+                let filtered = network
                     .read_agent_records(&caller, local_scope(), true, false, None)
                     .await
                     .unwrap();
                 assert_eq!(filtered.agents.len(), 1);
                 assert_eq!(filtered.agents[0].info.reference.agent_id, "a1");
-                let for_lookup = daemon
-                    .network
+                let for_lookup = network
                     .read_agent_records(&caller, local_scope(), false, false, None)
                     .await
                     .unwrap();
@@ -1193,31 +1189,21 @@ mod tests {
             }
 
             let before = reads();
-            let peer = daemon.network.local_agent_records(&person, true).unwrap();
+            let peer = network.local_agent_records(&person, true).unwrap();
             assert_reads("peer roster", before);
             assert_eq!(peer.len(), count);
             for record in peer {
                 assert_eq!(record.session_name, record.agent.session_name);
             }
 
-            for agent in daemon.records.agents() {
+            for agent in records.agents() {
                 agent.mark_ended();
             }
             let before = reads();
-            let resumed = daemon
-                .local_resume_candidates(
-                    &ResumeFilter {
-                        all: true,
-                        folder: None,
-                    },
-                    false,
-                    false,
-                )
-                .await
-                .unwrap();
+            let resumed = control.resume_records().await.unwrap();
             assert_reads("local resume records", before);
             assert_eq!(resumed.len(), count);
-            for record in resumed.into_iter().map(|record| record.into_wire()) {
+            for record in resumed {
                 let reference = record.agent.unwrap();
                 let number: usize = reference.agent_id[1..].parse().unwrap();
                 let name = (number % 2 == 1).then(|| format!("Conversation {number}"));
@@ -1229,12 +1215,11 @@ mod tests {
     /// DAPI-17. The active roster accepts a v1 peer that only knows the outer session name field.
     #[test]
     fn a_roster_accepts_a_released_peers_outer_session_name() {
-        let folder = TestFolder::new("older-peer-session-name");
-        let daemon = holder_with_records(&folder, 1);
+        let (_, network) = holder_with_records(1);
         let caller = Caller::Terminal {
             machine_id: MACHINE.into(),
         };
-        let records = daemon.network.local_agent_records(&caller, true).unwrap();
+        let records = network.local_agent_records(&caller, true).unwrap();
         let mut reply = serde_json::to_value(records).unwrap();
         let record = &mut reply[0];
         assert_eq!(record["session_name"], "Conversation 1");
