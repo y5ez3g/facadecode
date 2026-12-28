@@ -286,6 +286,14 @@ class IslandCheckTest(unittest.TestCase):
              'use facade-kernel as the dependency name. Remove the alias core.'),
             ('[target."cfg(unix)".dependencies]\nfacade-scenarios = { path = "../../tests" }\n',
              'dependency facade-scenarios points outside the island crates'),
+            ('[target."cfg(unix)".dependencies]\nfacade-drivers = { workspace = true, optional = true }\n'
+             '[features]\ntest-support = ["dep:facade-drivers"]\n',),
+            ('[target."cfg(unix)".dependencies]\nfacade-drivers = { workspace = true, optional = true }\n'
+             '[features]\ntest-support = ["facade-drivers"]\n', drivers,
+             'drivers is in framework/islands.json but not in Cargo.toml (tests_use)'),
+            ('[target."cfg(unix)".dependencies]\nfacade-drivers = { workspace = true, optional = true }\n'
+             '[features]\ntest-support = ["dep:facade-drivers"]\nperf = ["facade-drivers/perf"]\n', drivers,
+             'drivers is in framework/islands.json but not in Cargo.toml (tests_use)'),
             ('[features]\nperf = ["facade-kernel/test-support"]\n',
              'feature perf enables test-support. Only tests may enable it.'),
             ('[lib]\npath = "code/lib.rs"\n', 'move code/lib.rs under src/ so the checker can read it'),

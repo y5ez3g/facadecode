@@ -208,11 +208,12 @@ From the repository root, run `python3 -B ci/check_islands.py` to compare
 [`framework/islands.json`](../../../framework/islands.json) with the code and documentation (ARCH-21). The CI policy
 tests also run this check. Add `--write` to regenerate the island table and the lists of child islands before checking.
 
-The script checks crate manifests, explicit Rust paths between crates and between islands in the same crate, and
-files included from outside each crate's folder. It skips test-only code when checking source paths. It also checks
-the generated table and lists, the glossary definitions and the section names in the CLI rule schema. The script
-reports each problem and exits with status 1 if it finds any. If it finds no use of an allowed path or of a
-dependency declared by a child island, it prints only a note. The
+The script checks crate manifests, explicit Rust paths between crates and between islands in the same crate, and files
+included from outside each crate's folder. It skips test-only code when checking source paths. It counts an optional
+dependency as a test dependency only if the `test-support` feature lists it as `dep:<name>` and no other feature
+enables it. It also checks the generated table and lists, the glossary definitions and the section names in the CLI rule
+schema. The script reports each problem and exits with status 1 if it finds any. If it finds no use of an allowed path
+or of a dependency declared by a child island, it prints only a note. The
 [architecture page](../islands/architecture.md#islands) explains the rules for child islands.
 
 The script assigns code to islands by source file. It does not resolve Rust types, trace re-exports or check

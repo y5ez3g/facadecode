@@ -69,6 +69,11 @@ class Unreadable(Exception):
     """Identify the token the checker could not parse and its location."""
 
 
+def enabled(parts):
+    """Return the names of the dependencies enabled by a Cargo feature."""
+    return {part.removeprefix('dep:').split('/')[0] for part in parts}
+
+
 def is_code(token):
     return token[:2] != '//' and token[-2:] != '*/'
 
@@ -521,6 +526,12 @@ class Crate:
         self.problems = []
         self.names = {}
         self.uses, self.tests_use = set(), set()
+        features = self.manifest.get('features', {})
+        others = [enabled(parts) for feature, parts in features.items() if feature != TEST_FEATURE]
+        # Without `dep:`, Cargo creates a feature named after the dependency. Other crates can enable that feature
+        # directly.
+        named = {part.removeprefix('dep:') for part in features.get(TEST_FEATURE, []) if part.startswith('dep:')}
+        self.only_in_tests = named.difference(*others)
         for part in (self.manifest, *self.manifest.get('target', {}).values()):
             for kind in ('dependencies', 'build-dependencies', 'dev-dependencies'):
                 for key, entry in part.get(kind, {}).items():
@@ -532,13 +543,15 @@ class Crate:
         for target in (self.manifest.get('lib', {}), *self.manifest.get('bin', [])):
             if not target.get('path', 'src/').startswith('src/'):
                 self.problems.append(f'move {target["path"]} under src/ so the checker can read it')
-        for feature, parts in self.manifest.get('features', {}).items():
+        for feature, parts in features.items():
             if feature != TEST_FEATURE and any(part.split('/')[-1] == TEST_FEATURE for part in parts):
                 self.problems.append(f'feature {feature} enables {TEST_FEATURE}. Only tests may enable it.')
 
     def depend(self, key, entry, for_tests, shared):
         """Record a dependency on another crate in this repository."""
         entry, folder = entry if isinstance(entry, dict) else {}, self.folder
+        # A crate's test helpers may need an optional dependency enabled only by `test-support`.
+        for_tests = for_tests or entry.get('optional', False) and key in self.only_in_tests
         features = entry.get('features', [])
         if entry.get('workspace'):
             entry, folder = shared[key] if isinstance(shared[key], dict) else {}, self.folder.parent.parent
