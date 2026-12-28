@@ -61,7 +61,7 @@ impl Reach {
     }
 
     /// The refusal of a call about agent `id`, which the client does not reach.
-    pub(crate) fn refusal(id: &str) -> ErrorBody {
+    pub(super) fn refusal(id: &str) -> ErrorBody {
         ErrorBody::new(
             Reason::Refused,
             format!(
@@ -129,12 +129,12 @@ pub(crate) struct LookupCandidate {
     pub(super) has_rule: bool,
     /// Its CLI starts a new session at a resume where it saved none (LIFE-24).
     pub(super) renews: bool,
-    pub(crate) stop_pending: bool,
+    pub(super) stop_pending: bool,
 }
 
 impl LookupCandidate {
     /// LIFE-4, LIFE-6: a name finds a run whose stop was accepted, as its number does.
-    pub(crate) fn matches(&self, key: AgentKey<'_>) -> bool {
+    pub(super) fn matches(&self, key: AgentKey<'_>) -> bool {
         match key {
             AgentKey::Number(number) => self.info.reference.agent_id == number,
             AgentKey::Name(name) => trimmed(&self.info.name) == trimmed(name),

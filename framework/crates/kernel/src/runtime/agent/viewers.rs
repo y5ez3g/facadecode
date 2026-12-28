@@ -57,17 +57,17 @@ pub struct ViewerSnapshot {
 }
 
 /// A viewer asking for its snapshot.
-pub(crate) struct ViewerRequest {
-    pub(crate) viewer: u64,
-    pub(crate) kind: ViewKind,
-    pub(crate) size: Option<Size>,
-    pub(crate) tx: ViewerSender,
-    pub(crate) keep_scrollback: bool,
-    pub(crate) include_scrollback: bool,
-    pub(crate) reply: oneshot::Sender<ViewerSnapshot>,
+pub(super) struct ViewerRequest {
+    pub(super) viewer: u64,
+    pub(super) kind: ViewKind,
+    pub(super) size: Option<Size>,
+    pub(super) tx: ViewerSender,
+    pub(super) keep_scrollback: bool,
+    pub(super) include_scrollback: bool,
+    pub(super) reply: oneshot::Sender<ViewerSnapshot>,
 }
 
-pub(crate) enum ViewKind {
+pub(super) enum ViewKind {
     /// The watch unit tests open with `AddViewer`: it stays through the run's exit.
     #[cfg(test)]
     Test,
@@ -99,7 +99,7 @@ impl ViewKind {
         }
     }
 
-    pub(crate) fn waits_for_exit(&self) -> bool {
+    pub(super) fn waits_for_exit(&self) -> bool {
         matches!(
             self,
             Self::Attach {
@@ -111,13 +111,13 @@ impl ViewKind {
 }
 
 impl ViewerRequest {
-    pub(crate) fn is_closed(&self) -> bool {
+    pub(super) fn is_closed(&self) -> bool {
         self.reply.is_closed() || self.tx.queue.is_closed()
     }
 }
 
 /// The viewers of one agent's screen.
-pub(crate) struct Viewers {
+pub(super) struct Viewers {
     active: Vec<Viewer>,
     waiting: Vec<ViewerRequest>,
     working: bool,
@@ -144,7 +144,7 @@ struct Viewer {
 
 impl Viewers {
     /// Starts with no watches or snapshot requests.
-    pub(crate) fn new() -> Viewers {
+    pub(super) fn new() -> Viewers {
         Self {
             active: Vec::new(),
             waiting: Vec::new(),
@@ -154,26 +154,26 @@ impl Viewers {
     }
 
     /// Whether a viewer watches or waits for its snapshot.
-    pub(crate) fn is_watched(&self) -> bool {
+    pub(super) fn is_watched(&self) -> bool {
         !(self.active.is_empty() && self.waiting.is_empty())
     }
 
     /// Whether any viewer needs a complete frame.
-    pub(crate) fn is_behind(&self) -> bool {
+    pub(super) fn is_behind(&self) -> bool {
         self.active.iter().any(|v| v.drawing != Drawing::Current)
     }
 
     /// Waits for a complete frame before replying to this request.
-    pub(crate) fn request(&mut self, request: ViewerRequest) {
+    pub(super) fn request(&mut self, request: ViewerRequest) {
         self.waiting.push(request);
     }
 
-    pub(crate) fn take_waiting(&mut self) -> Vec<ViewerRequest> {
+    pub(super) fn take_waiting(&mut self) -> Vec<ViewerRequest> {
         std::mem::take(&mut self.waiting)
     }
 
     /// Removes a watch or its pending snapshot request.
-    pub(crate) fn remove(&mut self, viewer: u64) {
+    pub(super) fn remove(&mut self, viewer: u64) {
         self.retain_active(|v| v.id != viewer);
         self.waiting.retain(|v| v.viewer != viewer);
     }
@@ -184,11 +184,11 @@ impl Viewers {
         self.removed |= self.active.len() != count;
     }
 
-    pub(crate) fn take_removed(&mut self) -> bool {
+    pub(super) fn take_removed(&mut self) -> bool {
         std::mem::take(&mut self.removed)
     }
 
-    pub(crate) fn update_capacity(&mut self, viewer: u64, size: Size) -> bool {
+    pub(super) fn update_capacity(&mut self, viewer: u64, size: Size) -> bool {
         let Some(viewer) = self.active.iter_mut().find(|v| v.id == viewer && v.live()) else {
             return false;
         };
@@ -197,7 +197,7 @@ impl Viewers {
     }
 
     /// Each dimension is limited independently by the live shared viewers' reports.
-    pub(crate) fn shared_size(&self, joining: Option<Size>) -> Option<Size> {
+    pub(super) fn shared_size(&self, joining: Option<Size>) -> Option<Size> {
         self.active
             .iter()
             .filter(|v| v.live())
@@ -210,7 +210,7 @@ impl Viewers {
     }
 
     /// Names of admitted connections, in admission order.
-    pub(crate) fn names(&self) -> Vec<String> {
+    pub(super) fn names(&self) -> Vec<String> {
         self.active
             .iter()
             .filter_map(|v| match &v.kind {
@@ -220,7 +220,7 @@ impl Viewers {
             .collect()
     }
 
-    pub(crate) fn attachments(&self) -> Vec<AttachmentInfo> {
+    pub(super) fn attachments(&self) -> Vec<AttachmentInfo> {
         self.active
             .iter()
             .filter_map(|v| match &v.kind {
@@ -233,7 +233,7 @@ impl Viewers {
     }
 
     /// Captures an initial frame and keeps the watch for the life of the run.
-    pub(crate) fn admit(
+    pub(super) fn admit(
         &mut self,
         mut request: ViewerRequest,
         screen: &Screen,
@@ -278,7 +278,7 @@ impl Viewers {
     }
 
     /// Sends a working-state transition to the viewers that requested activity.
-    pub(crate) fn set_working(&mut self, working: bool) {
+    pub(super) fn set_working(&mut self, working: bool) {
         if self.working == working {
             return;
         }
@@ -289,7 +289,7 @@ impl Viewers {
     }
 
     /// Sends parsed output and preserves native activity while a redraw is pending.
-    pub(crate) fn show(&mut self, fed: &ParsedOutput) {
+    pub(super) fn show(&mut self, fed: &ParsedOutput) {
         // Waiting viewers receive a snapshot on admission (TERM-33).
         if self.active.is_empty() {
             return;
@@ -324,7 +324,7 @@ impl Viewers {
     }
 
     /// Makes the next visible frame a complete redraw for every watch.
-    pub(crate) fn redraw_all(&mut self) {
+    pub(super) fn redraw_all(&mut self) {
         for v in &mut self.active {
             if v.drawing == Drawing::Current {
                 v.drawing = Drawing::Redraw;
@@ -333,7 +333,7 @@ impl Viewers {
     }
 
     /// Delivers missed frames and exits when queues have room and the screen is complete.
-    pub(crate) fn catch_up(&mut self, screen: &Screen, exit: Option<&ProcessExit>) -> bool {
+    pub(super) fn catch_up(&mut self, screen: &Screen, exit: Option<&ProcessExit>) -> bool {
         if screen.synchronized_update_deadline().is_none() {
             self.retain_active(|v| {
                 if v.drawing != Drawing::Current && v.tx.bytes() <= MAX_VIEWER_OUTPUT_BYTES / 2 {
@@ -347,7 +347,7 @@ impl Viewers {
     }
 
     /// Signals the run's exit to dedicated viewers independently of the output queue.
-    pub(crate) fn note_exit(&mut self, at: Instant) {
+    pub(super) fn note_exit(&mut self, at: Instant) {
         for viewer in &mut self.active {
             if let Some(signal) = viewer.tx.exit_signal.take() {
                 let _ = signal.send(at);
@@ -356,7 +356,7 @@ impl Viewers {
     }
 
     /// Queues the run's exit immediately for current watches, after redraw for others.
-    pub(crate) fn send_exit(&mut self, exit: &ProcessExit) {
+    pub(super) fn send_exit(&mut self, exit: &ProcessExit) {
         self.retain_active(|v| match v.drawing {
             Drawing::Current => {
                 v.tx.send(ViewerChange::Exit(exit.clone())) && v.kind.outlives_exit()
@@ -369,7 +369,7 @@ impl Viewers {
     }
 
     /// Completes the old run before resume; disconnects watches still over budget.
-    pub(crate) fn finish_run(&mut self, screen: &Screen, exit: Option<&ProcessExit>) {
+    pub(super) fn finish_run(&mut self, screen: &Screen, exit: Option<&ProcessExit>) {
         self.retain_active(|v| {
             if v.drawing == Drawing::Current {
                 return !v.tx.queue.is_closed();
@@ -383,7 +383,7 @@ impl Viewers {
     }
 
     /// Sends the final frame and deferred exit before removal, then releases the watches.
-    pub(crate) fn finish(&mut self, screen: &Screen, exit: Option<&ProcessExit>) {
+    pub(super) fn finish(&mut self, screen: &Screen, exit: Option<&ProcessExit>) {
         for mut v in self.active.drain(..) {
             if v.drawing != Drawing::Current {
                 v.draw(screen, exit);
@@ -420,7 +420,7 @@ impl Viewer {
 }
 
 /// The sending side of a viewer queue, accounting for bytes until reception.
-pub(crate) struct ViewerSender {
+pub(in crate::runtime) struct ViewerSender {
     queue: mpsc::UnboundedSender<ViewerChange>,
     queued_bytes: Arc<AtomicUsize>,
     stalled: watch::Sender<bool>,
@@ -481,7 +481,7 @@ impl ViewerReceiver {
 }
 
 /// Creates one byte-counted queue and its disconnect watch.
-pub(crate) fn viewer_channel() -> (ViewerSender, ViewerReceiver) {
+pub(in crate::runtime) fn viewer_channel() -> (ViewerSender, ViewerReceiver) {
     let (queue, receiver) = mpsc::unbounded_channel();
     let (stalled, watch) = watch::channel(false);
     let queued_bytes = Arc::new(AtomicUsize::new(0));
@@ -500,7 +500,7 @@ pub(crate) fn viewer_channel() -> (ViewerSender, ViewerReceiver) {
 }
 
 /// Creates a viewer queue with an independent signal for the watched run's exit.
-pub(crate) fn viewer_channel_with_exit()
+pub(in crate::runtime) fn viewer_channel_with_exit()
 -> (ViewerSender, ViewerReceiver, oneshot::Receiver<Instant>) {
     let (mut tx, rx) = viewer_channel();
     let (signal, exit) = oneshot::channel();

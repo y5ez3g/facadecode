@@ -386,7 +386,7 @@ fn answer_failed(
 }
 
 impl Saved {
-    pub(in crate::network) fn interaction(&self) -> Option<&SshInteraction> {
+    pub(super) fn interaction(&self) -> Option<&SshInteraction> {
         self.failure.as_ref()?.interaction.as_ref()
     }
 
@@ -394,7 +394,7 @@ impl Saved {
     /// (a `WakeOrInstall` waiter) is not served by a build older than `local`: where `install_failed`
     /// says why its install did not happen, it gets that; otherwise it keeps waiting, and this
     /// returns true for the caller to start the install-capable attempt.
-    pub(in crate::network) fn seen(
+    pub(super) fn seen(
         &mut self,
         remote: &ConnectedMachine,
         local: &str,
@@ -419,12 +419,7 @@ impl Saved {
 
     /// The saved connection's session `id` to `remote` is open. Returns true where a start or
     /// resume still needs the install-capable attempt.
-    pub(in crate::network) fn opened(
-        &mut self,
-        id: SessionId,
-        remote: &ConnectedMachine,
-        local: &str,
-    ) -> bool {
+    pub(super) fn opened(&mut self, id: SessionId, remote: &ConnectedMachine, local: &str) -> bool {
         // An install that ran and still left an older build did not upgrade it.
         let installed = (self.connecting && self.installing).then(|| {
             FailedAttempt::from(ErrorBody::failed(

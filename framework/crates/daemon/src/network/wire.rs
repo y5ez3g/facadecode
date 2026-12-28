@@ -41,8 +41,8 @@ pub(super) enum SessionWork {
 }
 
 pub(crate) struct MachineGreeting {
-    pub(crate) machine: ConnectedMachine,
-    pub(crate) foreground: bool,
+    pub(super) machine: ConnectedMachine,
+    pub(super) foreground: bool,
 }
 
 pub(super) fn deadline_after(left: Option<Duration>) -> Deadline {

@@ -112,12 +112,12 @@ impl StartOrigin {
 }
 
 #[derive(Clone)]
-pub(crate) struct Started {
-    pub(crate) agent: ManagedAgent,
-    pub(crate) prompt: Option<facade_base::model::message::Message>,
+pub(super) struct Started {
+    pub(super) agent: ManagedAgent,
+    prompt: Option<facade_base::model::message::Message>,
     /// The message that will carry the start's result to its creator.
-    pub(super) result_message: Option<MessageRef>,
-    pub(crate) repeated: bool,
+    result_message: Option<MessageRef>,
+    repeated: bool,
 }
 
 /// The result of a start request, or `None` while it is pending.

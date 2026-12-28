@@ -18,7 +18,7 @@ const SELECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Keys readiness wants pressed, which the actor hands to the typist.
-pub(crate) enum Press {
+pub(super) enum Press {
     /// The tools command, pasted before its startup deadline.
     ToolCommand { text: String, deadline: Instant },
     /// A single key for preparing the tools, with the same deadline.
@@ -28,35 +28,35 @@ pub(crate) enum Press {
 }
 
 /// What one step of a run's start sees.
-pub(crate) struct StartView<'a> {
-    pub(crate) screen: &'a Screen,
+pub(super) struct StartView<'a> {
+    pub(super) screen: &'a Screen,
     /// What the screen shows, as every reader of this step sees it.
-    pub(crate) frame: &'a Frame,
+    pub(super) frame: &'a Frame,
     /// The input as the rule reads the screen now.
-    pub(crate) input: InputState,
+    pub(super) input: InputState,
     /// The CLI works on a turn.
-    pub(crate) works: bool,
+    pub(super) works: bool,
     /// The start's bound; None while the CLI asks a question of its own.
-    pub(crate) start_bound: Option<Instant>,
+    pub(super) start_bound: Option<Instant>,
     /// When the CLI last drew.
-    pub(crate) drawn_at: Option<Instant>,
+    pub(super) drawn_at: Option<Instant>,
     /// The typist still types calls.
-    pub(crate) typing: bool,
+    pub(super) typing: bool,
 }
 
 /// What one step came to.
-pub(crate) struct StartStep {
+pub(super) struct StartStep {
     /// When to look again; the actor also looks whenever the CLI draws.
-    pub(crate) wake: Option<Instant>,
+    pub(super) wake: Option<Instant>,
     /// Readying the tools failed: they stay unavailable until their server connects.
-    pub(crate) tools_not_started: bool,
+    pub(super) tools_not_started: bool,
     /// Facade Framework answered the CLI's startup question.
-    pub(crate) answered: bool,
+    pub(super) answered: bool,
 }
 
 /// What a run's start does first: readying its CLI's tools and answering its startup question when
 /// allowed.
-pub(crate) struct Readiness {
+pub(super) struct Readiness {
     agent_id: String,
     panel: Option<&'static ToolsPanel>,
     question: Option<&'static StartupQuestion>,
@@ -66,7 +66,7 @@ pub(crate) struct Readiness {
 
 impl Readiness {
     /// Keeps the CLI's start instructions for this agent; does not press keys.
-    pub(crate) fn new(cli: Option<&'static Cli>, agent_id: &str) -> Readiness {
+    pub(super) fn new(cli: Option<&'static Cli>, agent_id: &str) -> Readiness {
         let startup = cli.map(reading::startup);
         Readiness {
             agent_id: agent_id.into(),
@@ -80,7 +80,7 @@ impl Readiness {
     /// Readies tools where the CLI was given them and its rule says how. Answers the rule's startup
     /// question only if `allow_auto_answer` is true. `started` is when its process started. Returns
     /// when to look.
-    pub(crate) fn begin(
+    pub(super) fn begin(
         &mut self,
         started: Instant,
         tools: ToolsGiven,
@@ -120,13 +120,13 @@ impl Readiness {
     }
 
     /// The run ended or a resume began: nothing more is pressed.
-    pub(crate) fn end(&mut self) {
+    pub(super) fn end(&mut self) {
         self.tools = None;
         self.answer = None;
     }
 
     /// Takes the next steps at `now`; each key goes through `press`, which says why it cannot be typed.
-    pub(crate) fn step(
+    pub(super) fn step(
         &mut self,
         now: Instant,
         view: &StartView<'_>,
@@ -245,7 +245,7 @@ impl Readiness {
     }
 
     /// Whether keys and calls wait now, `input` being the input as read now.
-    pub(crate) fn holds_input(&self, input: InputState) -> bool {
+    pub(super) fn holds_input(&self, input: InputState) -> bool {
         self.tools.as_ref().is_some_and(|tools| {
             !matches!(tools.phase, ToolPhase::Done)
                 && (!matches!(tools.phase, ToolPhase::Input) || input != InputState::Interaction)
@@ -269,7 +269,7 @@ impl Readiness {
         false
     }
 
-    pub(crate) fn readies_tools(&self) -> bool {
+    pub(super) fn readies_tools(&self) -> bool {
         self.tools
             .as_ref()
             .is_some_and(|tools| !matches!(tools.phase, ToolPhase::Done))
@@ -281,7 +281,7 @@ impl Readiness {
     }
 
     /// Whether anything is under way: the actor steps it each time the CLI draws.
-    pub(crate) fn is_under_way(&self) -> bool {
+    pub(super) fn is_under_way(&self) -> bool {
         self.holds_delivery() || self.answer.is_some()
     }
 }

@@ -21,10 +21,10 @@ struct Waiting {
     answer: Option<oneshot::Sender<Answer>>,
 }
 
-pub(crate) struct Answer {
-    pub(crate) original: MessageRef,
-    pub(crate) reference: MessageRef,
-    pub(crate) text: String,
+pub(super) struct Answer {
+    pub(super) original: MessageRef,
+    pub(super) reference: MessageRef,
+    pub(super) text: String,
 }
 
 /// Lives on the call that sent the original message and removes its entry when that call ends.

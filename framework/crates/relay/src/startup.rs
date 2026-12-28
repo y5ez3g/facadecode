@@ -29,7 +29,7 @@ const MAX_RECORD: u64 = 16 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct Ticket {
-    pub(crate) generation: String,
+    generation: String,
     pid: u32,
     birth: String,
     idle: u64,

@@ -518,7 +518,7 @@ impl ComposerKey {
         }
     }
 
-    pub(super) fn append_text(keys: &mut Vec<Self>, bytes: &[u8]) {
+    fn append_text(keys: &mut Vec<Self>, bytes: &[u8]) {
         let known = bytes.len() <= MAX_INPUT_BYTES
             && bytes
                 .iter()

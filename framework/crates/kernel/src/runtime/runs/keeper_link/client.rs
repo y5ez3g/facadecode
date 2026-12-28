@@ -629,7 +629,7 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
 #[cfg(any(test, feature = "test-support"))]
 impl super::KeeperLink {
     /// Connects a keeper whose end the test holds.
-    pub(crate) async fn connect_test_keeper(
+    pub(in crate::runtime::runs) async fn connect_test_keeper(
         &self,
     ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

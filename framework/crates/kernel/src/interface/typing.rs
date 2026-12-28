@@ -23,15 +23,15 @@ const CLOSER: &str = "\x1b[201~";
 #[serde(default, deny_unknown_fields)]
 pub struct Typing {
     /// The wait before Enter after text typed directly, in milliseconds.
-    pub(crate) enter_ms: u64,
+    enter_ms: u64,
     /// How much longer for each line of that text, in milliseconds.
-    pub(crate) line_ms: u64,
+    line_ms: u64,
     /// What differs on Windows (MSG-33, MSG-34).
     pub windows: ConsoleRule,
 }
 
 impl Typing {
-    pub(crate) fn check(&self) -> Result<(), Wrong> {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
         let windows = &self.windows;
         let console_only = windows.per_char_ms != 0
             || windows.records_above_bmp
@@ -56,7 +56,7 @@ pub struct ConsoleRule {
     pub mode: WindowsMode,
     /// Whether to remove all trailing whitespace from a message if that whitespace includes a line
     /// break (MSG-33).
-    pub(crate) drop_final_breaks: bool,
+    drop_final_breaks: bool,
     /// The wait before Enter for each UTF-16 code unit of the text typed, in milliseconds.
     pub per_char_ms: u64,
     /// Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them

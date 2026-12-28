@@ -49,9 +49,9 @@ use keeper_link::KeeperLink;
 use preparation::Preparation;
 use registry::{RecordedExit, RunRegistry};
 
-pub(crate) use keeper_link::{KeeperOnly, Reservation};
+pub(super) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
-pub(crate) use preparation::{FirstRead, Follower, SessionReport};
+pub(super) use preparation::{FirstRead, Follower, SessionReport};
 pub use preparation::{ProgramRequest, ResolvedProgram};
 
 /// How long to wait for the keeper to become ready or for a run to finish starting.
@@ -77,29 +77,29 @@ pub struct RunRequest<'a> {
 }
 
 /// Takes a run's first exit. Made before the run starts, and called with no lock held.
-pub(crate) type ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>;
+pub(super) type ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>;
 
 /// A run's exit as its agent's actor takes it.
 #[derive(Clone)]
-pub(crate) struct RunExit {
+pub(super) struct RunExit {
     /// The agent's number for the run that ended.
-    pub(crate) run: u64,
-    pub(crate) exit: ProcessExit,
+    pub(super) run: u64,
+    pub(super) exit: ProcessExit,
     /// A stop ended the run.
-    pub(crate) stopped: bool,
+    pub(super) stopped: bool,
     /// Who asked for the stop, where known (LIFE-15).
-    pub(crate) stopped_by: Option<Stopper>,
+    pub(super) stopped_by: Option<Stopper>,
 }
 
 /// A keeper acknowledgment tied to the exact run that it was asked to stop.
-pub(crate) struct StopAccepted {
-    pub(crate) id: String,
-    pub(crate) run: u64,
-    pub(crate) caller: Option<Stopper>,
+pub(super) struct StopAccepted {
+    id: String,
+    run: u64,
+    caller: Option<Stopper>,
 }
 
 /// What the keeper reports.
-pub(crate) enum RunEvent {
+pub(super) enum RunEvent {
     /// Ordered with the keeper's exit frames on the same connection.
     StopAccepted(StopAccepted),
     /// The keeper reported a run's exit.
@@ -107,15 +107,15 @@ pub(crate) enum RunEvent {
 }
 
 /// A run ready for the keeper.
-pub(crate) struct PreparedRun {
+pub(super) struct PreparedRun {
     /// The keeper's command line, including arguments private to this run.
     launch: LaunchCommand,
     /// The running platform's display command with injected credentials removed.
-    pub(crate) launch_command: Option<String>,
+    pub(super) launch_command: Option<String>,
     env: BTreeMap<String, String>,
     /// The CLI reports its session to its run folder.
-    pub(crate) captures: bool,
-    pub(crate) tools: ToolsGiven,
+    pub(super) captures: bool,
+    pub(super) tools: ToolsGiven,
     /// Whether the launch plan uses a shared project entry for tools. The driver may still need to
     /// add the entry.
     shares_tools: bool,
@@ -129,7 +129,7 @@ pub(crate) struct PreparedRun {
 #[cfg(any(test, feature = "test-support"))]
 impl PreparedRun {
     /// A run that a test starts on a terminal of its own.
-    pub(crate) fn of_test(tools: ToolsGiven) -> PreparedRun {
+    pub(super) fn of_test(tools: ToolsGiven) -> PreparedRun {
         PreparedRun {
             launch: LaunchCommand::from_words(Vec::new(), String::new()),
             launch_command: None,
@@ -147,7 +147,7 @@ impl PreparedRun {
 /// How a run's CLI was given Facade Framework's tools.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ToolsGiven {
+pub(super) enum ToolsGiven {
     /// Not given: the CLI has no rule, or its rule gives none.
     #[default]
     NotInjected,
@@ -158,11 +158,11 @@ pub(crate) enum ToolsGiven {
 }
 
 /// A run the keeper started.
-pub(crate) struct StartedRun {
-    pub(crate) process: ProcessIdentity,
+pub(super) struct StartedRun {
+    pub(super) process: ProcessIdentity,
     /// The terminal's master side; the runs keep a copy.
-    pub(crate) master: PtyMaster,
-    pub(crate) credential_digest: Option<[u8; 32]>,
+    pub(super) master: PtyMaster,
+    pub(super) credential_digest: Option<[u8; 32]>,
 }
 
 /// The verifier saved with a run, tied to the process it was saved for.
@@ -214,7 +214,7 @@ pub struct RunIdentity {
 }
 
 /// The keeper found at daemon startup.
-pub(crate) enum FoundKeeper {
+pub(super) enum FoundKeeper {
     Absent,
     /// A keeper accepted this daemon: its build and the runs it holds.
     Connected {
@@ -224,7 +224,7 @@ pub(crate) enum FoundKeeper {
 }
 
 /// The runs and the keeper behind them.
-pub(crate) struct Runs {
+pub(super) struct Runs {
     registry: Arc<RunRegistry>,
     link: Arc<KeeperLink>,
     preparation: Preparation,
@@ -233,7 +233,7 @@ pub(crate) struct Runs {
 impl Runs {
     /// The runs of the Facade home `home`, and what the keeper reports of them, for
     /// [`Runs::confirm_stop`] and [`Runs::record_exit`].
-    pub(crate) fn new(
+    pub(super) fn new(
         home: &Path,
         held: Arc<HeldPrograms>,
     ) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
@@ -248,7 +248,7 @@ impl Runs {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) async fn connect_test_keeper(
+    pub(super) async fn connect_test_keeper(
         &self,
     ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
         self.link.connect_test_keeper().await
@@ -256,7 +256,7 @@ impl Runs {
 
     /// Run `number` of agent `id` on a test's terminal, as though the keeper had just started it.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn start_on(
+    pub(super) fn start_on(
         &self,
         id: &str,
         number: u64,
@@ -267,7 +267,7 @@ impl Runs {
     }
 
     /// Finds the keeper that started this daemon, waiting up to 10 seconds for it to accept.
-    pub(crate) async fn find_keeper_at_startup(
+    pub(super) async fn find_keeper_at_startup(
         &self,
         startup: &facade_base::startup::DaemonProgress,
     ) -> anyhow::Result<FoundKeeper> {
@@ -276,23 +276,23 @@ impl Runs {
 
     /// Keeps the keeper link for the daemon's life, in a task of its own: hands the startup
     /// keeper every terminal it lacks first.
-    pub(crate) fn serve_keeper(&self) {
+    pub(super) fn serve_keeper(&self) {
         self.link.serve();
     }
 
     /// Counts a start from now until its run is registered or it fails; the keeper link counts as
     /// busy meanwhile.
-    pub(crate) fn reserve_start(&self) -> Reservation {
+    pub(super) fn reserve_start(&self) -> Reservation {
         self.link.reserve_start()
     }
 
     /// Takes out of `env` what a run of any CLI added for itself (START-57). Blocking.
-    pub(crate) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
+    pub(super) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
         self.preparation.restore_environment(env);
     }
 
     /// The environment that a launch by agent `id` starts with (START-41, START-57). Blocking.
-    pub(crate) fn environment_for_child(
+    pub(super) fn environment_for_child(
         &self,
         id: &str,
     ) -> Result<BTreeMap<String, String>, EnvironmentError> {
@@ -303,7 +303,7 @@ impl Runs {
     }
 
     /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
-    pub(crate) fn resolve(
+    pub(super) fn resolve(
         &self,
         request: ProgramRequest<'_>,
         command: Vec<String>,
@@ -314,7 +314,7 @@ impl Runs {
 
     /// Which session a resume of agent `id` continues, of the one that its record holds.
     /// `last_command` started the agent's last run. Blocking.
-    pub(crate) fn session_to_resume<'a>(
+    pub(super) fn session_to_resume<'a>(
         &self,
         id: &str,
         request: &RunRequest<'a>,
@@ -325,7 +325,7 @@ impl Runs {
 
     /// Composes the command line, environment and files of a run of agent `id`, with its private
     /// relay. Writes nothing. Blocking.
-    pub(crate) fn prepare(
+    pub(super) fn prepare(
         &self,
         id: &str,
         request: &RunRequest<'_>,
@@ -336,7 +336,7 @@ impl Runs {
     /// Writes the files prepared from `request` for the new run of agent `id`. Updates shared
     /// project entries first, then replaces the previous run folder, if any. If the driver cannot
     /// add the entry that provides the tools, the run starts without them. This call blocks.
-    pub(crate) fn write_files(
+    pub(super) fn write_files(
         &self,
         id: &str,
         request: &RunRequest<'_>,
@@ -355,7 +355,7 @@ impl Runs {
     /// Takes back what [`Runs::write_files`] wrote for a run that did not start: its entries in the
     /// project's files, and the folder of an agent's `first` run. The folder of a resume keeps its
     /// session and launch notes, as its agent can be resumed again. Blocking.
-    pub(crate) fn take_back_files(&self, id: &str, first: bool) {
+    pub(super) fn take_back_files(&self, id: &str, first: bool) {
         self.preparation.release_project_files(id);
         if first {
             self.preparation.remove_folders(id);
@@ -366,13 +366,13 @@ impl Runs {
 
     /// Deletes the files that only the running CLI needed, now that agent `id`'s run is over
     /// (START-55, START-56). Blocking.
-    pub(crate) fn retire_files(&self, id: &str) {
+    pub(super) fn retire_files(&self, id: &str) {
         self.preparation.retire_run_files(id);
     }
 
     /// Has the keeper start run `number` of agent `id`, whose files are written, and registers it
     /// before returning. An exit reported meanwhile goes to `sink`.
-    pub(crate) async fn start(
+    pub(super) async fn start(
         &self,
         reservation: Reservation,
         id: &str,
@@ -402,18 +402,18 @@ impl Runs {
     }
 
     /// Run `number` of agent `id` is saved, installed and listed: its credential counts now.
-    pub(crate) fn installed(&self, id: &str, number: u64) {
+    pub(super) fn installed(&self, id: &str, number: u64) {
         self.registry.installed(id, number);
     }
 
     /// Whether an installed run that ended is still held, its exit being saved or its last output
     /// read.
-    pub(crate) fn holds_ended(&self) -> bool {
+    pub(super) fn holds_ended(&self) -> bool {
         self.registry.holds_ended()
     }
 
     /// Verifies a relay credential, waiting for its run to be installed if it is starting.
-    pub(crate) async fn verify_credential(
+    pub(super) async fn verify_credential(
         &self,
         credential: &str,
     ) -> Result<Option<RunIdentity>, ErrorBody> {
@@ -424,13 +424,13 @@ impl Runs {
 
     /// Waits up to 10 seconds in total for runs already starting. Stops waiting for a run when its
     /// agent is listed, its start fails or is canceled, or the run ends.
-    pub(crate) async fn starts_settled(&self) {
+    pub(super) async fn starts_settled(&self) {
         self.registry.starts_settled(READY_WAIT).await;
     }
 
     /// Asks the keeper to stop agent `id`'s run, waiting up to 10 seconds for a ready keeper.
     /// Returns whether it was still running.
-    pub(crate) async fn stop(
+    pub(super) async fn stop(
         &self,
         id: &str,
         run: u64,
@@ -441,20 +441,20 @@ impl Runs {
     }
 
     /// Whether the keeper could still be stopping this generation, including after a lost reply.
-    pub(crate) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
+    pub(super) fn stop_in_progress(&self, id: &str, run: u64) -> bool {
         self.registry.stop_in_progress(id, run)
     }
 
-    pub(crate) fn confirm_stop(&self, stop: StopAccepted) {
+    pub(super) fn confirm_stop(&self, stop: StopAccepted) {
         self.registry.confirm_stop(stop);
     }
 
-    pub(crate) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
+    pub(super) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
         self.link.creator_stopped(id, recovered)
     }
 
     /// Records a run's first exit and hands it to the run's [`ExitSink`] once no lock is held.
-    pub(crate) fn record_exit(&self, id: &str, exit: ProcessExit) {
+    pub(super) fn record_exit(&self, id: &str, exit: ProcessExit) {
         match self.registry.record_exit(id, exit) {
             RecordedExit::Unknown => facade_base::log::write(
                 "daemon",
@@ -470,7 +470,7 @@ impl Runs {
 
     /// Waits for the kernel to release the previous run of agent `id`, including its claim on the
     /// project files. Returns `false` if the run is still held at `deadline`.
-    pub(crate) async fn ended_run_released(
+    pub(super) async fn ended_run_released(
         &self,
         id: &str,
         deadline: tokio::time::Instant,
@@ -481,7 +481,7 @@ impl Runs {
     /// Releases the run of agent `id` once its exit has been saved and its output drained. Releases
     /// the run's claim on the project files first so the next run can use them as soon as it
     /// starts. Returns `true` if a run was released.
-    pub(crate) fn release(&self, id: &str) -> bool {
+    pub(super) fn release(&self, id: &str) -> bool {
         if !self.registry.has_ended(id) {
             return false;
         }
@@ -490,12 +490,12 @@ impl Runs {
     }
 
     /// Stops a run whose agent could not be listed or saved; it goes with its exit.
-    pub(crate) fn abandon(&self, id: &str) {
+    pub(super) fn abandon(&self, id: &str) {
         self.link.abandon(id);
     }
 
     /// Agent `id` was removed: its run is let go of now if it ended, else when it ends.
-    pub(crate) fn remove(&self, id: &str) {
+    pub(super) fn remove(&self, id: &str) {
         self.registry.remove(id);
         self.release(id);
     }
@@ -503,7 +503,7 @@ impl Runs {
     /// Returns the session ID that the CLI reports for agent `id`, or `None` if the report
     /// indicates that there is no saved session. Returns `recorded` if the report is missing or
     /// unreadable.
-    pub(crate) async fn current_session(
+    pub(super) async fn current_session(
         &self,
         id: &str,
         recorded: Option<String>,
@@ -512,28 +512,28 @@ impl Runs {
     }
 
     /// Returns the launch notes from the current run's private folder.
-    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+    pub(super) async fn launch_notes(&self, id: &str) -> Vec<String> {
         self.preparation.launch_notes(id).await
     }
 
     /// Finds the current run's session report path. Blocking.
-    pub(crate) fn session_report_path(&self, id: &str) -> Option<PathBuf> {
+    pub(super) fn session_report_path(&self, id: &str) -> Option<PathBuf> {
         self.preparation.session_report_path(id)
     }
 
     /// Whether agent `id`'s CLI reports its session to its run folder.
-    pub(crate) fn captures(&self, id: &str) -> bool {
+    pub(super) fn captures(&self, id: &str) -> bool {
         self.preparation.captures(id)
     }
 
     /// Deletes agent `id`'s run folders.
-    pub(crate) fn remove_folders(&self, id: &str) {
+    pub(super) fn remove_folders(&self, id: &str) {
         self.preparation.remove_folders(id);
     }
 
     /// The environment agent `id`'s running CLI started with. `Ok(None)` where it is not running;
     /// an error where the system will not say. Blocking.
-    pub(crate) fn environment_of(
+    pub(super) fn environment_of(
         &self,
         id: &str,
     ) -> std::io::Result<Option<BTreeMap<String, String>>> {
@@ -545,27 +545,27 @@ impl Runs {
 
     /// Whether a registered run, a pending start, keeper startup or a handover to the keeper
     /// prevents an idle exit.
-    pub(crate) fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         self.link.busy()
     }
 
     /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
-    pub(crate) fn unreadable_record(&self) -> Option<String> {
+    pub(super) fn unreadable_record(&self) -> Option<String> {
         self.registry.unreadable_record()
     }
 
     /// The keeper's process ID and build.
-    pub(crate) fn keeper_info(&self) -> Option<KeeperInfo> {
+    pub(super) fn keeper_info(&self) -> Option<KeeperInfo> {
         self.link.keeper_info()
     }
 
     /// The selected API version of the last keeper to reconcile with this daemon.
-    pub(crate) fn keeper_api_version(&self) -> Option<ApiVersion> {
+    pub(super) fn keeper_api_version(&self) -> Option<ApiVersion> {
         self.link.keeper_api_version()
     }
 
     /// Recovery: takes back from the startup keeper the terminal of a run it holds.
-    pub(crate) async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
+    pub(super) async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
         self.link.take_back(held).await
     }
 
@@ -575,7 +575,7 @@ impl Runs {
         clippy::too_many_arguments,
         reason = "Recovery needs keeper, terminal and agent data"
     )]
-    pub(crate) fn register_recovered(
+    pub(super) fn register_recovered(
         &self,
         held: &HeldAgent,
         master: &PtyMaster,
@@ -597,7 +597,7 @@ impl Runs {
     }
 
     /// Restores the saved verifier only for the active run recovered from this keeper entry.
-    pub(crate) fn restore_credential(
+    pub(super) fn restore_credential(
         &self,
         held: &HeldAgent,
         number: u64,
@@ -608,7 +608,7 @@ impl Runs {
 
     /// Recovery: a run only the keeper holds is held as it is where its record cannot be read, and
     /// stopped where it has none.
-    pub(crate) async fn take_keeper_only(
+    pub(super) async fn take_keeper_only(
         &self,
         held: HeldAgent,
         record: KeeperOnly,
@@ -617,13 +617,13 @@ impl Runs {
     }
 
     /// Recovery: deletes the run folders of agents not in `kept`. Blocking.
-    pub(crate) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
+    pub(super) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
         self.preparation.delete_folders_without_records(kept);
     }
 
     /// For each CLI and project folder in `known`, removes any shared entries that no recovered run
     /// of that CLI uses in that folder. This call blocks.
-    pub(crate) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
+    pub(super) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
         self.preparation.release_unused_project_files(known);
     }
 }

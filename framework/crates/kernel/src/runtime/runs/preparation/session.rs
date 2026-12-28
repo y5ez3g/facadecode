@@ -66,13 +66,13 @@ pub(super) fn to_resume<'a>(
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as
 /// recovery does, having read the file already.
-pub(crate) enum FirstRead {
+pub(in crate::runtime) enum FirstRead {
     Now,
     AfterOutput,
 }
 
 /// What a run's CLI reports of its session.
-pub(crate) enum SessionReport {
+pub(in crate::runtime) enum SessionReport {
     /// Another session than the one saved, or none any more: to be saved.
     New(Option<String>),
     /// The saved session, for the first time in this run, as a resume does.
@@ -80,7 +80,7 @@ pub(crate) enum SessionReport {
 }
 
 /// Follows one run's session until the run ends.
-pub(crate) struct Follower {
+pub(in crate::runtime) struct Follower {
     ended: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
@@ -88,7 +88,7 @@ pub(crate) struct Follower {
 impl Follower {
     /// Follows the session file of agent `id`'s run. `saved` is the session its record holds.
     /// `output` marks the run's output. `report` says whether a report is saved.
-    pub(crate) fn start<R, F>(
+    pub(in crate::runtime) fn start<R, F>(
         id: String,
         file: PathBuf,
         saved: Option<String>,
@@ -106,12 +106,12 @@ impl Follower {
     }
 
     /// The run ended: its session is read a last time.
-    pub(crate) fn run_ended(&self) {
+    pub(in crate::runtime) fn run_ended(&self) {
         self.ended.send_replace(true);
     }
 
     /// Waits for that last read, and for its report.
-    pub(crate) async fn finished(self) {
+    pub(in crate::runtime) async fn finished(self) {
         let _ = self.task.await;
     }
 }

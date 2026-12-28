@@ -33,16 +33,16 @@ pub struct LaunchRule {
     #[serde(default)]
     pub args: Vec<String>,
     /// How the CLI reads its arguments (SET-11).
-    pub(crate) arguments: ArgsGrammar,
+    pub(super) arguments: ArgsGrammar,
     /// The arguments that give the CLI a model and an effort (SET-12).
     #[serde(default)]
-    pub(crate) choices: Choices,
+    pub(super) choices: Choices,
     /// What YOLO adds to a launch.
     #[serde(default)]
-    pub(crate) yolo: YoloRule,
+    yolo: YoloRule,
     /// The environment variables the CLI reads or a run sets.
     #[serde(default)]
-    pub(crate) env: EnvironmentRule,
+    pub(super) env: EnvironmentRule,
 }
 
 /// What YOLO adds to a launch.
@@ -51,10 +51,10 @@ pub struct LaunchRule {
 pub struct YoloRule {
     /// For every run with YOLO on.
     #[serde(default)]
-    pub(crate) work: RunOptions,
+    work: RunOptions,
     /// For an unattended start with YOLO on.
     #[serde(default)]
-    pub(crate) startup: RunOptions,
+    startup: RunOptions,
 }
 
 /// Arguments that a YOLO control adds to a launch.
@@ -63,11 +63,11 @@ pub struct YoloRule {
 pub struct RunOptions {
     /// The arguments to add.
     #[serde(default)]
-    pub(crate) args: Vec<String>,
+    args: Vec<String>,
 }
 
 impl LaunchRule {
-    pub(crate) fn check(&self) -> Result<(), Wrong> {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
         for (field, args) in [
             ("args", &self.args),
             ("yolo.work.args", &self.yolo.work.args),

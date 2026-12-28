@@ -64,7 +64,7 @@ impl Watch {
     }
 
     /// When the rows will have been still for 200 ms, which count from the typist's last write.
-    pub(super) fn quiet_at(&self) -> Option<Instant> {
+    fn quiet_at(&self) -> Option<Instant> {
         let since = self.now().map(|now| now.since);
         since.max(self.wrote).map(|since| since + QUIET)
     }

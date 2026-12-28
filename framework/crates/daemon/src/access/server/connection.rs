@@ -117,7 +117,7 @@ struct CancellableCall {
 
 pub(super) struct Connection<S: Service> {
     pub(super) service: Arc<S>,
-    pub(super) peer: Arc<Peer>,
+    peer: Arc<Peer>,
     pub(super) outbox: Outbox,
     pub(super) peer_pid: Option<u32>,
     client: Option<Arc<Client>>,
@@ -133,9 +133,9 @@ pub(super) struct Connection<S: Service> {
     shell_attach: Option<ShellAttach>,
     writer: AbortHandle,
     /// Told when the client answers `closing`.
-    pub(super) answered: Arc<Notify>,
+    answered: Arc<Notify>,
     /// Tells the client `closing` once a newer Facade Framework takes over.
-    pub(super) teller: Option<JoinHandle<()>>,
+    teller: Option<JoinHandle<()>>,
 }
 
 /// What a request leaves the connection to do.
@@ -776,7 +776,7 @@ impl<S: Service> Connection<S> {
 
     /// Once a newer Facade Framework takes over, tells the client `closing`. What it sent before answering,
     /// or within 0.2 seconds, still runs; then its reading ends.
-    pub(super) fn tell_closing(&self) -> JoinHandle<()> {
+    fn tell_closing(&self) -> JoinHandle<()> {
         let mut closing = self.service.closing();
         let (outbox, peer, answered) = (
             self.outbox.clone(),

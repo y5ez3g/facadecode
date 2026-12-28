@@ -4,7 +4,7 @@ use facade_base::address::full_machine_id;
 use facade_base::address::short_machine_id;
 use facade_base::api_v1::daemon::{AdvertiseParams, ConnectionState, MachineInfo, MachineState};
 
-pub(in crate::network) fn encode(mut machines: Vec<MachineInfo>) -> AdvertiseParams {
+pub(super) fn encode(mut machines: Vec<MachineInfo>) -> AdvertiseParams {
     for row in &mut machines {
         strip_ssh(row);
     }

@@ -20,7 +20,7 @@ pub(super) enum KeyEcho {
 }
 
 pub(super) struct HeldInput {
-    pub(super) came: Instant,
+    came: Instant,
     pub(super) input: Input,
     startup_menu_keys: bool,
 }

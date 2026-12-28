@@ -11,7 +11,7 @@ use facade_screen::{Screen, ScreenView, VisibleCell};
 static STORAGE: Mutex<Vec<ScreenView>> = Mutex::new(Vec::new());
 
 /// Releases the row storage after all managed runs have settled.
-pub(crate) fn release_view_storage() {
+pub(in crate::runtime) fn release_view_storage() {
     let idle = std::mem::take(&mut *STORAGE.lock().unwrap());
     drop(idle);
 }

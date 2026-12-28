@@ -16,7 +16,7 @@ const KEPT: [&str; 3] = [SESSION_FILE, LAUNCH_NOTES, ENTRY_REFUSED];
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
-pub(crate) struct RunFiles {
+pub(in crate::runtime::runs) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,

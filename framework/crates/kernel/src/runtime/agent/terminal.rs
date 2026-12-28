@@ -10,7 +10,7 @@ use facade_base::terminal::{PtyIo, PtyMaster, WriteCheck, WriteObservation};
 use tokio::time::Instant;
 
 /// The most bytes one read takes from the terminal.
-pub(crate) const MAX_READ_BYTES: usize = 64 * 1024;
+pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
 const MAX_WRITE_BYTES: usize = 64 * 1024;
 
 // MSG-33. No split inside a UTF-8 character. Leave room for the final paste
@@ -27,7 +27,7 @@ fn chunk(bytes: &[u8]) -> &[u8] {
 }
 
 /// What the terminal did while the actor waited on it.
-pub(crate) enum TerminalEvent {
+pub(super) enum TerminalEvent {
     /// Output arrived; `Terminal::output` holds it.
     Read,
     /// The CLI side closed: nothing more to read.
@@ -47,7 +47,7 @@ pub(crate) enum TerminalEvent {
 }
 
 /// What `Terminal::ready` waits for.
-pub(crate) enum TerminalWait {
+pub(super) enum TerminalWait {
     ReadAndWrite,
     WriteOnly,
 }
@@ -163,7 +163,7 @@ enum IoReady {
 }
 
 /// An agent's terminal and the input waiting for it. Owned by its actor, without locks.
-pub(crate) struct Terminal {
+pub(super) struct Terminal {
     /// None between runs and once the run's output ended.
     master: Option<PtyIo>,
     /// MSG-37. Unissued paste bytes have priority over later keys but need a fresh check.
@@ -193,7 +193,7 @@ pub(crate) struct Terminal {
 
 impl Terminal {
     /// The terminal of `master`; none for an agent whose terminal closed.
-    pub(crate) fn new(master: Option<PtyMaster>) -> anyhow::Result<Terminal> {
+    pub(super) fn new(master: Option<PtyMaster>) -> anyhow::Result<Terminal> {
         let mut terminal = Self {
             master: None,
             tail: VecDeque::new(),
@@ -221,7 +221,7 @@ impl Terminal {
     }
 
     /// Takes a resumed run's master in place of none, without waiting or taking locks.
-    pub(crate) fn install(&mut self, master: PtyMaster) -> anyhow::Result<()> {
+    pub(super) fn install(&mut self, master: PtyMaster) -> anyhow::Result<()> {
         self.master = Some(PtyIo::new(master)?);
         self.received = 0;
         self.output_read = 0;
@@ -234,7 +234,7 @@ impl Terminal {
     }
 
     /// Lets go of the master and the run's input observations on failure or before a resume.
-    pub(crate) fn detach(&mut self) {
+    pub(super) fn detach(&mut self) {
         self.close_io();
         self.output_read = 0;
         self.clear();
@@ -472,7 +472,7 @@ impl Terminal {
 
     /// Waits until output can be read (only with `ReadAndWrite`) or queued input can be written, and does one of them.
     /// Pending forever with nothing to do. Safe to cancel in `select!`.
-    pub(crate) async fn ready(&mut self, wait: TerminalWait) -> TerminalEvent {
+    pub(super) async fn ready(&mut self, wait: TerminalWait) -> TerminalEvent {
         let read = matches!(wait, TerminalWait::ReadAndWrite);
         loop {
             let read_size = self.read_limit();
@@ -718,7 +718,7 @@ impl Terminal {
     }
 
     /// One read that does not wait: how many bytes it brought, or None when nothing is there or the terminal closed.
-    pub(crate) fn read_now(&mut self) -> Option<usize> {
+    pub(super) fn read_now(&mut self) -> Option<usize> {
         self.try_read_now(MAX_READ_BYTES).ok().flatten()
     }
 
@@ -772,7 +772,7 @@ impl Terminal {
 
     /// Leaves no read under way; output not read stays for the next reader. A failure lets go of
     /// the master, as a failed read does. Nothing with no master.
-    pub(crate) async fn stop_reading(&mut self) {
+    pub(super) async fn stop_reading(&mut self) {
         if let Some(master) = self.master.as_mut()
             && master.stop_reading().await.is_err()
         {
@@ -782,7 +782,7 @@ impl Terminal {
 
     /// Lets go of the terminal's signal pipe ahead of a stop; reading and writing go on. Nothing
     /// with no master.
-    pub(crate) fn let_go_before_stop(&mut self) {
+    pub(super) fn let_go_before_stop(&mut self) {
         if let Some(master) = &mut self.master {
             master.let_go_before_stop();
         }
@@ -798,17 +798,17 @@ impl Terminal {
     }
 
     /// What the last `TerminalEvent::Read` or `read_now` brought.
-    pub(crate) fn output(&self) -> &[u8] {
+    pub(super) fn output(&self) -> &[u8] {
         &self.buffer[..self.received]
     }
 
     /// Whether there is a master.
-    pub(crate) fn is_open(&self) -> bool {
+    pub(super) fn is_open(&self) -> bool {
         self.master.is_some()
     }
 
     /// Whether nothing more can be read: no master.
-    pub(crate) fn is_closed(&self) -> bool {
+    pub(super) fn is_closed(&self) -> bool {
         !self.is_open()
     }
 
@@ -818,12 +818,12 @@ impl Terminal {
     }
 
     #[cfg(test)]
-    pub(super) fn push(&mut self, bytes: &[u8]) {
+    fn push(&mut self, bytes: &[u8]) {
         self.push_input(bytes);
     }
 
     /// Drops the queued input, but for what a write under way was given.
-    pub(crate) fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.tail.clear();
         self.tail_read_through = None;
         self.input.truncate(self.writing);
@@ -835,7 +835,7 @@ impl Terminal {
     }
 
     /// Bytes queued and not yet written.
-    pub(crate) fn queued(&self) -> usize {
+    pub(super) fn queued(&self) -> usize {
         self.input.len() + self.tail.len()
     }
 
@@ -855,13 +855,13 @@ impl Terminal {
     }
 
     /// The input queue position.
-    pub(crate) fn input_through(&self) -> u64 {
+    pub(super) fn input_through(&self) -> u64 {
         self.sent
     }
 
     /// Bytes physically written since the actor started, including earlier runs.
     #[cfg(test)]
-    pub(crate) fn written(&self) -> u64 {
+    pub(super) fn written(&self) -> u64 {
         self.written
     }
 
@@ -873,12 +873,12 @@ impl Terminal {
     }
 
     /// When input was last written.
-    pub(crate) fn written_at(&self) -> Option<Instant> {
+    pub(super) fn written_at(&self) -> Option<Instant> {
         self.last_write
     }
 
     /// Establish an output boundary when the write that starts a paste is issued.
-    pub(crate) fn observe_paste_from(&mut self, first: u64) {
+    fn observe_paste_from(&mut self, first: u64) {
         debug_assert!(first > self.sent);
         self.delivery_write = None;
         self.paste = Some(OutputBoundary {
@@ -888,7 +888,7 @@ impl Terminal {
     }
 
     /// Establish an output boundary when the write that includes the pending Enter is issued.
-    pub(crate) fn observe_output_after(&mut self, through: u64) {
+    pub(super) fn observe_output_after(&mut self, through: u64) {
         debug_assert!(through > self.sent);
         self.submissions.push_back(SubmissionOrder {
             enter: OutputBoundary {
@@ -900,7 +900,7 @@ impl Terminal {
     }
 
     /// Tracks the last byte of the typist's submission or erase using the same write issue sample.
-    pub(crate) fn observe_delivery_write(&mut self, through: u64) {
+    fn observe_delivery_write(&mut self, through: u64) {
         debug_assert!(through > self.sent);
         self.delivery_write = Some(SubmissionOrder {
             enter: OutputBoundary {
@@ -911,22 +911,22 @@ impl Terminal {
         });
     }
 
-    pub(crate) fn stop_observing_delivery(&mut self) {
+    pub(super) fn stop_observing_delivery(&mut self) {
         self.delivery_write = None;
     }
 
-    pub(crate) fn observes_delivery_write(&self) -> bool {
+    pub(super) fn observes_delivery_write(&self) -> bool {
         self.delivery_write.is_some()
     }
 
-    pub(crate) fn output_follows_delivery_write(&self) -> bool {
+    pub(super) fn output_follows_delivery_write(&self) -> bool {
         self.delivery_write
             .as_ref()
             .is_some_and(|delivery| self.latest_output_follows(&delivery.enter))
     }
 
     /// Whether the frame is after the automatic write and before the first following edit.
-    pub(crate) fn delivery_frame_precedes_edit(&self, frame: u64) -> bool {
+    pub(super) fn delivery_frame_precedes_edit(&self, frame: u64) -> bool {
         self.delivery_write.as_ref().is_some_and(|delivery| {
             delivery.enter.before.is_some_and(|before| frame > before)
                 && delivery
@@ -944,12 +944,12 @@ impl Terminal {
             .chain(self.delivery_write.iter_mut())
     }
 
-    pub(crate) fn stop_observing_submission(&mut self) {
+    fn stop_observing_submission(&mut self) {
         self.submissions.clear();
     }
 
     /// The oldest submitted Enter's eligible output has been considered.
-    pub(crate) fn finish_observing_submission(&mut self, through: u64) {
+    pub(super) fn finish_observing_submission(&mut self, through: u64) {
         let done = self.submissions.pop_front();
         debug_assert!(done.is_none_or(|submission| submission.enter.input == through));
     }
@@ -1045,7 +1045,7 @@ impl Terminal {
     }
 
     /// Keeps the prefix already readable at the first following edit's actual write issue.
-    pub(crate) fn observe_following_edit(&mut self, first: u64, provisional: bool) {
+    pub(super) fn observe_following_edit(&mut self, first: u64, provisional: bool) {
         debug_assert!(first > self.sent);
         for submission in self.awaiting_following_edit() {
             submission.following_edit.get_or_insert(FollowingEdit {
@@ -1059,7 +1059,7 @@ impl Terminal {
     }
 
     /// The pending sequence was classified as a key, including a standalone Escape.
-    pub(crate) fn confirm_following_edit(&mut self) {
+    pub(super) fn confirm_following_edit(&mut self) {
         for edit in self
             .awaiting_following_edit()
             .filter_map(|order| order.following_edit.as_mut())
@@ -1069,20 +1069,20 @@ impl Terminal {
     }
 
     /// The pending sequence was a report. Any subsequent edit gets its own boundary.
-    pub(crate) fn forget_provisional_edit(&mut self) {
+    pub(super) fn forget_provisional_edit(&mut self) {
         for submission in self.awaiting_following_edit() {
             submission.following_edit.take_if(|edit| edit.provisional);
         }
     }
 
-    pub(crate) fn next_edit_is_provisional(&self) -> bool {
+    pub(super) fn next_edit_is_provisional(&self) -> bool {
         self.submissions
             .front()
             .and_then(|s| s.following_edit.as_ref())
             .is_some_and(|edit| edit.provisional)
     }
 
-    pub(crate) fn output_before_following_edit(&self) -> Option<u64> {
+    pub(super) fn output_before_following_edit(&self) -> Option<u64> {
         self.submissions
             .front()?
             .following_edit
@@ -1100,7 +1100,7 @@ impl Terminal {
     }
 
     /// Whether the latest read is on this side of the active paste's write.
-    pub(crate) fn output_follows_paste(&self) -> bool {
+    pub(super) fn output_follows_paste(&self) -> bool {
         self.output_follows_paste_at(self.output_read_start())
     }
 
@@ -1119,20 +1119,20 @@ impl Terminal {
     }
 
     /// Whether the latest read lacks proof it follows the issue of the tracked Enter.
-    pub(crate) fn output_precedes_submission(&self) -> bool {
+    pub(super) fn output_precedes_submission(&self) -> bool {
         self.submissions
             .back()
             .is_some_and(|submission| !self.latest_output_follows(&submission.enter))
     }
 
-    pub(crate) fn output_follows_first_submission(&self) -> bool {
+    pub(super) fn output_follows_first_submission(&self) -> bool {
         self.submissions
             .front()
             .is_some_and(|submission| self.latest_output_follows(&submission.enter))
     }
 
     /// A draft drawn between two Enters can be evidence for the later one.
-    pub(crate) fn output_between_submissions(&self) -> bool {
+    pub(super) fn output_between_submissions(&self) -> bool {
         let Some(first) = self.submissions.front() else {
             return false;
         };
@@ -1149,7 +1149,7 @@ impl Terminal {
     }
 
     /// Marks an unfinished frame when this read starts just past a tracked write's output prefix.
-    pub(crate) fn read_starts_after_write(&self) -> bool {
+    pub(super) fn read_starts_after_write(&self) -> bool {
         let start = self.output_read_start();
         self.submissions
             .iter()
@@ -1157,12 +1157,12 @@ impl Terminal {
             .any(|s| s.enter.before == Some(start))
     }
 
-    pub(crate) fn output_position(&self) -> u64 {
+    pub(super) fn output_position(&self) -> u64 {
         self.output_read
     }
 
     /// Whether the observed frame followed the issue of this Enter's write.
-    pub(crate) fn submission_issued_before(&self, through: u64, frame: u64) -> bool {
+    pub(super) fn submission_issued_before(&self, through: u64, frame: u64) -> bool {
         self.submissions.front().is_some_and(|submission| {
             let enter = &submission.enter;
             enter.input == through && enter.before.is_some_and(|before| frame > before)
@@ -1170,7 +1170,7 @@ impl Terminal {
     }
 
     /// Sets the terminal's size immediately; nothing without a master. Takes no locks.
-    pub(crate) fn set_size(&mut self, cols: u16, rows: u16) {
+    pub(super) fn set_size(&mut self, cols: u16, rows: u16) {
         if let Some(master) = &self.master {
             master.set_size(cols, rows);
         }

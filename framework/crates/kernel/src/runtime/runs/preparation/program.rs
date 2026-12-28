@@ -138,7 +138,7 @@ fn answer(
 
 impl ResolvedProgram {
     /// The built-in CLI it runs. None for a custom program.
-    pub(crate) fn cli(&self) -> Option<&'static Cli> {
+    pub(in crate::runtime) fn cli(&self) -> Option<&'static Cli> {
         self.entry.cli()
     }
 

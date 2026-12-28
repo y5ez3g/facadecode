@@ -49,7 +49,7 @@ use crate::records::{
 
 pub(crate) use format::render_start_result;
 pub(super) use format::stored_message;
-pub(crate) use handle::DeliveryHandle;
+pub(super) use handle::DeliveryHandle;
 pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
 pub(super) use outcome::Due;
 pub(super) use restart::{Recipient, TakeUp, decide};
@@ -84,7 +84,7 @@ pub(super) enum Posted {
 }
 
 /// The message a request ID kept before: still being delivered, or ended as it stands.
-pub(crate) enum Earlier {
+pub(super) enum Earlier {
     Delivering(Message, watch::Receiver<Option<Settled>>),
     Settled(Message),
     /// The message's private receipt. A failure with no reason records an explicit cancellation.
@@ -124,7 +124,7 @@ pub(crate) struct PromptWatch {
 }
 
 impl PromptWatch {
-    pub(crate) fn new(number: u64) -> Self {
+    pub(super) fn new(number: u64) -> Self {
         Self {
             number,
             failed_incident: Arc::new(AtomicU64::new(0)),
@@ -139,7 +139,7 @@ pub(super) enum PromptNotice {
 }
 
 /// A result ready for the daemon to deliver before its deadline.
-pub(crate) enum PostedResult {
+pub(super) enum PostedResult {
     Local {
         message: Message,
         deadline: Instant,

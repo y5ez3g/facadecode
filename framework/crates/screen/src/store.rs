@@ -124,7 +124,7 @@ impl Store {
     }
 
     /// Lets go of every row: alacritty cleared its scrollback.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.let_go_of_all();
         self.trimmed = false;
         self.discarded = 0;

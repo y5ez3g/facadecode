@@ -58,10 +58,10 @@ pub struct SessionRule {
         deserialize_with = "given"
     )]
     #[schemars(with = "Vec<String>")]
-    pub(crate) new: Option<Vec<String>>,
+    pub(super) new: Option<Vec<String>>,
     /// The options that choose a session at start, in every spelling (START-64).
     #[serde(default)]
-    pub(crate) options: Vec<String>,
+    pub(super) options: Vec<String>,
     /// The options that take the start prompt as their value. Include the leading dashes in each
     /// option name. An entry of `--` means that everything after `--` is the prompt. The arguments
     /// saved for a resume omit the prompt (START-64). If this field is absent, all positional
@@ -76,7 +76,7 @@ pub struct SessionRule {
 }
 
 impl SessionRule {
-    pub(crate) fn check(&self) -> Result<(), Wrong> {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
         if self.new.is_some() && self.resume.is_none() {
             return Err(Wrong::value(
                 "session.new",
@@ -315,7 +315,7 @@ pub fn resume_args(profile: &Profile, session: &str) -> Option<Vec<String>> {
 }
 
 /// `resume` with `session` in the place it names, as literal text.
-pub(crate) fn with_id(resume: &[String], session: &str) -> Vec<String> {
+pub(super) fn with_id(resume: &[String], session: &str) -> Vec<String> {
     resume
         .iter()
         .map(|arg| arg.replacen(SESSION_ID, session, 1))
@@ -433,7 +433,7 @@ fn recorded(text: &str, canonical: impl Fn(&str) -> Option<String>) -> Option<Re
 }
 
 /// Whether `path` is absolute and has no line break.
-pub(crate) fn is_one_absolute_path(path: &str) -> bool {
+pub(super) fn is_one_absolute_path(path: &str) -> bool {
     Path::new(path).is_absolute() && !path.contains(['\n', '\r'])
 }
 

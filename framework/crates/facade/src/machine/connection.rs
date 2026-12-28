@@ -269,7 +269,7 @@ pub(super) fn relay_machine(
         input: mut to_ssh,
         output: from_ssh,
         stderr: ssh_said,
-        until: _,
+        ..
     } = session;
     let (handshake_end, handshake_pending) = mpsc::channel();
     let input_result = copy_to_daemon(to_daemon, Some(handshake_pending), move |socket| {

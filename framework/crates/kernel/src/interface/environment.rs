@@ -30,7 +30,7 @@ const NEEDED_VARIABLES: &[&str] = match SYSTEM {
 
 /// START-36: the variable that names the run's folder to a session hook that the runs in a project
 /// share, where its driver sets it.
-pub(crate) const RUN_FOLDER: &str = "FACADE_RUN";
+const RUN_FOLDER: &str = "FACADE_RUN";
 
 /// A run never inherits these variables because they identify an enclosing run or describe the
 /// terminal or program that started Facade Framework.
@@ -90,7 +90,7 @@ pub struct EnvironmentRule {
 }
 
 impl EnvironmentRule {
-    pub(crate) fn check(&self) -> Result<(), Wrong> {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
         let mut names = HashSet::new();
         for (index, variable) in self.variables.iter().enumerate() {
             let name = &variable.name;
@@ -123,7 +123,7 @@ pub struct Variable {
     pub name: String,
     /// Whether Facade Framework prevents new agents from inheriting this environment variable.
     #[serde(default)]
-    pub(crate) per_run: bool,
+    per_run: bool,
     /// The value every start and resume sets for the run alone.
     #[serde(
         default,
@@ -131,7 +131,7 @@ pub struct Variable {
         deserialize_with = "given"
     )]
     #[schemars(with = "String")]
-    pub(crate) set: Option<String>,
+    pub(super) set: Option<String>,
     /// The value an unattended run sets.
     #[serde(
         default,
@@ -139,7 +139,7 @@ pub struct Variable {
         deserialize_with = "given"
     )]
     #[schemars(with = "String")]
-    pub(crate) unattended: Option<String>,
+    pub(super) unattended: Option<String>,
     /// The value a run sets where giving it Facade Framework's tools needs it.
     #[serde(
         default,

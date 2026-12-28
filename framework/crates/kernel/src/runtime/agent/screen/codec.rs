@@ -17,7 +17,7 @@ pub(super) const MAX_RECORD_BYTES: u64 = MAX_FEED_BYTES as u64 + 32;
 
 /// A redraw and the dimensions needed to replay it; capture does no disk I/O.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Checkpoint {
+pub(in crate::runtime::agent) struct Checkpoint {
     cols: u16,
     rows: u16,
     pub(super) title: Option<String>,
@@ -26,7 +26,7 @@ pub(crate) struct Checkpoint {
 
 impl Checkpoint {
     /// Captures the retained scrollback and active screen without taking a lock.
-    pub(crate) fn capture(screen: &Screen) -> Checkpoint {
+    pub(in crate::runtime::agent) fn capture(screen: &Screen) -> Checkpoint {
         Self::capture_with_title(screen, None)
     }
 

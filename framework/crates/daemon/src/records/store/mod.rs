@@ -54,7 +54,7 @@ pub(crate) use messages::{
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub(crate) const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 10;
 /// The oldest schema version used by a released build. New stores start with this version's tables.
 const OLDEST_VERSION: i64 = 7;
 const FILE_NAME: &str = "facade.db";
@@ -431,7 +431,7 @@ impl Store {
         AgentTable(self.clone())
     }
 
-    pub(crate) fn machine_table(self: &Arc<Self>) -> MachineTable {
+    pub(super) fn machine_table(self: &Arc<Self>) -> MachineTable {
         MachineTable::new(self.clone())
     }
 
@@ -439,11 +439,11 @@ impl Store {
         MessageTable::new(self.clone())
     }
 
-    pub(crate) fn guest_table(self: &Arc<Self>) -> GuestTable {
+    pub(super) fn guest_table(self: &Arc<Self>) -> GuestTable {
         GuestTable::new(self.clone())
     }
 
-    pub(crate) fn native_relay_table(self: &Arc<Self>) -> NativeRelayTable {
+    pub(super) fn native_relay_table(self: &Arc<Self>) -> NativeRelayTable {
         NativeRelayTable::new(self.clone())
     }
 
@@ -1164,7 +1164,7 @@ fn read_record(row: &Row) -> rusqlite::Result<AgentRecord> {
 /// The table handles' methods on the store itself, so that the store's tests read as one.
 #[cfg(test)]
 impl Store {
-    pub(crate) fn insert_message(
+    fn insert_message(
         self: &Arc<Self>,
         message: &Message,
         request_id: Option<&str>,
@@ -1180,7 +1180,7 @@ impl Store {
             .unwrap()
     }
 
-    pub(crate) fn find_request(
+    fn find_request(
         self: &Arc<Self>,
         from: &str,
         to: &str,
@@ -1189,7 +1189,7 @@ impl Store {
         self.message_table()
             .find_request(&self.test_machine_id(), from, to, request_id)
     }
-    pub(crate) fn settle_messages(
+    fn settle_messages(
         self: &Arc<Self>,
         settled: &[(u64, &facade_base::model::message::Delivery)],
         results: &[(u64, Message)],
@@ -1197,10 +1197,10 @@ impl Store {
         self.message_table()
             .settle_messages(settled, results, Withdrawal::Unstarted(&[]))
     }
-    pub(crate) fn message(self: &Arc<Self>, number: u64) -> anyhow::Result<Option<Message>> {
+    fn message(self: &Arc<Self>, number: u64) -> anyhow::Result<Option<Message>> {
         self.message_table().message(number)
     }
-    pub(crate) fn begin_prompt(
+    fn begin_prompt(
         self: &Arc<Self>,
         number: u64,
         deadline: &str,
@@ -1209,7 +1209,7 @@ impl Store {
         self.message_table()
             .begin_prompt(number, deadline, from_name)
     }
-    pub(crate) fn delete_inbox(&self, owner: &str) -> anyhow::Result<Vec<Gone>> {
+    fn delete_inbox(&self, owner: &str) -> anyhow::Result<Vec<Gone>> {
         self.transaction(
             || "delete an inbox".to_string(),
             |transaction| messages::delete_inbox(transaction, owner, &time_limits::an_hour_ago()),

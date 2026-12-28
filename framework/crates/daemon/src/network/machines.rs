@@ -41,7 +41,7 @@ pub(crate) struct AgentAddresses {
 }
 
 impl AgentAddresses {
-    pub(crate) fn address(
+    pub(super) fn address(
         &mut self,
         machine_id: &str,
         agent_id: &str,

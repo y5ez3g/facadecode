@@ -26,10 +26,10 @@ use crate::runtime::runs::RunRequest;
 
 pub(super) use folder::RunFiles;
 pub use program::{ProgramRequest, ResolvedProgram};
-pub(crate) use session::{FirstRead, Follower, SessionReport};
+pub(in crate::runtime) use session::{FirstRead, Follower, SessionReport};
 
 /// Owns preparation's folders and the uses of project files.
-pub(crate) struct Preparation {
+pub(super) struct Preparation {
     /// The Facade home every run belongs to, as written.
     home: PathBuf,
     /// The daemon's own environment, copied as this was created.
@@ -42,7 +42,7 @@ pub(crate) struct Preparation {
 impl Preparation {
     /// Creates preparation for the runs of the Facade home `home`, with held programs, and copies
     /// this process's environment.
-    pub(crate) fn new(home: PathBuf, held: Arc<HeldPrograms>) -> Preparation {
+    pub(super) fn new(home: PathBuf, held: Arc<HeldPrograms>) -> Preparation {
         let framework = home.join("framework");
         Self {
             projects: projects::Projects::new(home.clone(), held.clone()),
@@ -55,13 +55,13 @@ impl Preparation {
 
     /// The environment that a launch from inside a run, or from a shell there, starts with (START-57).
     /// Blocking.
-    pub(crate) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
+    pub(super) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
         environment::restore_launch_environment(env, &self.folders, &self.own);
     }
 
     /// The environment that a launch by an agent starts with, `read` from the process of its CLI
     /// (START-41, START-57). Blocking.
-    pub(crate) fn creator_environment(
+    pub(super) fn creator_environment(
         &self,
         read: BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
@@ -69,7 +69,7 @@ impl Preparation {
     }
 
     /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
-    pub(crate) fn resolve(
+    pub(super) fn resolve(
         &self,
         request: ProgramRequest<'_>,
         command: Vec<String>,
@@ -80,7 +80,7 @@ impl Preparation {
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
     /// record holds (LIFE-24, START-51). `last_command` started the agent's last run. Blocking.
-    pub(crate) fn session_to_resume<'a>(
+    pub(super) fn session_to_resume<'a>(
         &self,
         id: &str,
         request: &RunRequest<'a>,
@@ -92,7 +92,7 @@ impl Preparation {
 
     /// Composes a run of agent `id`: its tools, command line, environment and files. Writes
     /// nothing. Blocking.
-    pub(crate) fn prepare(
+    pub(super) fn prepare(
         &self,
         id: &str,
         request: &RunRequest<'_>,
@@ -207,7 +207,7 @@ impl Preparation {
     /// driver cannot add the shared entry that provides the tools, rebuilds `prepared` without the
     /// tools. Adds the driver's warnings to the launch notes and logs all warnings for the final
     /// plan once. Project file updates are blocking operations and hold only this CLI's lock.
-    pub(crate) fn share_project_files(
+    pub(super) fn share_project_files(
         &self,
         id: &str,
         request: &RunRequest<'_>,
@@ -237,7 +237,7 @@ impl Preparation {
 
     /// Retires the folders of the agent's earlier runs, which a new agent has none of, before it
     /// writes this run's. Blocking; takes no lock.
-    pub(crate) fn replace_folders(
+    pub(super) fn replace_folders(
         &self,
         id: &str,
         prepared: &PreparedRun,
@@ -248,7 +248,7 @@ impl Preparation {
 
     /// Registers agent `id`'s recovered run of the CLI named by `rule` as a user of the project
     /// files in `cwd`.
-    pub(crate) fn recover_project_files(&self, id: &str, rule: Option<&str>, cwd: &Path) {
+    pub(super) fn recover_project_files(&self, id: &str, rule: Option<&str>, cwd: &Path) {
         if let Some(cli) = catalog::cli_if_valid(rule) {
             self.projects.recovered(id, cli, cwd);
         }
@@ -256,20 +256,20 @@ impl Preparation {
 
     /// Releases the claim on the project files for agent `id` and tells the driver that the run has
     /// ended. This call blocks and holds the CLI's lock while the driver updates the files.
-    pub(crate) fn release_project_files(&self, id: &str) {
+    pub(super) fn release_project_files(&self, id: &str) {
         self.projects.released(id);
     }
 
     /// Deletes all files except the session file and launch notes after a run ends or a resume
     /// fails to start (START-56). Blocks without taking a lock.
-    pub(crate) fn retire_run_files(&self, id: &str) {
+    pub(super) fn retire_run_files(&self, id: &str) {
         if let Some(run) = folder::find(&self.folders, id) {
             folder::retire(&run);
         }
     }
 
     /// Removes an agent's private folders, logging a failure. Blocking; takes no lock.
-    pub(crate) fn remove_folders(&self, id: &str) {
+    pub(super) fn remove_folders(&self, id: &str) {
         if let Err(error) = folder::remove(&self.folders, id) {
             facade_base::log::write(
                 "daemon",
@@ -280,7 +280,7 @@ impl Preparation {
     }
 
     /// Deletes unrecorded run folders after recovery. Blocking file work.
-    pub(crate) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
+    pub(super) fn delete_folders_without_records(&self, kept: &HashSet<String>) {
         if let Err(error) = folder::discard_unrecorded(&self.folders, kept) {
             facade_base::log::write(
                 "daemon",
@@ -293,7 +293,7 @@ impl Preparation {
     /// Removes the shared entries that no recovered run uses. Each item in `known` identifies a CLI
     /// and a project folder. This call blocks and holds the CLI's lock while the driver updates the
     /// files.
-    pub(crate) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
+    pub(super) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
         self.projects.unused(known);
     }
 
@@ -306,7 +306,7 @@ impl Preparation {
     /// Reads the current run's session file once. Returns the reported session ID or `None` if the
     /// report indicates that there is no saved session. Returns `recorded` if the file is missing
     /// or unreadable and logs a warning if it is unreadable.
-    pub(crate) async fn current_session(
+    pub(super) async fn current_session(
         &self,
         id: &str,
         recorded: Option<String>,
@@ -320,7 +320,7 @@ impl Preparation {
     }
 
     /// Returns the launch notes from the current run's private folder.
-    pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
+    pub(super) async fn launch_notes(&self, id: &str) -> Vec<String> {
         let (runs, id) = (self.folders.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
             let run = folder::find(&runs, &id)?;
@@ -333,13 +333,13 @@ impl Preparation {
     }
 
     /// Whether exactly one run folder holds a session report file. Blocking; takes no lock.
-    pub(crate) fn captures(&self, id: &str) -> bool {
+    pub(super) fn captures(&self, id: &str) -> bool {
         folder::find(&self.folders, id).is_some_and(|at| folder::session_file(&at).exists())
     }
 }
 
 /// The command of `launch` as people see it, its program found in `env`.
-pub(super) fn shown_command(
+fn shown_command(
     launch: &LaunchCommand,
     env: &BTreeMap<String, String>,
     credential: Option<&str>,

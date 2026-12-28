@@ -12,22 +12,22 @@ use super::codec::{Checkpoint, LOG_HEADER, LOG_HEADER_REQUIRES_OWN_CHECKPOINT};
 use super::warn;
 
 /// `framework/screens/`: one folder per agent, made and deleted here.
-pub(crate) struct Screens {
+pub(in crate::runtime) struct Screens {
     folder: PathBuf,
 }
 
 impl Screens {
-    pub(crate) fn new(folder: PathBuf) -> Screens {
+    pub(in crate::runtime) fn new(folder: PathBuf) -> Screens {
         Screens { folder }
     }
 
     /// The folder of agent `id`'s screen.
-    pub(crate) fn folder(&self, id: &str) -> PathBuf {
+    pub(in crate::runtime) fn folder(&self, id: &str) -> PathBuf {
         self.folder.join(id)
     }
 
     /// Deletes agent `id`'s screen folder; one already gone is fine. Blocks.
-    pub(crate) fn remove(&self, id: &str) -> std::io::Result<()> {
+    pub(in crate::runtime) fn remove(&self, id: &str) -> std::io::Result<()> {
         match std::fs::remove_dir_all(self.folder(id)) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
             _ => Ok(()),
@@ -35,7 +35,7 @@ impl Screens {
     }
 
     /// Deletes the screen folders of agents not in `kept`, as recovery finds them. Blocks.
-    pub(crate) fn delete_without_records(&self, kept: &HashSet<String>) {
+    pub(in crate::runtime) fn delete_without_records(&self, kept: &HashSet<String>) {
         let entries = match std::fs::read_dir(&self.folder) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
@@ -156,7 +156,7 @@ pub(super) fn create_log(folder: &Path, number: u64, own: bool) -> io::Result<(F
 
 /// Publication succeeded; records whether syncing the folder allowed old files to be reclaimed.
 #[derive(Debug)]
-pub(crate) enum Cleanup {
+pub(in crate::runtime::agent) enum Cleanup {
     Done,
     FolderNotSynced(io::Error),
 }

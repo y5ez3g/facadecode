@@ -533,7 +533,7 @@ async fn watch_incidents(
 
 /// Delivers each result messages wrote, as a message is: to its recipient's typist by its
 /// deadline. A guest's waits for its next turn to take it.
-pub(crate) async fn deliver_results(
+pub(super) async fn deliver_results(
     bus: Arc<Bus>,
     mut results: mpsc::UnboundedReceiver<PostedResult>,
 ) {

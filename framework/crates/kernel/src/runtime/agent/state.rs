@@ -30,7 +30,7 @@ const WORDS_CHARS: usize = 2048;
 
 /// Facts saved alongside a screen; the JSON names are part of recovery's file format.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Kept {
+pub(in crate::runtime) struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reported: Option<CliState>,
     #[serde(default)]
@@ -65,31 +65,31 @@ pub(crate) struct Kept {
 
 impl Kept {
     /// MSG-41. The box a replaced daemon stored, if it reads as one.
-    pub(crate) fn input_box(&self) -> Option<Shape> {
+    pub(super) fn input_box(&self) -> Option<Shape> {
         Shape::deserialize(&self.input_box).ok()
     }
 
     /// MSG-41. Keeps the box for a replacement daemon.
-    pub(crate) fn keep_input_box(&mut self, shape: Option<&Shape>) {
+    pub(super) fn keep_input_box(&mut self, shape: Option<&Shape>) {
         self.input_box = shape.map_or(serde_json::Value::Null, |shape| serde_json::json!(shape));
     }
 
     /// Initial facts for a run, before its CLI has drawn or reported anything.
-    pub(crate) fn new_run(tools: ToolsGiven) -> Kept {
+    pub(in crate::runtime) fn new_run(tools: ToolsGiven) -> Kept {
         Self {
             tools,
             ..Default::default()
         }
     }
 
-    pub(crate) fn awaiting_startup(&self) -> bool {
+    pub(in crate::runtime) fn awaiting_startup(&self) -> bool {
         !self.shown
             || (self.tools == ToolsGiven::Injected && !self.tools_listed && !self.tools_not_started)
     }
 }
 
 /// Whether a terminal shows the agent now.
-pub(crate) enum Viewing {
+pub(super) enum Viewing {
     /// At least one terminal shows it.
     Watched,
     /// No terminal shows it.
@@ -98,24 +98,24 @@ pub(crate) enum Viewing {
 
 /// State and tool availability, with the next deadline that can change them.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct StateReading {
+pub(super) struct StateReading {
     /// The single winning state.
-    pub(crate) state: ManagedAgentState,
+    pub(super) state: ManagedAgentState,
     /// Evidence or reason accompanying that state.
-    pub(crate) detail: Option<StateDetail>,
+    pub(super) detail: Option<StateDetail>,
     /// Whether the CLI can use Facade Framework's tools.
-    pub(crate) tools: ToolsState,
+    pub(super) tools: ToolsState,
     /// Why tools are unavailable.
-    pub(crate) tools_reason: Option<ToolsReason>,
+    pub(super) tools_reason: Option<ToolsReason>,
     /// When the actor must read again without new output.
-    pub(crate) wake: Option<Instant>,
+    pub(super) wake: Option<Instant>,
 }
 
 /// MSG-48: the published state of a CLI that clears its screen to exit, or stops drawing a state
 /// for a moment, stays Idle or Just finished for up to two seconds. Only what the actor publishes
 /// changes; it decides everything else from the reading.
 #[derive(Debug, Default)]
-pub(crate) struct UnknownHold {
+pub(super) struct UnknownHold {
     /// When the reading fell from the published Idle or Just finished to Unknown.
     since: Option<Instant>,
     /// The run whose last input came from a person's keys in an attached terminal.
@@ -123,16 +123,16 @@ pub(crate) struct UnknownHold {
 }
 
 /// A state and its detail as the record publishes them.
-pub(crate) type Published<'a> = (ManagedAgentState, &'a Option<StateDetail>);
+type Published<'a> = (ManagedAgentState, &'a Option<StateDetail>);
 
 impl UnknownHold {
     /// A person's keys from an attached terminal reached the CLI of run `run`.
-    pub(crate) fn person_typed(&mut self, run: u64) {
+    pub(super) fn person_typed(&mut self, run: u64) {
         self.person_keys = Some(run);
     }
 
     /// Facade typed into the CLI.
-    pub(crate) fn facade_typed(&mut self) {
+    pub(super) fn facade_typed(&mut self) {
         self.person_keys = None;
     }
 
@@ -141,7 +141,7 @@ impl UnknownHold {
     /// person's keys in this run, until Facade types, the one last `sent` to clients counts too,
     /// so that a state recorded since and not yet sent, such as Working reported for an exit
     /// command, does not end the hold.
-    pub(crate) fn stays(
+    pub(super) fn stays(
         &mut self,
         now: Instant,
         run: u64,
@@ -160,7 +160,7 @@ impl UnknownHold {
 
     /// When the published state stays in place of `reading`, the time it stops staying; `None`
     /// publishes `reading`.
-    pub(crate) fn until(
+    fn until(
         &mut self,
         now: Instant,
         published: ManagedAgentState,
@@ -181,7 +181,7 @@ fn holds_over(state: ManagedAgentState) -> bool {
 }
 
 /// Evidence, run lifecycle, turn progress and tool connection for one agent.
-pub(crate) struct StateTracker {
+pub(super) struct StateTracker {
     cli: Option<&'static Cli>,
     evidence: Evidence,
     progress: TurnProgress,
@@ -206,7 +206,7 @@ pub(crate) struct StateTracker {
 
 impl StateTracker {
     /// Reads the current state without publishing it; blockers and errors take priority at once.
-    pub(crate) fn read(&mut self, now: Instant, viewing: Viewing) -> StateReading {
+    pub(super) fn read(&mut self, now: Instant, viewing: Viewing) -> StateReading {
         let (tools, tools_reason) = self.tool_reading(now);
         let mut reading = StateReading {
             state: ManagedAgentState::Ended,
@@ -298,7 +298,7 @@ impl StateTracker {
     }
 
     /// Reconstructs a run from saved facts and, if available, its recovered screen and exit.
-    pub(crate) fn new(
+    pub(super) fn new(
         cli: Option<&'static Cli>,
         started: Instant,
         kept: Kept,
@@ -338,14 +338,14 @@ impl StateTracker {
     }
 
     /// Begins another run while retaining the last line submitted to this agent.
-    pub(crate) fn restarted(&mut self, started: Instant, tools: ToolsGiven) {
+    pub(super) fn restarted(&mut self, started: Instant, tools: ToolsGiven) {
         let mut facts = Kept::new_run(tools);
         facts.said = self.saved.said.take();
         *self = Self::new(self.cli, started, facts, None, None);
     }
 
     /// Records an exit, whether a stop ended it and who asked for that stop.
-    pub(crate) fn ended(&mut self, exit: &ProcessExit, stopped: bool, stopped_by: Option<Stopper>) {
+    pub(super) fn ended(&mut self, exit: &ProcessExit, stopped: bool, stopped_by: Option<Stopper>) {
         self.saved.stopped = stopped;
         self.saved.stopped_by = stopped_by.filter(|_| stopped);
         let how = if stopped {
@@ -361,7 +361,7 @@ impl StateTracker {
     }
 
     /// Captures the recoverable facts, excluding screen readings and corrections.
-    pub(crate) fn kept(&self) -> Kept {
+    pub(super) fn kept(&self) -> Kept {
         let mut facts = self.saved.clone();
         facts.reports = self.evidence.reports;
         facts.reported = self.evidence.base.clone().filter(|_| facts.reports);
@@ -408,7 +408,7 @@ impl StateTracker {
     }
 
     /// Whether the current evidence comes from a report that is still in effect.
-    pub(crate) fn has_report_evidence(&self) -> bool {
+    pub(super) fn has_report_evidence(&self) -> bool {
         self.evidence.reports
             && self.evidence.correction.is_none()
             && self.evidence.base.as_ref().is_some_and(active)
@@ -433,22 +433,22 @@ impl StateTracker {
     }
 
     /// Reads a completed frame as the CLI draws it.
-    pub(crate) fn observe(&mut self, frame: &Frame) {
+    pub(super) fn observe(&mut self, frame: &Frame) {
         self.evidence.observe(frame);
     }
 
     /// Whether the latest evidence shows work in progress.
-    pub(crate) fn works(&self) -> bool {
+    pub(super) fn works(&self) -> bool {
         matches!(self.evidence.current(), Some(CliState::Working))
     }
 
     /// Clears the completion that a person has now seen.
-    pub(crate) fn seen(&mut self) {
+    pub(super) fn seen(&mut self) {
         self.saved.just_done = false;
     }
 
     /// Records submitted text and enables turn completion tracking, including for empty text.
-    pub(crate) fn said(&mut self, submission: Submission) {
+    pub(super) fn said(&mut self, submission: Submission) {
         let text = display_line(&submission.text, SAID_CHARS);
         if !text.is_empty() {
             self.saved.said = Some(Said {
@@ -462,18 +462,18 @@ impl StateTracker {
     }
 
     /// Counts Enter as requesting work unless it answers the CLI's own question.
-    pub(crate) fn asked(&mut self) {
+    pub(super) fn asked(&mut self) {
         self.saved.counts_turns |= self.question.kind.is_none();
     }
 
     /// The last visible submitted line and its sender.
-    pub(crate) fn said_line(&self) -> Option<&Said> {
+    pub(super) fn said_line(&self) -> Option<&Said> {
         self.saved.said.as_ref()
     }
 
     /// Updates the wait from the input reader or native evidence. Only a question
     /// observed within startup can suspend its deadlines.
-    pub(crate) fn asks(&mut self, input_wait: Option<WaitKind>, now: Instant) {
+    pub(super) fn asks(&mut self, input_wait: Option<WaitKind>, now: Instant) {
         let kind = match self.evidence.current() {
             Some(CliState::Blocked { kind, .. }) => Some(kind.unwrap_or(WaitKind::Unknown)),
             _ => input_wait,
@@ -531,7 +531,7 @@ impl StateTracker {
     }
 
     /// Startup deadline, suspended until the CLI's current question is answered.
-    pub(crate) fn start_bound(&self) -> Option<Instant> {
+    pub(super) fn start_bound(&self) -> Option<Instant> {
         (!self.question.pauses_start).then(|| self.native_startup.deadline())
     }
 
@@ -608,22 +608,22 @@ impl StateTracker {
     }
 
     /// Restarts the tool connection allowance after daemon recovery.
-    pub(crate) fn recovered(&mut self, now: Instant) {
+    pub(super) fn recovered(&mut self, now: Instant) {
         self.tools_startup = StartupWindow::new(now);
     }
 
     /// The current run's process start time.
-    pub(crate) fn started(&self) -> Instant {
+    pub(super) fn started(&self) -> Instant {
         self.started
     }
 
     /// How this run received Facade Framework's tools.
-    pub(crate) fn tools_given(&self) -> ToolsGiven {
+    pub(super) fn tools_given(&self) -> ToolsGiven {
         self.saved.tools
     }
 
     /// Records that readiness could not start the CLI's tool server.
-    pub(crate) fn tools_not_started(&mut self) {
+    pub(super) fn tools_not_started(&mut self) {
         self.saved.tools_not_started = true;
     }
 
@@ -724,7 +724,7 @@ impl StateTracker {
 }
 
 /// START-44, START-46: the daemon log's words for a run that has just entered Error, saying why.
-pub(crate) fn entered_error(before: ManagedAgentState, reading: &StateReading) -> Option<String> {
+pub(super) fn entered_error(before: ManagedAgentState, reading: &StateReading) -> Option<String> {
     (before != ManagedAgentState::Error && reading.state == ManagedAgentState::Error).then(|| {
         format!(
             "{}. Its CLI keeps running",
@@ -981,7 +981,7 @@ pub(super) fn state_file(folder: &Path) -> PathBuf {
 impl Kept {
     /// Reads the agent's saved state from its screen folder. Returns the defaults if the file is
     /// missing or unreadable. Logs a warning only if the file is unreadable.
-    pub(crate) fn read(folder: &Path) -> Kept {
+    pub(in crate::runtime) fn read(folder: &Path) -> Kept {
         let file = state_file(folder);
         let loaded = std::fs::read(&file)
             .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other));
@@ -1011,7 +1011,7 @@ fn write_facts(path: &Path, facts: &Kept) -> io::Result<()> {
 
 /// Writes initial facts and subsequent changes serially, until the watch channel closes.
 /// Blocking file work runs on the blocking pool; consecutive write failures are logged once.
-pub(crate) async fn keep(file: PathBuf, mut changes: watch::Receiver<Kept>) {
+pub(super) async fn keep(file: PathBuf, mut changes: watch::Receiver<Kept>) {
     changes.mark_changed();
     let mut failing = false;
     while changes.changed().await.is_ok() {
@@ -1040,7 +1040,7 @@ pub(crate) async fn keep(file: PathBuf, mut changes: watch::Receiver<Kept>) {
 }
 
 /// Converts wall time to an instant, clamping future and unrepresentable times to now.
-pub(crate) fn instant_of(at: SystemTime) -> Instant {
+pub(in crate::runtime) fn instant_of(at: SystemTime) -> Instant {
     let current = Instant::now();
     let age = SystemTime::now()
         .duration_since(at)

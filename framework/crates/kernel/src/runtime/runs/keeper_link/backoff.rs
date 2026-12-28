@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug)]
 pub(super) struct RestartBackoff {
     /// The delay for the next call to [`RestartBackoff::schedule`].
-    pub(super) delay: Duration,
+    delay: Duration,
     /// The time of the next scheduled restart, if any.
     pub(super) at: Option<Instant>,
 }

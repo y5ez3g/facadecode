@@ -66,9 +66,9 @@ struct Inner {
 pub(crate) struct SessionId(u64);
 
 pub(crate) struct FrontConnection {
-    pub(crate) transport: MachineTransport,
-    pub(crate) expected_machine_id: Option<String>,
-    pub(crate) kind: ConnectionKind,
+    pub(super) transport: MachineTransport,
+    pub(super) expected_machine_id: Option<String>,
+    pub(super) kind: ConnectionKind,
 }
 
 pub(crate) enum Event {

@@ -128,7 +128,7 @@ pub fn uuid(id: &str) -> Option<String> {
 }
 
 /// 32 hex digits in groups of 8, 4, 4, 4 and 12, joined by hyphens.
-pub(crate) fn is_uuid(text: &str) -> bool {
+pub(super) fn is_uuid(text: &str) -> bool {
     text.len() == 36
         && text.bytes().enumerate().all(|(at, b)| match at {
             8 | 13 | 18 | 23 => b == b'-',

@@ -196,7 +196,7 @@ pub(crate) enum Kept {
 #[cfg(test)]
 impl Kept {
     /// The message kept now, or found.
-    pub(crate) fn into_message(self) -> Message {
+    pub(super) fn into_message(self) -> Message {
         match self {
             Kept::New(message) => message,
             Kept::Earlier(kept) => kept.message,
@@ -218,7 +218,7 @@ pub(crate) struct KeptMessage {
 /// A message deleted from the store: its number and recipient.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Gone {
-    pub(crate) number: u64,
+    number: u64,
     pub(crate) to: String,
 }
 

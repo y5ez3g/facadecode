@@ -52,7 +52,7 @@ pub(crate) enum Problem {
 
 impl Problem {
     /// The exit code of a command that ends with this problem.
-    pub(crate) fn exit_code(&self) -> i32 {
+    fn exit_code(&self) -> i32 {
         match self {
             Problem::MissingCli { .. } => 2,
             _ => 1,

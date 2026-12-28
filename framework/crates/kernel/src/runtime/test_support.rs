@@ -139,7 +139,7 @@ fn started_on(
 }
 
 #[cfg(test)]
-pub(crate) mod ledger {
+pub(super) mod ledger {
     //! A ledger in memory for the tests of the actor and its typist, which answers as a daemon's.
 
     use std::collections::BTreeMap;
@@ -156,14 +156,14 @@ pub(crate) mod ledger {
     use crate::runtime::ledger::{Ledger, Outcome, PasteDecision, Settlement};
 
     /// How long a delivery may take, and one whose text takes long to write.
-    pub(crate) const DELIVERY_LIMIT: Duration = Duration::from_millis(29_500);
+    pub(in crate::runtime) const DELIVERY_LIMIT: Duration = Duration::from_millis(29_500);
     const LONGEST_DELIVERY: Duration = Duration::from_secs(300);
     /// How long after a deadline a send waits for the typist to settle its message.
-    pub(crate) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
+    pub(in crate::runtime) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
 
     /// What a waiting send learns once its message's delivery ends.
     #[derive(Clone, Debug)]
-    pub(crate) enum Settled {
+    pub(in crate::runtime) enum Settled {
         /// Ended, as the store keeps it.
         Kept(Box<Message>),
         /// Failed with none of it typed, and taken out of the inbox.
@@ -172,14 +172,14 @@ pub(crate) mod ledger {
 
     /// A kept message, with the paste it went in once its paste began.
     #[derive(Clone, Debug)]
-    pub(crate) struct KeptMessage {
-        pub(crate) message: Message,
-        pub(crate) paste: Option<u64>,
+    pub(in crate::runtime) struct KeptMessage {
+        pub(in crate::runtime) message: Message,
+        pub(in crate::runtime) paste: Option<u64>,
     }
 
     /// What outlives a ledger, as a daemon's store outlives the daemon.
     #[derive(Default)]
-    pub(crate) struct Store {
+    pub(in crate::runtime) struct Store {
         kept: Mutex<BTreeMap<u64, KeptMessage>>,
         last: AtomicU64,
         read_only: AtomicBool,
@@ -187,7 +187,7 @@ pub(crate) mod ledger {
 
     impl Store {
         /// Refuses every change until it is told otherwise.
-        pub(crate) fn set_read_only(&self, read_only: bool) {
+        pub(in crate::runtime) fn set_read_only(&self, read_only: bool) {
             self.read_only.store(read_only, Ordering::SeqCst);
         }
 
@@ -347,22 +347,22 @@ pub(crate) mod ledger {
     }
 
     /// Messages as the tests send, read and follow them.
-    pub(crate) struct Messages(Arc<Deliveries>);
+    pub(in crate::runtime) struct Messages(Arc<Deliveries>);
 
     impl Messages {
-        pub(crate) fn new(store: Arc<Store>) -> Messages {
+        pub(in crate::runtime) fn new(store: Arc<Store>) -> Messages {
             Messages(Arc::new(Deliveries {
                 store,
                 open: Mutex::default(),
             }))
         }
 
-        pub(crate) fn delivery_handle(&self) -> Arc<dyn Ledger> {
+        pub(in crate::runtime) fn delivery_handle(&self) -> Arc<dyn Ledger> {
             self.0.clone()
         }
 
         /// Opens the delivery of kept message `number`.
-        pub(crate) fn open(&self, number: u64) -> watch::Receiver<Option<Settled>> {
+        pub(in crate::runtime) fn open(&self, number: u64) -> watch::Receiver<Option<Settled>> {
             let (settled, told) = watch::channel(None);
             let delivery = Open {
                 settled,
@@ -373,14 +373,14 @@ pub(crate) mod ledger {
         }
 
         /// Message `id` as it stands, where it is kept.
-        pub(crate) fn message(&self, id: &str) -> Option<Message> {
+        pub(in crate::runtime) fn message(&self, id: &str) -> Option<Message> {
             let number = id.strip_prefix('m')?.parse().ok()?;
             let kept = self.0.store.kept.lock().unwrap();
             kept.get(&number).map(|kept| kept.message.clone())
         }
 
         /// The messages whose delivery has not ended.
-        pub(crate) fn pending(&self) -> Vec<KeptMessage> {
+        pub(in crate::runtime) fn pending(&self) -> Vec<KeptMessage> {
             let kept = self.0.store.kept.lock().unwrap();
             kept.values()
                 .filter(|kept| kept.message.delivery.status == DeliveryStatus::Pending)
@@ -389,7 +389,7 @@ pub(crate) mod ledger {
         }
 
         /// Reads the inbox of `to`. A read takes the messages whose paste has not begun.
-        pub(crate) fn read(&self, to: &str) -> Vec<Message> {
+        pub(in crate::runtime) fn read(&self, to: &str) -> Vec<Message> {
             let mut open = self.0.open.lock().unwrap();
             let mut kept = self.0.store.kept.lock().unwrap();
             let inbox = kept.iter_mut().filter(|(_, kept)| kept.message.to == to);
@@ -415,7 +415,7 @@ pub(crate) mod ledger {
 
         /// Settles message `number` where nothing did by two graces after its deadline, or after
         /// the later one its paste was given (MSG-55).
-        pub(crate) async fn settle_by_deadline(
+        pub(in crate::runtime) async fn settle_by_deadline(
             &self,
             number: u64,
             settled: &mut watch::Receiver<Option<Settled>>,
@@ -442,18 +442,18 @@ pub(crate) mod ledger {
     }
 
     /// Messages over an empty store, and that store.
-    pub(crate) fn messages() -> (Arc<Messages>, Arc<Store>) {
+    pub(in crate::runtime) fn messages() -> (Arc<Messages>, Arc<Store>) {
         let store = Arc::<Store>::default();
         (Arc::new(Messages::new(store.clone())), store)
     }
 
     /// The number of `message`, which its ID carries.
-    pub(crate) fn number(message: &Message) -> u64 {
+    pub(in crate::runtime) fn number(message: &Message) -> u64 {
         message.message_id[1..].parse().expect("a message ID")
     }
 
     /// Keeps `message` under the next number and opens its delivery.
-    pub(crate) fn post_new(
+    pub(in crate::runtime) fn post_new(
         messages: &Messages,
         message: Message,
     ) -> (Message, watch::Receiver<Option<Settled>>) {
@@ -472,7 +472,7 @@ pub(crate) mod ledger {
     }
 
     /// A pending message from #a1 Ada to `to`, which [`post_new`] numbers.
-    pub(crate) fn message(number: u64, to: &str) -> Message {
+    pub(in crate::runtime) fn message(number: u64, to: &str) -> Message {
         Message {
             message_ref: None,
             from_machine_id: None,

@@ -56,7 +56,7 @@ static INSTALLED: OnceLock<&'static Catalog> = OnceLock::new();
 
 /// The version of the rule file format that this build reads. It goes up with each change to the
 /// format that would make an earlier build refuse or misread a file (SET-19).
-pub(crate) const FORMAT: u64 = 1;
+const FORMAT: u64 = 1;
 
 /// An environment: each variable and its value.
 pub type Env = BTreeMap<String, String>;

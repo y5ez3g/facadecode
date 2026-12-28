@@ -32,7 +32,7 @@ use crate::records::catalog;
 pub(super) use login_inventory::LoginInventory;
 
 /// The settings file, read for a start or a resume: its problems refuse either.
-pub(crate) fn read_settings() -> Result<Settings, ErrorBody> {
+pub(super) fn read_settings() -> Result<Settings, ErrorBody> {
     blocking_in_place(facade_base::settings::read)
         .map_err(|problems| ErrorBody::new(Reason::InvalidSettings, problems))
 }

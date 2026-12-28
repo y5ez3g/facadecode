@@ -9,7 +9,7 @@ use facade_base::test_points::time_for_test;
 const REQUEST_HOUR: Duration = Duration::from_secs(60 * 60);
 
 /// The time an hour before now, as request IDs look back to.
-pub(crate) fn an_hour_ago() -> String {
+pub(super) fn an_hour_ago() -> String {
     facade_base::time::iso_time(
         SystemTime::now()
             .checked_sub(REQUEST_HOUR)
@@ -19,7 +19,7 @@ pub(crate) fn an_hour_ago() -> String {
 
 /// The origin sets a route before the receiver dates its receipt. Keep the route for the
 /// one-hour receipt window plus the maximum time a send can spend getting there.
-pub(crate) fn send_route_cutoff() -> String {
+pub(super) fn send_route_cutoff() -> String {
     let age = REQUEST_HOUR.saturating_add(delivery_ceiling());
     facade_base::time::iso_time(
         SystemTime::now()
@@ -53,7 +53,7 @@ pub(crate) fn delivery_ceiling() -> Duration {
 }
 
 /// How long messages are kept (MSG-9, STORE-12).
-pub(crate) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub(crate) fn kept_since(now: SystemTime) -> String {
     facade_base::time::iso_time(now.checked_sub(KEPT_FOR).unwrap_or(SystemTime::UNIX_EPOCH))

@@ -43,7 +43,7 @@ pub(crate) struct GuestJoin {
 
 impl GuestJoin {
     /// The card and row for a relay joining for the first time, with this machine's current YOLO.
-    pub(crate) fn info(&self, id: &str, name: &str) -> (ManagedAgent, GuestRecord) {
+    fn info(&self, id: &str, name: &str) -> (ManagedAgent, GuestRecord) {
         joined(
             id,
             name,
@@ -56,11 +56,11 @@ impl GuestJoin {
 
 /// The kept guests a daemon started anew found.
 #[derive(Default)]
-pub(super) struct Restored {
+struct Restored {
     /// The records the daemon can list again.
-    pub(super) listed: Vec<ManagedAgent>,
+    listed: Vec<ManagedAgent>,
     /// Those that ended while no daemon ran: the daemon deletes them with their inbox.
-    pub(super) ended: Vec<GuestRecord>,
+    ended: Vec<GuestRecord>,
 }
 
 /// The guests listed.
@@ -99,7 +99,7 @@ impl Guests {
     }
 
     /// Restores the guests whose relay is still running.
-    pub(super) fn restore(&self) -> anyhow::Result<Restored> {
+    fn restore(&self) -> anyhow::Result<Restored> {
         let started = process::boot_time().map(facade_base::time::iso_time);
         let mut restored = Restored::default();
         for record in self.table.guests()? {

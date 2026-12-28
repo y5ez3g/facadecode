@@ -194,7 +194,7 @@ impl Lifecycle {
 
     /// Waits up to `timeout` for the calls, starts and stops under way to end, not for sends, whose
     /// messages the store keeps.
-    pub(crate) async fn settle(&self, timeout: Duration) {
+    async fn settle(&self, timeout: Duration) {
         let settling = [Work::Call, Work::Start, Work::Stop];
         self.wait(timeout, || {
             settling.iter().all(|work| self.count(*work) == 0)

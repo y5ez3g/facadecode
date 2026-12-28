@@ -81,7 +81,7 @@ pub(super) struct SshSession {
     pub(super) input: ChildStdin,
     pub(super) output: BufReader<ChildStdout>,
     pub(super) stderr: std::thread::JoinHandle<SshDiagnostics>,
-    pub(super) until: Option<Instant>,
+    until: Option<Instant>,
 }
 
 impl SshSession {

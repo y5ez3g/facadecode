@@ -333,14 +333,14 @@ pub fn authenticate_client(
 /// The process at the other end of a Unix socket, as the kernel tells it.
 #[derive(Clone, Copy, Debug)]
 #[cfg(unix)]
-pub(super) struct Peer {
+struct Peer {
     pub uid: u32,
     pub pid: u32,
 }
 
 /// The user and process at the other end of `stream`, from the kernel.
 #[cfg(unix)]
-pub(super) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
+fn peer(stream: &impl AsFd) -> io::Result<Peer> {
     use nix::sys::socket::getsockopt;
     #[cfg(target_os = "linux")]
     let (uid, pid) = {

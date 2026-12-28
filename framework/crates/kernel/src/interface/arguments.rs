@@ -22,19 +22,19 @@ const VALUE: &str = "${value}";
 #[serde(deny_unknown_fields)]
 pub struct ArgsGrammar {
     /// The options Facade Framework sets or decides itself, in all their spellings.
-    pub(crate) reserved: Vec<String>,
+    reserved: Vec<String>,
     /// Options that take no value: the next argument is never theirs.
     #[serde(default)]
-    pub(crate) flags: Vec<String>,
+    flags: Vec<String>,
     /// Reserved short options that take a value glued on.
     #[serde(default)]
-    pub(crate) attached: Vec<String>,
+    attached: Vec<String>,
     /// Options that take values up to the next option.
     #[serde(default)]
-    pub(crate) variadic: Vec<String>,
+    variadic: Vec<String>,
     /// Whether one dash starts a long option, as in Go; there are no short-option runs.
     #[serde(default)]
-    pub(crate) single_dash: bool,
+    single_dash: bool,
     /// For a CLI that reads `-cp` as `-c -p`: the short options that take a value.
     #[serde(
         default,
@@ -42,13 +42,13 @@ pub struct ArgsGrammar {
         deserialize_with = "given"
     )]
     #[schemars(with = "Vec<String>")]
-    pub(crate) clusters: Option<Vec<String>>,
+    clusters: Option<Vec<String>>,
     /// Options that take the next argument even when it starts with `-`.
     #[serde(default)]
-    pub(crate) required: Vec<String>,
+    required: Vec<String>,
     /// Whether `--name=value` gives `--name` a value.
     #[serde(default = "yes")]
-    pub(crate) equals_value: bool,
+    pub(super) equals_value: bool,
 }
 
 /// The arguments that give the CLI a model and an effort (SET-12).
@@ -63,7 +63,7 @@ pub struct Choices {
         deserialize_with = "given"
     )]
     #[schemars(with = "Vec<String>")]
-    pub(crate) model: Option<Vec<String>>,
+    model: Option<Vec<String>>,
     /// Passes the effort, as `model` does the model.
     #[serde(
         default,
@@ -71,10 +71,10 @@ pub struct Choices {
         deserialize_with = "given"
     )]
     #[schemars(with = "Vec<String>")]
-    pub(crate) effort: Option<Vec<String>>,
+    effort: Option<Vec<String>>,
     /// How the person's own words already pick a model or an effort.
     #[serde(default)]
-    pub(crate) spelling: Spelling,
+    pub(super) spelling: Spelling,
 }
 
 /// The CLI options that select a model or reasoning effort directly. The driver recognizes choices
@@ -84,10 +84,10 @@ pub struct Choices {
 pub struct Spelling {
     /// The options that pick the model.
     #[serde(default)]
-    pub(crate) model: Vec<String>,
+    pub(super) model: Vec<String>,
     /// The options that pick the effort.
     #[serde(default)]
-    pub(crate) effort: Vec<String>,
+    pub(super) effort: Vec<String>,
 }
 
 /// An option found among a CLI's arguments: where it is, how many arguments it spans, and its
@@ -125,7 +125,7 @@ impl ArgsGrammar {
     /// Lists the problems the rule alone detects in `args`, with the index of each offending
     /// argument. It parses `args` as the CLI does. It rejects `--` and everything after it because
     /// Facade Framework inserts its own `--` before the task.
-    pub(crate) fn problems(&self, args: &[String]) -> Vec<(usize, String)> {
+    pub(super) fn problems(&self, args: &[String]) -> Vec<(usize, String)> {
         let managed = |option: &str| {
             format!("is {option}, which Facade Framework manages. Remove this argument")
         };
@@ -211,14 +211,14 @@ impl ArgsGrammar {
     }
 
     /// The index of the `--` that ends the options of `args`, else their length.
-    pub(crate) fn end_of_options(&self, args: &[String]) -> usize {
+    pub(super) fn end_of_options(&self, args: &[String]) -> usize {
         let end = self.read(args).find(|piece| piece.kind == Kind::End);
         end.map_or(args.len(), |piece| piece.index)
     }
 
     /// Whether the last of `args` is a value of an option that takes every value up to the next
     /// option, so that it would take what follows as its own too.
-    pub(crate) fn takes_what_follows(&self, args: &[String]) -> bool {
+    pub(super) fn takes_what_follows(&self, args: &[String]) -> bool {
         self.read(args)
             .last()
             .is_some_and(|piece| match piece.kind {
@@ -394,7 +394,7 @@ impl ArgsGrammar {
     }
 
     /// Whether `written` names one of `options`.
-    pub(crate) fn is_one_of(&self, written: &str, options: &[String]) -> bool {
+    pub(super) fn is_one_of(&self, written: &str, options: &[String]) -> bool {
         options.iter().any(|option| self.is_option(written, option))
     }
 }
@@ -419,7 +419,7 @@ impl Choices {
     }
 
     /// Whether the CLI accepts `choice` (`model` or `effort`) from Facade Framework.
-    pub(crate) fn takes(&self, choice: &str) -> bool {
+    pub(super) fn takes(&self, choice: &str) -> bool {
         match choice {
             "model" => self.model.is_some(),
             "effort" => self.effort.is_some(),
@@ -427,7 +427,7 @@ impl Choices {
         }
     }
 
-    pub(crate) fn check(&self) -> Result<(), Wrong> {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
         for (name, args) in [("model", &self.model), ("effort", &self.effort)] {
             let Some(args) = args else {
                 continue;
@@ -463,7 +463,7 @@ impl Cli {
 
 /// Whether `words` include an option listed in `session.options`, even if the option does not name
 /// a specific session.
-pub(crate) fn chooses_session(profile: &Profile, words: &[String]) -> bool {
+pub(super) fn chooses_session(profile: &Profile, words: &[String]) -> bool {
     let options = &profile.session.options;
     profile.arguments().without(words, options, Some(&[])) != words
 }

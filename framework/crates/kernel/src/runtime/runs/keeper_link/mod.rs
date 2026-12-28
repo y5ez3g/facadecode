@@ -28,7 +28,7 @@ use backoff::RestartBackoff;
 use client::{ConnectError, KeeperClient};
 
 /// Recovery's decision about a run missing from the readable records.
-pub(crate) enum KeeperOnly {
+pub(in crate::runtime) enum KeeperOnly {
     /// Hold the terminal without changing the unreadable record.
     Unreadable,
     /// Stop the run because no record owns it.
@@ -57,7 +57,7 @@ struct Connection {
 }
 
 /// The connection to the keeper. Created once per daemon.
-pub(crate) struct KeeperLink {
+pub(super) struct KeeperLink {
     home: PathBuf,
     /// `framework/` in the home.
     framework: PathBuf,
@@ -71,7 +71,7 @@ pub(crate) struct KeeperLink {
 
 /// Counts a start until registration or failure, including time spent preparing it.
 #[must_use = "the start is counted until this is dropped"]
-pub(crate) struct Reservation {
+pub(in crate::runtime) struct Reservation {
     link: Arc<KeeperLink>,
     keeper: Mutex<Option<Arc<KeeperClient>>>,
     /// The agent whose start was sent to the keeper.
@@ -80,7 +80,7 @@ pub(crate) struct Reservation {
 
 impl Reservation {
     /// Waits for readiness, asking the link to start a keeper if absent. Holds no lock while waiting.
-    pub(crate) async fn wait_for_keeper(&self) -> Result<(), ErrorBody> {
+    pub(in crate::runtime) async fn wait_for_keeper(&self) -> Result<(), ErrorBody> {
         let keeper = self.link.wait_ready(true).await.ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
@@ -112,7 +112,7 @@ impl Drop for Reservation {
 
 impl KeeperLink {
     /// Creates the link for the Facade home `home` without starting any tasks.
-    pub(crate) fn new(
+    pub(super) fn new(
         home: PathBuf,
         events: mpsc::UnboundedSender<RunEvent>,
         registry: Arc<RunRegistry>,
@@ -141,7 +141,7 @@ impl KeeperLink {
     }
 
     /// Reserves a start synchronously under the connection lock.
-    pub(crate) fn reserve_start(self: &Arc<Self>) -> Reservation {
+    pub(super) fn reserve_start(self: &Arc<Self>) -> Reservation {
         self.connection.lock().unwrap().reservations += 1;
         Reservation {
             link: Arc::clone(self),
@@ -151,7 +151,7 @@ impl KeeperLink {
     }
 
     /// Sends a reserved start and keeps a terminal copy before returning. Waits without locks.
-    pub(crate) async fn send_start(
+    pub(super) async fn send_start(
         &self,
         mut reservation: Reservation,
         id: &str,
@@ -229,7 +229,7 @@ impl KeeperLink {
     }
 
     /// Asks the keeper to stop this generation, releasing our terminal copy first.
-    pub(crate) async fn stop(
+    pub(super) async fn stop(
         &self,
         id: &str,
         run: u64,
@@ -269,7 +269,7 @@ impl KeeperLink {
         Ok(true)
     }
 
-    pub(crate) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
+    pub(super) fn creator_stopped(&self, id: &str, recovered: Option<&ProcessIdentity>) -> bool {
         recovered
             .cloned()
             .or_else(|| self.registry.identity(id))
@@ -290,7 +290,7 @@ impl KeeperLink {
 
     /// Converts a failed start into cleanup, lets go of its copy of the terminal before the stop,
     /// and asks a ready keeper to stop it in a task.
-    pub(crate) fn abandon(&self, id: &str) {
+    pub(super) fn abandon(&self, id: &str) {
         if self.registry.abandon(id) {
             let link = self.owner.upgrade().expect("link is still owned");
             let id = id.to_owned();
@@ -309,13 +309,13 @@ impl KeeperLink {
     }
 
     /// Recovery: obtains a held run's terminal from the startup connection, before readiness.
-    pub(crate) async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
+    pub(super) async fn take_back(&self, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {
         let keeper = self.recovery_keeper()?;
         Self::terminal(&keeper, held).await
     }
 
     /// Recovery: retains unreadable runs untouched; asks the keeper to stop unrecorded ones.
-    pub(crate) async fn take_keeper_only(
+    pub(super) async fn take_keeper_only(
         &self,
         held: HeldAgent,
         record: KeeperOnly,
@@ -357,7 +357,7 @@ impl KeeperLink {
 
     /// Whether a handover to the keeper is in progress, a run is registered, the keeper is starting
     /// or a start is pending. Acquires each lock separately.
-    pub(crate) fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         let handing_over = self.connection.lock().unwrap().handing_over;
         if handing_over || !self.registry.is_empty() {
             return true;
@@ -367,7 +367,7 @@ impl KeeperLink {
     }
 
     /// Reads the last authenticated keeper's process ID and build, retained across reconnects.
-    pub(crate) fn keeper_info(&self) -> Option<KeeperInfo> {
+    pub(super) fn keeper_info(&self) -> Option<KeeperInfo> {
         let state = self.connection.lock().unwrap();
         Some(KeeperInfo {
             pid: state.identity.as_ref()?.pid,
@@ -376,12 +376,12 @@ impl KeeperLink {
     }
 
     /// Reads the API version selected by the last reconciled keeper.
-    pub(crate) fn keeper_api_version(&self) -> Option<ApiVersion> {
+    pub(super) fn keeper_api_version(&self) -> Option<ApiVersion> {
         self.connection.lock().unwrap().api_version
     }
 
     /// Finds and authenticates the keeper within this daemon's startup attempt.
-    pub(crate) async fn find_at_startup(
+    pub(super) async fn find_at_startup(
         &self,
         startup: &facade_base::startup::DaemonProgress,
     ) -> anyhow::Result<FoundKeeper> {
@@ -461,7 +461,7 @@ impl KeeperLink {
         }
     }
     /// Starts the link task after recovery has registered the startup keeper's runs.
-    pub(crate) fn serve(self: &Arc<Self>) {
+    pub(super) fn serve(self: &Arc<Self>) {
         let link = Arc::clone(self);
         tokio::spawn(async move {
             link.run().await;

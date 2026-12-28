@@ -274,7 +274,7 @@ pub fn if_present<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, Re
 
 /// Opens `path` and returns the file and its metadata. Returns `Ok(None)` if the path is missing or
 /// does not point to a regular file.
-pub(crate) fn open_regular(path: &Path) -> Result<Option<(File, Metadata)>, ReadError> {
+pub(super) fn open_regular(path: &Path) -> Result<Option<(File, Metadata)>, ReadError> {
     let Some(meta) = metadata(path)?.filter(Metadata::is_file) else {
         return Ok(None);
     };

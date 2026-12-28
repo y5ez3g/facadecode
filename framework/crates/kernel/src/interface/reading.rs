@@ -51,7 +51,7 @@ pub struct ReadingRule {
         deserialize_with = "given"
     )]
     #[schemars(with = "ComposerRule")]
-    pub(crate) composer: Option<ComposerRule>,
+    composer: Option<ComposerRule>,
     /// The glyph the CLI puts before its terminal title and leaves out when the terminal takes
     /// its reports.
     #[serde(
@@ -60,20 +60,20 @@ pub struct ReadingRule {
         deserialize_with = "given"
     )]
     #[schemars(with = "Glyph")]
-    pub(crate) glyph: Option<Glyph>,
+    glyph: Option<Glyph>,
     /// What shows that the CLI waits for the person (MSG-30, MSG-59).
     #[serde(default)]
     pub dialogs: Dialogs,
     /// What a start recognizes, and what it types then.
     #[serde(default)]
-    pub(crate) startup: StartupRule,
+    startup: StartupRule,
     /// What differs on Windows.
     #[serde(default)]
-    pub(crate) windows: ReadingWindows,
+    windows: ReadingWindows,
 }
 
 impl ReadingRule {
-    pub(crate) fn check(&self) -> Result<(), Wrong> {
+    pub(super) fn check(&self) -> Result<(), Wrong> {
         if let Some(glyph) = &self.glyph {
             let empty = glyph.working.is_empty() || glyph.working.iter().any(String::is_empty);
             if empty || glyph.resting.is_empty() || glyph.frame_ms == 0 {
@@ -109,7 +109,7 @@ pub struct ComposerRule {
     /// with a prompt symbol to the left of the cursor. The search can skip only blank lines,
     /// indented lines and rows containing only frame characters.
     #[serde(default)]
-    pub(crate) framed: bool,
+    framed: bool,
     /// Shown on a launch or recovery screen that already shows the message input.
     #[serde(
         default,
@@ -117,16 +117,16 @@ pub struct ComposerRule {
         deserialize_with = "given"
     )]
     #[schemars(with = "Pattern")]
-    pub(crate) starting: Option<Pattern>,
+    starting: Option<Pattern>,
     /// A line shown on the message input's edge or above it while the CLI works.
     #[serde(default)]
-    pub(crate) working: Vec<Pattern>,
+    working: Vec<Pattern>,
     /// Shown where the message input is not, while the CLI waits for a sign-in.
     #[serde(default)]
-    pub(crate) authentication: Vec<Pattern>,
+    authentication: Vec<Pattern>,
     /// Shown where the message input is not, while the CLI waits for an approval.
     #[serde(default)]
-    pub(crate) permission: Vec<Pattern>,
+    permission: Vec<Pattern>,
 }
 
 /// The glyph before the CLI's terminal title.
@@ -303,7 +303,7 @@ pub struct ReadingWindows {
     /// Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and
     /// keeps a flag in one cell (TERM-45).
     #[serde(default)]
-    pub(crate) narrow_selector: bool,
+    narrow_selector: bool,
 }
 
 /// A regular expression of a rule file, compiled as the file is read.

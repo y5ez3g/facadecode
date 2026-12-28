@@ -46,7 +46,7 @@ const UNSET_FOR_GIT: [&str; 8] = [
 
 /// Lists the distinct working locations for `folder`. Returns an empty list if the path is not a
 /// directory and just the folder if Git cannot list its checkouts.
-pub(crate) async fn places(folder: &str) -> Vec<WorkingLocation> {
+pub(super) async fn places(folder: &str) -> Vec<WorkingLocation> {
     let opened = resolve(folder);
     if !Path::new(&opened).is_dir() {
         return Vec::new();
@@ -311,7 +311,7 @@ impl<'a> Git<'a> {
 
 /// The turns that keep creations into one `.worktrees` folder one at a time.
 #[derive(Default)]
-pub(crate) struct Creations {
+pub(in crate::control) struct Creations {
     turns: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
 }
 

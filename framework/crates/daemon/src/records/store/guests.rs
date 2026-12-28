@@ -74,7 +74,11 @@ impl GuestTable {
     }
 
     /// Changes only the name of a guest that is still present.
-    pub(crate) fn rename_guest(&self, agent_id: &str, name: &str) -> anyhow::Result<bool> {
+    pub(in crate::records) fn rename_guest(
+        &self,
+        agent_id: &str,
+        name: &str,
+    ) -> anyhow::Result<bool> {
         self.0.with(
             || format!("save the name of guest {agent_id}"),
             |connection| {

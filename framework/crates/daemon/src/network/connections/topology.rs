@@ -36,21 +36,21 @@ pub(super) struct Topology {
     selected: BTreeMap<String, Selected>,
 }
 
-pub(in crate::network) struct Saved {
-    pub(in crate::network) config: SavedConnection,
-    pub(in crate::network) argv: Vec<String>,
-    pub(in crate::network) reader: Option<SavedReader>,
-    pub(in crate::network) generation: u64,
-    pub(in crate::network) stop: watch::Sender<bool>,
+pub(super) struct Saved {
+    pub(super) config: SavedConnection,
+    pub(super) argv: Vec<String>,
+    pub(super) reader: Option<SavedReader>,
+    pub(super) generation: u64,
+    pub(super) stop: watch::Sender<bool>,
     /// Each request that waits for an attempt, with what it needs the attempt to do.
     pub(super) waiters: Vec<(RemoteStart, Waiter)>,
     pub(super) connecting: bool,
     /// The attempt under way can install or upgrade, for a start or resume that needs it.
     pub(super) installing: bool,
-    pub(in crate::network) name: Option<String>,
-    pub(in crate::network) last_seen: Option<SystemTime>,
-    pub(in crate::network) failure: Option<FailedAttempt>,
-    pub(in crate::network) active: Option<SessionId>,
+    pub(super) name: Option<String>,
+    pub(super) last_seen: Option<SystemTime>,
+    pub(super) failure: Option<FailedAttempt>,
+    pub(super) active: Option<SessionId>,
 }
 
 pub(super) struct Link {

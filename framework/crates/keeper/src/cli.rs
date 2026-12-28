@@ -206,7 +206,7 @@ impl Cli {
         }
     }
 
-    pub(super) fn is_parent(&self) -> bool {
+    fn is_parent(&self) -> bool {
         matches!(self.tie, Tie::Parent)
     }
 

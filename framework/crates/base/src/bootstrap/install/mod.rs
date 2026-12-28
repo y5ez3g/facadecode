@@ -532,7 +532,7 @@ impl HeldPrograms {
     /// Puts back what is missing of this build's programs, their folders, and the launchers. The
     /// launchers keep naming another build's programs, as while a newer build is on trial; they
     /// are pointed here only where one of them is missing.
-    pub(super) fn restore(&self) -> anyhow::Result<()> {
+    fn restore(&self) -> anyhow::Result<()> {
         let _alone = self
             .restoring
             .lock()

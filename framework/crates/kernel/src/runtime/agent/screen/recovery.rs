@@ -12,14 +12,14 @@ use super::{MAX_LOG_BYTES, SCROLLBACK_ROWS, ScreenLog, forced_checkpoint_losses,
 const FALLBACK_SIZE: (u16, u16) = (80, 24);
 
 /// The recovered screen and its append log. An unreadable chain is preserved with no log.
-pub(crate) struct RecoveredScreen {
+pub(in crate::runtime) struct RecoveredScreen {
     pub screen: Screen,
     pub log: Option<ScreenLog>,
 }
 
 /// Reads an ended screen without modifying checkpoint or log contents; blocks and takes no lock.
 /// `narrow` is the screen's width of an emoji with U+FE0F (TERM-45), here and below.
-pub(crate) fn load(
+pub(in crate::runtime) fn load(
     dir: &Path,
     agent_id: &str,
     narrow: bool,
@@ -32,7 +32,7 @@ pub(crate) fn load(
 /// counts columns (TERM-45). If `log_is_complete` is true, the previous daemon logged everything it
 /// read and new output can go into the same log. Otherwise, recovery starts a new log. Blocks
 /// without taking a lock.
-pub(crate) fn recover_screen(
+pub(in crate::runtime) fn recover_screen(
     dir: &Path,
     agent_id: &str,
     rule: Option<&str>,
@@ -68,7 +68,7 @@ pub(super) fn recover(
 }
 
 /// Replays after clean handover and continues its log when whole; blocks and takes no lock.
-pub(super) fn recover_after_clean_end(
+fn recover_after_clean_end(
     dir: &Path,
     agent_id: &str,
     terminal_size: Option<(u16, u16)>,
@@ -101,7 +101,7 @@ pub(super) fn recover_after_clean_end(
 
 /// Reads the final size from the usable record chain, without feeding output to an engine.
 /// This blocks on disk and takes no lock.
-pub(crate) fn saved_size(dir: &Path) -> (u16, u16) {
+pub(in crate::runtime) fn saved_size(dir: &Path) -> (u16, u16) {
     let base = Generations::scan(dir).and_then(|found| choose_checkpoint(dir, &found));
     let Ok(Some((number, captured, _))) = base else {
         return FALLBACK_SIZE;
@@ -128,7 +128,7 @@ pub(crate) fn saved_size(dir: &Path) -> (u16, u16) {
     (dimensions.0.max(2), dimensions.1.max(1))
 }
 
-pub(super) fn recover_with(
+fn recover_with(
     dir: &Path,
     id: &str,
     size: Option<(u16, u16)>,

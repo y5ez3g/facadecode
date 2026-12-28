@@ -92,7 +92,7 @@ pub const PASTE_START: &[u8] = b"\x1b[200~";
 pub const PASTE_END: &[u8] = b"\x1b[201~";
 
 /// Counts a paste's UTF-8 bytes and both bracketed-paste delimiters.
-pub(crate) fn paste_bytes(text: &str) -> usize {
+pub(super) fn paste_bytes(text: &str) -> usize {
     text.len() + PASTE_START.len() + PASTE_END.len()
 }
 

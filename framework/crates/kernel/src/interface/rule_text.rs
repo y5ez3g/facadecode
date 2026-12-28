@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer};
 
 /// What is wrong with a rule file.
 #[derive(Debug)]
-pub(crate) enum Wrong {
+pub(super) enum Wrong {
     /// A value that the CLI's rule cannot use.
     Value {
         /// The whole path of its key.
@@ -24,14 +24,14 @@ pub(crate) enum Wrong {
 }
 
 impl Wrong {
-    pub(crate) fn value(key: impl Into<String>, problem: impl Into<String>) -> Self {
+    pub(super) fn value(key: impl Into<String>, problem: impl Into<String>) -> Self {
         let (key, problem) = (key.into(), problem.into());
         Self::Value { key, problem }
     }
 
     /// The problem as a person reads it: the place in `text`, the text of the file called `file`,
     /// then the key, then what is wrong.
-    pub(crate) fn said(&self, file: &str, text: &str) -> String {
+    pub(super) fn said(&self, file: &str, text: &str) -> String {
         let keys = Keys::of(text);
         match self {
             Self::Value { key, problem } => {
@@ -65,14 +65,14 @@ impl Wrong {
 
 /// Reads an optional field that is there. Its value cannot be `null`: a field without a value is
 /// left out.
-pub(crate) fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+pub(super) fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
 /// Text used as it is: no NUL, and nothing to fill in.
-pub(crate) fn is_literal(text: &str) -> bool {
+pub(super) fn is_literal(text: &str) -> bool {
     !text.contains('\0') && !text.contains("${")
 }
 
