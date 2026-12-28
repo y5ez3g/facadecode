@@ -886,13 +886,14 @@ impl TestHome {
             .find(|agent| agent["name"] == name)
     }
 
-    /// Waits for the run's actual exit after an early stop receipt.
+    /// Waits until the `agents` watch shows `process` as `ended` and `exit` as an object.
+    /// The watch can show `ended` before the CLI exits if the daemon has accepted a stop (DAPI-13).
     #[track_caller]
     pub fn wait_for_agent_end(&self, name: &str) {
         assert!(
-            wait_until(LOADED_TIMEOUT, || self
-                .agent_from_watch(name)
-                .is_some_and(|agent| agent["process"] == "ended")),
+            wait_until(LOADED_TIMEOUT, || self.agent_from_watch(name).is_some_and(
+                |agent| agent["process"] == "ended" && agent["exit"].is_object()
+            )),
             "{name} did not end"
         );
     }
