@@ -1,15 +1,17 @@
 //! OpenCode reports its session from a plugin of the run's, and keeps its sessions in a SQLite
 //! database in its data folder, or the one `OPENCODE_DB` names.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, columns, integer, read_index, text, title, unix_time,
+    Folder, History, SavedSession, columns, integer, read_database, store_error, text, title,
+    unix_time,
 };
-use facade_kernel::interface::session::{Session, SessionRule};
+use facade_kernel::interface::session::Session;
+use rusqlite::{Connection, Row};
 
 use super::Driver;
 
@@ -21,6 +23,10 @@ pub(super) fn session_id(text: &str) -> Option<String> {
 }
 
 impl Session for Driver {
+    fn canonical_id(&self, text: &str) -> Option<String> {
+        session_id(text)
+    }
+
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let file = env_var(history.environment, "OPENCODE_DB")
             .filter(|name| !name.is_empty())
@@ -32,64 +38,75 @@ impl Session for Driver {
         let file = if path.is_absolute() {
             Some(path.to_owned())
         } else {
-            history.data().map(|data| data.join("opencode").join(file))
+            data_folder(history).map(|data| data.join("opencode").join(file))
         };
-        history.under(file, |path, scope| {
-            list(path, scope, &history.profile.session)
-        })
+        history.under(file, list)
     }
+}
+
+/// Returns `XDG_DATA_HOME` if it is an absolute path, or `.local/share` in the home folder
+/// otherwise.
+fn data_folder(history: &History) -> Option<PathBuf> {
+    let named = env_var(history.environment, "XDG_DATA_HOME").map(PathBuf::from);
+    (named.filter(|folder| folder.is_absolute()))
+        .or_else(|| Some(history.home?.join(".local/share")))
 }
 
 // OpenCode's sessions, in the SQLite database it keeps them in.
 
-/// The sessions OpenCode saved for `scope` in its database at `path`, whose IDs have the forms
-/// that `ids` gives.
-fn list(
-    path: &Path,
-    scope: &Folder<'_>,
-    ids: &SessionRule,
-) -> Result<Vec<SavedSession>, ErrorBody> {
-    read_index(
-        path,
-        |db| {
-            let table = |name| -> rusqlite::Result<bool> {
-                db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
-                    [name],
-                    |row| row.get(0),
-                )
-            };
-            let table = if table("session_v2")? {
-                "session_v2"
-            } else if table("session")? {
-                "session"
-            } else {
-                return Ok(None);
-            };
-            let columns = columns(db, table)?;
-            let archive = if columns.contains("time_archived") {
-                "AND time_archived IS NULL"
-            } else {
-                ""
-            };
-            Ok(Some(format!(
-                "SELECT id, directory, title, time_updated FROM {table} WHERE parent_id IS NULL {archive}"
-            )))
-        },
-        |row| {
-            let (Some(id), Some(cwd)) = (text(row, 0), text(row, 1)) else {
-                return Ok(None);
-            };
-            let Some(id) = ids.canonical_id(id) else {
-                return Ok(None);
-            };
-            if !scope.includes_id(&id) || !scope.matches(Path::new(cwd)) {
-                return Ok(None);
-            }
-            let at = unix_time(integer(row, 3), Duration::from_millis);
-            Ok(Some(scope.session(id, title(text(row, 2), None), at)))
-        },
-    )
+/// Lists the sessions in OpenCode's database at `path` that fall within `scope`.
+fn list(path: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+    let failed = |error| store_error(path, error);
+    let read = |db: &Connection| {
+        let mut sessions = Vec::new();
+        let Some(query) = sessions_query(db).map_err(failed)? else {
+            return Ok(sessions);
+        };
+        let mut statement = db.prepare(&query).map_err(failed)?;
+        let mut rows = statement.query([]).map_err(failed)?;
+        while let Some(row) = rows.next().map_err(failed)? {
+            sessions.extend(saved_session(row, scope));
+        }
+        Ok(sessions)
+    };
+    Ok(read_database(path, read)?.unwrap_or_default())
+}
+
+/// Builds a query for unarchived sessions in `db` that the person started. Returns `None` if the
+/// database has no session table.
+fn sessions_query(db: &Connection) -> rusqlite::Result<Option<String>> {
+    let has = |table| -> rusqlite::Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+            [table],
+            |row| row.get(0),
+        )
+    };
+    let table = if has("session_v2")? {
+        "session_v2"
+    } else if has("session")? {
+        "session"
+    } else {
+        return Ok(None);
+    };
+    let archive = if columns(db, table)?.contains("time_archived") {
+        "AND time_archived IS NULL"
+    } else {
+        ""
+    };
+    Ok(Some(format!(
+        "SELECT id, directory, title, time_updated FROM {table} WHERE parent_id IS NULL {archive}"
+    )))
+}
+
+/// Returns the session described by query result `row` if it falls within `scope`.
+fn saved_session(row: &Row<'_>, scope: &Folder<'_>) -> Option<SavedSession> {
+    let id = session_id(text(row, 0)?)?;
+    if !scope.includes_id(&id) || !scope.matches(Path::new(text(row, 1)?)) {
+        return None;
+    }
+    let at = unix_time(integer(row, 3), Duration::from_millis);
+    Some(scope.session(id, title(text(row, 2), None), at))
 }
 
 #[cfg(test)]
@@ -110,6 +127,10 @@ mod tests {
             "pickled-fighter",
         ];
         assert_eq!(session_ids("opencode", &forms), ["ses_1F2e3D"]);
+        let longest = format!("ses_{}", "a".repeat(64));
+        let longer = format!("{longest}a");
+        let forms = [&*longest, &longer, "ses_", "SES_7aB", "ses_7-a"];
+        assert_eq!(session_ids("opencode", &forms), [&longest]);
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

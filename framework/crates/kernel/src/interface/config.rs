@@ -24,33 +24,12 @@ pub fn folder_named(environment: &Env, name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The user configuration folder of `environment`: an absolute `XDG_CONFIG_HOME`, or `.config` in
-/// the home folder.
-pub fn config_home(environment: &Env) -> Option<PathBuf> {
-    absolute_folder(environment, "XDG_CONFIG_HOME")
-        .or_else(|| Some(home(environment)?.join(".config")))
-}
-
-/// The folder for programs' data in `environment`, as the XDG base directories name it. A home
-/// folder without a drive or root is taken from `folder`.
-pub fn data_folder(environment: &Env, folder: &Path) -> Option<PathBuf> {
-    absolute_folder(environment, "XDG_DATA_HOME")
-        .or_else(|| Some(folder.join(home(environment)?).join(".local/share")))
-}
-
 /// The folders from `cwd` to the nearest repository marker, or `cwd` alone outside a repository.
 pub fn project_folders<'a>(cwd: &'a Path, markers: &[&str]) -> impl Iterator<Item = &'a Path> {
     let top = cwd
         .ancestors()
         .position(|folder| markers.iter().any(|marker| folder.join(marker).exists()));
     cwd.ancestors().take(top.map_or(1, |top| top + 1))
-}
-
-/// The files named `names` in the project folders, nearest first.
-pub fn project_files(cwd: &Path, names: &[&str]) -> Vec<PathBuf> {
-    project_folders(cwd, &[".git"])
-        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
-        .collect()
 }
 
 /// A configuration file's JSON, comments allowed, or None where it is missing or cannot be read.
@@ -69,11 +48,6 @@ pub fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
 /// CLI ignores where a comma stands before a closing `}` or `]`.
 pub fn parse_jsonc_strict(text: &str) -> Result<Value, serde_json::Error> {
     serde_json::from_str(&strict_json(text, false))
-}
-
-/// Returns the TOML table in `file`, or `None` if the file cannot be read or parsed.
-pub fn read_toml_config(file: &Path) -> Option<toml::Table> {
-    std::fs::read_to_string(file).ok()?.parse().ok()
 }
 
 /// `text` as a TOML basic string, which a key may be too, whatever quotes or control characters it
@@ -143,12 +117,6 @@ pub fn encoded_powershell(script: &str) -> String {
     )
 }
 
-/// Looks up `name` in the environment and returns `None` unless the value is an absolute path.
-/// The XDG specification says applications should ignore relative paths.
-fn absolute_folder(environment: &Env, name: &str) -> Option<PathBuf> {
-    folder_named(environment, name).filter(|folder| folder.is_absolute())
-}
-
 /// Each comment becomes one space, so the tokens on either side stay apart.
 fn strict_json(text: &str, trailing_commas: bool) -> String {
     let mut strict = String::with_capacity(text.len());
@@ -199,6 +167,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Facade Framework merges objects by key, appends missing list items and replaces values with
+    /// the supplied scalars. If it supplies an object or list where the person's setting has a
+    /// different type, the person's setting stays unchanged.
+    #[test]
+    fn settings_merge_into_the_person_s() {
+        let mut own = json!({
+            "sandbox": { "enabled": true, "excludedCommands": ["git"] }, "skip": false,
+            "list": ["a"], "odd": "text", "keep": 1,
+        });
+        merge_settings(
+            &mut own,
+            &json!({
+                "sandbox": { "enabled": false }, "skip": true, "list": ["a", "b"], "odd": ["x"],
+                "new": { "on": true },
+            }),
+        );
+        assert_eq!(
+            own,
+            json!({
+                "sandbox": { "enabled": false, "excludedCommands": ["git"] }, "skip": true,
+                "list": ["a", "b"], "odd": "text", "keep": 1, "new": { "on": true },
+            })
+        );
+    }
 
     #[test]
     fn comments_and_trailing_commas_are_read_as_their_cli_reads_them() {

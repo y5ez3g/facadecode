@@ -9,7 +9,6 @@ use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::set_env_var;
 use facade_base::task::blocking_in_place;
-use facade_kernel::interface::arguments::{check_managed_options, replay_choices};
 use facade_kernel::interface::entries::{Entry, LaunchOptions};
 use facade_kernel::interface::history::SavedSession;
 use facade_kernel::interface::{Cli, direct_command};
@@ -95,8 +94,9 @@ impl ProgramRequest<'_> {
         } = self.options;
         let mut words = Vec::new();
         if let Some(cli) = entry.cli() {
-            check_managed_options(cli, &args).map_err(ErrorBody::invalid_argument)?;
-            words = replay_choices(cli, model.as_deref(), effort.as_deref(), &args);
+            cli.check_managed_options(&args)
+                .map_err(ErrorBody::invalid_argument)?;
+            words = cli.replay_choices(model.as_deref(), effort.as_deref(), &args);
         }
         words.extend(args);
         Ok(ResolvedProgram {

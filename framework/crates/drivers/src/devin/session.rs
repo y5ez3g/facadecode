@@ -9,29 +9,41 @@ use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_base::time::parse_iso_time;
 use facade_kernel::interface::config::parse_jsonc;
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, columns, directory_entries, json_file, metadata, read_database,
+    Folder, History, SavedSession, columns, directory_entries, if_present, metadata, read_database,
     store_error, title, unix_time, uuid,
 };
-use facade_kernel::interface::session::{Session, SessionRule};
+use facade_kernel::interface::session::Session;
+use serde_json::Value;
 
 use super::Driver;
 
 impl Session for Driver {
+    fn canonical_id(&self, text: &str) -> Option<String> {
+        session_id(text)
+    }
+
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         list(
             history.scope,
             history.environment,
             self.config_dir(history.environment),
-            &history.profile.session,
         )
     }
+}
+
+/// Returns a Devin session ID in canonical form, either a lowercase UUID or two words of lowercase
+/// ASCII letters joined by a hyphen. The pair can contain at most 64 characters, including the
+/// hyphen.
+fn session_id(text: &str) -> Option<String> {
+    let word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+    let pair = (text.split_once('-')).is_some_and(|(first, second)| word(first) && word(second));
+    uuid(text).or_else(|| (pair && text.len() <= 64).then(|| text.to_owned()))
 }
 
 fn list(
     scope: &Folder<'_>,
     environment: &BTreeMap<String, String>,
     config_dir: Option<PathBuf>,
-    ids: &SessionRule,
 ) -> Result<Vec<SavedSession>, ErrorBody> {
     let var = |key| env_var(environment, key).filter(|value| !value.is_empty());
     let home = home_folder_in(environment);
@@ -71,7 +83,7 @@ fn list(
     if backend != Some("files")
         && let Some(db) = db
     {
-        for session in database(&db, scope, ids)? {
+        for session in database(&db, scope)? {
             sessions.insert(session.id.clone(), session);
         }
     }
@@ -131,11 +143,13 @@ fn file_session(
     )))
 }
 
-fn database(
-    path: &Path,
-    scope: &Folder<'_>,
-    ids: &SessionRule,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+/// Reads JSON from `path`. Returns `None` if the file is missing or contains invalid JSON.
+fn json_file(path: &Path) -> Result<Option<Value>, ErrorBody> {
+    let bytes = if_present(path, std::fs::read(path))?;
+    Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+}
+
+fn database(path: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
     Ok(read_database(path, |db| {
         let error = |why| store_error(path, why);
         let columns = columns(db, "sessions").map_err(error)?;
@@ -152,7 +166,7 @@ fn database(
         let mut found = Vec::new();
         for row in rows {
             let (id, cwd, name, modified) = row.map_err(error)?;
-            if ids.canonical_id(&id).as_deref() == Some(&id) && scope.matches(Path::new(&cwd)) {
+            if session_id(&id).as_deref() == Some(&id) && scope.matches(Path::new(&cwd)) {
                 found.push(scope.session(id, title(name.as_deref(), None), activity(modified)));
             }
         }
@@ -176,6 +190,16 @@ mod tests {
             session_ids("devin", &forms),
             ["86da4482-2bae-4a45-b193-a5664c19826a", "pickled-fighter"]
         );
+        let longest = format!("quiet-{}", "a".repeat(58));
+        let longer = format!("{longest}a");
+        let forms = [
+            &*longest,
+            &longer,
+            "Quiet-harbor",
+            "quiet-",
+            "a-quiet-harbor",
+        ];
+        assert_eq!(session_ids("devin", &forms), [&longest]);
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

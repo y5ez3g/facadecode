@@ -485,24 +485,20 @@ The `framework/crates/base/src/texts/` folder holds the text a model reads at Fa
 messages the daemon and the Shell share.
 - **Owns** the Guest and managed instructions (`instructions.rs`) and the
   definitions of the eight tools (`tools.json`).
-- **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
-  incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
-  using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The managed first line holds the whole reply rule in at most 250
-  characters including client tool-name prefixes, because Codex shows only that line: reply to an address
-  in parentheses only with `send_message` using that address and message number; no address means the terminal.
-  After sending, end the turn.
-  A Guest repeats 30-second reads while awaiting replies and answers a new
-  message using the inbox row. A managed agent copies the sender's address and the delivered
-  message number. It answers a message without an address in its terminal. It omits `reply_to`
-  for a new message and ends its turn when it needs a reply, which arrives as input. It does not wait inside
-  a turn. Required replies remain pending until they arrive.
-  The managed instructions end with the run's reach under its saved YOLO setting, address,
-  creator, folder and machine.
-  `unsearched_machines(input, machines)` is the sentence a lookup of `input` alone adds for the
-  machines it did not search, each an `Unsearched` that is sleeping or unreachable with its
-  reason, or "it could not be reached" without one. The daemon's not-found error and Shell's both
-  use it, so a person and a model read the same words.
+- **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read incoming replies and
+  notices after sending. `for_managed` explains how to answer a `📨 Message` using `send_message` with the sender's
+  address and the message number. It also explains the unnumbered `🔔` notices. A CLI may show only the first line before
+  it loads the tools, so the first line of the managed instructions gives the full reply rule. If the sender's address
+  appears in parentheses, reply only through `send_message` with that address and the message number. If there is no
+  address, reply in the terminal. After sending, end the turn. A Guest repeats 30-second reads while awaiting replies
+  and answers a new message using the inbox row. A managed agent copies the sender's address and the delivered message
+  number. It answers a message without an address in its terminal. It omits `reply_to` for a new message and ends its
+  turn when it needs a reply, which arrives as input. It does not wait inside a turn. Required replies remain pending
+  until they arrive. The managed instructions end with the run's reach under its saved YOLO setting, address, creator,
+  folder and machine. `unsearched_machines(input, machines)` is the sentence a lookup of `input` alone adds for the
+  machines it did not search, each an `Unsearched` that is sleeping or unreachable with its reason, or "it could not be
+  reached" without one. The daemon's not-found error and Shell's both use it, so a person and a model read the same
+  words.
 - **Never keeps** a text used only by tests.
 - **Input:** the daemon supplies `ManagedRun` from the agent's run. The CLI's rule selects MCP
   `initialize`, a run hook, an extension or a CLI-specific file to deliver the managed instructions.

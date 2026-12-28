@@ -6,20 +6,29 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use facade_base::model::error::ErrorBody;
 use facade_base::time::iso_time;
 use facade_kernel::interface::Env;
-use facade_kernel::interface::config::data_folder;
+use facade_kernel::interface::config::{folder_named, home};
 use facade_kernel::interface::history::{
-    self, Folder, History, SavedSession, columns, integer, read_index, saved_file, text, title,
-    unix_time, uuid,
+    self, Folder, History, SavedSession, columns, integer, metadata, read_database, store_error,
+    text, title, unix_time, uuid,
 };
 use facade_kernel::interface::session::Session;
+use rusqlite::{Connection, Row};
 
 use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        let root = history.data().map(|data| data.join("muse"));
+        let root = data_folder(history.environment, history.scope.selected);
         history.under(root, list)
     }
+}
+
+/// Locates Muse Code's data folder for a launch in `folder`. Uses `XDG_DATA_HOME` if it is an
+/// absolute path and `.local/share` in the home folder otherwise.
+fn data_folder(environment: &Env, folder: &Path) -> Option<PathBuf> {
+    let named = folder_named(environment, "XDG_DATA_HOME").filter(|data| data.is_absolute());
+    let data = named.or_else(|| Some(folder.join(home(environment)?).join(".local/share")))?;
+    Some(data.join("muse"))
 }
 
 /// Whether the Muse Code process with ID `pid` has `session` open. The process started at `started`
@@ -38,7 +47,7 @@ pub(super) fn has_session_open(
         return Ok(false);
     };
     let scope = Folder::new(folder, Some(session));
-    live_session_matches(&data.join("muse"), &scope, session, pid, started)
+    live_session_matches(&data, &scope, session, pid, started)
 }
 
 // Muse Code's sessions: its session index, the session logs it records, and whether a session is
@@ -159,50 +168,68 @@ fn conversation(
 /// The sessions in Muse Code's session index whose session log is still there.
 fn indexed(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
     let path = root.join("session-index.db");
-    read_index(
-        &path,
-        |db| {
-            let columns = columns(db, "sessions")?;
-            let at = if columns.contains("msp_last_activity_at_us") {
-                "COALESCE(msp_last_activity_at_us, updated_at_us)"
-            } else {
-                "updated_at_us"
-            };
-            let name = if columns.contains("session_name") {
-                "session_name"
-            } else {
-                "NULL"
-            };
-            let root = if columns.contains("msp_kind") {
-                "AND (msp_kind IS NULL OR msp_kind = 'root')"
-            } else {
-                ""
-            };
-            Ok(Some(format!(
-            "SELECT session_id, workspace_root, first_user_prompt, {name}, {at}, session_log_path
-             FROM sessions WHERE status = 'valid' AND prompt_count > 0 {root}"
-        )))
-        },
-        |row| {
-            let (Some(id), Some(cwd), Some(log)) =
-                (text(row, 0).and_then(uuid), text(row, 1), text(row, 5))
-            else {
-                return Ok(None);
-            };
-            if !scope.includes_id(&id)
-                || !scope.matches(Path::new(cwd))
-                || !saved_file(Path::new(log))?
-            {
-                return Ok(None);
-            }
-            let at = unix_time(integer(row, 4), Duration::from_micros);
-            Ok(Some(scope.session(
-                id,
-                title(text(row, 3), text(row, 2)),
-                at,
-            )))
-        },
-    )
+    let failed = |error| store_error(&path, error);
+    let read = |db: &Connection| {
+        let mut statement = db
+            .prepare(&index_query(db).map_err(failed)?)
+            .map_err(failed)?;
+        let mut rows = statement.query([]).map_err(failed)?;
+        let mut sessions = Vec::new();
+        while let Some(row) = rows.next().map_err(failed)? {
+            sessions.extend(indexed_session(row, scope)?);
+        }
+        Ok(sessions)
+    };
+    Ok(read_database(&path, read)?.unwrap_or_default())
+}
+
+/// Builds a session query for the columns available in this version of the index.
+fn index_query(db: &Connection) -> rusqlite::Result<String> {
+    let columns = columns(db, "sessions")?;
+    let at = if columns.contains("msp_last_activity_at_us") {
+        "COALESCE(msp_last_activity_at_us, updated_at_us)"
+    } else {
+        "updated_at_us"
+    };
+    let name = if columns.contains("session_name") {
+        "session_name"
+    } else {
+        "NULL"
+    };
+    let root = if columns.contains("msp_kind") {
+        "AND (msp_kind IS NULL OR msp_kind = 'root')"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "SELECT session_id, workspace_root, first_user_prompt, {name}, {at}, session_log_path
+         FROM sessions WHERE status = 'valid' AND prompt_count > 0 {root}"
+    ))
+}
+
+/// Returns the session described by index entry `row` if it falls within `scope` and its log still
+/// exists.
+fn indexed_session(row: &Row, scope: &Folder) -> Result<Option<SavedSession>, ErrorBody> {
+    let (Some(id), Some(cwd), Some(log)) = (
+        text(row, 0).and_then(uuid),
+        text(row, 1),
+        text(row, 5).map(Path::new),
+    ) else {
+        return Ok(None);
+    };
+    if !scope.includes_id(&id)
+        || !scope.matches(Path::new(cwd))
+        || !log.is_absolute()
+        || !metadata(log)?.is_some_and(|log| log.is_file())
+    {
+        return Ok(None);
+    }
+    let at = unix_time(integer(row, 4), Duration::from_micros);
+    Ok(Some(scope.session(
+        id,
+        title(text(row, 3), text(row, 2)),
+        at,
+    )))
 }
 
 #[cfg(test)]

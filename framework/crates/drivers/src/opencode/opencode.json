@@ -56,11 +56,9 @@
 	},
 	"tools": {},
 	"session": {
-		"capture": "session_start",
-		"id": [{ "prefixed_word": "ses_" }],
 		"resume": ["--session", "${session_id}"],
 		"options": ["--session", "-s", "--continue", "-c", "--fork"],
-		"prompt": { "options": ["--prompt"] }
+		"prompt": ["--prompt"]
 	},
 	"typing": {
 		"windows": { "drop_final_breaks": true }

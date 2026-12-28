@@ -157,7 +157,7 @@ mod tests {
                     "program": { "name": name },
                     "launch": { "arguments": { "reserved": [] } },
                     "tools": {},
-                    "session": { "capture": "none" },
+                    "session": {},
                     "typing": {},
                     "reading": {},
                     "own": { "name": name, "fails": order == 1 },

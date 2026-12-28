@@ -532,7 +532,7 @@ pub fn shared_entry(
     home: &str,
     entry: impl Fn(Value, Option<&str>) -> ProjectEntry,
 ) -> ProjectEntry {
-    let (command, args) = launcher(program, true);
+    let (command, args) = launcher(program);
     let shell = json!({ "command": command, "args": args });
     let direct = json!({ "command": program, "args": ["--run-credential-from-env"] });
     let named = |server: &Value| {

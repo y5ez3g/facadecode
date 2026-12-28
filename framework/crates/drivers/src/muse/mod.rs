@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use facade_base::model::agent::WaitKind;
 use facade_base::system::env_var;
 use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::config::config_home;
+use facade_kernel::interface::config::{folder_named, home};
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
@@ -307,9 +307,12 @@ impl<T> NonEmpty<T> {
     }
 }
 
-/// Muse Code's settings file.
+/// Locates Muse Code's settings file. Uses `XDG_CONFIG_HOME` if it is an absolute path and
+/// `.config` in the home folder otherwise.
 fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    Some(config_home(environment)?.join("muse").join("settings.json"))
+    let named = folder_named(environment, "XDG_CONFIG_HOME").filter(|folder| folder.is_absolute());
+    let config = named.or_else(|| Some(home(environment)?.join(".config")))?;
+    Some(config.join("muse").join("settings.json"))
 }
 
 #[cfg(test)]

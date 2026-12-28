@@ -37,9 +37,6 @@ impl Launch for Driver {
             }
             additions = json!({ "tools": { "approval": approval() } });
         }
-        if let Some(yolo) = run.yolo_settings() {
-            merge_settings(&mut additions, &yolo);
-        }
         if let Some(file) = run.session_file {
             let path = path_argument(&run.folder.join(EXTENSION));
             plan.args.report = vec!["--extension".into(), path];
@@ -141,7 +138,8 @@ export default function (omp) {
 /// The settings overlay, in the run's folder.
 const SETTINGS_FILE: &str = "omp-settings.yaml";
 
-/// Adds the overlay, a file in `folder`, with `additions` for the tools and YOLO, to the plan.
+/// Adds an overlay file in `folder` to the launch plan. The overlay includes the tool settings in
+/// `additions`.
 fn overlay(run: &Run, folder: &Path, additions: &Value, plan: &mut LaunchPlan) {
     // Keep this run's MCP relays alive inside its OMP process, including when idle.
     // Enable Oh My Pi's own state reports for this run even if the person's settings disable them.

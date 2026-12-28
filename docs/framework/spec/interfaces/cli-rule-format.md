@@ -36,7 +36,6 @@ How the CLI starts.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `launch.args` | list of strings | `[]` | Arguments right after the program. |
-| `launch.unattended_args` | list of strings | `[]` | Arguments of an unattended run, after the other launch arguments. |
 | `launch.arguments` | object | required | How the CLI reads its arguments (SET-11). |
 | `launch.arguments.reserved` | list of strings | required | The options Facade Framework sets or decides itself, in all their spellings. |
 | `launch.arguments.flags` | list of strings | `[]` | Options that take no value: the next argument is never theirs. |
@@ -45,44 +44,31 @@ How the CLI starts.
 | `launch.arguments.standalone.needs` | string | required | What the managed run needs that they turn off. |
 | `launch.arguments.exits` | list of strings | `[]` | Options the CLI looks for before its others, wherever they stand, to print and exit. |
 | `launch.arguments.attached` | list of strings | `[]` | Reserved short options that take a value glued on. |
-| `launch.arguments.config` | object | none | Options that override the CLI's configuration, and the keys Facade Framework owns. |
-| `launch.arguments.config.options` | list of strings | required | The options. |
-| `launch.arguments.config.reserved` | list of strings | required | The keys Facade Framework sets, each covering the keys above and below it. |
 | `launch.arguments.variadic` | list of strings | `[]` | Options that take values up to the next option. |
 | `launch.arguments.single_dash` | boolean | `false` | Whether one dash starts a long option, as in Go; there are no short-option runs. |
 | `launch.arguments.clusters` | list of strings | none | For a CLI that reads `-cp` as `-c -p`: the short options that take a value. |
 | `launch.arguments.required` | list of strings | `[]` | Options that take the next argument even when it starts with `-`. |
 | `launch.arguments.equals_value` | boolean | `true` | Whether `--name=value` gives `--name` a value. |
 | `launch.choices` | object | `{}` | The arguments that give the CLI a model and an effort (SET-12). |
-| `launch.choices.model` | list of strings | none | Passes the model, with one `${value}`, `${value_toml}` or `${value_json}`. Without it the CLI takes no model from Facade Framework. |
+| `launch.choices.model` | list of strings | none | Arguments for passing the model to the CLI, with exactly one `${value}` placeholder. If this field is absent, Facade Framework cannot pass a model to the CLI. |
 | `launch.choices.effort` | list of strings | none | Passes the effort, as `model` does the model. |
 | `launch.choices.spelling` | object | `{}` | How the person's own words already pick a model or an effort. |
 | `launch.choices.spelling.model` | list of strings | `[]` | The options that pick the model. |
 | `launch.choices.spelling.effort` | list of strings | `[]` | The options that pick the effort. |
-| `launch.choices.spelling.config` | object | none | The configuration overrides that pick them. |
-| `launch.choices.spelling.config.model` | string | required | The model's key. |
-| `launch.choices.spelling.config.effort` | string | required | The effort's key. |
-| `launch.choices.spelling.config.values` | [OverrideValues](#overridevalues) | `"json"` | How the CLI reads an override's value. |
 | `launch.yolo` | object | `{}` | What YOLO adds to a launch. |
 | `launch.yolo.off_args` | list of strings | `[]` | Arguments for a run with YOLO off, for a CLI that needs an explicit approval mode. |
 | `launch.yolo.work` | object | `{}` | For every run with YOLO on. |
-| `launch.yolo.work.args` | list of strings | `[]` | Arguments, with the folder as `${folder}`, or as `${folder_toml}` quoted for TOML. |
-| `launch.yolo.work.settings` | object | none | An object merged over the person's settings, in the CLI's own format, with `${folder}` in its strings. |
+| `launch.yolo.work.args` | list of strings | `[]` | The arguments to add. |
 | `launch.yolo.startup` | object | `{}` | For an unattended start with YOLO on. |
-| `launch.yolo.startup.args` | list of strings | `[]` | Arguments, with the folder as `${folder}`, or as `${folder_toml}` quoted for TOML. |
-| `launch.yolo.startup.settings` | object | none | An object merged over the person's settings, in the CLI's own format, with `${folder}` in its strings. |
+| `launch.yolo.startup.args` | list of strings | `[]` | The arguments to add. |
 | `launch.env` | object | `{}` | The environment variables the CLI reads or a run sets. |
 | `launch.env.variables` | list of objects | `[]` | The variables, each named once. |
 | `launch.env.variables[].name` | string | required | The variable's name. |
 | `launch.env.variables[].roles` | list of [Role](#role) | `[]` | What the variable is for. |
 | `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
 | `launch.env.variables[].unattended` | string | none | The value an unattended run sets. |
-| `launch.env.variables[].work` | string | none | The value a run with YOLO on sets. |
-| `launch.env.variables[].startup` | string | none | The value an unattended start with YOLO on sets. |
 | `launch.env.variables[].conditional` | string | none | The value a run sets where giving it Facade Framework's tools needs it. |
 | `launch.env.variables[].note` | string | none | What the launch notes say of the value. |
-| `launch.windows` | object | `{}` | What differs on Windows. |
-| `launch.windows.folder_case` | [FolderCase](#foldercase) | `"as_is"` | How the CLI spells a folder that is a TOML key. |
 | `launch.notes` | object | `{}` | What the launch notes say of this CLI. |
 | `launch.notes.argument_tail` | whole number | none | How many of the last settings arguments the notes describe. All without it. |
 | `launch.notes.arguments` | object | `{}` | What an argument does, by the argument. |
@@ -117,17 +103,11 @@ How the CLI's session is reported and resumed.
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `session.capture` | [Capture](#capture) | required | How a running CLI's session is known. |
-| `session.id` | list of [IdForm](#idform) | `["uuid"]` | The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must include `uuid` because Facade Framework generates UUIDs. |
 | `session.resume` | list of strings | none | The arguments that resume a session, with one `${session_id}`, before the CLI's other arguments. |
-| `session.new` | list of strings | none | The arguments that start a session with the ID Facade Framework picks, with one `${session_id}`. |
-| `session.resume_requires_saved_session` | boolean | `false` | Whether the daemon must find a session in the CLI's history before it can reopen that session. |
+| `session.new` | list of strings | none | The arguments for starting a session with a UUID chosen by Facade Framework. They must contain exactly one `${session_id}` placeholder and require `session.resume`. |
 | `session.options` | list of strings | `[]` | The options that choose a session at start, in every spelling (START-64). |
 | `session.subcommands` | list of strings | `[]` | The subcommands that choose a session at start (START-64). |
-| `session.needs_id` | list of strings | `[]` | Options a start may hold only with a session ID as their value (LIFE-48). |
-| `session.prompt` | object | `{}` | How the CLI takes a start prompt, which the words saved for a resume leave out (START-64). |
-| `session.prompt.words` | [PromptWords](#promptwords) | `"none"` | Which positional arguments form the start prompt. |
-| `session.prompt.options` | list of strings | `[]` | The options whose value is the prompt, written with their dashes. |
+| `session.prompt` | list of strings | none | The options that take the start prompt as their value. Include the leading dashes in each option name. An entry of `--` means that everything after `--` is the prompt. The arguments saved for a resume omit the prompt (START-64). If this field is absent, all positional arguments form the prompt. |
 | `session.report` | object | `{}` | How the launch notes describe the argument that sets up the session hook. |
 | `session.report.hook_settings` | boolean | `false` | Whether the hook's launch argument counts as merged settings in the launch notes. |
 
@@ -199,15 +179,6 @@ Fields specific to this CLI. The `Driver` struct in `framework/crates/drivers/sr
 
 ## Words
 
-### OverrideValues
-
-How the CLI reads the value of a configuration override.
-
-| Word | Meaning |
-| --- | --- |
-| `json` | As JSON. |
-| `toml_or_word` | As TOML, or as a plain word where it is not valid TOML. |
-
 ### Role
 
 What an environment variable is for.
@@ -217,15 +188,6 @@ What an environment variable is for.
 | `session` | Names the CLI's session or thread. A new agent never inherits it. |
 | `run` | Marks a run of the CLI. A new agent never inherits it. |
 | `remove_on_child` | Set for one run, and removed before another program starts. |
-
-### FolderCase
-
-How a CLI spells a folder on Windows.
-
-| Word | Meaning |
-| --- | --- |
-| `as_is` | As it is. |
-| `ascii_lower` | With its ASCII letters in lower case. |
 
 ### Permission
 
@@ -238,37 +200,6 @@ When the notes say that Facade Framework's tools need no approval.
 | `settings` | When merged settings give the run its tools. |
 | `entry` | When a project entry gives the run its tools. |
 | `attended` | For an attended run that gets the tools. |
-
-### Capture
-
-How a running CLI's session is known.
-
-| Word | Meaning |
-| --- | --- |
-| `none` | It is not. |
-| `launch` | Facade Framework generates an ID for a new session and passes it to the CLI using `session.new`. Each option listed in `session.needs_id` requires an explicit session ID. |
-| `session_start` | The CLI reports the session it opens. If the rule specifies `session.new` and the launch arguments do not select a session, Facade Framework supplies the initial ID. The CLI still reports later changes. |
-
-### IdForm
-
-A form of session ID. Each has one canonical spelling.
-
-| Word | Meaning |
-| --- | --- |
-| `uuid` | A UUID, kept in lowercase. |
-| `{"prefixed_uuid": …}` | The exact prefix followed by a UUID. Only the UUID is converted to lowercase. |
-| `{"prefixed_word": …}` | The exact prefix followed by 1 to 64 ASCII letters or digits. Case is preserved. |
-| `word_pair` | Two words of ASCII lowercase letters joined by a hyphen, 64 characters at most. |
-
-### PromptWords
-
-Which positional arguments form the start prompt.
-
-| Word | Meaning |
-| --- | --- |
-| `none` | None of them. |
-| `all` | All of them. |
-| `after_end` | Those after the end of the options. |
 
 ### WindowsMode
 

@@ -12,25 +12,18 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::files::same_path;
-use facade_base::install::is_copied_relay;
-#[cfg(windows)]
-use facade_base::launch::LaunchCommand;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::programs::{on_path, program_name, program_of};
 use facade_base::system::{env_var, same_variable};
-use facade_base::texts::instructions::qualify_managed_tools;
-#[cfg(windows)]
-use facade_kernel::interface::Env;
-use facade_kernel::interface::Profile;
-use facade_kernel::interface::arguments::{ArgsGrammar, key_parts, spans, without_spans};
-use facade_kernel::interface::config::{parse_jsonc, project_files, read_config};
+use facade_kernel::interface::arguments::{ArgsGrammar, Written, spans, without_spans};
+use facade_kernel::interface::config::{parse_jsonc, project_folders, read_config};
 use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
-    RunServer,
+    RunServer, Setting,
 };
 use facade_kernel::interface::mcp::{
-    MCP_FILE, Relay, SERVER, ServerEntry, command_entry, is_server_program,
+    MCP_FILE, Relay, SERVER, ServerEntry, env_object, is_server_program,
 };
 use serde_json::{Value, json};
 
@@ -62,11 +55,9 @@ impl Launch for Driver {
         // The person's settings are read where the run has the tools, reports its session or has
         // YOLO on.
         let cwd = (run.settings_folder().is_some() || run.yolo).then_some(run.cwd);
-        let profile = run.profile();
-        let effort = scope_effort(profile, &mut plan.args.words, cwd, run.env);
+        let effort = scope_effort(run, &mut plan.args.words, cwd);
         plan.args.late = effort.map_err(|why| scoped_effort_error(why, run.origin))?;
-        plan.scoped_effort = !plan.args.late.is_empty();
-        let grammar = profile.arguments();
+        let grammar = run.profile().arguments();
         if !hooks.is_empty()
             && let Some((args, words)) = settings(grammar, &hooks, &plan.args.words, run.env)
         {
@@ -74,19 +65,91 @@ impl Launch for Driver {
             plan.args.words = words;
             plan.captures = reports;
         }
+        #[cfg(windows)]
+        check_wrapper(run, plan)?;
         Ok(())
     }
 
-    #[cfg(windows)]
-    fn check_windows_command(
-        &self,
-        command: &LaunchCommand,
-        env: &Env,
-        scoped_effort: bool,
-        origin: LaunchOrigin,
-    ) -> Result<(), ErrorBody> {
-        check_scoped_launch(command, env, scoped_effort, origin)
+    fn setting(&self, option: &str, value: Option<&str>) -> Option<Setting> {
+        let text = value.filter(|_| CONFIG.contains(&option))?;
+        let (key, value) = key_and_value(text);
+        let string = || serde_json::from_str(value?).ok();
+        match key {
+            "" => None,
+            "model" => Some(Setting::Model(string())),
+            EFFORT => Some(Setting::Effort(string())),
+            _ => (MANAGED.iter().any(|own| same_or_nested(own, key)))
+                .then(|| Setting::Managed(key.to_owned())),
+        }
     }
+}
+
+/// Options for overriding Muse Code settings, as in `-c key=value`.
+const CONFIG: [&str; 2] = ["-c", "--config"];
+
+/// The configuration keys that Facade Framework sets for a run.
+const MANAGED: [&str; 4] = ["mcpServers.facade", "model", EFFORT, MODEL_EFFORTS];
+
+/// A Muse Code `-c key=value` override, including its argument index and the number of arguments it
+/// spans.
+struct Override {
+    index: usize,
+    span: usize,
+    key: String,
+    value: Option<String>,
+}
+
+/// Returns configuration overrides in the order they appear in `words`. Accepts all forms Muse Code
+/// recognizes, including `-chooks=` and `--config=hooks=`, and skips other options' values. Returns
+/// `None` if an override lacks an argument, as with a trailing `-c`.
+fn overrides(grammar: &ArgsGrammar, words: &[String]) -> Option<Vec<Override>> {
+    let given = grammar
+        .options(words)
+        .filter(|option| option.written != Written::Run && CONFIG.contains(&option.name.as_str()));
+    let read = given.map(|option| {
+        let text = option.value?;
+        let (key, value) = key_and_value(&text);
+        Some(Override {
+            index: option.index,
+            span: option.span,
+            key: key.to_owned(),
+            value: value.map(str::to_owned),
+        })
+    });
+    read.collect()
+}
+
+/// Splits an override at the first `=`. Returns the trimmed key and the value, if any.
+fn key_and_value(text: &str) -> (&str, Option<&str>) {
+    match text.split_once('=') {
+        Some((key, value)) => (key.trim(), Some(value)),
+        None => (text.trim(), None),
+    }
+}
+
+/// Whether keys `a` and `b` are the same or one lies below the other, so setting either sets the
+/// other.
+fn same_or_nested(a: &str, b: &str) -> bool {
+    let (a, b) = (key_parts(a), key_parts(b));
+    a.iter().zip(&b).all(|(left, right)| left == right)
+}
+
+/// The parts of a configuration key: `mcpServers."a.b".command` is `mcpServers`, `a.b`, `command`.
+fn key_parts(key: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut quote = None;
+    for char in key.chars() {
+        match quote {
+            Some(open) if char == open => quote = None,
+            Some(_) => part.push(char),
+            None if char == '"' || char == '\'' => quote = Some(char),
+            None if char == '.' => parts.push(std::mem::take(&mut part).trim().to_owned()),
+            None => part.push(char),
+        }
+    }
+    parts.push(part.trim().to_owned());
+    parts
 }
 
 /// Builds the session start command that reports the session to `file`. If `instructs` is true, the
@@ -117,7 +180,7 @@ fn hook(run: &Run, event: &str, args: &[HookArg<'_>], server: Option<&str>) -> S
 }
 
 /// What the run's tools add to its launch.
-struct Tools {
+struct RunTools {
     /// The argument that registers the run's server, where the run has one of its own.
     args: Vec<String>,
     /// The server that gives the run its tools.
@@ -133,11 +196,11 @@ struct Tools {
 }
 
 /// The run's tools, by where its `facade` tools come from.
-fn tools(run: &Run, relay: &Relay) -> Result<Tools, String> {
+fn tools(run: &Run, relay: &Relay) -> Result<RunTools, String> {
     let entry = relay.entry();
     match server_choice(run, &entry)? {
         ServerChoice::Added => Ok(server(run, relay, Some(&entry), SERVER)),
-        ServerChoice::Reused(file) => Ok(Tools {
+        ServerChoice::Reused(file) => Ok(RunTools {
             server: RunServer::Reused,
             config: Some(file),
             ..server(run, relay, None, SERVER)
@@ -159,7 +222,9 @@ fn tools(run: &Run, relay: &Relay) -> Result<Tools, String> {
 /// START-67: Muse Code refuses to start on a value in a server's `env` that is not one whole
 /// `${NAME}` of a variable set in its own environment, which holds the run's home (START-1).
 fn entry(entry: &ServerEntry) -> Value {
-    let mut server = command_entry(entry);
+    let mut server = json!({
+        "command": entry.program, "args": entry.args, "env": env_object(entry),
+    });
     for (name, _) in &entry.env {
         server["env"][*name] = json!(format!("${{{name}}}"));
     }
@@ -168,7 +233,7 @@ fn entry(entry: &ServerEntry) -> Value {
 }
 
 /// The tools of a server named `name`: `added`, the relay's entry, where the run registers its own.
-fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> Tools {
+fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> RunTools {
     let args = added
         .map(entry)
         .map(|entry| vec!["-c".into(), format!("mcpServers.{name}={entry}")])
@@ -185,12 +250,12 @@ fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> 
              start with `{prefix}`.\nThe `facade` server and its `mcp__facade__` tools belong to \
              another installation.\nReply with `{prefix}send_message`. Call `{prefix}read_messages` \
              only after a notice says a message could not be typed into your input.\n\n{}",
-            qualify_managed_tools(relay.instructions, &prefix)
+            with_tool_names(relay.instructions, &prefix)
         )
     } else {
         relay.instructions.to_owned()
     };
-    Tools {
+    RunTools {
         args,
         server: renamed.map_or(RunServer::Default, |name| RunServer::Named(name.into())),
         config: None,
@@ -198,6 +263,19 @@ fn server(run: &Run, relay: &Relay, added: Option<&ServerEntry>, name: &str) -> 
         instructions,
         note: None,
     }
+}
+
+/// Adds Muse Code's `prefix` to the tool names in the managed `instructions`. Leaves the last line,
+/// which describes the run, unchanged.
+fn with_tool_names(instructions: &str, prefix: &str) -> String {
+    let Some((told, facts)) = instructions.rsplit_once('\n') else {
+        return instructions.to_owned();
+    };
+    let tools = ["send_message", "read_messages", "start_agent"].into_iter();
+    let told = tools.fold(told.to_owned(), |text, tool| {
+        text.replace(tool, &format!("{prefix}{tool}"))
+    });
+    format!("{told}\n{facts}")
 }
 
 // The run's effort goes to Muse Code as temporary overrides of the efforts it saved, and a launch
@@ -221,17 +299,16 @@ enum UnscopedEffort {
 /// The arguments that keep the effort the person or agent chose to this run, none where they chose
 /// none, or why Muse Code cannot keep it there.
 fn scope_effort(
-    profile: &Profile,
+    run: &Run,
     words: &mut Vec<String>,
     cwd: Option<&Path>,
-    environment: &BTreeMap<String, String>,
 ) -> Result<Vec<String>, UnscopedEffort> {
-    let grammar = profile.arguments();
-    let [model, Some(effort)] = profile.choices().values_in(grammar, words) else {
+    let [model, Some(effort)] = run.cli.values_in(words) else {
         return Ok(Vec::new());
     };
+    let grammar = run.profile().arguments();
     let flags = ["--effort", "--reasoning-effort"].map(|flag| grammar.found(words, flag));
-    let config = grammar.overrides(words).unwrap_or_default();
+    let config = overrides(grammar, words).unwrap_or_default();
     *words = without_spans(
         words,
         flags.iter().flat_map(|given| spans(given)).chain(
@@ -244,7 +321,7 @@ fn scope_effort(
     let previous = config.iter().rev().find(|given| given.key == MODEL_EFFORTS);
     let prepare = || {
         let settings = cwd
-            .and_then(|cwd| user_settings(cwd, environment))
+            .and_then(|cwd| user_settings(cwd, run.env))
             .ok_or(UnscopedEffort::Unavailable)?;
         let model = model
             .as_deref()
@@ -315,26 +392,19 @@ fn scoped_effort_error(why: UnscopedEffort, origin: LaunchOrigin) -> ErrorBody {
 
 /// START-21, START-30, SEC-23: a Muse batch wrapper cannot carry its per-run JSON. Refuse before
 /// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
+/// Windows can pass the full argument list to any other program a run can start.
 #[cfg(windows)]
-fn check_scoped_launch(
-    launch: &LaunchCommand,
-    env: &BTreeMap<String, String>,
-    scoped_effort: bool,
-    origin: LaunchOrigin,
-) -> Result<(), ErrorBody> {
-    use facade_base::programs::{is_batch_command, quoted_command};
-
-    let cwd = Path::new(&launch.folder);
-    if quoted_command(&launch.program, &launch.args, env, cwd).is_err() {
-        if is_batch_command(&launch.program, env, cwd) {
-            return Err(ErrorBody::new(
-                Reason::Unsupported,
-                "Muse Code's Windows batch wrapper uses cmd.exe, which cannot pass Facade Framework's settings for this run. Please reinstall Muse Code with its installer or add muse-bin-<version>.exe to PATH.",
-            ));
-        }
-        if scoped_effort {
-            return Err(scoped_effort_error(UnscopedEffort::Unavailable, origin));
-        }
+fn check_wrapper(run: &Run, plan: &LaunchPlan) -> Result<(), ErrorBody> {
+    let command = plan.command(run);
+    let extension = Path::new(&command[0]).extension().unwrap_or_default();
+    let is_wrapper = extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat");
+    let quoted =
+        || facade_base::programs::quoted_command(&command[0], &command[1..], run.env, run.cwd);
+    if is_wrapper && quoted().is_err() {
+        return Err(ErrorBody::new(
+            Reason::Unsupported,
+            "Muse Code's Windows batch wrapper uses cmd.exe, which cannot pass Facade Framework's settings for this run. Please reinstall Muse Code with its installer or add muse-bin-<version>.exe to PATH.",
+        ));
     }
     Ok(())
 }
@@ -353,10 +423,7 @@ fn settings(
     words: &[String],
     environment: &BTreeMap<String, String>,
 ) -> Option<(Vec<String>, Vec<String>)> {
-    // Read as Muse Code reads them: `-chooks=` and `--config=hooks=` too, and never another
-    // option's value.
-    let given: Vec<_> = grammar
-        .overrides(words)?
+    let given: Vec<_> = overrides(grammar, words)?
         .into_iter()
         .filter(|given| given.key == "hooks")
         .collect();
@@ -503,7 +570,7 @@ fn source(cwd: &Path, environment: &BTreeMap<String, String>) -> Result<Option<S
         });
     }
     let mut project_server = None;
-    for file in project_files(cwd, &[MCP_FILE]) {
+    for file in project_files(cwd) {
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
             Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
@@ -541,6 +608,11 @@ fn source(cwd: &Path, environment: &BTreeMap<String, String>) -> Result<Option<S
         }
     }
     Ok(project_server.or(settings_server))
+}
+
+/// Lists the project MCP files Muse Code can read from `cwd`, nearest first.
+fn project_files(cwd: &Path) -> impl Iterator<Item = PathBuf> {
+    project_folders(cwd, &[".git"]).map(|folder| folder.join(MCP_FILE))
 }
 
 /// A project MCP file's `text` as Muse Code loads it, or why it cannot: text that is not plain JSON
@@ -620,9 +692,14 @@ fn uses_foreign_installation(
     let Some(configured_path) = configured_path else {
         return false;
     };
-    let copies = ["framework/bin", "core/bin"];
+    // The launchers in the Facade home are copies on Windows. On other systems they are links that
+    // `same_path` follows.
+    let is_copy = |home: &Path| {
+        let mut folders = ["framework/bin", "core/bin"].iter();
+        folders.any(|bin| same_path(&configured_path, &home.join(bin).join("facade-mcp.exe")))
+    };
     !same_path(&configured_path, Path::new(entry.program))
-        && !run_home.is_some_and(|home| is_copied_relay(&configured_path, home, &copies))
+        && !(cfg!(windows) && run_home.is_some_and(is_copy))
 }
 
 /// Returns the string value of the variable named `name` in the server's `env` (START-29).
@@ -648,14 +725,12 @@ fn available_name(
         }
     };
     add(user_servers(user));
-    for file in project_files(cwd, &[MCP_FILE]) {
+    for file in project_files(cwd) {
         if let Some(project) = read_config(&file) {
             add(user_servers(&project));
         }
     }
-    let overrides = grammar
-        .overrides(words)
-        .ok_or("Could not read Muse Code's launch options")?;
+    let overrides = overrides(grammar, words).ok_or("Could not read Muse Code's launch options")?;
     for override_arg in overrides {
         if let [root, name, ..] = key_parts(&override_arg.key).as_slice()
             && matches!(root.as_str(), "mcpServers" | "mcp_servers")
@@ -689,6 +764,7 @@ fn tool_namespace(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::texts::instructions::{Creator, ManagedRun, for_managed};
     use facade_kernel::interface::launch::CommandLine;
     use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
 
@@ -700,6 +776,29 @@ mod tests {
         launch_in, launch_with_server, noted_values, recorded, refusal, refused, report,
         reports_its_session, scratch, server_named, start, test_server, words, write, yolo_adds,
     };
+
+    /// The managed instructions use Muse Code's tool names. The line that describes the run stays
+    /// unchanged.
+    #[test]
+    fn the_instructions_name_the_tools_as_muse_code_does() {
+        let run = ManagedRun {
+            folder: "/tmp/send_message",
+            machine: "devbox",
+            creator: Some(Creator::CommandLine),
+            yolo: true,
+        };
+        let instructions = for_managed("a3@devbox", &run);
+        let named = with_tool_names(&instructions, "mcp__facade_managed__");
+        for tool in [
+            "mcp__facade_managed__send_message(to=<address>, reply_to=its message number)",
+            "mcp__facade_managed__start_agent",
+        ] {
+            assert!(named.contains(tool), "{named}");
+        }
+        let (_, facts) = instructions.rsplit_once('\n').unwrap();
+        assert!(facts.contains("/tmp/send_message"), "{facts}");
+        assert!(named.ends_with(&format!("\n{facts}")), "{named}");
+    }
 
     /// START-18. The tools are part of its start.
     #[test]
@@ -744,21 +843,16 @@ mod tests {
 
     #[test]
     fn muse_reads_native_config_choices_with_a_native_launch_flag() {
-        let profile = built_in("muse").profile();
-        let words = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let muse = built_in("muse");
         let config = [r#"model="muse-ember-1.0""#, r#"reasoning_effort="max""#];
         assert_eq!(
-            profile.choices().values_in(
-                profile.arguments(),
-                &words(&["-c", config[0], "-c", config[1]])
-            ),
+            muse.values_in(&words(&["-c", config[0], "-c", config[1]])),
             [Some("muse-ember-1.0".into()), Some("max".into())]
         );
         assert_eq!(
-            profile.choices().values_in(
-                profile.arguments(),
-                &words(&["--effort", "minimal", "-c", config[0], "-c", config[1]])
-            ),
+            muse.values_in(&words(&[
+                "--effort", "minimal", "-c", config[0], "-c", config[1]
+            ])),
             [Some("muse-ember-1.0".into()), Some("minimal".into())]
         );
     }
@@ -939,7 +1033,6 @@ mod tests {
             r#"{"model":"native-default","model_reasoning_efforts":{"other":"low"}}"#;
         write(prefs.clone(), per_model_only);
         let model_effort = launch("muse", &["--effort", "minimal"], &env);
-        assert!(model_effort.scoped_effort);
         assert_eq!(
             config(&model_effort, "model_reasoning_efforts"),
             json!({"native-default": "minimal", "other": "low"})
@@ -995,7 +1088,7 @@ mod tests {
                 refusal.message
             );
             let ordinary = launch("muse", &["--model", "chosen"], &env);
-            assert!(!ordinary.scoped_effort);
+            assert!(!ordinary.command.iter().any(|word| word.contains(EFFORT)));
             assert_eq!(std::fs::read_to_string(&prefs).unwrap(), saved);
         }
         std::fs::remove_dir_all(&home).unwrap();
@@ -1147,6 +1240,46 @@ mod tests {
             (muse.command, muse.captures),
             (words(&["muse", "-c", &format!("hooks={hooks}"), "x"]), true)
         );
+    }
+
+    /// A batch wrapper cannot pass the JSON settings for tools or hooks. If `facade-mcp` is missing
+    /// and the person's hooks are unreadable, the command includes neither set of JSON arguments,
+    /// so the wrapper can start Muse Code.
+    #[cfg(windows)]
+    #[test]
+    fn a_batch_wrapper_starts_a_run_that_has_neither_tools_nor_hooks() {
+        use crate::test_support::Asked;
+
+        let folder = scratch("muse-wrapper");
+        let (wrapper, relay) = (folder.join("muse.cmd"), folder.join("facade-mcp.exe"));
+        write(wrapper.clone(), "@exit /b 1\r\n");
+        let program = wrapper.to_str().unwrap();
+        let config = folder.to_str().unwrap();
+        let env = BTreeMap::from([("XDG_CONFIG_HOME".to_owned(), config.to_owned())]);
+        let server = Server {
+            program: relay.to_str().unwrap(),
+            ..test_server(&folder, &folder)
+        };
+        let asked = Asked {
+            cli: built_in("muse"),
+            resume: None,
+            words: &[],
+            session: Some(&report()),
+            server: Some(&server),
+            env: &env,
+            policy: PERSON,
+        };
+        let compose = |settings: &str| {
+            write(folder.join("muse").join("settings.json"), settings);
+            asked.compose_from(program, || relay.is_file())
+        };
+        let unreadable = r#"{"hooks":[]}"#;
+        let started = compose(unreadable).unwrap();
+        assert_eq!(started.command, [program]);
+        assert!(!started.tools.given() && !started.captures);
+        assert!(compose("{}").is_err());
+        write(relay.clone(), "");
+        assert!(compose(unreadable).is_err());
     }
 
     /// The merge reads the person's words as Muse Code reads them (SET-11): `-chooks=` is its `-c

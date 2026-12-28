@@ -2774,7 +2774,7 @@
         "framework/tests/tests/mcp.rs:1094",
         "framework/tests/tests/mcp.rs:571",
         "framework/crates/daemon/src/access/mcp/lines.rs:454",
-        "framework/crates/base/src/texts/instructions.rs:218",
+        "framework/crates/base/src/texts/instructions.rs:193",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
       "test": {
@@ -3427,8 +3427,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1446",
-        "framework/crates/drivers/src/claude/launch.rs:654",
-        "framework/crates/drivers/src/opencode/launch.rs:662"
+        "framework/crates/drivers/src/claude/launch.rs:673",
+        "framework/crates/drivers/src/opencode/launch.rs:668"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3946,7 +3946,7 @@
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
         "framework/tests/tests/hooks.rs:570",
-        "framework/crates/drivers/tests/launch.rs:101"
+        "framework/crates/drivers/tests/launch.rs:97"
       ],
       "test": {
         "runner": "framework-scenario",

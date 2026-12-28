@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::files::folder_key;
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, prompt_text, read_transcript, stores_at,
-    title, uuid,
+    Folder, History, SavedSession, directory_entries, read_transcript, title, uuid,
 };
 use facade_kernel::interface::hooks::hook_transcript;
 use facade_kernel::interface::session::{Reported, Session, SessionChange};
@@ -46,8 +46,12 @@ pub(super) fn prompted(input: &[u8]) -> Option<SessionChange> {
 }
 
 fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
+    let project_key = |folder| folder_key(Path::new(&project_name(folder)));
+    let projects: Vec<_> = scope.forms().map(project_key).collect();
     let mut sessions = BTreeMap::new();
-    for project in stores_at(scope, &root.join("projects"), project_name)? {
+    for project in directory_entries(&root.join("projects"), |name| {
+        projects.contains(&folder_key(Path::new(name)))
+    })? {
         for path in directory_entries(&project, |name| name.ends_with(".jsonl"))? {
             if let Some(session) = conversation(&path, scope)? {
                 let same = sessions
@@ -175,6 +179,16 @@ fn user_prompt(row: &Value) -> Option<&str> {
         return None;
     }
     prompt_text(&row["message"]["content"])
+}
+
+/// Returns the message's `content` if it is a string, or its first text part otherwise. Returns
+/// `None` if that text is blank or starts with markup, as Qoder's own messages do.
+fn prompt_text(content: &Value) -> Option<&str> {
+    let parts = content.as_array().into_iter().flatten();
+    let mut texts =
+        (parts.filter(|part| part["type"] == "text")).filter_map(|part| part["text"].as_str());
+    let text = content.as_str().or_else(|| texts.next())?;
+    (!text.trim().is_empty() && !text.trim_start().starts_with('<')).then_some(text)
 }
 
 #[cfg(test)]

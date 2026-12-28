@@ -7,7 +7,6 @@ use facade_drivers::test_support::{
     resume, scratch, start, start_in_a_project, test_server, words,
 };
 use facade_kernel::interface::launch::{CommandLine, GivenTools};
-use facade_kernel::interface::session::Capture;
 use std::collections::BTreeMap;
 
 /// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
@@ -15,19 +14,16 @@ use std::collections::BTreeMap;
 /// version saved them.
 #[test]
 fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
-    use facade_kernel::interface::session::PromptWords;
     let prompt = "Fix the bug";
     let session = "96da4482-2bae-4a45-b193-a5664c19826b";
     for rule in catalog().clis() {
         if rule.profile().session.resume.is_none() {
             continue;
         }
-        let input = &rule.profile().session.prompt;
-        let given = match (input.words, input.options.first()) {
-            (PromptWords::All, _) => words(&[prompt]),
-            (PromptWords::AfterEnd, _) => words(&["--", prompt]),
-            (PromptWords::None, Some(option)) => words(&[option, prompt]),
-            (PromptWords::None, None) => continue,
+        let given = match rule.profile().session.prompt.as_deref() {
+            None => words(&[prompt]),
+            Some([option, ..]) => words(&[option, prompt]),
+            Some([]) => continue,
         };
         let start = start(
             rule,
@@ -93,21 +89,15 @@ fn every_builtin_describes_the_launch_it_composes() {
     }
 }
 
-/// START-16. For each CLI with `session.capture` set to `session_start`, this test compares two
-/// launches in the same project. It varies only the paths to the session file and the `facade`
-/// program. The launches must differ in the command, environment, files or project entries. Each
-/// driver has its own test for the resulting configuration.
+/// START-16. For each CLI, this test compares two launches in the same project. It varies only the
+/// paths to the session file and the `facade` program. The launches must differ in the command,
+/// environment, files or project entries. Each driver has its own test for the resulting
+/// configuration.
 #[test]
 fn start_16_each_cli_that_reports_its_session_is_given_what_reports_it() {
     let root = scratch("session-report");
     let file = report().folder().join("other");
-    let clis = catalog().clis().iter();
-    let reporting: Vec<_> = clis
-        .filter(|cli| cli.profile().session.capture == Capture::SessionStart)
-        .map(|cli| cli.name())
-        .collect();
-    assert!(!reporting.is_empty());
-    for cli in reporting {
+    for cli in catalog().clis().iter().map(|cli| cli.name()) {
         let other = SessionReport {
             facade: "/opt/other/facade",
             file: &file,

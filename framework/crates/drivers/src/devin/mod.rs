@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
-use facade_kernel::interface::config::config_home;
 use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::tools::{
@@ -73,13 +72,15 @@ impl Driver {
 
     /// Devin's configuration folder in `environment`, where it keeps the person's configuration.
     fn config_dir(&self, environment: &Env) -> Option<PathBuf> {
-        let root = match SYSTEM {
-            System::Unix => config_home(environment),
-            System::Windows => env_var(environment, self.config_home_variable())
-                .filter(|folder| !folder.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| Some(home_folder_in(environment)?.join("AppData").join("Roaming"))),
-        }?;
+        let named = env_var(environment, self.config_home_variable()).map(PathBuf::from);
+        let (named, default) = match SYSTEM {
+            System::Unix => (named.filter(|folder| folder.is_absolute()), ".config"),
+            System::Windows => (
+                named.filter(|folder| !folder.as_os_str().is_empty()),
+                r"AppData\Roaming",
+            ),
+        };
+        let root = named.or_else(|| Some(home_folder_in(environment)?.join(default)))?;
         Some(root.join("devin"))
     }
 }

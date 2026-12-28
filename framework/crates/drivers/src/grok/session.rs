@@ -11,15 +11,29 @@ use std::time::Duration;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, metadata, read_metadata, read_metadata_bytes,
-    title, unix_time, uuid,
+    Folder, History, SavedSession, directory_entries, metadata, read_metadata_bytes, title,
+    unix_time, uuid,
 };
-use facade_kernel::interface::session::Session;
+use facade_kernel::interface::session::{LastSession, Resume, Session};
 use serde::Deserialize;
 
 use super::Driver;
 
 impl Session for Driver {
+    /// Continues the recorded session if Grok Build saved it or the last run reported a session
+    /// that Grok Build had yet to save.
+    fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
+        let Some(id) = last.id else {
+            return Ok(Resume::NoSession);
+        };
+        let resumes = last.reported_unsaved || (last.saved)()?;
+        Ok(if resumes {
+            Resume::Continue(id)
+        } else {
+            Resume::NoSession
+        })
+    }
+
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let root = home_root(history.scope.selected, history.home, history.environment);
         history.under(root, list)
@@ -99,7 +113,7 @@ fn unified(
         let Some(id) = session.file_name().and_then(|name| uuid(name.to_str()?)) else {
             continue;
         };
-        let Some(meta): Option<Meta> = read_metadata(&session.join("meta.json"))? else {
+        let Some(meta) = read_meta(&session.join("meta.json"))? else {
             continue;
         };
         let prompt = prompts.get(&id).map(String::as_str);
@@ -120,6 +134,13 @@ fn unified(
         result.push(scope.session(id, title(meta.title.as_deref(), prompt), at));
     }
     Ok(result)
+}
+
+/// Reads the session metadata. Returns `None` if the file is missing or incomplete, as it may be
+/// while Grok Build is writing it.
+fn read_meta(file: &Path) -> Result<Option<Meta>, ErrorBody> {
+    let bytes = read_metadata_bytes(file, 1024 * 1024)?;
+    Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
 }
 
 /// The folders of `sessions/` that hold what Grok Build keeps for a folder of `scope`.
@@ -172,8 +193,23 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        HOST, ID, PERSON, SessionReport, built_in as rule, replays, report, resume, start, words,
+        HOST, ID, PERSON, SessionReport, built_in as rule, replays, report, resume, resumed_after,
+        start, words,
     };
+
+    /// Grok Build needs a recorded session ID to resume. It continues if the session was saved or
+    /// the last run reported an unsaved session (START-51).
+    #[test]
+    fn a_resume_needs_a_session_that_was_saved_or_reported() {
+        let (continued, refused) = (Some(Resume::Continue(ID)), Some(Resume::NoSession));
+        assert_eq!(resumed_after("grok", None, false), [refused; 3]);
+        assert_eq!(resumed_after("grok", None, true), [refused; 3]);
+        assert_eq!(resumed_after("grok", Some(ID), true), [continued; 3]);
+        assert_eq!(
+            resumed_after("grok", Some(ID), false),
+            [continued, refused, None]
+        );
+    }
 
     const UNIFIED: &str = "d800a3ad-be2d-444d-aa27-ab4a86429fdc";
     const STABLE: &str = "32381e23-b039-43f1-b825-ebbecefeddc6";

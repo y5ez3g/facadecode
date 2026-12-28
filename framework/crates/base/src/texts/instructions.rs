@@ -2,8 +2,8 @@
 
 use crate::model::terminal::display_name;
 
-// MSG-11, MCP-2, MCP-11: Codex shows only the first line, cut at 250 characters, when it defers the
-// tool group, so that line holds the whole reply rule.
+// MSG-11, MCP-2, MCP-11. The first line gives the full reply rule because a client may show only
+// that line.
 const MANAGED: &str = r#"Facade Framework: reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number); with no address, reply in your terminal. After sending, end your turn.
 Omit reply_to to start a new conversation.
 🔔 is a notice, not a message to answer. It reports delivery failure or that an agent you started needs input, is in Error, or ended. For an ended agent, assess its work instead of waiting for another reply.
@@ -73,28 +73,14 @@ pub fn for_managed(address: &str, run: &ManagedRun<'_>) -> String {
     )
 }
 
-/// Names the tools in the standard managed instructions using this MCP server's native prefix.
-pub fn qualify_managed_tools(instructions: &str, prefix: &str) -> String {
-    let Some(facts) = instructions.strip_prefix(MANAGED) else {
-        return instructions.to_owned();
-    };
-    let qualified = ["send_message", "read_messages", "start_agent"]
-        .into_iter()
-        .fold(MANAGED.to_owned(), |text, tool| {
-            text.replace(tool, &format!("{prefix}{tool}"))
-        });
-    qualified + facts
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// MCP-2: Codex shows only the first line, at most 250 characters, before it loads the tools.
+    /// MCP-2. A client may show only the first line.
     #[test]
-    fn the_first_line_gives_codex_the_whole_reply_rule() {
+    fn the_first_line_holds_the_whole_reply_rule() {
         let first = MANAGED.lines().next().unwrap();
-        assert!(first.chars().count() <= 250, "{first}");
         for rule in [
             "reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number)",
             "with no address, reply in your terminal",
@@ -124,17 +110,6 @@ mod tests {
                 "Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>)."
             )
         );
-    }
-
-    #[test]
-    fn qualifying_managed_tools_keeps_run_facts_verbatim() {
-        let instructions = format!("{MANAGED}\nThe working directory is /tmp/send_message.");
-        let text = qualify_managed_tools(&instructions, "mcp__facade_managed__");
-        assert!(text.contains(
-            "mcp__facade_managed__send_message(to=<address>, reply_to=its message number)"
-        ));
-        assert!(text.contains("mcp__facade_managed__start_agent"));
-        assert!(text.ends_with("The working directory is /tmp/send_message."));
     }
 
     /// The last line gives the agent's address, creator, folder and machine.

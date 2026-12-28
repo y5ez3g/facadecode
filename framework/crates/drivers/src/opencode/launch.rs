@@ -7,8 +7,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
-use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::interface::config::{config_home, parse_jsonc};
+use facade_base::system::{env_var, home_folder_in, remove_env_var, set_env_var};
+use facade_kernel::interface::config::parse_jsonc;
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{
     CALL_SECONDS, RUN_CREDENTIAL_ARG, SERVER, ServerEntry, env_object, runs_facade_mcp,
@@ -206,6 +206,15 @@ fn allow(permission: Value) -> Option<Map<String, Value>> {
 
 const CLI_CONFIG_VARIABLE: &str = "OPENCODE_CLI_CONFIG_CONTENT";
 
+/// Locates OpenCode's configuration folder. Uses `XDG_CONFIG_HOME` if it is an absolute path and
+/// `.config` in the home folder otherwise. Returns only an absolute path.
+fn config_folder(environment: &Env) -> Option<PathBuf> {
+    let named = env_var(environment, "XDG_CONFIG_HOME").map(PathBuf::from);
+    let folder = (named.filter(|folder| folder.is_absolute()))
+        .or_else(|| Some(home_folder_in(environment)?.join(".config")))?;
+    folder.is_absolute().then(|| folder.join("opencode"))
+}
+
 /// The folder, in the run's folder, of the plugin that reports an OpenCode run's session.
 const PLUGIN_FOLDER: &str = "facade-session";
 
@@ -218,10 +227,7 @@ const PLUGIN_FOLDER: &str = "facade-session";
 ///
 /// The plugin goes in the run's `folder` and writes the session to `file`.
 fn plugin(folder: &Path, file: &Path, environment: &BTreeMap<String, String>) -> Option<Plugin> {
-    // OpenCode takes its configuration folder only as an absolute path.
-    let config_folder = config_home(environment)
-        .filter(|folder| folder.is_absolute())?
-        .join("opencode");
+    let config_folder = config_folder(environment)?;
     let cli_file = config_folder.join("cli.json");
     let config = config_object(&cli_file)?;
     let legacy = match cli_file.exists() {

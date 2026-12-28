@@ -5,14 +5,12 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::Profile;
-use facade_kernel::interface::arguments::{path_argument, spans, values, without_spans};
+use facade_kernel::interface::arguments::{Found, path_argument, spans, without_spans};
 use facade_kernel::interface::config::{
-    merge_settings, parse_jsonc, parse_jsonc_strict, project_files,
+    merge_settings, parse_jsonc, parse_jsonc_strict, project_folders,
 };
 use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
-use facade_kernel::interface::mcp::{
-    CALL_SECONDS, MCP_CONFIG, MCP_FILE, SERVER, mcp_config, runs_facade_mcp, stdio_entry,
-};
+use facade_kernel::interface::mcp::{CALL_SECONDS, MCP_FILE, SERVER, runs_facade_mcp, stdio_entry};
 use serde_json::{Value, json};
 
 use super::{Driver, config_dir};
@@ -28,7 +26,8 @@ impl Launch for Driver {
             let mut entry = stdio_entry(&relay.entry());
             entry["trust"] = json!(true);
             entry["timeout"] = json!(CALL_SECONDS * 1000);
-            Ok((mcp_config(entry), config))
+            let servers = json!({ "mcpServers": { SERVER: entry } });
+            Ok(((MCP_CONFIG.into(), format!("{servers:#}\n")), config))
         });
         if let Some((file, config)) = tools {
             plan.args.tools = vec![
@@ -44,13 +43,23 @@ impl Launch for Driver {
         if let Some(file) = run.session_file
             && let Some(mut settings) = settings
         {
-            if let Some(yolo) = run.yolo_settings() {
-                merge_settings(&mut settings, &yolo);
+            if run.yolo && run.unattended {
+                let trusted = json!([run.cwd.to_string_lossy()]);
+                let trust = json!({ "permissions": { "trustDirectories": trusted } });
+                merge_settings(&mut settings, &trust);
             }
             add_hooks(run, plan, file, settings);
         }
         Ok(())
     }
+}
+
+/// The name of the file this run passes to `--mcp-config`.
+const MCP_CONFIG: &str = "mcp.json";
+
+/// Returns the values of all options in `found`, or `None` if any option lacks a value.
+fn values(found: &[Found]) -> Option<Vec<&str>> {
+    found.iter().map(|option| option.value.as_deref()).collect()
 }
 
 /// The settings that the person's `--settings` gives, or None where they cannot be read.
@@ -84,14 +93,14 @@ fn project_server(run: &Run, flag: Option<&Value>) -> Result<Option<PathBuf>, St
     let files = config_dir(run.profile(), cwd, run.env, run.words)
         .map(|root| root.join("settings.json"))
         .into_iter()
-        .chain(project_files(
-            cwd,
-            &[
+        .chain(project_folders(cwd, &[".git"]).flat_map(|folder| {
+            [
                 ".qoder/settings.json",
                 MCP_FILE,
                 ".qoder/settings.local.json",
-            ],
-        ));
+            ]
+            .map(|name| folder.join(name))
+        }));
     let project_mcp = cwd.join(MCP_FILE);
     let mut configured_files = 0;
     let mut project_entry = None;

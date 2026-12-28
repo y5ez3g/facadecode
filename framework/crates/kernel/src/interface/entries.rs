@@ -21,7 +21,6 @@ use facade_base::system::{env_var, same_variable};
 use facade_base::texts::is_space;
 use regex::{Captures, Regex};
 
-use crate::interface::arguments::{check_managed_options, untold_session};
 use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE, check_version, version_probe};
 
 /// Every field an entry may have. Problems with an entry come in this order
@@ -416,14 +415,11 @@ impl Entry {
         let Some(cli) = self.cli() else {
             return Vec::new();
         };
-        let profile = cli.profile();
-        let (model_in_words, effort_in_words) =
-            profile.choices().chosen_in(profile.arguments(), words);
+        let (model_in_words, effort_in_words) = cli.chosen_in(words);
         let own_model = self.model.as_deref().filter(|_| !model_in_words);
         let own_effort = self.effort.as_deref().filter(|_| !effort_in_words);
-        profile
-            .choices()
-            .args(model.or(own_model), effort.or(own_effort))
+        let choices = cli.profile().choices();
+        choices.args(model.or(own_model), effort.or(own_effort))
     }
 
     /// Builds the arguments to save and replay, in the same order used to start the CLI.
@@ -452,31 +448,14 @@ impl Entry {
                 ),
             ));
         }
-        if let Some(cli) = cli
-            && let Some(option) = untold_session(cli.profile(), &words)
-        {
-            let resume = cli
-                .profile()
-                .session
-                .resume
-                .as_deref()
-                .and_then(<[String]>::first);
-            let resume = resume.map_or("", String::as_str);
-            let cli = cli.display_name();
-            return Err(self.error(
-                Reason::InvalidArgument,
-                format!(
-                    "{cli} does not report which session {option} opens, so Facade Framework \
-                     could not resume this agent. Use '{resume} <session ID>' to name the session, \
-                     or run 'facade resume' to choose a saved session."
-                ),
-            ));
+        if let Some(why) = cli.and_then(|cli| cli.refused_option(&words)) {
+            return Err(self.error(Reason::InvalidArgument, why));
         }
         let [model, effort] = match cli {
             Some(cli) => {
-                check_managed_options(cli, &words).map_err(ErrorBody::invalid_argument)?;
-                let profile = cli.profile();
-                profile.choices().values_in(profile.arguments(), &words)
+                cli.check_managed_options(&words)
+                    .map_err(ErrorBody::invalid_argument)?;
+                cli.values_in(&words)
             }
             None => [None, None],
         };
@@ -940,12 +919,11 @@ impl Reader<'_> {
             return Vec::new();
         }
         if let Some(Kind::BuiltIn(cli)) = kind {
-            let arguments = cli.profile().arguments();
             let path = format!("{}.args", self.setting);
-            for (index, problem) in arguments.problems_at(&args, &path) {
+            for (index, problem) in cli.problems_at(&args, &path) {
                 self.say(Some(items[index].at), problem);
             }
-            for (index, option) in arguments.exits_at(&args) {
+            for (index, option) in cli.profile().arguments().exits_at(&args) {
                 self.say(
                     Some(items[index].at),
                     format!(

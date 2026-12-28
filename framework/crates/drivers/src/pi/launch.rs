@@ -10,7 +10,7 @@ use facade_kernel::interface::arguments::path_argument;
 use facade_kernel::interface::config::{folder_named, home, read_config};
 use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
 use facade_kernel::interface::mcp::{
-    CALL_SECONDS, LEFT_AS_IT_IS, Relay, SERVER, ServerEntry, env_object, is_server_program,
+    CALL_SECONDS, Relay, SERVER, ServerEntry, env_object, is_server_program,
 };
 use serde_json::{Value, json};
 
@@ -116,6 +116,10 @@ fn refusal(run: &Run) -> Option<String> {
         file.display()
     ))
 }
+
+/// What every refusal of a server of the person's own ends with.
+const LEFT_AS_IT_IS: &str =
+    "The configuration was left unchanged. Facade Framework tools are unavailable for this run";
 
 fn agent_folder(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     folder_named(environment, "PI_CODING_AGENT_DIR")

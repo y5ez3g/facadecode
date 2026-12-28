@@ -62,11 +62,9 @@
 	},
 	"tools": { "deferred_tool_list": true },
 	"session": {
-		"capture": "session_start",
-		"id": ["uuid", "word_pair"],
 		"resume": ["--resume", "${session_id}"],
 		"options": ["--resume", "-r", "--continue", "-c"],
-		"prompt": { "words": "after_end" }
+		"prompt": ["--"]
 	},
 	"typing": {},
 	"reading": {

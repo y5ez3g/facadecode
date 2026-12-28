@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, file_url, integer, read_index, saved_file, text, title,
-    unix_time, uuid,
+    Folder, History, SavedSession, file_url, integer, metadata, read_database, store_error, text,
+    title, unix_time, uuid,
 };
 use facade_kernel::interface::session::{Reported, Session, SessionChange};
+use rusqlite::{Connection, Row};
 use serde_json::Value;
 
 use super::Driver;
@@ -48,33 +49,43 @@ fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody>
                         CAST(ROUND(unixepoch(last_modified_time, 'subsec') * 1000) AS INTEGER),
                         workspace_uris
                  FROM conversation_summaries WHERE parent_conversation_id = ''";
-    read_index(
-        &path,
-        |_| Ok(Some(query.to_owned())),
-        |row| {
-            let Some(native_id) = text(row, 0) else {
-                return Ok(None);
-            };
-            let Some(id) = uuid(native_id) else {
-                return Ok(None);
-            };
-            if !scope.includes_id(&id)
-                || !text(row, 4).is_some_and(|uris| contains_folder(uris, scope))
-            {
-                return Ok(None);
-            }
-            // The index retains rows even after Antigravity has dropped their conversation files.
-            if !saved_file(&root.join("conversations").join(format!("{native_id}.db")))? {
-                return Ok(None);
-            }
-            let at = unix_time(integer(row, 3), Duration::from_millis);
-            Ok(Some(scope.session(
-                id,
-                title(text(row, 1), text(row, 2)),
-                at,
-            )))
-        },
-    )
+    let failed = |error| store_error(&path, error);
+    let read = |db: &Connection| {
+        let mut statement = db.prepare(query).map_err(failed)?;
+        let mut rows = statement.query([]).map_err(failed)?;
+        let mut sessions = Vec::new();
+        while let Some(row) = rows.next().map_err(failed)? {
+            sessions.extend(saved_session(row, root, scope)?);
+        }
+        Ok(sessions)
+    };
+    Ok(read_database(&path, read)?.unwrap_or_default())
+}
+
+/// Returns the session described by `row` in the index under `root` if it falls within `scope`.
+fn saved_session(
+    row: &Row<'_>,
+    root: &Path,
+    scope: &Folder<'_>,
+) -> Result<Option<SavedSession>, ErrorBody> {
+    let Some((native_id, id)) = text(row, 0).and_then(|id| Some((id, uuid(id)?))) else {
+        return Ok(None);
+    };
+    if !scope.includes_id(&id) || !text(row, 4).is_some_and(|uris| contains_folder(uris, scope)) {
+        return Ok(None);
+    }
+    // The index retains rows even after Antigravity has dropped their conversation files.
+    if !saved_file(&root.join("conversations").join(format!("{native_id}.db")))? {
+        return Ok(None);
+    }
+    let at = unix_time(integer(row, 3), Duration::from_millis);
+    let title = title(text(row, 1), text(row, 2));
+    Ok(Some(scope.session(id, title, at)))
+}
+
+/// Whether `path` is absolute and names a regular file.
+fn saved_file(path: &Path) -> Result<bool, ErrorBody> {
+    Ok(path.is_absolute() && metadata(path)?.is_some_and(|meta| meta.is_file()))
 }
 
 /// Antigravity also records directories given with --add-dir, without identifying the original

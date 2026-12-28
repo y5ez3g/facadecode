@@ -152,22 +152,6 @@ pub struct Variable {
     )]
     #[schemars(with = "String")]
     pub(crate) unattended: Option<String>,
-    /// The value a run with YOLO on sets.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) work: Option<String>,
-    /// The value an unattended start with YOLO on sets.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) startup: Option<String>,
     /// The value a run sets where giving it Facade Framework's tools needs it.
     #[serde(
         default,
@@ -189,16 +173,10 @@ pub struct Variable {
 impl Variable {
     /// Every value a launch can give it.
     fn values(&self) -> impl Iterator<Item = &str> {
-        [
-            &self.set,
-            &self.unattended,
-            &self.work,
-            &self.startup,
-            &self.conditional,
-        ]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
+        [&self.set, &self.unattended, &self.conditional]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
     }
 }
 
@@ -219,9 +197,9 @@ pub enum Role {
 pub struct RunVariables {
     /// Variables of the run's own.
     pub own: Env,
-    /// Settings for this launch alone, which a launch from inside the run undoes (START-57). A
-    /// driver's take the place of those its CLI's JSON sets for every run or for one without a
-    /// person, and give way to YOLO's.
+    /// Environment settings for this run only. A launch from inside the run undoes them (START-57).
+    /// The driver's values override those the CLI's rule file sets for all launches or for
+    /// unattended launches.
     pub settings: Env,
 }
 

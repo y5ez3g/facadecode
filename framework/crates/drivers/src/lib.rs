@@ -46,7 +46,6 @@ mod tests {
                 json!({ "mechanism": "window" }),
                 "unknown field",
             ),
-            ("/session/capture", json!("session_end"), "unknown variant"),
             ("/catalog/cli", json!("codex"), "must match the file name"),
             ("/program/name", json!("/usr/bin/claude"), "file name"),
             ("/launch/args", json!(["a\0b"]), "without NUL"),
@@ -57,13 +56,13 @@ mod tests {
             ),
             (
                 "/launch/yolo/work",
-                json!({ "args": ["${session_id}"] }),
-                "only ${folder}",
+                json!({ "args": ["${folder}"] }),
+                "literal",
             ),
             (
                 "/launch/yolo/work",
-                json!({ "settings": [1] }),
-                "invalid type",
+                json!({ "settings": {} }),
+                "unknown field",
             ),
             (
                 "/launch/choices/model",
@@ -72,23 +71,18 @@ mod tests {
             ),
             (
                 "/launch/choices/model",
-                json!(["${value}", "${value_json}"]),
+                json!(["${value}", "${value}"]),
                 "exactly one placeholder",
             ),
             (
                 "/launch/choices/model",
                 json!(["${value}", "${session_id}"]),
-                "Use ${value}, ${value_toml} or ${value_json}",
-            ),
-            (
-                "/launch/choices/spelling",
-                json!({}),
-                "how the CLI selects the model",
+                "Use ${value}",
             ),
             // START-64: a prompt option is written as an option.
             (
                 "/session/prompt",
-                json!({ "options": ["prompt"] }),
+                json!(["prompt"]),
                 "Include the leading dash",
             ),
         ] {
@@ -156,11 +150,26 @@ mod tests {
         );
     }
 
-    /// START-64: a rule without `session.prompt` keeps the start prompt in the words a resume
-    /// replays.
+    /// For each CLI, Facade Framework can read the same model or reasoning effort back from the
+    /// arguments it generates (SET-12).
     #[test]
-    fn a_rule_without_a_start_prompt_keeps_it() {
-        let without = edited("codex", "/session/prompt", None).unwrap();
+    fn the_arguments_that_pass_a_choice_make_that_choice() {
+        for cli in catalog().clis() {
+            let choices = cli.profile().choices();
+            for (model, effort) in [(Some("m1"), None), (None, Some("high")), (None, None)] {
+                let args = choices.args(model, effort);
+                let passed = [model, effort].map(|choice| choice.filter(|_| !args.is_empty()));
+                let expected = passed.map(|choice| choice.map(str::to_owned));
+                assert_eq!(cli.values_in(&args), expected, "{}: {args:?}", cli.name());
+            }
+        }
+    }
+
+    /// START-64. An empty `session.prompt` list keeps the start prompt in the arguments replayed on
+    /// resume.
+    #[test]
+    fn a_rule_that_names_no_start_prompt_keeps_it() {
+        let without = edited("codex", "/session/prompt", Some(json!([]))).unwrap();
         let words = ["-m", "gpt-5", "Fix the bug"].map(String::from);
         assert_eq!(without.replayable(&words), words);
         assert_eq!(built_in("codex").replayable(&words), ["-m", "gpt-5"]);
@@ -247,31 +256,20 @@ mod tests {
     }
 
     #[test]
-    fn a_session_rule_resumes_exactly_when_it_is_captured() {
+    fn a_session_rule_names_the_session_once_and_starts_one_only_if_it_can_resume_it() {
         for (session, problem) in [
             (
-                json!({ "capture": "session_start" }),
+                json!({ "new": ["-s", "${session_id}"] }),
                 "needs session.resume",
             ),
+            (json!({ "resume": ["--resume"] }), "exactly one placeholder"),
             (
-                json!({ "capture": "none", "resume": ["-r", "${session_id}"] }),
-                "captured",
-            ),
-            (
-                json!({ "capture": "session_start", "resume": ["--resume"] }),
+                json!({ "resume": ["${session_id}", "${session_id}"] }),
                 "exactly one placeholder",
             ),
             (
-                json!({ "capture": "session_start", "resume": ["${session_id}", "${session_id}"] }),
+                json!({ "resume": ["${session_id}", "${model}"] }),
                 "exactly one placeholder",
-            ),
-            (
-                json!({ "capture": "session_start", "resume": ["${session_id}", "${model}"] }),
-                "exactly one placeholder",
-            ),
-            (
-                json!({ "capture": "launch", "resume": ["${session_id}"] }),
-                "needs session.new",
             ),
         ] {
             let refused = edited("claude", "/session", Some(session)).unwrap_err();

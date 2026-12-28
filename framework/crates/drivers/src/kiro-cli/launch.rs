@@ -21,7 +21,7 @@ impl Launch for Driver {
     /// The agent also holds the hook that reports the session.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| {
-            let saved = || saved_profile(run.profile(), run.cwd, run.env, run.resume?);
+            let saved = || saved_profile(run.cwd, run.env, run.resume?);
             takes_shared_agent(
                 run.profile().arguments(),
                 run.words,
@@ -69,11 +69,8 @@ fn takes_shared_agent(
     resume: Option<&str>,
     saved: &dyn Fn() -> Option<String>,
 ) -> Result<(), String> {
-    if grammar.holds(
-        words,
-        &["--agent".into(), "--profile".into(), "--mode".into()],
-        None,
-    ) {
+    let chosen = |option: &str| !grammar.found(words, option).is_empty();
+    if ["--agent", "--profile", "--mode"].into_iter().any(chosen) {
         return Err(
             "Kiro is using the agent profile or mode selected in its launch options".into(),
         );
@@ -154,6 +151,7 @@ mod tests {
         let prepared = |agent, folder, credential| {
             let run = Run {
                 cli,
+                program: &["kiro-cli".into()],
                 words: &[],
                 resume: None,
                 origin: LaunchOrigin::Person,

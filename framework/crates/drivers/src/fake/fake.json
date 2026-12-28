@@ -34,9 +34,9 @@
 	},
 	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
-		"options": ["--resume"]
+		"options": ["--resume"],
+		"prompt": []
 	},
 	"typing": {
 		"enter_ms": 80

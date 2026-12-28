@@ -5,27 +5,31 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::interface::history::{Folder, History, SavedSession, metadata, title};
-use facade_kernel::interface::session::{Session, SessionRule};
+use facade_kernel::interface::history::{Folder, History, SavedSession, metadata, title, uuid};
+use facade_kernel::interface::session::Session;
 
 use super::{Driver, config_dir, metadata_in};
 
 impl Session for Driver {
+    fn canonical_id(&self, text: &str) -> Option<String> {
+        session_id(text)
+    }
+
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         let root = config_dir(history.home, history.environment);
-        history.under(root, |root, scope| {
-            list(root, scope, &history.profile.session)
-        })
+        history.under(root, list)
     }
 }
 
-fn list(
-    root: &Path,
-    scope: &Folder<'_>,
-    ids: &SessionRule,
-) -> Result<Vec<SavedSession>, ErrorBody> {
+/// Returns a Kiro session ID in canonical form, with `sess_` followed by a lowercase UUID.
+pub(super) fn session_id(text: &str) -> Option<String> {
+    let id = uuid(text.strip_prefix("sess_")?)?;
+    Some(format!("sess_{id}"))
+}
+
+fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {
     let mut result = Vec::new();
-    for (session, meta) in metadata_in(root, scope, ids)? {
+    for (session, meta) in metadata_in(root, scope)? {
         let Some(log) =
             metadata(&session.join("messages.jsonl"))?.filter(|log| log.is_file() && log.len() > 0)
         else {
@@ -44,7 +48,7 @@ fn list(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{replays, session_ids};
+    use crate::test_support::{ID, built_in, replays, session_ids};
 
     #[test]
     fn it_takes_only_the_session_ids_of_its_own_forms() {
@@ -57,6 +61,12 @@ mod tests {
         assert_eq!(
             session_ids("kiro-cli", &forms),
             ["sess_86da4482-2bae-4a45-b193-a5664c19826a"]
+        );
+        let upper = format!("sess_{}", ID.to_uppercase());
+        let kiro = built_in("kiro-cli");
+        assert_eq!(
+            kiro.canonical_session_id(&upper),
+            Some(format!("sess_{ID}"))
         );
     }
 

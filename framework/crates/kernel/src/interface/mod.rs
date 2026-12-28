@@ -662,7 +662,7 @@ mod tests {
             json!({ "program": { "home_paths": null } }),
             json!({ "session": { "resume": null } }),
             json!({ "reading": { "composer": null } }),
-            json!({ "launch": { "yolo": { "work": { "settings": null } } } }),
+            json!({ "launch": { "yolo": { "work": { "args": null } } } }),
             json!({ "typing": { "odd": 1 } }),
             json!({ "reading": { "composer": { "framed": true, "mechanism": "x" } } }),
         ] {
@@ -695,16 +695,12 @@ mod tests {
                 "literal text",
             ),
             (
-                json!({ "launch": { "yolo": { "work": { "args": ["${session_id}"] } } } }),
-                "use only ${folder} or ${folder_toml}",
+                json!({ "launch": { "yolo": { "work": { "args": ["${folder}"] } } } }),
+                "literal text",
             ),
             (
                 json!({ "launch": { "choices": { "model": ["--model"] } } }),
                 "exactly one placeholder",
-            ),
-            (
-                json!({ "launch": { "choices": { "model": ["${value}"] } } }),
-                "spelling",
             ),
             (
                 variables(json!([{ "name": "A" }])),
@@ -723,30 +719,15 @@ mod tests {
                 "tools.entry_args must be nonempty literal text",
             ),
             (
-                json!({ "session": { "resume": ["${session_id}"] } }),
-                "needs a captured session",
-            ),
-            (
-                json!({ "session": { "capture": "launch" } }),
-                "needs session.new",
-            ),
-            (
-                json!({ "session": {
-                    "capture": "launch", "id": [{ "prefixed_word": "w_" }],
-                    "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"]
-                } }),
-                "the ID Facade Framework picks is a UUID",
-            ),
-            (
-                json!({ "session": { "capture": "session_start" } }),
+                json!({ "session": { "new": ["-s", "${session_id}"] } }),
                 "needs session.resume",
             ),
             (
-                json!({ "session": { "capture": "session_start", "resume": ["resume"] } }),
+                json!({ "session": { "resume": ["resume"] } }),
                 "exactly one placeholder",
             ),
             (
-                json!({ "session": { "capture": "session_start", "resume": ["${session_id}\0"] } }),
+                json!({ "session": { "resume": ["${session_id}\0"] } }),
                 "session.resume contains a NUL character",
             ),
             (
@@ -754,7 +735,7 @@ mod tests {
                 "launch.choices.model contains a NUL character",
             ),
             (
-                json!({ "session": { "prompt": { "options": ["prompt"] } } }),
+                json!({ "session": { "prompt": ["prompt"] } }),
                 "Include the leading dash",
             ),
             (
@@ -851,7 +832,7 @@ mod tests {
             ]
         );
         assert_eq!(entries[0].problems, [""; 0]);
-        let problem = "the built-in rule for two is invalid: two.json:1:182: typing.odd: unknown \
+        let problem = "the built-in rule for two is invalid: two.json:1:166: typing.odd: unknown \
                        field `odd`";
         for (entry, place) in [(&entries[1], ""), (&entries[2], "facade.json:1:51: ")] {
             let [said] = &entry.problems[..] else {
@@ -1017,10 +998,10 @@ mod tests {
                 "launch.env.variables: \"\" is not a valid variable name",
             ),
             (
-                json!({ "session": { "capture": "session_start" } }),
-                "\"capture\"",
+                json!({ "session": { "new": ["-s", "${session_id}"] } }),
+                "\"new\"",
                 "",
-                "a CLI whose session is captured needs session.resume",
+                "session.new needs session.resume",
             ),
         ] {
             let json = pretty(more);

@@ -9,7 +9,6 @@
 		"name": "grok"
 	},
 	"launch": {
-		"unattended_args": ["--no-auto-update"],
 		"arguments": {
 			"reserved": [
 				"--resume",
@@ -117,10 +116,8 @@
 	},
 	"tools": {},
 	"session": {
-		"capture": "launch",
 		"resume": ["--resume", "${session_id}"],
 		"new": ["-s", "${session_id}"],
-		"resume_requires_saved_session": true,
 		"options": [
 			"--resume",
 			"-r",
@@ -130,9 +127,7 @@
 			"--restore-code",
 			"--session-id",
 			"-s"
-		],
-		"needs_id": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "-s"],
-		"prompt": { "words": "all" }
+		]
 	},
 	"typing": {
 		"enter_ms": 80,

@@ -3,11 +3,12 @@
 
 use std::path::Path;
 
+use facade_base::files::folder_key;
 use facade_base::model::error::ErrorBody;
+use facade_base::system::env_var;
 use facade_base::time::parse_iso_time;
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, json_file, latest, prompt_text,
-    read_transcript, stores_at, title, uuid,
+    Folder, History, SavedSession, directory_entries, if_present, read_transcript, title, uuid,
 };
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
@@ -16,10 +17,14 @@ use super::{Driver, Record};
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        history.under(
-            history.configured("CLAUDE_CONFIG_DIR", ".claude"),
-            |config, scope| list(config, scope, &self.custom_title),
-        )
+        let named = env_var(history.environment, "CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
+        let config = match named {
+            Some(dir) => Some(history.scope.selected.join(dir)),
+            None => history.home.map(|home| home.join(".claude")),
+        };
+        history.under(config, |config, scope| {
+            list(config, scope, &self.custom_title)
+        })
     }
 
     fn read_reported(
@@ -40,8 +45,12 @@ fn list(
     scope: &Folder<'_>,
     custom_title: &Record,
 ) -> Result<Vec<SavedSession>, ErrorBody> {
+    let project_key = |folder| folder_key(Path::new(&project_name(folder)));
+    let projects: Vec<_> = scope.forms().map(project_key).collect();
     let mut sessions = Vec::new();
-    for project in stores_at(scope, &config.join("projects"), project_name)? {
+    for project in directory_entries(&config.join("projects"), |name| {
+        projects.contains(&folder_key(Path::new(name)))
+    })? {
         for path in directory_entries(&project, |name| name.ends_with(".jsonl"))? {
             sessions.extend(conversation(&path, scope, custom_title)?);
         }
@@ -146,6 +155,19 @@ fn conversation(
     Ok(Some(scope.session(id, title(native, prompt), at)))
 }
 
+/// Reads JSON from `path`. Returns `None` if the file is missing or contains invalid JSON.
+fn json_file(path: &Path) -> Result<Option<Value>, ErrorBody> {
+    let bytes = if_present(path, std::fs::read(path))?;
+    Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+}
+
+/// Returns the last string value of `field` in records of type `kind`.
+fn latest<'a>(records: &'a [Value], kind: &str, field: &str) -> Option<&'a str> {
+    (records.iter().rev())
+        .filter(|record| record["type"] == kind)
+        .find_map(|record| record[field].as_str())
+}
+
 fn is_child(line: &Value) -> bool {
     line["isSidechain"] == true
         || line["teamName"]
@@ -169,6 +191,16 @@ fn first_prompt(line: &Value) -> Option<&str> {
         return None;
     }
     prompt_text(content)
+}
+
+/// Returns the message's `content` if it is a string, or its first text part otherwise. Returns
+/// `None` if that text is blank or starts with markup, as Claude Code's own messages do.
+fn prompt_text(content: &Value) -> Option<&str> {
+    let parts = content.as_array().into_iter().flatten();
+    let mut texts =
+        (parts.filter(|part| part["type"] == "text")).filter_map(|part| part["text"].as_str());
+    let text = content.as_str().or_else(|| texts.next())?;
+    (!text.trim().is_empty() && !text.trim_start().starts_with('<')).then_some(text)
 }
 
 fn continuation(lines: &[Value]) -> Option<&str> {

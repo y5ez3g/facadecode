@@ -31,7 +31,6 @@ use std::fs::{OpenOptions, Permissions};
 #[cfg(unix)]
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
-use super::files::same_path;
 use super::sockets::ClientSocket;
 
 #[cfg(windows)]
@@ -79,13 +78,6 @@ pub fn launcher(program: &str) -> anyhow::Result<PathBuf> {
         None => format!("{program}{suffix}"),
     };
     Ok(Bin::here()?.0.join(file))
-}
-
-/// Whether `file` is the `facade-mcp` launcher in one of `folders` of the Facade home `home`, where
-/// launchers are copies: on Windows. On Unix they are links, which [`same_path`] follows.
-pub fn is_copied_relay(file: &Path, home: &Path, folders: &[&str]) -> bool {
-    cfg!(windows)
-        && (folders.iter()).any(|folder| same_path(file, &home.join(folder).join(PROGRAMS[1])))
 }
 
 /// Installs this build's programs and holds them open. The daemon calls this function while holding

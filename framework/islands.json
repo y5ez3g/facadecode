@@ -437,13 +437,15 @@
 								"interface::launch::GivenTools", "interface::launch::INSTRUCTIONS_FILE",
 								"interface::launch::Launch", "interface::launch::LaunchOrigin",
 								"interface::launch::LaunchPlan", "interface::launch::NoteAt",
-								"interface::launch::Run", "interface::launch::RunServer", "interface::Profile",
-								"interface::Program", "interface::reading", "interface::Registration",
-								"interface::session::Reported", "interface::session::Session",
-								"interface::session::SessionChange", "interface::session::SessionRule",
-								"interface::tools::NativeRelay", "interface::tools::ProjectEntries",
-								"interface::tools::ProjectEntry", "interface::tools::RecoveredProject",
-								"interface::tools::RelayOwner", "interface::tools::Tools"
+								"interface::launch::Run", "interface::launch::RunServer",
+								"interface::launch::Setting", "interface::Profile", "interface::Program",
+								"interface::reading", "interface::Registration",
+								"interface::session::LastSession", "interface::session::Reported",
+								"interface::session::Resume", "interface::session::Session",
+								"interface::session::SessionChange", "interface::tools::NativeRelay",
+								"interface::tools::ProjectEntries", "interface::tools::ProjectEntry",
+								"interface::tools::RecoveredProject", "interface::tools::RelayOwner",
+								"interface::tools::Tools"
 							],
 							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
@@ -455,9 +457,8 @@
 								"interface::arguments", "interface::config", "interface::history",
 								"interface::hooks::hook_command", "interface::hooks::hook_transcript",
 								"interface::hooks::HookArg", "interface::hooks::HookHost",
-								"interface::hooks::session_start", "interface::launch::toml_folder",
-								"interface::mcp", "interface::tools::check_entry",
-								"interface::tools::shared_entry"
+								"interface::hooks::session_start", "interface::mcp",
+								"interface::tools::check_entry", "interface::tools::shared_entry"
 							],
 							"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
 							"on_error": "A missing file is not an error. The readers treat CLI settings files they cannot read or parse as missing. If reading session history fails, the call returns an `ErrorBody` that identifies the affected path. The readers treat session history data as missing if it is invalid JSON or exceeds a size limit. If an entry cannot be added to a project file, `check_entry` returns the reason."
@@ -492,14 +493,13 @@
 							"to": ["kernel/runtime/runs"],
 							"for": "Plan the launch command, files and project entries for a run. Track the session the CLI reports and identify what needs cleanup when the run ends.",
 							"names": [
-								"interface::arguments::check_managed_options",
-								"interface::arguments::replay_choices", "interface::direct_command",
-								"interface::entries::Entry", "interface::entries::LaunchOptions",
-								"interface::environment", "interface::hooks::HookHost", "interface::launch",
-								"interface::mcp::Relay", "interface::session", "interface::tools"
+								"interface::direct_command", "interface::entries::Entry",
+								"interface::entries::LaunchOptions", "interface::environment",
+								"interface::hooks::HookHost", "interface::launch", "interface::mcp::Relay",
+								"interface::session", "interface::tools"
 							],
 							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `end_run`, `retire_placed` and `write_session_file` can change files.",
-							"on_error": "If `plan` or `check` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
+							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
 						}
 					],
 					"islands": {
@@ -507,13 +507,13 @@
 							"does": "Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch."
 						},
 						"arguments": {
-							"does": "Parses CLI arguments and handles model and effort options."
+							"does": "Parses CLI arguments."
 						},
 						"environment": {
 							"does": "Filters inherited variables, sets up the run's environment and restores values for child runs."
 						},
 						"launch": {
-							"does": "Builds the launch command and prepares the file contents and launch notes for a start or resume."
+							"does": "Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume."
 						},
 						"mcp": {
 							"does": "Builds MCP server entries."
@@ -528,7 +528,7 @@
 							"does": "Builds hook commands for a CLI. Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder."
 						},
 						"session": {
-							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions."
+							"does": "Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request."
 						},
 						"typing": {
 							"does": "Encodes keys, pastes and parts of messages as terminal input."
@@ -620,14 +620,13 @@
 					"for": "Look up files, programs, processes, system information, times and text.",
 					"names": [
 						"base64::decode", "build::version", "files::folder_key", "files::real_path",
-						"files::same_path", "install::is_copied_relay", "launch::LaunchCommand", "model",
-						"process::environment", "process::executable", "process::own_identity",
-						"process::parent_identity", "process::ProcessIdentity", "process::started_at",
-						"programs::has_native_executable_header", "programs::is_batch_command",
-						"programs::on_path", "programs::program_name", "programs::program_of",
-						"programs::quoted_command", "system::env_var", "system::home_folder_in",
-						"system::remove_env_var", "system::same_variable", "system::set_env_var",
-						"system::SYSTEM", "system::System", "texts", "time"
+						"files::same_path", "launch::LaunchCommand", "model", "process::environment",
+						"process::executable", "process::own_identity", "process::parent_identity",
+						"process::ProcessIdentity", "process::started_at",
+						"programs::has_native_executable_header", "programs::on_path", "programs::program_name",
+						"programs::program_of", "programs::quoted_command", "system::env_var",
+						"system::home_folder_in", "system::remove_env_var", "system::same_variable",
+						"system::set_env_var", "system::SYSTEM", "system::System", "texts", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
 					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."

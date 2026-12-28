@@ -165,9 +165,9 @@ delegates CLI-specific operations to methods on `Driver`.
 
 **daemon**
 
-- `arguments::check_managed_options` rejects arguments supplied at startup or replayed on resume if they include an
+- `Cli::check_managed_options` rejects arguments supplied at startup or replayed on resume if they include an
   option listed in `launch.arguments.standalone`. `Cli::replayable` returns the arguments to replay on resume,
-  omitting the CLI's session selection and the initial prompt (START-64). `arguments::replay_choices` supplies
+  omitting the CLI's session selection and the initial prompt (START-64). `Cli::replay_choices` supplies
   arguments for the saved model and effort unless the replayed arguments already specify them (SET-12).
 - `entries` reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
   A `program`/`command` conflict names the entry's `program` field and asks to remove `command`,
@@ -194,14 +194,16 @@ delegates CLI-specific operations to methods on `Driver`.
 - `launch::plan(run, installed) -> Result<CommandLine, ErrorBody>` builds the command line and prepares the environment
   changes and file contents for a start or resume. A request to resume a session fails if the CLI does not support
   resuming sessions. The driver configures the run through `Launch::prepare`. The kernel calls `installed` to check for
-  `facade-mcp` only if the launch would provide tools. The result includes any shared project entries in `entries`.
+  `facade-mcp` only if the launch would provide tools or the driver refuses the launch. If `facade-mcp` is missing, the
+  kernel discards the first result, even if it was a refusal, and prepares the launch again without tools. The result
+  includes any shared project entries in `entries`.
   `GivenTools` records whether the run gets Facade Framework's tools and, if configuration fails, why. When
   `uses_run_credential` is true, `runtime` gives the daemon a digest of the run credential to save. The `notes` field
   describes the options, environment changes and configuration for the run. `runtime` adds its own file and environment
   changes and records confirmed startup answers. The Shell can display these notes without exposing credentials.
-  `runtime` passes the resolved command to `launch::check` before writing the launch files or asking the keeper to start
-  the program. On Windows, this calls the driver's `check_windows_command` method. On Unix, it returns success without
-  calling the driver (ARCH-6, START-21, START-30).
+  `Run::program` holds the resolved program. The driver can check it and refuse the launch before `runtime` writes any
+  launch files or asks the keeper to start the program. Muse Code's driver does this when a batch wrapper cannot pass
+  the run's arguments (START-21, START-30).
 - `interface::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
   the file a start's command resolved to. On Windows, Pi's and Muse Code's installers' wrappers
   start the CLI's own program; everything else is as base's `programs::direct_command` has it.
@@ -266,11 +268,10 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
   `facade_base::settings` parses `facade.json`. The `entries` module converts the `clis` table into `Entry` values.
   It never writes to the file.
 - **Keeps:**
-  - YOLO enables `work` controls. `startup` controls require YOLO and an unattended launch.
-    A rule can specify `off_args` to select its normal approval mode explicitly.
-    Rule options interpolate `${folder}` and `${folder_toml}`. For
-    `${folder_toml}`, the kernel uses the resolved folder path when available. On Windows, it lowercases
-    ASCII letters only when `launch.windows.folder_case` is `ascii_lower`, as it is for Codex.
+  - YOLO enables `work` controls. `startup` controls require YOLO and an unattended launch. A rule can specify
+    `off_args` to select its normal approval mode explicitly. The rule specifies the arguments, and the driver applies
+    the settings. When marking a folder as trusted, Codex's driver uses the resolved path if available. On Windows, it
+    converts ASCII letters in the path to lowercase.
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
     A terminal too narrow for the title or the consent text wraps them, as Kiro 3.8.2 does 40
@@ -285,9 +286,8 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     Reusing a run's environment restores the inputs its launch controls replaced, before the destination's
     entry settings apply. Later changes in the invoking shell take precedence.
   - `${env:NAME}` in an entry is read through `env_var`.
-  - Each choice in `choices` holds exactly one `${value}`, `${value_toml}` or `${value_json}`.
-    When the person's own words already pick a model or an effort, the entry's choice is not
-    added.
+  - Each choice in `choices` contains exactly one `${value}`. If the person's arguments already select a model or
+    reasoning effort, the kernel omits the corresponding choice from the entry.
   - Each `clis` entry is read on its own and takes nothing from another. A mistake makes only
     that entry unavailable, and its problem names the setting path and the value received. It
     shows a string only for a setting whose values are a fixed list, such as `type` or `icon`;
@@ -298,9 +298,8 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
 - **Never does:** touch Facade Framework's tools or session reports (wiring's job), read the screen, or
   write any file.
 - **Interface:**
-  - Within the kernel: `LaunchRule::check` validates the launch arguments and calls `Choices::check` and
-    `RunOptions::check`. The latter checks the arguments in `launch.yolo.work` and `launch.yolo.startup`.
-    `launch.rs` applies them with `RunOptions::args(folder, case)` and `RunOptions::settings(folder)`.
+  - In the kernel, `LaunchRule::check` validates the launch arguments, including those in `launch.yolo`, and calls
+    `Choices::check`. In `launch.rs`, `rule_args` and `startup_args` supply the YOLO arguments.
   - The daemon uses the `entries` module in `command_line.rs`, `resume.rs`, `records.rs` and `store/mod.rs` to read
     the CLI entries in `facade.json`.
     - `entries::read(catalog: &'static Catalog, settings: &Settings) -> Vec<Entry>` returns built-ins with valid rules
@@ -488,7 +487,12 @@ the native stores with shared helpers from the kernel's `history.rs`.
     head and tail windows, so later output does not hide a saved rename.
     Muse Code looks up an individual session's first prompt in its transcript when the index has
     no displayable title for it. The saved-session catalog reads the index.
-  - A session ID uses the CLI's native spelling. The CLI's `session.id` gives its forms, a UUID by default. `Cli::canonical_session_id(text)` reads an ID of that CLI's; `Catalog::canonical_session_id(text)` reads one whose CLI is not known, in any CLI's form. UUIDs are lowercase. OpenCode uses `ses_` followed by 1 to 64 ASCII letters or digits. Kiro V3 uses `sess_` followed by a lowercase UUID. Devin accepts a UUID or two lowercase ASCII words joined by one hyphen, such as `pickled-fighter`. The word pair, including the hyphen, can contain at most 64 characters.
+  - A session ID uses the CLI's native spelling. The driver's `Session::canonical_id` validates the ID and returns its
+    canonical form. By default, it accepts UUIDs. `Cli::canonical_session_id(text)` reads an ID of that CLI's;
+    `Catalog::canonical_session_id(text)` reads one whose CLI is not known, in any CLI's form. UUIDs are lowercase.
+    OpenCode uses `ses_` followed by 1 to 64 ASCII letters or digits. Kiro V3 uses `sess_` followed by a lowercase UUID.
+    Devin accepts a UUID or two lowercase ASCII words joined by one hyphen, such as `pickled-fighter`. The word pair,
+    including the hyphen, can contain at most 64 characters.
   - If the run's `session` file points to a path that does not yet exist, the kernel treats the session as unsaved. No CLI can reopen an unsaved session. For Claude Code, Copilot and Qoder, `renews_unsaved_session` returns true, so the daemon resumes the agent in a new session (LIFE-24).
   - The kernel writes the session report to a private temporary file and calls `files::sync_to_disk` once on that file. Then `files::replace_private_file` in base renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
   - On Windows a session variable's name is compared without case.
@@ -692,7 +696,7 @@ sign-in, sessions, trust and memory with it. The run's instructions go in `--rul
 `~/.claude.json` and Cursor's `mcp.json`; where either names a `facade` server, the run turns that
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
-session's ID and gives it with `-s` (`session.capture: launch`), unless the person's words name the
+session's ID and gives it with `-s` (`session.new`), unless the person's words name the
 session; a resume uses `--resume`. Grok Build
 replaces its first MCP connection when it starts working; the two seconds every run keeps its tools'
 reading after its last relay disconnects cover that (START-46).
@@ -739,17 +743,18 @@ names. A saved `facade` or legacy `facade-<16 hex>` session can resume with the 
 chosen by the person keeps its own configuration and tools.
 
 The kernel's `mcp.rs` supplies common MCP server entries. A server entry without a run identity gets the run credential
-through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` builds the shell command for Antigravity's private
-plugin and for shared entries on Unix. On Windows, `shared_entry` in `tools.rs` points shared entries for Devin, Grok
-Build and Kiro directly at the relay. It also recognizes earlier entries that omit the Facade home, including those that
-0.0.3 wrote on Windows to launch the relay through PowerShell. `facade_kernel::interface::tools::ProjectEntry` supports
-merging entries into JSON or TOML files and writing entire JSON files. When preparing a launch, the driver calls
-`check_entry` in `tools.rs` to check the project file. Session hook entries have their own error messages for conflicts
-and symbolic links. The messages for MCP and Kiro entries stay the same. `config.rs` helps drivers find and read CLI
-settings files and merge the run's settings with the person's settings. If a server named `facade` does not belong to
-Facade Framework, `foreign_server` in `mcp.rs` formats the message explaining why the run cannot use Facade Framework's
-tools. `hook_command` in `hooks.rs` builds hook commands. Each driver selects its CLI's hooks, interprets their input
-and formats their output. It also handles the CLI's settings, plugins, server conflicts and import checks.
+through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). On Unix, `launcher` builds the shell command for shared entries.
+Antigravity's driver supplies a separate launcher for its private plugin. Without a run credential, that launcher starts
+the relay for a Guest. On Windows, `shared_entry` in `tools.rs` points shared entries for Devin, Grok Build and Kiro
+directly at the relay. It also recognizes earlier entries that omit the Facade home, including those that 0.0.3 wrote on
+Windows to launch the relay through PowerShell. `facade_kernel::interface::tools::ProjectEntry` supports merging entries
+into JSON or TOML files and writing entire JSON files. When preparing a launch, the driver calls `check_entry` in
+`tools.rs` to check the project file. Session hook entries have their own error messages for conflicts and symbolic
+links. The messages for MCP and Kiro entries stay the same. `config.rs` helps drivers find and read CLI settings files
+and merge the run's settings with the person's settings. If a server named `facade` does not belong to Facade Framework,
+`foreign_server` in `mcp.rs` formats the message explaining why the run cannot use Facade Framework's tools.
+`hook_command` in `hooks.rs` builds hook commands. Each driver selects its CLI's hooks, interprets their input and
+formats their output. It also handles the CLI's settings, plugins, server conflicts and import checks.
 
 ### Change guide
 

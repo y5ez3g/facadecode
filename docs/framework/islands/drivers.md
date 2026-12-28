@@ -102,33 +102,31 @@ on `Driver`. These methods can use the kernel's argument and file helpers.
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
   on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
   channel its installer chose. A file that is not exactly that is base's to start.
-- The kernel's `arguments.rs`: how a CLI reads its arguments, from the rule's `launch.arguments`. A `Reader` walks
-  the words into pieces (option, override, positional, end of options). `problems` refuses
-  options and settings keys (Codex's config keys) Facade Framework sets itself in an entry's `args`;
-  it also refuses the options of `standalone`, which only a standalone launch takes, saying what
-  a managed run needs that they turn off (Pi's `--no-extensions` and `-ne`, Oh My Pi's
-  `--trusted-extension`). The kernel's `arguments::check_managed_options` reads the same list for a start's and
-  a resume's words. `exits_at` finds the options of `exits`, with which the CLI prints its output
-  and exits before a session starts (Antigravity's help and version); it reads every word as
-  written, since Antigravity looks for them before its other arguments. `found`, `overrides`,
-  `holds` and `end_of_options` serve command_line and wiring. `problems_at` gives the setting reader
-  the source index of each problem. `choice_value` finds the value of a model or effort option,
-  including the short forms its CLI accepts.
-  Grok Build's `-m` and `-s` take the rest of their short-option run as the model or session value
-  (`launch.arguments.clusters`).
-- The kernel's `config.rs` locates the shared user configuration folder (`config_home`). Each driver
-  locates its own settings and history. The Kiro driver reads the saved profile (`saved_profile`) only on a resume
-  without an explicit `--agent`, `--profile` or `--mode`.
-- The CLIs' own text formats: JSON with comments, TOML strings and inline values, shell words, and merging Facade
-  Framework's settings into the person's in the kernel's `config.rs`; hook commands in its `hooks.rs`; and a trusted
-  folder's key (`toml_folder`) in its `launch.rs`. Facade Framework writes POSIX
-  hook commands on Unix and for Claude Code on Windows, whose Git Bash takes `'C:\…'` words as
-  they are. On Windows, Antigravity passes its hooks from `hooks.json` verbatim to cmd.exe. Facade Framework
-  writes them as `[set "NAME=value" && ]…@"<program>" <word> …`.
-  On Windows, Muse Code's hooks, Codex's hooks, the test CLI's session hook and Antigravity's title
-  command use encoded UTF-16LE PowerShell scripts. The outer command has no quotes and passes
-  through the CLI's shell intact. The scripts quote each argument as a literal and preserve
-  Facade Framework's exit code.
+- The kernel's `arguments.rs`: how a CLI reads its arguments, from the rule's `launch.arguments`. A `Reader` identifies
+  options, positional arguments and the end of the options. In an entry's `args`, `problems` rejects options that Facade
+  Framework sets itself. It also rejects options listed in `standalone` and identifies the feature a managed run would
+  lose. Examples include Pi's `--no-extensions` and `-ne` and Oh My Pi's `--trusted-extension`. `exits_at` finds the
+  options of `exits`, with which the CLI prints its output and exits before a session starts (Antigravity's help and
+  version); it reads every word as written, since Antigravity looks for them before its other arguments. `options` lists
+  options and their values. `found` lists occurrences of one option that satisfy `stands_alone`. Grok Build's `-m` and
+  `-s` take the rest of their short-option run as the model or session value (`launch.arguments.clusters`).
+- In `launch.rs`, the kernel calls `Launch::setting` to ask the driver whether an option sets the model, the reasoning
+  effort or a configuration key that Facade Framework manages. Codex's `-c key=value` is one example. The driver can
+  also explain why a managed run cannot use an option. `Cli::problems_at` reports each problem in an entry's `args` to
+  the settings reader, along with the index of the argument that caused it. `Cli::chosen_in` checks whether the
+  arguments select a model or reasoning effort, and `Cli::values_in` returns the selected values.
+  `Cli::check_managed_options` checks the arguments of a start or resume for options listed in `standalone`.
+- The kernel's `config.rs` locates the person's home folder (`home`) and the folder named by an environment variable
+  (`folder_named`). Each driver locates its own settings and history. The Kiro driver reads the saved profile
+  (`saved_profile`) only on a resume without an explicit `--agent`, `--profile` or `--mode`.
+- The kernel's `config.rs` handles JSON with comments, TOML strings and shell arguments. It also merges Facade
+  Framework's settings into the person's settings. The kernel's `hooks.rs` builds hook commands. Facade Framework writes
+  POSIX hook commands on Unix and for Claude Code on Windows, whose Git Bash takes `'C:\…'` words as they are. On
+  Windows, Antigravity passes its hooks from `hooks.json` verbatim to cmd.exe. Facade Framework writes them as `[set
+  "NAME=value" && ]…@"<program>" <word> …`. On Windows, Muse Code's hooks, Codex's hooks, the test CLI's session hook
+  and Antigravity's title command use encoded UTF-16LE PowerShell scripts. The outer command has no quotes and passes
+  through the CLI's shell intact. The scripts quote each argument as a literal and preserve Facade Framework's exit
+  code.
 - The kernel's `launch.rs` builds the command line for a start or resume in this order. It asks the
   CLI's driver for what only that CLI does.
   1. The kernel starts with the program name. On resume, it adds the resume arguments immediately after the program
@@ -139,10 +137,10 @@ on `Driver`. These methods can use the kernel's argument and file helpers.
   3. On a start, the kernel adds the arguments for tools, merged settings and session reporting, in that order. On
      resume, the session reporting arguments come first among these three groups. The person's remaining arguments
      follow. If the last tool option would consume the person's arguments, the kernel moves the entire group of tool
-     arguments to the end of the person's options. Otherwise, if the person also supplied the option marked
-     `last_wins`, the kernel moves just the driver's copy and its values there. Claude Code uses this rule for
-     `--mcp-config`. The kernel inserts `args.late` before any moved arguments and unattended overrides after them. All
-     these additions go before the person's `--`, or at the end if there is no `--`.
+     arguments to the end of the person's options. Otherwise, if the person also supplied the option marked `last_wins`,
+     the kernel moves just the driver's copy and its values there. Claude Code uses this rule for `--mcp-config`. The
+     kernel inserts `args.late` before the arguments it moves and the rule's `startup` arguments after them. All these
+     additions go before the person's `--`, or at the end if there is no `--`.
 
 **Rule files.** `framework/crates/drivers/src/<cli>/<cli>.json`, one per CLI. Unknown fields are refused. Patterns are
 Rust regular expressions.
@@ -161,18 +159,17 @@ fields. Keep the keys in the order shown below, omit values that match their def
 | | `test_only` | include the rule only in debug and measurement builds, after the shipping rules |
 | | `legacy_entry` | whether earlier settings can name this built-in directly as a type |
 | `program` | `name`, `home_paths` | the program on `PATH`, and files under the person's home to look for after it |
-| `launch` | `args`, `unattended_args` | literal arguments after the program, and those an unattended run adds |
+| `launch` | `args` | literal arguments after the program |
 | | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
-| | `choices` | the arguments that give a model and an effort, and how the person's own words give them |
-| | `yolo` | `work` controls for native permissions, `startup` controls for unattended launches with YOLO on, and optional `off_args` for explicit consent mode |
-| | `env` | each variable the CLI's runs use, once, in `variables`, with its `roles` and a `note` explaining any change. A run applies `set` unconditionally, `unattended` for unattended launches, `work` with YOLO on, and `startup` for unattended launches with YOLO on. The driver applies `conditional` when the run needs it for tools. Variables with the `session` role identify the session, and those with the `run` role mark a run. A new agent inherits neither |
-| | `windows` | what differs on Windows: the case of a folder used as a key |
+| | `choices` | arguments for passing a model or reasoning effort to the CLI and the options a person can use to choose either |
+| | `yolo` | `work` arguments for native permissions, `startup` arguments for unattended launches with YOLO on and optional `off_args` for explicit consent mode. The driver applies the settings |
+| | `env` | each variable the CLI's runs use, once, in `variables`, with its `roles` and a `note` explaining any change. Every launch applies `set`. Only unattended launches apply `unattended`. The driver applies `conditional` when the run needs it for tools. Variables with the `session` role identify the session, and those with the `run` role mark a run. A new agent inherits neither |
 | | `notes` | descriptions of launch changes, selected by the arguments, settings or files actually added |
 | `tools` | `managed_instructions_from_hook` | whether a hook, an extension or a file supplies the managed instructions in place of the MCP server |
 | | `deferred_tool_list`, `reconnect_command` | whether the CLI starts the relay at launch but waits until the first turn to list its tools, and which command reloads the CLI's MCP servers |
 | | `project_guest` | the client name that identifies a Guest using the project's server |
 | | `entry_args` | the arguments that select a shared project entry |
-| `session` | `capture` and the rest | `capture` specifies how the run learns the session ID (`session_start`, `launch` or `none`). `resume` supplies the arguments for reopening a session, with `${session_id}` as a placeholder. `new` supplies the arguments for starting a session with an ID generated by Facade Framework. It is required for `launch` and optional for `session_start`. `options` and `subcommands` list the ways to select a session. For `launch`, `needs_id` lists the options that require an explicit session ID. `prompt` specifies how the CLI takes a start prompt. |
+| `session` | `resume`, `new`, `options`, `subcommands`, `prompt` | `resume` supplies the arguments for reopening a session, with `${session_id}` as a placeholder. `new` supplies the arguments for starting a session with an ID generated by Facade Framework. `options` and `subcommands` list the ways to select a session. `prompt` specifies how the CLI takes a start prompt. |
 | | `report` | `hook_settings` specifies whether the launch notes count the hook's launch argument as part of the merged settings. |
 | `typing` | `enter_ms`, `line_ms` | the wait before Enter in direct typing, and how much longer for each line |
 | | `windows` | how a paste goes on Windows: `mode` is `paste`, `key_records` for a whole paste as key records, or `console` for a CLI that reads console input records. In any mode, `drop_final_breaks` controls whether the typist removes all trailing whitespace from a message if that whitespace includes a line break. With `console`: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `after_paste`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break |
@@ -182,43 +179,38 @@ fields. Keep the keys in the order shown below, omit values that match their def
 | | `startup` | the trust question as the screen shows it, with the keys that answer it (`trust`), and the tools panel as the screen shows it, with the command that opens it and the key that closes it (`tools`) |
 | | `windows` | `narrow_selector`, for a CLI that draws an emoji with U+FE0F one column wide, one switch for the three things TERM-45 names: that width, clearing a character left after such an emoji, and keeping a flag's two letters in one cell |
 
-**A session the person's words choose.** A start may choose its session with the CLI's own words: an
-existing session by ID or name, the most recent, the CLI's picker, a fork, the ID of a new session, or
-how the chosen one goes on, as Grok Build's `--restore-code`. `session.options` lists those options in
-every spelling the CLI takes, and `session.subcommands` the subcommands that do it, as Codex's `resume`
-and `fork` and Muse Code's `resume`. A subcommand counts only as the first argument that is no option's,
-and the next such argument after it names the session. It counts too as the value of an option the rule
-does not describe, as one a later version of the CLI adds: the option stays in the saved words without a
-value, and the subcommand goes. Where that option does take a value named like a subcommand, as a profile
-named `resume`, the saved words keep the option without that value. The CLI gets the words unchanged and
-reports the
-session it opened. The words saved for a resume leave out each of these options with its value, a run of
-short options that holds one, and the subcommand with the argument that names the session. A resume
-leaves them out of the saved words again, so a record from an earlier version resumes the same way
-(START-64). The saved words leave out the start prompt as well, so a resumed agent does not get its first
-task again. `session.prompt` says how the CLI takes it: `words` names the arguments that are no option's
-that are the prompt, `all` of them, as for Codex, or `after_end`, those after the end of the options, as for
-Devin, whose words before it are paths; `options` names the options whose value is the prompt, as OpenCode's
-`--prompt`, whose other words name a folder and stay. Where the words after the end of the options, `--`, are
-the prompt, the `--` goes with them. A rule without the field keeps the prompt in the saved words. How an
-option takes its value is read as the CLI's own parser reads it: one of
-`arguments.flags` takes none, so `--continue "What did we discuss?"` keeps its prompt; one of
-`arguments.required` takes the next argument whatever it is; any other takes `=value`, a value glued to
-one of `arguments.attached`, or else the next argument unless that starts with `-`. That last way also
-reads an option whose value may be left out, as Claude Code's `--resume [id]`: alone it opens the CLI's
-picker. For Grok Build, whose session Facade Framework names at launch, a value given to one of
-`session.options`, as `--resume <id>` or `-s <id>`, names the session: the run gets no `-s` of Facade
-Framework's and records that ID in its one spelling. One of `session.needs_id` without a session ID in
-one of the CLI's `session.id` forms as its value, as `--continue`, `--fork-session`, a bare `--resume`,
-a session's title or another CLI's ID, would open a session Facade Framework cannot know, so the start
-is refused before the CLI runs, naming the option as the person wrote it (LIFE-48). During a running
-session, the native shared hook can replace the launch ID with an attributed `SessionStart` ID; launch
-validation remains unchanged.
+**A session the person's words choose.** A start may choose its session with the CLI's own words: an existing session by
+ID or name, the most recent, the CLI's picker, a fork, the ID of a new session, or how the chosen one goes on, as Grok
+Build's `--restore-code`. `session.options` lists those options in every spelling the CLI takes, and
+`session.subcommands` the subcommands that do it, as Codex's `resume` and `fork` and Muse Code's `resume`. A subcommand
+counts only as the first argument that is no option's, and the next such argument after it names the session. It counts
+too as the value of an option the rule does not describe, as one a later version of the CLI adds: the option stays in
+the saved words without a value, and the subcommand goes. Where that option does take a value named like a subcommand,
+as a profile named `resume`, the saved words keep the option without that value. The CLI gets the words unchanged and
+reports the session it opened. The words saved for a resume leave out each of these options with its value, a run of
+short options that holds one, and the subcommand with the argument that names the session. A resume leaves them out of
+the saved words again, so a record from an earlier version resumes the same way (START-64). The saved words leave out
+the start prompt as well, so a resumed agent does not get its first task again. Most CLIs, including Codex, treat all
+positional arguments as the prompt. Their rules omit `session.prompt`. For other CLIs, `session.prompt` lists the ways
+to supply the prompt. Devin takes the prompt after `--` and treats earlier positional arguments as paths. OpenCode takes
+the prompt as the value of `--prompt`, so the saved arguments keep the folder name. Where the words after the end of the
+options, `--`, are the prompt, the `--` goes with them. An empty list keeps all prompt arguments. How an option takes
+its value is read as the CLI's own parser reads it: one of `arguments.flags` takes none, so `--continue "What did we
+discuss?"` keeps its prompt; one of `arguments.required` takes the next argument whatever it is; any other takes
+`=value`, a value glued to one of `arguments.attached`, or else the next argument unless that starts with `-`. That last
+way also reads an option whose value may be left out, as Claude Code's `--resume [id]`: alone it opens the CLI's picker.
+For Grok Build, whose session Facade Framework names at launch, a value given to one of `session.options`, as `--resume
+<id>` or `-s <id>`, names the session: the run gets no `-s` of Facade Framework's and records that ID in its one
+spelling. Grok Build's driver uses `Launch::setting` to reject a session option without a valid ID because Facade
+Framework could not identify the session it would open. This applies to `--continue`, `--fork-session` and `--resume`
+when no ID follows, or when the value is a session title or an ID in another CLI's format. Facade Framework refuses the
+start before the CLI runs and names the option exactly as the person wrote it (LIFE-48). During a running session, the
+native shared hook can replace the launch ID with an attributed `SessionStart` ID; launch validation remains unchanged.
 
-The rules for Claude Code, Copilot and Qoder set `session.capture` to `session_start` and specify `session.new`.
-If the launch arguments include an option from `session.options` or a subcommand from `session.subcommands`,
-Facade Framework leaves the choice of session to the CLI and adds no ID. The hook reports the ID of the session
-the CLI opens.
+The rules for Claude Code, Copilot and Qoder also specify `session.new`. These CLIs report their sessions through a
+hook. If the launch arguments include an option from `session.options` or a subcommand from `session.subcommands`,
+Facade Framework leaves the choice of session to the CLI and adds no ID. The hook reports the ID of the session the CLI
+opens.
 
 **Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). Every CLI has a `mod.rs` file that
 defines `Driver`. If the rule file needs no `own` section, define `Driver` as a struct with no fields. Use the traits'
@@ -248,9 +240,9 @@ What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.
 - No CLI name appears outside drivers: what differs by CLI is in a rule file or behind a kernel
   function that takes a `Cli`.
 - Facade Framework only recognizes and changes entries it wrote itself, in any CLI's files.
-- No `cfg` by system. What differs by system is data, chosen by `facade_base::system::SYSTEM` at
-  run time: each CLI's hook form, `${folder_toml}`, console typing and the wrappers. On Unix,
-  every command line, hook command, file and path is as it was before Windows.
+- No `cfg` by system. Each driver uses `facade_base::system::SYSTEM` at run time to select the data for the operating
+  system. This includes hook formats, Codex folder keys, console input methods and wrappers. On Unix, every command
+  line, hook command, file and path is as it was before Windows.
 - Copilot gets Facade Framework's server through `--additional-mcp-config`, its highest-priority MCP definition.
   It reads the managed instructions from the run's `copilot-instructions/.github/instructions/facade.instructions.md`.
   Its `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` includes the person's directories followed by the run's directory.
@@ -275,7 +267,7 @@ require no Rust code in the CLI's rule file. Release builds exclude test-only CL
 | --- | --- | --- |
 | [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `native_command`, `version_probe`, `check_version` | A wrapper can specify the path to an installed executable. A probe reads metadata or requests a command, and the matching check reads its output. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
-| | `check_windows_command` | On Windows, a wrapper may be unable to pass the arguments to the CLI. |
+| | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
 | | `leave_run`, `owns_wiring_value` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
 | | `end_run` | An earlier version placed a file in a project for one run. The driver knows its record in the run's folder. |
 | [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
@@ -283,6 +275,8 @@ require no Rust code in the CLI's rule file. Release builds exclude test-only CL
 | | `recover`, `guest_warning` | Recovery must reconstruct the exact project entries without starting a run. For a shared project server, `guest_warning` can explain in the daemon log why a relay joined as a Guest. |
 | | `placed_projects`, `retire_placed` | An earlier version placed files in a project for the runs that share it. The driver knows its records and which files are still Facade Framework's. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
+| | `canonical_id` | A CLI can use session IDs other than UUIDs. |
+| | `session_to_resume` | If a CLI cannot reopen an unsaved session, its driver decides whether to start a new session or refuse the resume. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some CLIs use distinctive screen layouts or wording to report their state. |
 
 The [boundary test](../../../framework/crates/drivers/tests/boundary.rs) reads CLI names from
@@ -303,7 +297,7 @@ CLI's folder.
 | --- | --- |
 | `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. It identifies shared project entries during recovery, explains in the daemon log why a relay joined as a Guest and cleans up shared files that earlier versions installed. `Reading` interprets the CLI's screen and status reports. |
 | `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can restore configuration paths before a child run inherits them and remove temporary files when the run ends. |
-| `session.rs` | `Session` reads saved sessions. This file can also contain code that extracts a session from a hook's input. |
+| `session.rs` | `Session` reads saved sessions, recognizes session IDs and decides whether to continue the last session, start a new one or refuse the resume. This file can also contain code that extracts session information from a hook's input. |
 | `tools.rs` | The `Tools` implementation for Grok Build and Muse Code. Both drivers keep it separate from `mod.rs`. |
 
 ### Change guide

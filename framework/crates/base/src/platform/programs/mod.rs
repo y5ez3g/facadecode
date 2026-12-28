@@ -16,7 +16,7 @@ use std::path::PathBuf;
 #[cfg(windows)]
 pub(crate) use windows::quoted;
 #[cfg(windows)]
-pub use windows::{is_batch_command, on_path, program_of, quoted_command, runnable};
+pub use windows::{on_path, program_of, quoted_command, runnable};
 
 /// The program a `command` names (SET-7, SET-9, SET-13, SET-14). A bare name, without `/`, is returned as it
 /// is, for the `PATH` to find. `~` and `~/…` are under `HOME` as `env`, the environment it starts

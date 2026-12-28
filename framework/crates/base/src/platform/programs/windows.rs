@@ -169,12 +169,6 @@ pub fn quoted_command(
     }
 }
 
-/// Whether the keeper would run this resolved program through cmd.exe.
-pub fn is_batch_command(named: &str, env: &BTreeMap<String, String>, cwd: &Path) -> bool {
-    command_program(named, env, cwd)
-        .is_ok_and(|program| matches!(extension(&program).as_str(), "cmd" | "bat"))
-}
-
 fn command_program(
     named: &str,
     env: &BTreeMap<String, String>,

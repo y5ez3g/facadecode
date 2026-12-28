@@ -13,11 +13,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::files::same_path;
-use facade_base::install::is_copied_relay;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{on_path, program_of};
 use facade_base::system::{env_var, remove_env_var, same_variable, set_env_var};
-use facade_kernel::interface::config::{merge_settings, parse_jsonc, project_folders, read_config};
+use facade_kernel::interface::config::{parse_jsonc, project_folders, read_config};
 use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
@@ -50,9 +49,6 @@ impl Launch for Driver {
                 plan.note(NoteAt::Warning, note);
             }
             settings = Some(tools.settings);
-        }
-        if let Some(yolo) = run.yolo_settings() {
-            merge_settings(settings.get_or_insert_with(|| json!({})), &yolo);
         }
         let hook = run.session_file.map(|file| {
             let file = file.to_string_lossy();
@@ -498,8 +494,10 @@ fn foreign_relay<'a>(
     } else {
         PathBuf::from(resolved)
     };
+    // On Windows, Facade Framework 0.0.1 copied the launcher into the Facade home.
+    let copy = run_home.join("core/bin/facade-mcp.exe");
     let ours = same_path(&resolved, Path::new(relay.program))
-        || is_copied_relay(&resolved, run_home, &["core/bin"]);
+        || (cfg!(windows) && same_path(&resolved, &copy));
     (!ours).then_some(command)
 }
 
@@ -549,6 +547,7 @@ mod tests {
         };
         let run = Run {
             cli: crate::catalog().get("devin").unwrap().unwrap(),
+            program: &["devin".into()],
             words: &[],
             resume: None,
             origin: LaunchOrigin::Person,

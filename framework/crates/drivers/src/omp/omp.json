@@ -100,7 +100,6 @@
 	},
 	"tools": { "project_guest": "omp-coding-agent" },
 	"session": {
-		"capture": "session_start",
 		"resume": ["--session", "${session_id}"],
 		"options": [
 			"--session",
@@ -112,8 +111,7 @@
 			"--fork",
 			"--from-claude",
 			"--from-codex"
-		],
-		"prompt": { "words": "all" }
+		]
 	},
 	"typing": {
 		"windows": { "mode": "key_records" }

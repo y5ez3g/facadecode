@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use facade_base::files::folder_key;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, file_url, first_text, json_file, latest,
-    read_transcript, stores_at, title, uuid,
+    Folder, History, SavedSession, directory_entries, file_url, if_present, read_transcript, title,
+    uuid,
 };
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
@@ -61,7 +62,11 @@ fn list(history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
         {
             vec![dir]
         } else {
-            stores_at(scope, &agent.join("sessions"), project_name)?
+            let project_key = |folder| folder_key(Path::new(&project_name(folder)));
+            let projects: Vec<_> = scope.forms().map(project_key).collect();
+            directory_entries(&agent.join("sessions"), |name| {
+                projects.contains(&folder_key(Path::new(name)))
+            })?
         }
     } else {
         Vec::new()
@@ -76,9 +81,13 @@ fn list(history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
     Ok(sessions)
 }
 
+/// Returns the nonempty `sessionDir` string from the settings file at `path` if the file contains
+/// valid JSON.
 fn setting(path: &Path) -> Result<Option<String>, ErrorBody> {
-    Ok(json_file(path)?.and_then(|value| {
-        value["sessionDir"]
+    let bytes = if_present(path, std::fs::read(path))?;
+    let settings: Option<Value> = bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    Ok(settings.and_then(|settings| {
+        settings["sessionDir"]
             .as_str()
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
@@ -151,6 +160,13 @@ fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>,
     )))
 }
 
+/// Returns the last string value of `field` in records of type `kind`.
+fn latest<'a>(records: &'a [Value], kind: &str, field: &str) -> Option<&'a str> {
+    (records.iter().rev())
+        .filter(|record| record["type"] == kind)
+        .find_map(|record| record[field].as_str())
+}
+
 fn first_prompt(lines: &[Value]) -> Option<&str> {
     lines
         .iter()
@@ -158,9 +174,43 @@ fn first_prompt(lines: &[Value]) -> Option<&str> {
         .find_map(|line| first_text(&line["message"]["content"]))
 }
 
+/// Returns the first nonblank text in the message's `content`, either the string itself or one of
+/// its text parts.
+fn first_text(content: &Value) -> Option<&str> {
+    let filled = |text: &&str| !text.trim().is_empty();
+    let parts = content.as_array().into_iter().flatten();
+    let mut texts =
+        (parts.filter(|part| part["type"] == "text")).filter_map(|part| part["text"].as_str());
+    (content.as_str().filter(filled)).or_else(|| texts.find(filled))
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    use super::first_text;
     use crate::test_support::{ID, replays, resumes_with};
+
+    /// The first text is the nonblank `content` string or the first nonblank text part.
+    #[test]
+    fn the_first_text_of_a_message_is_not_blank() {
+        let part = |kind: &str, text: &str| json!({ "type": kind, "text": text });
+        let parts = [
+            part("image", "x"),
+            part("text", " "),
+            part("text", "b"),
+            part("text", "c"),
+        ];
+        for (content, first) in [
+            (json!("a prompt"), Some("a prompt")),
+            (json!("  "), None),
+            (json!(parts), Some("b")),
+            (json!([]), None),
+            (json!(null), None),
+        ] {
+            assert_eq!(first_text(&content), first, "{content}");
+        }
+    }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

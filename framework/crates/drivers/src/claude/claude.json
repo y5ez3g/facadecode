@@ -98,11 +98,7 @@
 			"spelling": { "model": ["--model"], "effort": ["--effort"] }
 		},
 		"yolo": {
-			"work": {
-				"args": ["--dangerously-skip-permissions"],
-				"settings": { "sandbox": { "enabled": false } }
-			},
-			"startup": { "settings": { "skipDangerousModePermissionPrompt": true } }
+			"work": { "args": ["--dangerously-skip-permissions"] }
 		},
 		"env": {
 			"variables": [
@@ -141,7 +137,6 @@
 	},
 	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
 		"new": ["--session-id", "${session_id}"],
 		"options": [
@@ -155,7 +150,6 @@
 			"--from-pr",
 			"--teleport"
 		],
-		"prompt": { "words": "all" },
 		"report": { "hook_settings": true }
 	},
 	"typing": {},

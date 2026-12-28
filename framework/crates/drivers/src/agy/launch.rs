@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
-use facade_kernel::interface::arguments::{spans, values, without_spans};
-use facade_kernel::interface::config::{home, merge_settings, parse_jsonc};
+use facade_kernel::interface::arguments::{Found, spans, without_spans};
+use facade_kernel::interface::config::{
+    encoded_powershell, home, merge_settings, parse_jsonc, powershell_word,
+};
 use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::interface::mcp::{
-    RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher,
-};
+use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, RUN_TOKEN, Relay, SERVER};
 use serde_json::{Map, Value, json};
 
 use super::{Driver, PLUGIN_FOLDER, PLUGIN_ROOT};
@@ -34,8 +34,12 @@ impl Launch for Driver {
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
         }
-        if let Some(yolo) = run.yolo_settings() {
-            merge_settings(ours.get_or_insert_with(|| json!({})), &yolo);
+        if run.yolo {
+            let ours = ours.get_or_insert_with(|| json!({}));
+            ours["enableTerminalSandbox"] = json!(false);
+            if run.unattended {
+                ours["trustedWorkspaces"] = json!([run.cwd.to_string_lossy()]);
+            }
         }
         if (ours.is_some() || run.session_file.is_some())
             && let Some(merged) = merged(run, ours.as_ref(), &plan.args.words)
@@ -73,20 +77,62 @@ fn plugin_description(version: &str) -> String {
 /// launcher takes the current run's relay credential from the CLI's environment, so the files hold
 /// no credential.
 fn plugin_files(name: &str, relay: &Relay) -> Vec<(String, String)> {
-    let (launcher, args) = launcher(relay.program, false);
-    let entry = ServerEntry {
-        program: &launcher,
-        args,
-        env: vec![("FACADE_HOME", relay.home)],
-    };
+    let (launcher, args) = launcher(relay.program);
+    let entry = json!({ "command": launcher, "args": args, "env": { "FACADE_HOME": relay.home } });
     let manifest =
         json!({ "name": name, "description": plugin_description(&facade_base::build::version()) });
-    let servers = json!({ "mcpServers": { SERVER: command_entry(&entry) } });
+    let servers = json!({ "mcpServers": { SERVER: entry } });
     vec![
         ("plugin.json".into(), pretty(manifest)),
         ("mcp_config.json".into(), pretty(servers)),
         (RULES_FILE.into(), relay.instructions.into()),
     ]
+}
+
+/// Builds the command and arguments for launching the relay (`program`). The launcher removes the
+/// run credential from the environment and passes it to the relay. Without a credential, it starts
+/// the relay for a Guest.
+fn launcher(program: &str) -> (String, Vec<String>) {
+    if SYSTEM == System::Windows {
+        return windows_launcher(program);
+    }
+    // Keep the token out of brace expansions that the CLI could replace before the shell runs.
+    let script = format!(
+        r#"token=${RUN_TOKEN}
+unset {RUN_TOKEN}
+if [ -n "$token" ]; then exec "$1" {RUN_CREDENTIAL_ARG} "$token"; fi
+exec "$1""#,
+    );
+    (
+        "/bin/sh".into(),
+        vec!["-c".into(), script, "facade-mcp".into(), program.into()],
+    )
+}
+
+/// Implements [`launcher`] on Windows. The relay inherits the launcher's handles, so MCP traffic
+/// bypasses PowerShell.
+fn windows_launcher(program: &str) -> (String, Vec<String>) {
+    let program = powershell_word(program);
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+$token = $env:{RUN_TOKEN}
+$start = [System.Diagnostics.ProcessStartInfo]::new()
+$start.FileName = {program}
+$start.UseShellExecute = $false
+$start.EnvironmentVariables.Remove('{RUN_TOKEN}')
+if ($token) {{
+    if ($token -cnotmatch '^[0-9a-f]{{64}}$') {{ exit 1 }}
+    $start.Arguments = "{RUN_CREDENTIAL_ARG} $token"
+}}
+$child = [System.Diagnostics.Process]::Start($start)
+$child.WaitForExit()
+exit $child.ExitCode
+"#,
+    );
+    let command = encoded_powershell(&script);
+    let mut words = command.split_ascii_whitespace().map(str::to_owned);
+    let launcher = words.next().expect("encoded PowerShell names its program");
+    (launcher, words.collect())
 }
 
 /// The plugin's rules, which Antigravity puts in the prompt as they are.
@@ -314,6 +360,11 @@ fn merged(run: &Run, ours: Option<&Value>, words: &[String]) -> Option<Merged> {
     })
 }
 
+/// Returns the values of all options in `found`, or `None` if any option lacks a value.
+fn values(found: &[Found]) -> Option<Vec<&str>> {
+    found.iter().map(|option| option.value.as_deref()).collect()
+}
+
 /// The run's settings, merged with the person's.
 struct Merged {
     args: Vec<String>,
@@ -326,6 +377,7 @@ struct Merged {
 #[cfg(test)]
 mod tests {
     use facade_base::model::error::Reason;
+    use facade_base::model::message::MAX_MESSAGE_LINES;
     use facade_kernel::interface::environment::remove_run_environment;
     use facade_kernel::interface::launch::{CommandLine, LaunchOrigin, plan};
 
@@ -401,6 +453,7 @@ mod tests {
         let compose = || {
             let run = Run {
                 cli,
+                program: &["agy".into()],
                 words: &words,
                 resume: None,
                 origin: LaunchOrigin::Person,
@@ -809,6 +862,34 @@ mod tests {
 
         std::fs::remove_dir_all(&home).unwrap();
         std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
+    /// The launcher removes the run credential from the environment and passes it to the relay.
+    /// Without a credential, it starts the relay for a Guest.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_starts_the_relay_with_or_without_a_credential() {
+        let run = |relay: &str, token: Option<&str>| {
+            let (program, args) = launcher(relay);
+            let mut command = std::process::Command::new(program);
+            command.args(args).env_remove("FACADE_RUN_TOKEN");
+            command.envs(token.map(|token| ("FACADE_RUN_TOKEN", token)));
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(run("/bin/echo", Some("ab12")), "--run-credential ab12\n");
+        for token in [Some(""), None] {
+            assert_eq!(run("/bin/echo", token), "\n");
+            assert!(!run("/usr/bin/env", token).contains("FACADE_RUN_TOKEN"));
+        }
+    }
+
+    /// Antigravity takes the longest of all the CLIs to display pasted text. It can display at most
+    /// 540 lines before the delivery deadline.
+    #[test]
+    fn a_message_has_no_more_lines_than_antigravity_takes_in_a_delivery() {
+        const { assert!(MAX_MESSAGE_LINES <= 540) };
     }
 
     /// An option Facade Framework sets or decides is refused in every spelling the CLI takes:

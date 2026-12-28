@@ -11,7 +11,6 @@
 	},
 	"launch": {
 		"args": ["--no-daemon"],
-		"unattended_args": ["-c", "check_for_update_on_startup=false"],
 		"arguments": {
 			"reserved": [
 				"--dangerously-bypass-approvals-and-sandbox",
@@ -48,44 +47,16 @@
 				"--no-daemon"
 			],
 			"attached": ["-s", "-a", "-C", "-m"],
-			"config": {
-				"options": ["-c", "--config"],
-				"reserved": [
-					"check_for_update_on_startup",
-					"projects",
-					"mcp_servers.facade",
-					"mcp_optional_startup_grace_ms",
-					"approval_policy",
-					"sandbox_mode",
-					"model",
-					"model_reasoning_effort"
-				]
-			},
 			"variadic": ["--image", "-i"],
 			"clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"]
 		},
 		"choices": {
 			"model": ["--model", "${value}"],
-			"effort": ["-c", "model_reasoning_effort=${value_toml}"],
-			"spelling": {
-				"model": ["--model", "-m"],
-				"config": {
-					"model": "model",
-					"effort": "model_reasoning_effort",
-					"values": "toml_or_word"
-				}
-			}
+			"effort": ["-c", "model_reasoning_effort=\"${value}\""],
+			"spelling": { "model": ["--model", "-m"] }
 		},
 		"yolo": {
-			"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] },
-			"startup": {
-				"args": [
-					"-c",
-					"projects={ ${folder_toml} = { trust_level = \"trusted\" } }",
-					"-c",
-					"notice.model_migrations={ \"gpt-5.6-sol\" = \"gpt-6-sol\", \"gpt-5.6-terra\" = \"gpt-6-sol\", \"gpt-5.6-luna\" = \"gpt-6-luna\", \"gpt-5.5\" = \"gpt-6-sol\" }"
-				]
-			}
+			"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] }
 		},
 		"env": {
 			"variables": [
@@ -97,7 +68,6 @@
 				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "roles": ["run"] }
 			]
 		},
-		"windows": { "folder_case": "ascii_lower" },
 		"notes": {
 			"keys": ["hooks", "notice.model_migrations"],
 			"permission": "tools",
@@ -109,11 +79,9 @@
 	},
 	"tools": {},
 	"session": {
-		"capture": "session_start",
 		"resume": ["resume", "${session_id}"],
 		"options": ["--last", "--all", "--include-non-interactive"],
-		"subcommands": ["resume", "fork"],
-		"prompt": { "words": "all" }
+		"subcommands": ["resume", "fork"]
 	},
 	"typing": {
 		"windows": {

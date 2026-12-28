@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_kernel::interface::session::{self as cli_session, SessionFile};
+use facade_kernel::interface::session::{self as cli_session, LastSession, Resume, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -32,45 +32,39 @@ pub(super) fn to_resume<'a>(
     let Some(cli) = program.cli() else {
         return Ok(request.session);
     };
-    let refused = |why: &str| ErrorBody::new(Reason::Unavailable, format!("{id} {why}"));
-    let not_saved = || {
-        refused(
-            "has no session to resume yet; the CLI has not saved one, which can happen before its first turn",
-        )
-    };
-    let renews = cli.renews_unsaved_session();
     // A nonempty, valid report reads as no session only until the CLI saves its session.
     let reported_unsaved = report.is_some_and(|file| {
         std::fs::metadata(file).is_ok_and(|metadata| metadata.len() > 0)
             && cli_session::read_session_file(catalog(), file) == SessionFile::NoSession
     });
-    let Some(session) = request.session else {
-        return match (reported_unsaved, renews) {
-            (true, true) => Ok(None),
-            (true, false) => Err(not_saved()),
-            (false, _) => Err(refused("has no recorded session to resume")),
-        };
+    // If the previous launch supplied an ID for a new session and no hook reported its file, check
+    // the CLI's history to see whether the session was saved. A session that the CLI reported or
+    // resumed counts as saved.
+    let unconfirmed = request.session.is_some_and(|session| {
+        let given = |line| cli_session::starts_session(cli, line, session);
+        let named = |file| cli_session::reported_path(cli, file, session).is_some();
+        last_command.is_some_and(given) && !report.is_some_and(named)
+    });
+    let saved = || match request.session {
+        Some(session) => Ok(program.saved_session(session, report)?.is_some()),
+        None => Ok(false),
     };
-    if reported_unsaved {
-        return Ok((!renews).then_some(session));
-    }
-    let saved = || program.saved_session(session, report);
-    // START-51: such a CLI resumes only what its history holds.
-    if cli.requires_saved_session() {
-        return match saved()? {
-            Some(_) => Ok(Some(session)),
-            None if renews => Ok(None),
-            None => Err(not_saved()),
-        };
-    }
-    // Where no hook said where the CLI keeps the session and the last run gave it as a new one, the
-    // CLI's history tells whether it was saved. A session that the CLI reported or resumed was, and
-    // a history that cannot be read leaves that to the CLI.
-    let named =
-        || report.is_some_and(|file| cli_session::reported_path(cli, file, session).is_some());
-    let given = || last_command.is_some_and(|line| cli_session::starts_session(cli, line, session));
-    let never_saved = renews && !named() && given() && matches!(saved(), Ok(None));
-    Ok((!never_saved).then_some(session))
+    let last = LastSession {
+        id: request.session,
+        reported_unsaved,
+        unconfirmed,
+        saved: &saved,
+    };
+    let why = match cli.session_to_resume(&last)? {
+        Resume::Continue(session) => return Ok(Some(session)),
+        Resume::New => return Ok(None),
+        Resume::NoSession if request.session.is_some() || reported_unsaved => {
+            "has no session to resume yet; the CLI has not saved one, which can happen before its \
+             first turn"
+        }
+        Resume::NoSession => "has no recorded session to resume",
+    };
+    Err(ErrorBody::new(Reason::Unavailable, format!("{id} {why}")))
 }
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as

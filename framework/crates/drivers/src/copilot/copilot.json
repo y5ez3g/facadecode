@@ -81,10 +81,8 @@
 	},
 	"tools": { "managed_instructions_from_hook": true },
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume=${session_id}"],
 		"new": ["--session-id=${session_id}"],
-		"resume_requires_saved_session": true,
 		"options": [
 			"--resume",
 			"-r",
@@ -93,7 +91,7 @@
 			"--new-session-id",
 			"--connect"
 		],
-		"prompt": { "options": ["--interactive", "-i"] }
+		"prompt": ["--interactive", "-i"]
 	},
 	"typing": {},
 	"reading": {

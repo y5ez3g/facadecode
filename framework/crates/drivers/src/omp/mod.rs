@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use facade_base::system::same_variable;
 use facade_kernel::interface::Program;
-use facade_kernel::interface::config::{read_config, read_toml_config};
+use facade_kernel::interface::config::read_config;
 use facade_kernel::interface::mcp::{MCP_FILE, SERVER, is_server_program};
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::tools::Tools;
@@ -62,7 +62,7 @@ impl Reading for Driver {}
 /// when it starts there: the person's own Codex configuration where `cwd` is the home folder.
 fn codex_server(cwd: &Path) -> Option<(PathBuf, Value)> {
     let file = cwd.join(".codex/config.toml");
-    let config = read_toml_config(&file)?;
+    let config: toml::Table = std::fs::read_to_string(&file).ok()?.parse().ok()?;
     let server = serde_json::to_value(config.get("mcp_servers")?.get(SERVER)?).ok()?;
     Some((file, server))
 }

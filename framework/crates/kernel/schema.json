@@ -96,10 +96,6 @@
           "description": "Reserved short options that take a value glued on.",
           "default": []
         },
-        "config": {
-          "$ref": "#/$defs/ConfigGrammar",
-          "description": "Options that override the CLI's configuration, and the keys Facade Framework owns."
-        },
         "variadic": {
           "type": "array",
           "items": {
@@ -149,26 +145,6 @@
       ],
       "description": "A key that types no character, which ends a CLI's paste burst."
     },
-    "Capture": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "description": "It is not."
-        },
-        {
-          "type": "string",
-          "const": "launch",
-          "description": "Facade Framework generates an ID for a new session and passes it to the CLI using\n`session.new`. Each option listed in `session.needs_id` requires an explicit session ID."
-        },
-        {
-          "type": "string",
-          "const": "session_start",
-          "description": "The CLI reports the session it opens. If the rule specifies `session.new` and the launch\narguments do not select a session, Facade Framework supplies the initial ID. The CLI still\nreports later changes."
-        }
-      ],
-      "description": "How a running CLI's session is known."
-    },
     "CatalogRule": {
       "type": "object",
       "additionalProperties": false,
@@ -205,30 +181,6 @@
       ],
       "description": "Which CLI this is."
     },
-    "ChoiceKeys": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "model": {
-          "type": "string",
-          "description": "The model's key."
-        },
-        "effort": {
-          "type": "string",
-          "description": "The effort's key."
-        },
-        "values": {
-          "$ref": "#/$defs/OverrideValues",
-          "description": "How the CLI reads an override's value.",
-          "default": "json"
-        }
-      },
-      "required": [
-        "model",
-        "effort"
-      ],
-      "description": "The configuration keys that pick the model and the effort."
-    },
     "Choices": {
       "type": "object",
       "additionalProperties": false,
@@ -238,7 +190,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Passes the model, with one `${value}`, `${value_toml}` or `${value_json}`. Without it\nthe CLI takes no model from Facade Framework."
+          "description": "Arguments for passing the model to the CLI, with exactly one `${value}` placeholder. If this\nfield is absent, Facade Framework cannot pass a model to the CLI."
         },
         "effort": {
           "type": "array",
@@ -301,31 +253,6 @@
         }
       },
       "description": "What the CLI draws around its message input, by which its state is read (MSG-48)."
-    },
-    "ConfigGrammar": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "options": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The options."
-        },
-        "reserved": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The keys Facade Framework sets, each covering the keys above and below it."
-        }
-      },
-      "required": [
-        "options",
-        "reserved"
-      ],
-      "description": "Options that override the CLI's configuration."
     },
     "ConsoleRule": {
       "type": "object",
@@ -525,21 +452,6 @@
       },
       "description": "The environment variables the CLI reads or a run sets."
     },
-    "FolderCase": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "as_is",
-          "description": "As it is."
-        },
-        {
-          "type": "string",
-          "const": "ascii_lower",
-          "description": "With its ASCII letters in lower case."
-        }
-      ],
-      "description": "How a CLI spells a folder on Windows."
-    },
     "Glyph": {
       "type": "object",
       "additionalProperties": false,
@@ -590,47 +502,6 @@
       ],
       "description": "A line below a menu's own."
     },
-    "IdForm": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "uuid",
-          "description": "A UUID, kept in lowercase."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "prefixed_uuid": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "prefixed_uuid"
-          ],
-          "additionalProperties": false,
-          "description": "The exact prefix followed by a UUID. Only the UUID is converted to lowercase."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "prefixed_word": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "prefixed_word"
-          ],
-          "additionalProperties": false,
-          "description": "The exact prefix followed by 1 to 64 ASCII letters or digits. Case is preserved."
-        },
-        {
-          "type": "string",
-          "const": "word_pair",
-          "description": "Two words of ASCII lowercase letters joined by a hyphen, 64 characters at most."
-        }
-      ],
-      "description": "A form of session ID. Each has one canonical spelling."
-    },
     "LaunchRule": {
       "type": "object",
       "additionalProperties": false,
@@ -641,14 +512,6 @@
             "type": "string"
           },
           "description": "Arguments right after the program.",
-          "default": []
-        },
-        "unattended_args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Arguments of an unattended run, after the other launch arguments.",
           "default": []
         },
         "arguments": {
@@ -685,13 +548,6 @@
             "variables": []
           }
         },
-        "windows": {
-          "$ref": "#/$defs/LaunchWindows",
-          "description": "What differs on Windows.",
-          "default": {
-            "folder_case": "as_is"
-          }
-        },
         "notes": {
           "$ref": "#/$defs/Descriptions",
           "description": "What the launch notes say of this CLI.",
@@ -711,18 +567,6 @@
         "arguments"
       ],
       "description": "How the CLI starts: its arguments, its environment and what the launch notes say."
-    },
-    "LaunchWindows": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "folder_case": {
-          "$ref": "#/$defs/FolderCase",
-          "description": "How the CLI spells a folder that is a TOML key.",
-          "default": "as_is"
-        }
-      },
-      "description": "What differs on Windows."
     },
     "LineBreakKey": {
       "oneOf": [
@@ -788,21 +632,6 @@
       ],
       "description": "What a menu waits for."
     },
-    "OverrideValues": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "json",
-          "description": "As JSON."
-        },
-        {
-          "type": "string",
-          "const": "toml_or_word",
-          "description": "As TOML, or as a plain word where it is not valid TOML."
-        }
-      ],
-      "description": "How the CLI reads the value of a configuration override."
-    },
     "Permission": {
       "oneOf": [
         {
@@ -854,46 +683,6 @@
         "name"
       ],
       "description": "Which program the CLI is."
-    },
-    "Prompt": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "words": {
-          "$ref": "#/$defs/PromptWords",
-          "description": "Which positional arguments form the start prompt.",
-          "default": "none"
-        },
-        "options": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The options whose value is the prompt, written with their dashes.",
-          "default": []
-        }
-      },
-      "description": "How the CLI takes a start prompt."
-    },
-    "PromptWords": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "description": "None of them."
-        },
-        {
-          "type": "string",
-          "const": "all",
-          "description": "All of them."
-        },
-        {
-          "type": "string",
-          "const": "after_end",
-          "description": "Those after the end of the options."
-        }
-      ],
-      "description": "Which positional arguments form the start prompt."
     },
     "ReadingRule": {
       "type": "object",
@@ -985,35 +774,16 @@
           "items": {
             "type": "string"
           },
-          "description": "Arguments, with the folder as `${folder}`, or as `${folder_toml}` quoted for TOML.",
+          "description": "The arguments to add.",
           "default": []
-        },
-        "settings": {
-          "type": "object",
-          "additionalProperties": true,
-          "description": "An object merged over the person's settings, in the CLI's own format, with `${folder}`\nin its strings."
         }
       },
-      "description": "Arguments and settings added to a run."
+      "description": "Arguments that a YOLO control adds to a launch."
     },
     "SessionRule": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "capture": {
-          "$ref": "#/$defs/Capture",
-          "description": "How a running CLI's session is known."
-        },
-        "id": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/IdForm"
-          },
-          "description": "The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must\ninclude `uuid` because Facade Framework generates UUIDs.",
-          "default": [
-            "uuid"
-          ]
-        },
         "resume": {
           "type": "array",
           "items": {
@@ -1026,12 +796,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The arguments that start a session with the ID Facade Framework picks, with one\n`${session_id}`."
-        },
-        "resume_requires_saved_session": {
-          "type": "boolean",
-          "description": "Whether the daemon must find a session in the CLI's history before it can reopen that\nsession.",
-          "default": false
+          "description": "The arguments for starting a session with a UUID chosen by Facade Framework. They must\ncontain exactly one `${session_id}` placeholder and require `session.resume`."
         },
         "options": {
           "type": "array",
@@ -1049,21 +814,12 @@
           "description": "The subcommands that choose a session at start (START-64).",
           "default": []
         },
-        "needs_id": {
+        "prompt": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Options a start may hold only with a session ID as their value (LIFE-48).",
-          "default": []
-        },
-        "prompt": {
-          "$ref": "#/$defs/Prompt",
-          "description": "How the CLI takes a start prompt, which the words saved for a resume leave out\n(START-64).",
-          "default": {
-            "words": "none",
-            "options": []
-          }
+          "description": "The options that take the start prompt as their value. Include the leading dashes in each\noption name. An entry of `--` means that everything after `--` is the prompt. The arguments\nsaved for a resume omit the prompt (START-64). If this field is absent, all positional\narguments form the prompt."
         },
         "report": {
           "$ref": "#/$defs/ReportRule",
@@ -1073,9 +829,6 @@
           }
         }
       },
-      "required": [
-        "capture"
-      ],
       "description": "How the CLI's session is reported and resumed."
     },
     "SignIn": {
@@ -1116,13 +869,9 @@
           },
           "description": "The options that pick the effort.",
           "default": []
-        },
-        "config": {
-          "$ref": "#/$defs/ChoiceKeys",
-          "description": "The configuration overrides that pick them."
         }
       },
-      "description": "The CLI's own ways to pick a model and an effort."
+      "description": "The CLI options that select a model or reasoning effort directly. The driver recognizes choices\nembedded in option values, such as `-c model=…`."
     },
     "Standalone": {
       "type": "object",
@@ -1325,14 +1074,6 @@
         "unattended": {
           "type": "string",
           "description": "The value an unattended run sets."
-        },
-        "work": {
-          "type": "string",
-          "description": "The value a run with YOLO on sets."
-        },
-        "startup": {
-          "type": "string",
-          "description": "The value an unattended start with YOLO on sets."
         },
         "conditional": {
           "type": "string",

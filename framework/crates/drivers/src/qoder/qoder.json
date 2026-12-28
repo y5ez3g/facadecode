@@ -95,8 +95,7 @@
 			"spelling": { "model": ["--model", "-m"], "effort": ["--reasoning-effort"] }
 		},
 		"yolo": {
-			"work": { "args": ["--permission-mode", "bypass_permissions"] },
-			"startup": { "settings": { "permissions": { "trustDirectories": ["${folder}"] } } }
+			"work": { "args": ["--permission-mode", "bypass_permissions"] }
 		},
 		"env": {
 			"variables": [
@@ -114,7 +113,6 @@
 	},
 	"tools": { "reconnect_command": "/mcp reload" },
 	"session": {
-		"capture": "session_start",
 		"resume": ["--resume", "${session_id}"],
 		"new": ["--session-id", "${session_id}"],
 		"options": [
@@ -128,7 +126,6 @@
 			"--resume-drops-turn",
 			"--remote-session"
 		],
-		"prompt": { "words": "all" },
 		"report": { "hook_settings": true }
 	},
 	"typing": {

@@ -10,7 +10,6 @@ use facade_base::process::ProcessIdentity;
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
-use facade_kernel::interface::arguments::{Refused, check_managed_options};
 use facade_kernel::interface::config::merge_settings;
 use facade_kernel::interface::entries::{Entry, find, read, select};
 use facade_kernel::interface::environment::remove_run_environment;
@@ -20,7 +19,7 @@ use facade_kernel::interface::launch::{
 };
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
-use facade_kernel::interface::session::resume_args;
+use facade_kernel::interface::session::{LastSession, Resume, resume_args};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use facade_kernel::interface::typing::{self, LineBreakKey};
 use facade_kernel::interface::{Catalog, Cli, Env, Registration};
@@ -399,6 +398,16 @@ impl Asked<'_> {
     /// The launch, where `installed` says whether the relay's program exists. It starts in YOLO's
     /// folder, else in the server's or the session's.
     pub fn compose(&self, installed: impl FnOnce() -> bool) -> Result<CommandLine, ErrorBody> {
+        self.compose_from(&self.cli.profile().program.name, installed)
+    }
+
+    /// Builds the same launch as [`Self::compose`], using `program` to start the CLI.
+    pub fn compose_from(
+        &self,
+        program: &str,
+        installed: impl FnOnce() -> bool,
+    ) -> Result<CommandLine, ErrorBody> {
+        let program = [program.to_owned()];
         let (session, server) = (self.session, self.server);
         let cwd = (self.policy.yolo)
             .or(server.map(|server| server.cwd))
@@ -407,6 +416,7 @@ impl Asked<'_> {
         let facade = (server.map(|server| server.facade)).or(session.map(|session| session.facade));
         let run = Run {
             cli: self.cli,
+            program: &program,
             words: self.words,
             resume: self.resume,
             origin: self.policy.origin,
@@ -558,21 +568,21 @@ pub fn resume(
     }
 }
 
-/// The arguments `args` that `cli`'s grammar refuses, each as `index:option`, `index:key` or
-/// `index:positional`.
+/// Lists the arguments in `args` that an entry for `cli` cannot contain. Each result has the form
+/// `index:option`, `index:key` or `index:positional`.
 pub fn refused(cli: &str, args: &[&str]) -> Vec<String> {
-    let grammar = built_in(cli).profile().arguments();
-    grammar
-        .refused(&words(args))
-        .into_iter()
-        .map(|refused| match refused {
-            Refused::Option { index, option } | Refused::Standalone { index, option } => {
-                format!("{index}:{option}")
-            }
-            Refused::Key { index, key } => format!("{index}:{key}"),
-            Refused::Positional { index } => format!("{index}:positional"),
-        })
-        .collect()
+    let problems = built_in(cli).problems_at(&words(args), "args");
+    let named = |(index, problem): (usize, String)| {
+        let said = problem.strip_prefix(&format!("args[{index}] ")).unwrap();
+        let (kind, rest) = said.split_once(' ').unwrap();
+        let name = match (kind, rest) {
+            (_, rest) if rest.starts_with("not an option") => "positional",
+            ("is" | "sets", rest) => rest.split_once(", which ").unwrap().0,
+            _ => panic!("{problem}"),
+        };
+        format!("{index}:{name}")
+    };
+    problems.into_iter().map(named).collect()
 }
 
 /// What `cli`'s grammar refuses when each of `options` is given two values, `<option> a b`, each
@@ -589,13 +599,13 @@ pub fn second_values_refused(cli: &str, options: &[&str]) -> Vec<String> {
 
 /// What an entry's `args` of `args` say is wrong for `cli`.
 pub fn argument_problems(cli: &str, args: &[&str]) -> Vec<String> {
-    let grammar = built_in(cli).profile().arguments();
-    grammar.problems(&words(args), &format!("clis.{cli}.args"))
+    let problems = built_in(cli).problems_at(&words(args), &format!("clis.{cli}.args"));
+    problems.into_iter().map(|(_, problem)| problem).collect()
 }
 
 /// Whether a managed run of `cli` takes `args`, else why it does not.
 pub fn check_arguments(cli: &str, args: &[&str]) -> Result<(), String> {
-    check_managed_options(built_in(cli), &words(args))
+    built_in(cli).check_managed_options(&words(args))
 }
 
 /// The arguments that give `cli` a model and an effort (SET-12).
@@ -605,9 +615,7 @@ pub fn choice_args(cli: &str, model: Option<&str>, effort: Option<&str>) -> Vec<
 
 /// Whether a start's own words choose a model, and an effort, as `cli` reads them (SET-12).
 pub fn chosen(cli: &str, line: &[&str]) -> (bool, bool) {
-    let profile = built_in(cli).profile();
-    let words = words(line);
-    profile.choices().chosen_in(profile.arguments(), &words)
+    built_in(cli).chosen_in(&words(line))
 }
 
 /// `text` as a JSON string literal.
@@ -646,8 +654,10 @@ pub fn given_tools(cli: &str) -> GivenTools {
     let folder = home.join("run");
     let env =
         Env::from(["HOME", "USERPROFILE"].map(|name| (name.into(), home.to_string_lossy().into())));
+    let cli = built_in(cli);
     let run = Run {
-        cli: built_in(cli),
+        cli,
+        program: std::slice::from_ref(&cli.profile().program.name),
         words: &[],
         resume: None,
         origin: LaunchOrigin::Person,
@@ -668,6 +678,31 @@ pub fn given_tools(cli: &str) -> GivenTools {
         }),
     };
     plan(&run, || true).unwrap().tools
+}
+
+/// Returns three resume decisions for `cli` and session `id`, in order. The session is present in
+/// the CLI's history in the first case and missing in the second. In the third, the history cannot
+/// be read. `reported_unsaved` indicates whether the last run reported a session the CLI had yet to
+/// save. A decision is `None` if the resume fails because the history cannot be read.
+pub fn resumed_after(
+    cli: &str,
+    id: Option<&'static str>,
+    reported_unsaved: bool,
+) -> [Option<Resume<'static>>; 3] {
+    [Some(true), Some(false), None].map(|saved| {
+        let saved = || saved.ok_or_else(|| ErrorBody::refused("The history cannot be read"));
+        let [resume, unconfirmed] = [false, true].map(|unconfirmed| {
+            let last = LastSession {
+                id,
+                reported_unsaved,
+                unconfirmed,
+                saved: &saved,
+            };
+            built_in(cli).session_to_resume(&last).ok()
+        });
+        assert_eq!(resume, unconfirmed, "{cli}: {id:?}");
+        resume
+    })
 }
 
 /// Which of `texts` `cli` takes as one of its session IDs.
@@ -1136,6 +1171,7 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     let copied = Box::leak(Box::new(copied)).get("copied").unwrap().unwrap();
     let run = Run {
         cli: copied,
+        program: std::slice::from_ref(&copied.profile().program.name),
         words: &[],
         resume: None,
         origin: LaunchOrigin::Person,

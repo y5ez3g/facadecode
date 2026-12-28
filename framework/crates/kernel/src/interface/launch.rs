@@ -1,6 +1,9 @@
 //! Builds the command line, environment changes, file contents and launch notes for a start or
-//! resume. The kernel combines the CLI's `launch` rules, YOLO settings, session arguments, the
-//! driver's additions and the person's arguments. The daemon writes the files.
+//! resume. The kernel combines the CLI's `launch` rules, session arguments, the driver's additions
+//! and the person's arguments. The daemon writes the files.
+//!
+//! The kernel parses the CLI's options and their values. The driver identifies what each option
+//! sets, such as the model in `-c model=…`, and which options a managed run cannot use.
 //!
 //! If the plan includes tools but the relay program is missing, the kernel rebuilds the plan
 //! without the relay so that no settings or permissions for those tools remain.
@@ -8,31 +11,22 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
-use facade_base::launch::LaunchCommand;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::system::{SYSTEM, System, env_var};
-use regex::{Captures, Regex};
+use facade_base::system::env_var;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 
-use crate::interface::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session};
-use crate::interface::config::{merge_settings, toml_string};
+use crate::interface::arguments::{Added, ArgsGrammar, Choices, Found, Written, chooses_session};
 use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::interface::mcp::{Relay, SERVER};
 use crate::interface::rule_text::{Wrong, given, is_literal};
-use crate::interface::session::{self, Capture};
+use crate::interface::session;
 use crate::interface::tools::ProjectEntries;
 use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
-
-/// Where the start's folder goes: `${folder}` as given, `${folder_toml}` quoted for TOML.
-static FOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$\{folder(_toml)?\}").expect("the folder pattern is valid"));
 
 /// How the CLI starts: its arguments, its environment and what the launch notes say.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -41,9 +35,6 @@ pub struct LaunchRule {
     /// Arguments right after the program.
     #[serde(default)]
     pub args: Vec<String>,
-    /// Arguments of an unattended run, after the other launch arguments.
-    #[serde(default)]
-    pub(crate) unattended_args: Vec<String>,
     /// How the CLI reads its arguments (SET-11).
     pub(crate) arguments: ArgsGrammar,
     /// The arguments that give the CLI a model and an effort (SET-12).
@@ -55,9 +46,6 @@ pub struct LaunchRule {
     /// The environment variables the CLI reads or a run sets.
     #[serde(default)]
     pub(crate) env: EnvironmentRule,
-    /// What differs on Windows.
-    #[serde(default)]
-    pub windows: LaunchWindows,
     /// What the launch notes say of this CLI.
     #[serde(default)]
     pub(crate) notes: Descriptions,
@@ -78,42 +66,13 @@ pub struct YoloRule {
     pub(crate) startup: RunOptions,
 }
 
-/// Arguments and settings added to a run.
+/// Arguments that a YOLO control adds to a launch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RunOptions {
-    /// Arguments, with the folder as `${folder}`, or as `${folder_toml}` quoted for TOML.
+    /// The arguments to add.
     #[serde(default)]
     pub(crate) args: Vec<String>,
-    /// An object merged over the person's settings, in the CLI's own format, with `${folder}`
-    /// in its strings.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "Map<String, Value>")]
-    pub(crate) settings: Option<Map<String, Value>>,
-}
-
-/// What differs on Windows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LaunchWindows {
-    /// How the CLI spells a folder that is a TOML key.
-    #[serde(default)]
-    pub folder_case: FolderCase,
-}
-
-/// How a CLI spells a folder on Windows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FolderCase {
-    /// As it is.
-    #[default]
-    AsIs,
-    /// With its ASCII letters in lower case.
-    AsciiLower,
 }
 
 /// What the launch notes say of this CLI.
@@ -215,8 +174,9 @@ impl LaunchRule {
     pub(crate) fn check(&self) -> Result<(), Wrong> {
         for (field, args) in [
             ("args", &self.args),
-            ("unattended_args", &self.unattended_args),
             ("yolo.off_args", &self.yolo.off_args),
+            ("yolo.work.args", &self.yolo.work.args),
+            ("yolo.startup.args", &self.yolo.startup.args),
         ] {
             if let Some(index) = args.iter().position(|arg| !is_literal(arg)) {
                 let problem = format!(
@@ -228,50 +188,7 @@ impl LaunchRule {
             }
         }
         self.choices.check()?;
-        self.yolo.work.check("work")?;
-        self.yolo.startup.check("startup")?;
         self.env.check()
-    }
-}
-
-impl RunOptions {
-    /// The extra arguments for a start in `folder`, which a TOML key spells as `case` says.
-    fn args(&self, folder: &Path, case: FolderCase) -> Vec<String> {
-        let path = folder.to_string_lossy();
-        let resolved = if self.args.iter().any(|arg| arg.contains("${folder_toml}")) {
-            facade_base::files::real_path(folder).ok()
-        } else {
-            None
-        };
-        let resolved = resolved.as_deref().unwrap_or(folder).to_string_lossy();
-        let quoted = toml_string(&toml_folder(&resolved, case));
-        let fill = |arg: &String| with_folder(arg, &path, &quoted);
-        self.args.iter().map(fill).collect()
-    }
-
-    /// The extra run settings for a start in `folder`, if the rule has any.
-    fn settings(&self, folder: &Path) -> Option<Value> {
-        let path = folder.to_string_lossy();
-        let mut settings = Value::Object(self.settings.clone()?);
-        for_each_string(&mut settings, &mut |text| {
-            *text = with_folder(text, &path, &path)
-        });
-        Some(settings)
-    }
-
-    fn check(&self, section: &str) -> Result<(), Wrong> {
-        let open = |arg: &String| !is_literal(&FOLDER.replace_all(arg, ""));
-        match self.args.iter().position(open) {
-            Some(index) => Err(Wrong::value(
-                format!("launch.yolo.{section}.args[{index}]"),
-                format!(
-                    "launch.yolo.{section}.args contains {:?}. Remove any NUL characters and use \
-                     only ${{folder}} or ${{folder_toml}} as placeholders",
-                    self.args[index]
-                ),
-            )),
-            None => Ok(()),
-        }
     }
 }
 
@@ -286,16 +203,10 @@ pub trait Launch {
     /// [`LaunchPlan::captures`] false and the person's words as they are.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody>;
 
-    /// Checks the resolved command on Windows, before anything of the launch is written.
-    /// `scoped_effort` is the plan's ([`LaunchPlan::scoped_effort`]).
-    fn check_windows_command(
-        &self,
-        _command: &LaunchCommand,
-        _env: &Env,
-        _scoped_effort: bool,
-        _origin: LaunchOrigin,
-    ) -> Result<(), ErrorBody> {
-        Ok(())
+    /// Returns the setting or restriction for this option, including the selected value when
+    /// available.
+    fn setting(&self, _option: &str, _value: Option<&str>) -> Option<Setting> {
+        None
     }
 
     /// Whether a run of this CLI can have given the variable `name` this `value`, in which the
@@ -319,6 +230,150 @@ pub trait Launch {
     }
 }
 
+/// The setting an option controls or the reason a managed run cannot use the option.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// The selected model, or `None` if the value cannot be read.
+    Model(Option<String>),
+    /// The selected reasoning effort, or `None` if the value cannot be read.
+    Effort(Option<String>),
+    /// A configuration key managed by Facade Framework.
+    Managed(String),
+    /// A complete sentence explaining why a managed run cannot use this option.
+    Refused(String),
+}
+
+impl Cli {
+    /// Reports problems in the `args` of the entry at `setting` (SET-11, SET-5, SET-9, SET-13,
+    /// SET-17, SEC-45). Each problem includes the argument index, location and option or key. It
+    /// omits the value because it may contain a secret.
+    pub fn problems_at(&self, args: &[String], setting: &str) -> Vec<(usize, String)> {
+        let grammar = self.profile().arguments();
+        let mut problems = grammar.problems(args);
+        let managed = |option: Found| {
+            let key = self.managed_key(&option.name, option.value.as_deref()?)?;
+            let problem =
+                format!("sets {key}, which Facade Framework manages. Remove this argument");
+            Some((option.index, problem))
+        };
+        let options = grammar.options(args);
+        problems.extend(
+            options
+                .filter(|option| option.written != Written::Run)
+                .filter_map(managed),
+        );
+        problems.sort_by_key(|(index, _)| *index);
+        let at = |(index, problem)| (index, format!("{setting}[{index}] {problem}"));
+        problems.into_iter().map(at).collect()
+    }
+
+    /// Returns the key that `option` sets through `value` if Facade Framework manages that key.
+    fn managed_key(&self, option: &str, value: &str) -> Option<String> {
+        match self.driver().setting(option, Some(value))? {
+            Setting::Managed(key) => Some(key),
+            // The driver identifies the choice. The key precedes the `=` in the option's value.
+            Setting::Model(_) | Setting::Effort(_) => {
+                let (key, _) = value.split_once('=').unwrap_or((value, ""));
+                Some(key.trim().to_owned())
+            }
+            Setting::Refused(_) => None,
+        }
+    }
+
+    /// Refuses an option of the rule's `launch.arguments.standalone` among the words of a start,
+    /// its entry's and its own, or the saved words a resume replays: a managed run needs what the
+    /// option turns off, such as the extension that gives it Facade Framework's tools or reports
+    /// its session.
+    pub fn check_managed_options(&self, args: &[String]) -> Result<(), String> {
+        let grammar = self.profile().arguments();
+        let Some(standalone) = &grammar.standalone else {
+            return Ok(());
+        };
+        let mut options = standalone.options.iter();
+        match options.find(|option| !grammar.found(args, option).is_empty()) {
+            Some(option) => Err(format!(
+                "{option} is for a standalone launch. A managed {} run requires {}. Run {} \
+                 directly with this option.",
+                self.display_name(),
+                standalone.needs,
+                self.profile().program.name
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Returns the driver's reason for rejecting the first option in `words` that a managed run
+    /// cannot use.
+    pub(crate) fn refused_option(&self, words: &[String]) -> Option<String> {
+        let options = self.profile().arguments().options(words);
+        (options.filter(Found::stands_alone)).find_map(|option| match self.setting(&option) {
+            Some(Setting::Refused(why)) => Some(why),
+            _ => None,
+        })
+    }
+
+    /// Whether `words` select a model and whether they select a reasoning effort (SET-12). Each
+    /// choice takes precedence over the corresponding default in the entry.
+    pub fn chosen_in(&self, words: &[String]) -> (bool, bool) {
+        let [model, effort] = self.choices_in(words);
+        (model.is_some(), effort.is_some())
+    }
+
+    /// Returns the model and reasoning effort selected by the CLI arguments before Facade Framework
+    /// adds options for the managed run.
+    pub fn values_in(&self, words: &[String]) -> [Option<String>; 2] {
+        let known = |value: &String| !value.trim().is_empty();
+        self.choices_in(words)
+            .map(|choice| choice.flatten().filter(known))
+    }
+
+    /// The arguments that pass a resumed agent's saved `model` and `effort`. Its saved `words`
+    /// carry a choice they already make (SET-12).
+    pub fn replay_choices(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        words: &[String],
+    ) -> Vec<String> {
+        let (has_model, has_effort) = self.chosen_in(words);
+        let choices = self.profile().choices();
+        choices.args(model.filter(|_| !has_model), effort.filter(|_| !has_effort))
+    }
+
+    /// Returns the model and reasoning effort chosen by `words`, distinguishing an unknown value
+    /// from no choice. For each choice, the last occurrence of an option listed in
+    /// `launch.choices.spelling` wins. If no listed option appears, the last option recognized by
+    /// the driver wins.
+    fn choices_in(&self, words: &[String]) -> [Option<Option<String>>; 2] {
+        let profile = self.profile();
+        let (grammar, spelling) = (profile.arguments(), &profile.choices().spelling);
+        let (mut model, mut effort) = (None, None);
+        let (mut set_model, mut set_effort) = (None, None);
+        for option in grammar.options(words) {
+            match self.setting(&option) {
+                Some(Setting::Model(value)) => set_model = Some(value),
+                Some(Setting::Effort(value)) => set_effort = Some(value),
+                Some(Setting::Managed(_) | Setting::Refused(_)) | None => {}
+            }
+            if grammar.is_one_of(&option.name, &spelling.model) {
+                model = Some(option.value);
+            } else if grammar.is_one_of(&option.name, &spelling.effort) {
+                effort = Some(option.value);
+            }
+        }
+        [model.or(set_model), effort.or(set_effort)]
+    }
+
+    /// Returns the driver's interpretation of `option`. Skips the driver for a group of short
+    /// options.
+    fn setting(&self, option: &Found) -> Option<Setting> {
+        if option.written == Written::Run {
+            return None;
+        }
+        self.driver().setting(&option.name, option.value.as_deref())
+    }
+}
+
 /// Who requested a launch, including one that reopens a native session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchOrigin {
@@ -333,6 +388,9 @@ pub enum LaunchOrigin {
 pub struct Run<'a> {
     /// The CLI to run.
     pub cli: &'a Cli,
+    /// The program and initial arguments used to start the CLI, either directly or as specified
+    /// by its wrapper.
+    pub program: &'a [String],
     /// The person's words. A resume composes its launch without the choice of a session among them
     /// (START-64).
     pub words: &'a [String],
@@ -369,27 +427,16 @@ impl<'a> Run<'a> {
         self.cli.profile()
     }
 
-    /// The folder the run may trust as it starts: YOLO is on and no person is there to ask.
-    pub fn startup_folder(&self) -> Option<&'a Path> {
-        (self.yolo && self.unattended).then_some(self.cwd)
+    /// Whether the run may trust its folder at startup. This requires an unattended launch with
+    /// YOLO on.
+    fn trusts_folder(&self) -> bool {
+        self.yolo && self.unattended
     }
 
     /// Where files of the run's settings go: its folder, for a run that has the relay or reports
     /// its session. None for one that has neither, which writes no settings.
     pub fn settings_folder(&self) -> Option<&'a Path> {
         (self.relay.is_some() || self.session_file.is_some()).then_some(self.folder)
-    }
-
-    /// What YOLO, and trust at startup, add to the CLI's settings. None where they add nothing.
-    pub fn yolo_settings(&self) -> Option<Value> {
-        let yolo = &self.profile().launch.yolo;
-        let work = self.yolo.then(|| yolo.work.settings(self.cwd)).flatten();
-        let startup = (self.startup_folder()).and_then(|folder| yolo.startup.settings(folder));
-        let mut settings = None;
-        for added in work.into_iter().chain(startup) {
-            merge_settings(settings.get_or_insert_with(|| json!({})), &added);
-        }
-        settings
     }
 }
 
@@ -422,14 +469,18 @@ pub struct LaunchPlan {
     /// Whether the plan has the CLI report its session to the run's session file. A driver sets it
     /// only once the arguments, files, variables or entry that do so are in the plan.
     pub captures: bool,
-    /// Whether arguments of the plan keep the effort the person or agent chose to this run.
-    pub scoped_effort: bool,
+    /// The session ID known before launch, either chosen by Facade Framework for a new session or
+    /// supplied in the launch arguments. `None` means the CLI reports the ID.
+    pub session: Option<String>,
     /// How the CLI is given the tools. [`give_tools`](Self::give_tools) sets it, and a driver then
     /// adds the server's name or the person's configuration file where the run has them.
     pub tools: GivenTools,
     /// What the launch notes say beyond what the kernel can tell from the rest of the plan, each
     /// with its place among them.
     pub notes: Vec<(NoteAt, String)>,
+    /// The arguments immediately after the program, including the rule's arguments and any that
+    /// resume a session or start a new one.
+    first: Vec<String>,
 }
 
 impl LaunchPlan {
@@ -460,6 +511,21 @@ impl LaunchPlan {
     /// Adds a launch note.
     pub fn note(&mut self, at: NoteAt, text: impl Into<String>) {
         self.notes.push((at, text.into()));
+    }
+
+    /// Chooses a new session ID and adds the arguments that pass it to the CLI if the rule
+    /// specifies `session.new`.
+    pub fn pick_session(&mut self, run: &Run) {
+        if let Some(new) = &run.profile().session.new {
+            let id = facade_base::system::random_uuid();
+            self.first.extend(session::with_id(new, &id));
+            self.session = Some(id);
+        }
+    }
+
+    /// Returns the program and arguments exactly as they will be used to start the CLI.
+    pub fn command(&self, run: &Run) -> Vec<String> {
+        [run.program, &self.first, &arguments(run, self)].concat()
     }
 }
 
@@ -592,17 +658,13 @@ pub struct CommandLine {
     pub entries: ProjectEntries,
     /// Whether the CLI reports its session to the run's session file, or starts in `new_session`.
     pub captures: bool,
-    /// The session the CLI starts in, where it is known from the launch: the ID Facade Framework
-    /// picked and gave it, or, for a CLI whose session is captured at launch, the one the person's
-    /// words name. The run's session file records it from the start.
+    /// The initial session ID, if known at launch ([`LaunchPlan::session`]). The run's session file
+    /// records it at launch.
     pub new_session: Option<String>,
     /// How the CLI gets Facade Framework's tools or why it runs without them.
     pub tools: GivenTools,
     /// Whether the relay configuration that the command loads holds the run's credential.
     pub uses_run_credential: bool,
-    /// Whether the arguments limit the selected effort to this run. [`check`] uses this flag
-    /// on Windows.
-    pub scoped_effort: bool,
     /// Visible descriptions of the changes made for this launch.
     pub notes: Vec<String>,
     /// Those of `notes` that the daemon log holds too.
@@ -622,14 +684,19 @@ impl fmt::Debug for CommandLine {
 
 /// Composes the launch of `run`. An error refuses it, before anything of it is written.
 ///
-/// `installed` says whether the relay's program exists. It is asked only of a launch that has the
-/// tools. Without the program the launch is composed again without the relay, so that no argument,
-/// file, permission, variable or note of the tools stays (START-18).
+/// `installed` says whether the relay's program exists. The kernel calls `installed` at most once,
+/// and only if the launch would provide tools or the driver refuses the launch. If the program is
+/// missing, the kernel discards the first result and prepares the launch again without the relay.
+/// No tool arguments, files, permissions, environment variables, notes or refusals carry over from
+/// the first attempt (START-18).
 pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, ErrorBody> {
-    let launch = compose(run)?;
-    let relay = run.relay.filter(|_| launch.tools.given());
+    let launch = compose(run);
+    let relay = match &launch {
+        Ok(launch) if !launch.tools.given() => None,
+        _ => run.relay,
+    };
     let Some(relay) = relay.filter(|_| !installed()) else {
-        return Ok(launch);
+        return launch;
     };
     let without_tools = Run {
         relay: None,
@@ -639,23 +706,6 @@ pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, 
         tools: GivenTools::NotGiven(format!("there is no facade-mcp at {}", relay.program)),
         ..compose(&without_tools)?
     })
-}
-
-/// ARCH-6. Checks the resolved command on Windows ([`Launch::check_windows_command`]). Other
-/// systems pass each argument to the program as it is.
-pub fn check(
-    cli: &Cli,
-    command: &LaunchCommand,
-    env: &Env,
-    scoped_effort: bool,
-    origin: LaunchOrigin,
-) -> Result<(), ErrorBody> {
-    match SYSTEM {
-        System::Unix => Ok(()),
-        System::Windows => cli
-            .driver()
-            .check_windows_command(command, env, scoped_effort, origin),
-    }
 }
 
 /// Has every driver remove what the ended run of the folder `run` left outside it
@@ -680,15 +730,6 @@ pub fn redacted(why: &str, credential: &str) -> String {
     without_credential(why, credential).replace(['\r', '\n'], " ")
 }
 
-/// The folder as `${folder_toml}` writes it: on Windows spelled as `case`, the CLI's
-/// `launch.windows.folder_case`, says.
-pub fn toml_folder(path: &str, case: FolderCase) -> String {
-    match (SYSTEM, case) {
-        (System::Windows, FolderCase::AsciiLower) => path.to_ascii_lowercase(),
-        (System::Windows, FolderCase::AsIs) | (System::Unix, _) => path.to_string(),
-    }
-}
-
 /// Replaces every occurrence of `credential` in `text` with `<redacted>`.
 fn without_credential(text: &str, credential: &str) -> String {
     text.replace(credential, "<redacted>")
@@ -701,48 +742,34 @@ fn without_credential(text: &str, credential: &str) -> String {
 /// follow.
 fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
     let profile = run.profile();
-    let mut command = vec![profile.program.name.clone()];
-    let mut new_session = None;
+    let mut plan = LaunchPlan::default();
     let replayed;
     let mut run = *run;
     if let Some(id) = run.resume {
-        command.extend(session::resume_args(profile, id).ok_or_else(|| {
+        plan.first = session::resume_args(profile, id).ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
                 format!("{} sessions cannot be resumed", run.cli.name()),
             )
-        })?);
-        command.extend(rule_args(&run));
+        })?;
+        plan.first.extend(rule_args(&run));
         replayed = run.cli.replayable(run.words);
         run.words = &replayed;
     } else {
-        command.extend(rule_args(&run));
-        if run.session_file.is_some()
-            && let Some((id, args)) = picked_session(profile, run.words)
-        {
-            new_session = Some(id);
-            command.extend(args);
+        plan.first = rule_args(&run);
+        // If the person's arguments already select a session, the kernel adds no session ID
+        // (LIFE-48).
+        if run.session_file.is_some() && !chooses_session(profile, run.words) {
+            plan.pick_session(&run);
         }
     }
-    let mut plan = LaunchPlan::default();
     plan.args.words = run.words.to_vec();
     run.cli.driver().prepare(&run, &mut plan)?;
-    let uses_run_credential = holds_credential(&run, &plan.tools);
-    let captures = plan.captures || new_session.is_some();
-    if profile.session.capture == Capture::Launch {
-        plan.captures = captures;
-    }
     plan.env.settings = settings_variables(&run, std::mem::take(&mut plan.env.settings));
     plan.files.sort_by_key(|file| file.part);
-    let overrides = overrides(&run);
-    let notes = launch_notes(
-        &run,
-        &plan,
-        new_session.is_some(),
-        &command[1..],
-        &overrides,
-    );
-    command.extend(arguments(&run, &plan, overrides));
+    let command = plan.command(&run);
+    let uses_run_credential = holds_credential(&run, &plan.tools);
+    let notes = launch_notes(&run, &plan);
     let files = plan.files.into_iter().map(|file| (file.name, file.text));
     let warnings = (plan.notes.into_iter()).filter(|(at, _)| *at == NoteAt::Warning);
     Ok(CommandLine {
@@ -750,11 +777,10 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
         env: plan.env,
         files: files.collect(),
         entries: plan.entries,
-        captures,
-        new_session,
+        captures: plan.captures || plan.session.is_some(),
+        new_session: plan.session,
         tools: plan.tools,
         uses_run_credential,
-        scoped_effort: plan.scoped_effort,
         notes,
         warnings: warnings.map(|(_, note)| note).collect(),
     })
@@ -764,27 +790,10 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
 fn rule_args(run: &Run) -> Vec<String> {
     let launch = &run.profile().launch;
     let mode = match run.yolo {
-        true => launch.yolo.work.args(run.cwd, launch.windows.folder_case),
-        false => launch.yolo.off_args.clone(),
+        true => &launch.yolo.work.args,
+        false => &launch.yolo.off_args,
     };
-    [launch.args.clone(), mode].concat()
-}
-
-/// A new session's ID and the arguments that give it to the CLI, for a CLI that takes one: a
-/// random UUID, version 4. Where the person's `words` choose the session, nothing is added: it is
-/// the one they name for a CLI whose session is captured at launch, and the one the CLI reports
-/// for any other (LIFE-48).
-fn picked_session(profile: &Profile, words: &[String]) -> Option<(String, Vec<String>)> {
-    let new = profile.session.new.as_deref()?;
-    if profile.session.capture == Capture::Launch {
-        if let Some(named) = named_session(profile, words) {
-            return Some((named, Vec::new()));
-        }
-    } else if chooses_session(profile, words) {
-        return None;
-    }
-    let id = facade_base::system::random_uuid();
-    Some((id.clone(), session::with_id(new, &id)))
+    [&launch.args[..], mode].concat()
 }
 
 /// Whether the run's own server gives it `tools` and holds its credential.
@@ -793,8 +802,8 @@ fn holds_credential(run: &Run, tools: &GivenTools) -> bool {
     own && run.relay.is_some_and(|relay| !relay.credential.is_empty())
 }
 
-/// The settings variables of the run: those that the CLI's JSON sets for every run and for one
-/// without a person, then the driver's, `added`, then YOLO's and those of trust at startup.
+/// Builds the run's environment settings. Applies the rule's `set` values first, then `unattended`
+/// values for unattended launches, then the driver's values in `added`.
 fn settings_variables(run: &Run, added: Env) -> Env {
     let set = |value: fn(&Variable) -> &Option<String>| {
         let given =
@@ -806,26 +815,16 @@ fn settings_variables(run: &Run, added: Env) -> Env {
         settings.extend(set(|variable| &variable.unattended));
     }
     settings.extend(added);
-    if run.yolo {
-        settings.extend(set(|variable| &variable.work));
-    }
-    if run.startup_folder().is_some() {
-        settings.extend(set(|variable| &variable.startup));
-    }
     settings
 }
 
-/// What a run without a person adds after the person's options: the rule's overrides and the
-/// startup trust controls.
-fn overrides(run: &Run) -> Vec<String> {
-    if !run.unattended {
-        return Vec::new();
+/// Returns the arguments that let an unattended run trust its folder when YOLO is on. They follow
+/// the person's options.
+fn startup_args<'a>(run: &Run<'a>) -> &'a [String] {
+    match run.trusts_folder() {
+        true => &run.profile().launch.yolo.startup.args,
+        false => &[],
     }
-    let launch = &run.profile().launch;
-    let startup = run
-        .startup_folder()
-        .map(|folder| launch.yolo.startup.args(folder, launch.windows.folder_case));
-    [launch.unattended_args.clone(), startup.unwrap_or_default()].concat()
 }
 
 /// What follows the rule's arguments and the choice of a session. A start puts the tools', the
@@ -835,15 +834,15 @@ fn overrides(run: &Run) -> Vec<String> {
 /// An option of the tools' that takes every value up to the next option never comes right before
 /// the person's words, which it would take as its own: options that take one value each follow it,
 /// or else it goes after the person's words, before a `--` of theirs.
-fn arguments(run: &Run, plan: &LaunchPlan, overrides: Vec<String>) -> Vec<String> {
+fn arguments(run: &Run, plan: &LaunchPlan) -> Vec<String> {
     let grammar = run.profile().arguments();
     let args = &plan.args;
     let mut words = args.words.clone();
-    let mut add_late = |added: Vec<String>| {
+    let mut add_late = |added: &[String]| {
         let end = grammar.end_of_options(&words);
-        words.splice(end..end, added);
+        words.splice(end..end, added.iter().cloned());
     };
-    add_late(args.late.clone());
+    add_late(&args.late);
     let (before, after) = match run.resume {
         None => (&[][..], &args.report[..]),
         Some(_) => (&args.report[..], &[][..]),
@@ -851,27 +850,20 @@ fn arguments(run: &Run, plan: &LaunchPlan, overrides: Vec<String>) -> Vec<String
     let mut tools = args.tools.clone();
     let precede_words = args.settings.is_empty() && after.is_empty();
     if precede_words && grammar.takes_what_follows(&tools) {
-        add_late(std::mem::take(&mut tools));
+        add_late(&std::mem::take(&mut tools));
     } else if let Some(option) = args.last_wins
         && !grammar.found(&args.words, option).is_empty()
         && let Some(ours) = grammar.found(&tools, option).first()
     {
-        add_late(tools.drain(ours.index..ours.index + ours.span).collect());
+        let ours: Vec<_> = (tools.drain(ours.index..ours.index + ours.span)).collect();
+        add_late(&ours);
     }
-    add_late(overrides);
+    add_late(startup_args(run));
     [before, &tools, &args.settings, after, &words].concat()
 }
 
-/// What the launch notes say of `plan`, whose command starts with the arguments `first` and gets
-/// `overrides` after the person's options. `new_session` says that Facade Framework knows the new
-/// session from the launch.
-fn launch_notes(
-    run: &Run,
-    plan: &LaunchPlan,
-    new_session: bool,
-    first: &[String],
-    overrides: &[String],
-) -> Vec<String> {
+/// Builds the launch notes for `plan`.
+fn launch_notes(run: &Run, plan: &LaunchPlan) -> Vec<String> {
     let profile = run.profile();
     let rule = &profile.launch;
     let resume = profile.session.resume.iter().flatten();
@@ -882,20 +874,19 @@ fn launch_notes(
         rule,
         run,
         plan,
-        new_session,
         subcommands: rule.args.iter().chain(resume).map(String::as_str).collect(),
         settings_applied: !settings.is_empty()
             || (!plan.args.report.is_empty() && profile.session.report.hook_settings),
         lines: Vec::new(),
     };
-    notes.arguments(first);
+    notes.arguments(&plan.first);
     notes.arguments(&plan.args.report);
     notes.arguments(&plan.args.tools);
     notes.arguments(&settings[settings.len().saturating_sub(described)..]);
     if !plan.args.late_noted {
         notes.arguments(&plan.args.late);
     }
-    notes.arguments(overrides);
+    notes.arguments(startup_args(run));
     notes.environment_changes();
     notes.server();
     notes.hooks();
@@ -912,7 +903,6 @@ struct Notes<'a> {
     rule: &'a LaunchRule,
     run: &'a Run<'a>,
     plan: &'a LaunchPlan,
-    new_session: bool,
     /// The words that the rule's own arguments start or resume a session with.
     subcommands: Vec<&'a str>,
     settings_applied: bool,
@@ -931,20 +921,28 @@ impl Notes<'_> {
 
     fn arguments(&mut self, added: &[String]) {
         let (grammar, shown) = (self.run.profile().arguments(), &self.rule.notes);
-        let added = grammar.describe_added(added, &shown.values, &shown.keys, &self.subcommands);
+        let key = |option: &str, value: &str| self.key(option, value);
+        let added = grammar.describe_added(added, &shown.values, key, &self.subcommands);
         self.lines.extend(added.into_iter().map(|part| match part {
             Added::Option {
                 name,
                 value: Some(value),
             } => format!("Set {name} to {value}."),
             Added::Option { name, value: None } => format!("Added {name}."),
-            Added::Override {
-                flag,
-                key: Some(key),
-            } => format!("Set {key} with {flag}."),
-            Added::Override { flag, key: None } => format!("Added {flag}."),
+            Added::Key { name, key } => format!("Set {key} with {name}."),
             Added::Subcommand(word) => format!("Selected the {word} subcommand."),
         }));
+    }
+
+    /// Returns the key from the `key=value` pair in `value` if the rule allows the launch notes to
+    /// show it or Facade Framework manages the key for `option`. The key may contain only ASCII
+    /// letters, digits, dots, hyphens and underscores.
+    fn key(&self, option: &str, value: &str) -> Option<String> {
+        let (key, _) = value.split_once('=')?;
+        let shown = self.rule.notes.keys.iter().any(|shown| shown == key)
+            || self.run.cli.managed_key(option, value).is_some();
+        let plain = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-');
+        (shown && key.bytes().all(plain)).then(|| key.to_owned())
     }
 
     fn environment_changes(&mut self) {
@@ -996,7 +994,7 @@ impl Notes<'_> {
         } else {
             self.push("Added a SessionStart hook to track the CLI session.");
         }
-        if self.new_session {
+        if self.plan.session.is_some() {
             self.lines.extend(notes.new_session.clone());
         }
     }
@@ -1060,7 +1058,7 @@ impl Notes<'_> {
                 self.push(note);
             }
         }
-        if self.run.startup_folder().is_some() {
+        if self.run.trusts_folder() {
             self.lines.extend_from_slice(&notes.trust);
             if self.settings_applied {
                 self.lines.extend_from_slice(&notes.trust_settings);
@@ -1069,34 +1067,11 @@ impl Notes<'_> {
     }
 }
 
-/// `text` with each `${folder}` replaced by `path` and each `${folder_toml}` by `quoted`. A path
-/// that itself holds a placeholder is not filled again.
-fn with_folder(text: &str, path: &str, quoted: &str) -> String {
-    let pick = |found: &Captures| if found.get(1).is_some() { quoted } else { path }.to_string();
-    FOLDER.replace_all(text, pick).into_owned()
-}
-
-/// Calls `change` on every string anywhere inside `value`.
-fn for_each_string(value: &mut Value, change: &mut impl FnMut(&mut String)) {
-    match value {
-        Value::String(text) => change(text),
-        Value::Array(items) => {
-            for item in items {
-                for_each_string(item, change);
-            }
-        }
-        Value::Object(members) => {
-            for item in members.values_mut() {
-                for_each_string(item, change);
-            }
-        }
-        _ => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::interface::history::{History, SavedSession};
@@ -1111,6 +1086,9 @@ mod tests {
     #[serde(deny_unknown_fields)]
     struct Reporting {
         conflict: Option<String>,
+        /// Whether the test driver refuses launches that include tools.
+        #[serde(default)]
+        refuses_tools: bool,
     }
 
     impl Program for Reporting {}
@@ -1132,6 +1110,9 @@ mod tests {
                 self.conflict.clone().map_or(Ok(arg), Err)
             });
             if let Some(arg) = tools {
+                if self.refuses_tools {
+                    return Err(ErrorBody::new(Reason::Unsupported, "refused"));
+                }
                 plan.args.tools.push(arg);
                 plan.env.own.insert("TOOLS".into(), "1".into());
             }
@@ -1173,7 +1154,7 @@ mod tests {
     fn cli(own: &Value) -> &'static Cli {
         let more = json!({
             "own": own,
-            "session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
+            "session": { "resume": ["resume", "${session_id}"] },
             "launch": { "args": ["--rule"] },
         });
         let json = profile_json("sample", &more).to_string().leak();
@@ -1189,6 +1170,7 @@ mod tests {
     fn plain_run(cli: &Cli) -> Run<'_> {
         Run {
             cli,
+            program: std::slice::from_ref(&cli.profile().program.name),
             words: &[],
             resume: None,
             origin: LaunchOrigin::Person,
@@ -1251,77 +1233,6 @@ mod tests {
         assert!(problem.contains("unknown field `mark`"), "{problem}");
     }
 
-    /// A folder with dots, as every `.worktrees` folder has, both quotes, a backslash, a space and
-    /// a control character.
-    const FOLDER_TEXT: &str = "/work/app.worktrees/it's \"quoted\" \\ here\u{7f}";
-
-    fn rule(text: Value) -> RunOptions {
-        serde_json::from_value(text).unwrap()
-    }
-
-    /// The folder fills its placeholders whole, as a TOML string where the argument asks for one:
-    /// a TOML parser reads the folder itself back as the key of a `projects` table, whatever
-    /// dots and quotes it holds.
-    #[test]
-    fn the_folder_fills_the_arguments_as_it_is_or_as_a_toml_string() {
-        let trusting = rule(json!({
-            "args": [
-                "--bypass", "-c", "projects={ ${folder_toml} = { trust_level = \"trusted\" } }",
-                "--at=${folder}",
-            ],
-        }));
-        let args = trusting.args(Path::new(FOLDER_TEXT), FolderCase::AsIs);
-        assert_eq!(args[..2], ["--bypass", "-c"]);
-        assert_eq!(args[3], format!("--at={FOLDER_TEXT}"));
-        let table: toml::Table = toml::from_str(&args[2]).unwrap();
-        let projects = table["projects"].as_table().unwrap();
-        assert_eq!(
-            projects.keys().collect::<Vec<_>>(),
-            [FOLDER_TEXT],
-            "{}",
-            args[2]
-        );
-        assert_eq!(
-            projects[FOLDER_TEXT]["trust_level"].as_str(),
-            Some("trusted")
-        );
-        assert_eq!(
-            rule(json!({ "args": ["--folder", "${folder}${folder}"] }))
-                .args(Path::new("/a/${folder}"), FolderCase::AsIs),
-            ["--folder", "/a/${folder}/a/${folder}"],
-            "filled once"
-        );
-    }
-
-    /// Settings name the folder in their strings and merge into the person's: objects key by key,
-    /// lists joined, values replaced, and a setting of the person's of another kind kept.
-    #[test]
-    fn settings_name_the_folder_and_merge_into_the_person_s() {
-        let trusting = rule(json!({ "settings": { "trustedWorkspaces": ["${folder}"] } }));
-        assert_eq!(
-            trusting.settings(Path::new(FOLDER_TEXT)),
-            Some(json!({ "trustedWorkspaces": [FOLDER_TEXT] }))
-        );
-        let mut own = json!({
-            "sandbox": { "enabled": true, "excludedCommands": ["git"] }, "skip": false,
-            "list": ["a"], "odd": "text", "keep": 1,
-        });
-        merge_settings(
-            &mut own,
-            &json!({
-                "sandbox": { "enabled": false }, "skip": true, "list": ["a", "b"], "odd": ["x"],
-                "new": { "on": true },
-            }),
-        );
-        assert_eq!(
-            own,
-            json!({
-                "sandbox": { "enabled": false, "excludedCommands": ["git"] }, "skip": true,
-                "list": ["a", "b"], "odd": "text", "keep": 1, "new": { "on": true },
-            })
-        );
-    }
-
     /// START-18: only a launch that has the tools is composed again without the relay, and then
     /// equals one without them.
     #[test]
@@ -1339,6 +1250,27 @@ mod tests {
         assert_eq!(missing.tools, GivenTools::NotGiven(why.into()));
         missing.tools = GivenTools::NotInjected;
         assert_eq!(missing, none);
+    }
+
+    /// START-18. The test driver refuses a launch that includes tools. If the relay program is
+    /// missing, the kernel can still build the command without tools.
+    #[test]
+    fn a_refusal_of_the_tools_does_not_count_without_the_relay_program() {
+        let cli = cli(&json!({ "conflict": null, "refuses_tools": true }));
+        let run = Run {
+            relay: Some(Relay {
+                program: "/bin/facade-mcp",
+                credential: "0123abcd",
+                agent: "a3",
+                home: "/home/.facade",
+                instructions: "",
+            }),
+            ..plain_run(cli)
+        };
+        assert!(plan(&run, || true).is_err());
+        let started = plan(&run, || false).unwrap();
+        assert_eq!(started.command, ["sample", "--rule"]);
+        assert!(!started.tools.given());
     }
 
     #[test]
@@ -1370,7 +1302,7 @@ mod tests {
     #[test]
     fn a_new_session_is_picked_only_for_a_run_that_reports_it() {
         let more = json!({ "session": {
-            "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["-r", "${session_id}"],
+            "new": ["-s", "${session_id}"], "resume": ["-r", "${session_id}"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
         let plain = rule_only("sample", json);
@@ -1397,9 +1329,8 @@ mod tests {
     fn life_48_a_cli_that_reports_its_session_starts_in_the_one_it_is_given() {
         const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
         let more = json!({ "session": {
-            "capture": "session_start", "new": ["--id=${session_id}"],
-            "resume": ["-r", "${session_id}"], "options": ["-r", "--continue"],
-            "subcommands": ["fork"],
+            "new": ["--id=${session_id}"], "resume": ["-r", "${session_id}"],
+            "options": ["-r", "--continue"], "subcommands": ["fork"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
         let plain = rule_only("sample", json);
@@ -1468,18 +1399,5 @@ mod tests {
             shown,
             "the relay refused --run-credential <redacted> in the project file"
         );
-    }
-
-    /// A folder that is a TOML key keeps its case, apart from a CLI whose rule lowers it on
-    /// Windows.
-    #[test]
-    fn a_toml_folder_key_is_lowered_only_where_the_rule_lowers_it_on_windows() {
-        let folder = r"C:\Work\App";
-        assert_eq!(toml_folder(folder, FolderCase::AsIs), folder);
-        let lowered = toml_folder(folder, FolderCase::AsciiLower);
-        match SYSTEM {
-            System::Windows => assert_eq!(lowered, r"c:\work\app"),
-            System::Unix => assert_eq!(lowered, folder),
-        }
     }
 }

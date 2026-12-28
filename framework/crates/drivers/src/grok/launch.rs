@@ -1,6 +1,7 @@
 //! A Grok Build run gets Facade Framework's MCP server from the project entry the runs in a folder
-//! share, its instructions in `--rules` and its credential in its environment. A hook that those
-//! runs share reports the session.
+//! share, its instructions in `--rules` and its credential in its environment. A new run uses the
+//! session named in its launch arguments or a new session whose ID Facade Framework chooses. Runs
+//! in the same folder share a hook that reports subsequent session changes (LIFE-48).
 //!
 //! Grok Build imports servers from `~/.claude.json` and Cursor's `mcp.json`. Where those name a
 //! `facade` server, the run turns that import off, so that the person's entry does not start a
@@ -12,8 +13,9 @@ use std::path::Path;
 use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::Profile;
 use facade_kernel::interface::config::{folder_named, home, project_folders, read_config};
+use facade_kernel::interface::history::uuid;
 use facade_kernel::interface::hooks::HookHost;
-use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::interface::tools::check_entry;
 use serde_json::Value;
@@ -46,9 +48,51 @@ impl Launch for Driver {
             };
             plan.entries.session = Some(session_entry(run.profile(), host));
             plan.captures = true;
+            // The kernel does not pick a session ID if the launch arguments already select a
+            // session.
+            if run.resume.is_none() && plan.session.is_none() {
+                match named_session(run) {
+                    Some(id) => plan.session = Some(id),
+                    None => plan.pick_session(run),
+                }
+            }
+        }
+        if run.unattended {
+            plan.args.late = vec!["--no-auto-update".into()];
         }
         Ok(())
     }
+
+    fn setting(&self, option: &str, value: Option<&str>) -> Option<Setting> {
+        let names_none = value.and_then(uuid).is_none();
+        (OPENS_SESSION.contains(&option) && names_none).then(|| {
+            Setting::Refused(format!(
+                "Grok Build does not report which session {option} opens, so Facade Framework \
+                 could not resume this agent. Use '--resume <session ID>' to name the session, or \
+                 run 'facade resume' to choose a saved session."
+            ))
+        })
+    }
+}
+
+/// Options that open a session. A managed run requires a session ID with each of these options.
+const OPENS_SESSION: [&str; 7] = [
+    "--resume",
+    "-r",
+    "--continue",
+    "-c",
+    "--fork-session",
+    "--session-id",
+    "-s",
+];
+
+/// Returns the last session ID specified in the launch arguments, in canonical form.
+fn named_session(run: &Run) -> Option<String> {
+    let options = run.profile().arguments().options(run.words);
+    options
+        .filter(|option| option.stands_alone() && OPENS_SESSION.contains(&option.name.as_str()))
+        .filter_map(|option| uuid(&option.value?))
+        .last()
 }
 
 /// Grok Build's switch for the servers it imports from `~/.claude.json`.
@@ -146,6 +190,7 @@ mod tests {
         };
         let run = Run {
             cli: crate::catalog().get("grok").unwrap().unwrap(),
+            program: &["grok".into()],
             words: &[],
             resume: None,
             origin: LaunchOrigin::Person,

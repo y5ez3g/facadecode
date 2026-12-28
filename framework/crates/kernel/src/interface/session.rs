@@ -37,22 +37,10 @@ const MISSHAPEN: &str = "it does not hold one canonical session ID, and maybe th
 /// Stands for the session's ID in `resume` and `new`.
 const SESSION_ID: &str = "${session_id}";
 
-/// Maximum length of the alphanumeric part of a session ID.
-const ID_LIMIT: usize = 64;
-
-/// Maximum length of two words joined by a hyphen.
-const PAIR_LIMIT: usize = 64;
-
 /// How the CLI's session is reported and resumed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionRule {
-    /// How a running CLI's session is known.
-    pub capture: Capture,
-    /// The session ID formats the CLI accepts. If the rule specifies `session.new`, this list must
-    /// include `uuid` because Facade Framework generates UUIDs.
-    #[serde(default = "uuids")]
-    pub(crate) id: Vec<IdForm>,
     /// The arguments that resume a session, with one `${session_id}`, before the CLI's other
     /// arguments.
     #[serde(
@@ -62,8 +50,8 @@ pub struct SessionRule {
     )]
     #[schemars(with = "Vec<String>")]
     pub resume: Option<Vec<String>>,
-    /// The arguments that start a session with the ID Facade Framework picks, with one
-    /// `${session_id}`.
+    /// The arguments for starting a session with a UUID chosen by Facade Framework. They must
+    /// contain exactly one `${session_id}` placeholder and require `session.resume`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -71,62 +59,43 @@ pub struct SessionRule {
     )]
     #[schemars(with = "Vec<String>")]
     pub(crate) new: Option<Vec<String>>,
-    /// Whether the daemon must find a session in the CLI's history before it can reopen that
-    /// session.
-    #[serde(default)]
-    pub(crate) resume_requires_saved_session: bool,
     /// The options that choose a session at start, in every spelling (START-64).
     #[serde(default)]
     pub(crate) options: Vec<String>,
     /// The subcommands that choose a session at start (START-64).
     #[serde(default)]
     pub(crate) subcommands: Vec<String>,
-    /// Options a start may hold only with a session ID as their value (LIFE-48).
-    #[serde(default)]
-    pub(crate) needs_id: Vec<String>,
-    /// How the CLI takes a start prompt, which the words saved for a resume leave out
-    /// (START-64).
-    #[serde(default)]
-    pub prompt: Prompt,
+    /// The options that take the start prompt as their value. Include the leading dashes in each
+    /// option name. An entry of `--` means that everything after `--` is the prompt. The arguments
+    /// saved for a resume omit the prompt (START-64). If this field is absent, all positional
+    /// arguments form the prompt.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    #[schemars(with = "Vec<String>")]
+    pub prompt: Option<Vec<String>>,
     /// How the launch notes describe the argument that sets up the session hook.
     #[serde(default)]
     pub(crate) report: ReportRule,
 }
 
 impl SessionRule {
-    /// The canonical spelling of `text`, where it is a session ID of the CLI's.
-    pub fn canonical_id(&self, text: &str) -> Option<String> {
-        self.id.iter().find_map(|form| form.canonical(text))
-    }
-
     pub(crate) fn check(&self) -> Result<(), Wrong> {
-        let prefixes = self.id.iter().filter_map(|form| match form {
-            IdForm::PrefixedUuid(prefix) | IdForm::PrefixedWord(prefix) => Some(prefix),
-            IdForm::Uuid | IdForm::WordPair => None,
-        });
-        if self.id.is_empty() || prefixes.into_iter().any(String::is_empty) {
+        if self.new.is_some() && self.resume.is_none() {
             return Err(Wrong::value(
-                "session.id",
-                "session.id must contain at least one ID format. For prefixed_uuid and \
-                 prefixed_word, use a nonempty prefix",
+                "session.new",
+                "session.new needs session.resume",
             ));
         }
-        if self.new.is_some() && !self.id.contains(&IdForm::Uuid) {
-            return Err(Wrong::value(
-                "session.id",
-                "session.new needs uuid in session.id, as the ID Facade Framework picks is a UUID",
-            ));
-        }
-        let options = &self.prompt.options;
+        let options = self.prompt.as_deref().unwrap_or_default();
         if let Some(index) = options.iter().position(|option| !option.starts_with('-')) {
             let problem = format!(
-                "session.prompt.options contains {:?}. Include the leading dash or dashes",
+                "session.prompt contains {:?}. Include the leading dash or dashes",
                 options[index]
             );
-            return Err(Wrong::value(
-                format!("session.prompt.options[{index}]"),
-                problem,
-            ));
+            return Err(Wrong::value(format!("session.prompt[{index}]"), problem));
         }
         for (field, words) in [("resume", &self.resume), ("new", &self.new)] {
             let Some(words) = words else {
@@ -151,95 +120,8 @@ impl SessionRule {
                 )));
             }
         }
-        match (self.capture, &self.resume, &self.new) {
-            (Capture::None, Some(_), _) => Err(Wrong::value(
-                "session.resume",
-                "session.resume needs a captured session",
-            )),
-            (Capture::None, _, Some(_)) => Err(Wrong::value(
-                "session.new",
-                "session.new needs a captured session",
-            )),
-            (Capture::Launch, _, None) => Err(Wrong::value(
-                "session.capture",
-                "a CLI whose session is captured at launch needs session.new",
-            )),
-            (Capture::Launch | Capture::SessionStart, None, _) => Err(Wrong::value(
-                "session.capture",
-                "a CLI whose session is captured needs session.resume",
-            )),
-            _ => Ok(()),
-        }
+        Ok(())
     }
-}
-
-/// How a running CLI's session is known.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Capture {
-    /// It is not.
-    None,
-    /// Facade Framework generates an ID for a new session and passes it to the CLI using
-    /// `session.new`. Each option listed in `session.needs_id` requires an explicit session ID.
-    Launch,
-    /// The CLI reports the session it opens. If the rule specifies `session.new` and the launch
-    /// arguments do not select a session, Facade Framework supplies the initial ID. The CLI still
-    /// reports later changes.
-    SessionStart,
-}
-
-/// A form of session ID. Each has one canonical spelling.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum IdForm {
-    /// A UUID, kept in lowercase.
-    Uuid,
-    /// The exact prefix followed by a UUID. Only the UUID is converted to lowercase.
-    PrefixedUuid(String),
-    /// The exact prefix followed by 1 to 64 ASCII letters or digits. Case is preserved.
-    PrefixedWord(String),
-    /// Two words of ASCII lowercase letters joined by a hyphen, 64 characters at most.
-    WordPair,
-}
-
-impl IdForm {
-    fn canonical(&self, text: &str) -> Option<String> {
-        match self {
-            IdForm::Uuid => uuid(text),
-            IdForm::PrefixedUuid(prefix) => {
-                Some(format!("{prefix}{}", uuid(text.strip_prefix(prefix)?)?))
-            }
-            IdForm::PrefixedWord(prefix) => {
-                is_alphanumeric_id(text.strip_prefix(prefix)?).then(|| text.to_string())
-            }
-            IdForm::WordPair => is_word_pair(text).then(|| text.to_string()),
-        }
-    }
-}
-
-/// How the CLI takes a start prompt.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Prompt {
-    /// Which positional arguments form the start prompt.
-    #[serde(default)]
-    pub words: PromptWords,
-    /// The options whose value is the prompt, written with their dashes.
-    #[serde(default)]
-    pub options: Vec<String>,
-}
-
-/// Which positional arguments form the start prompt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PromptWords {
-    /// None of them.
-    #[default]
-    None,
-    /// All of them.
-    All,
-    /// Those after the end of the options.
-    AfterEnd,
 }
 
 /// How the launch notes describe the argument that sets up the session hook.
@@ -251,8 +133,49 @@ pub struct ReportRule {
     pub(crate) hook_settings: bool,
 }
 
+/// Information about the previous session from the agent's record and its last run.
+pub struct LastSession<'a, 'f> {
+    /// The session ID in the agent's record.
+    pub id: Option<&'a str>,
+    /// Whether the last run reported a session that the CLI had yet to save.
+    pub reported_unsaved: bool,
+    /// Whether the previous launch command supplied this ID for a new session and no hook
+    /// reported the session file.
+    pub unconfirmed: bool,
+    /// A function that reads the CLI's history to check whether the session was saved.
+    pub saved: &'f dyn Fn() -> Result<bool, ErrorBody>,
+}
+
+/// The driver's decision on a resume request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resume<'a> {
+    /// The CLI continues this session.
+    Continue(&'a str),
+    /// The CLI begins a new session.
+    New,
+    /// The resume request is refused because the agent has no saved session.
+    NoSession,
+}
+
 /// What a CLI's driver knows of its sessions.
 pub trait Session {
+    /// Returns the canonical form of `text` if it is a valid session ID for this CLI.
+    fn canonical_id(&self, text: &str) -> Option<String> {
+        uuid(text)
+    }
+
+    /// Determines whether to resume the previous session, start a new one or refuse the resume.
+    /// Called only for CLIs that accept an ID for a new session (`session.new`).
+    fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
+        Ok(match last.id {
+            _ if last.reported_unsaved => Resume::New,
+            None => Resume::NoSession,
+            // If the history cannot be read, let the CLI try to resume the session.
+            Some(_) if last.unconfirmed && matches!((last.saved)(), Ok(false)) => Resume::New,
+            Some(id) => Resume::Continue(id),
+        })
+    }
+
     /// The sessions in the CLI's own history.
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody>;
 
@@ -309,21 +232,45 @@ impl Catalog {
 }
 
 impl Cli {
-    /// The canonical spelling of `text`, where it is a session ID of this CLI's (`session.id`).
+    /// Returns the canonical form of `text` if it is a valid session ID for this CLI.
     pub fn canonical_session_id(&self, text: &str) -> Option<String> {
-        self.profile().session.canonical_id(text)
+        self.driver().canonical_id(text)
+    }
+
+    /// Determines whether to continue the `last` session, start a new one or refuse the resume
+    /// (LIFE-24, START-51). A CLI that cannot accept an ID for a new session continues the recorded
+    /// session if there is one.
+    pub fn session_to_resume<'a>(
+        &self,
+        last: &LastSession<'a, '_>,
+    ) -> Result<Resume<'a>, ErrorBody> {
+        if self.profile().session.new.is_none() {
+            return Ok(last.id.map_or(Resume::NoSession, Resume::Continue));
+        }
+        self.driver().session_to_resume(last)
     }
 
     /// Whether a stopped run of the CLI resumes only if its history holds the session.
     pub fn requires_saved_session(&self) -> bool {
-        self.profile().session.resume_requires_saved_session
+        let last = LastSession {
+            id: Some(""),
+            reported_unsaved: false,
+            unconfirmed: false,
+            saved: &|| Ok(false),
+        };
+        !matches!(self.session_to_resume(&last), Ok(Resume::Continue(_)))
     }
 
     /// Whether a resume of a run whose session the CLI never saved starts a new session: the CLI
     /// reports its session and takes the ID Facade Framework picks for a new one (LIFE-24).
     pub fn renews_unsaved_session(&self) -> bool {
-        let session = &self.profile().session;
-        session.capture == Capture::SessionStart && session.new.is_some()
+        let last = LastSession {
+            id: None,
+            reported_unsaved: true,
+            unconfirmed: false,
+            saved: &|| Ok(false),
+        };
+        matches!(self.session_to_resume(&last), Ok(Resume::New))
     }
 
     /// Lists the sessions the CLI would find in `folder` with this `environment` and these
@@ -369,11 +316,6 @@ pub fn starts_session(cli: &Cli, command: &str, session: &str) -> bool {
             .iter()
             .all(|word| command.contains(word))
     })
-}
-
-/// Whether the CLI can tell its session to a run that started without one.
-pub fn captures_on_start(cli: &Cli) -> bool {
-    cli.profile().session.capture != Capture::None
 }
 
 /// The arguments that resume `session`, its ID filled in as literal text. None for a CLI whose
@@ -447,22 +389,6 @@ pub fn write_session_file(path: &Path, session: Option<&Reported>) -> io::Result
         file.write_all(text.as_bytes())?;
         files::sync_to_disk(file)
     })
-}
-
-fn uuids() -> Vec<IdForm> {
-    vec![IdForm::Uuid]
-}
-
-fn is_alphanumeric_id(tail: &str) -> bool {
-    (1..=ID_LIMIT).contains(&tail.len()) && tail.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-fn is_word_pair(text: &str) -> bool {
-    let word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
-    text.len() <= PAIR_LIMIT
-        && text
-            .split_once('-')
-            .is_some_and(|(first, second)| word(first) && word(second))
 }
 
 fn read_history(
@@ -555,7 +481,7 @@ mod tests {
     static ONE: Catalog = Catalog::new(&[rule_only(
         "one",
         r#"{"format":1,"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
-            "launch":{"arguments":{"reserved":[]}},"tools":{},"session":{"capture":"none"},
+            "launch":{"arguments":{"reserved":[]}},"tools":{},"session":{},
             "typing":{},"reading":{}}"#,
     )]);
 
@@ -568,11 +494,12 @@ mod tests {
     }
 
     #[test]
-    fn a_cli_whose_json_names_no_id_form_takes_only_uuids() {
-        let rule: SessionRule =
-            serde_json::from_value(json!({ "capture": "session_start" })).unwrap();
-        assert_eq!(rule.canonical_id(ID).as_deref(), Some(ID));
-        assert_eq!(rule.canonical_id(&ID.to_uppercase()).as_deref(), Some(ID));
+    fn a_cli_whose_driver_names_no_id_form_takes_only_uuids() {
+        let cli = ONE.get("one").unwrap().unwrap();
+        for text in [ID, &ID.to_uppercase()] {
+            assert_eq!(cli.canonical_session_id(text).as_deref(), Some(ID));
+            assert_eq!(ONE.canonical_session_id(text).as_deref(), Some(ID));
+        }
         for other in [
             &format!("sess_{ID}"),
             "ses_123",
@@ -581,42 +508,51 @@ mod tests {
             "86da4482",
             "",
         ] {
-            assert_eq!(rule.canonical_id(other), None, "{other:?}");
+            assert_eq!(cli.canonical_session_id(other), None, "{other:?}");
         }
     }
 
+    /// The default driver starts a new session if the CLI accepts a new ID and the report or
+    /// history shows the previous session was never saved. Otherwise, it keeps the recorded ID,
+    /// even if the history is unreadable (LIFE-24, START-51).
     #[test]
-    fn a_session_id_has_the_forms_its_cli_gives_and_one_spelling() {
-        let forms = json!([
-            "uuid", { "prefixed_uuid": "run_" }, { "prefixed_word": "w_" }, "word_pair"
-        ]);
+    fn a_resume_continues_the_last_session_or_starts_a_new_one() {
+        let resume = json!(["-r", "${session_id}"]);
         let catalog = catalog(&[
-            ("one", json!({})),
+            ("one", json!({ "session": { "resume": resume } })),
             (
                 "two",
-                json!({ "catalog": { "order": 2 }, "session": { "id": forms } }),
+                json!({
+                    "catalog": { "order": 2 },
+                    "session": { "new": ["-s", "${session_id}"], "resume": resume },
+                }),
             ),
         ]);
         let [one, two] = ["one", "two"].map(|cli| catalog.get(cli).unwrap().unwrap());
-        let upper = ID.to_ascii_uppercase();
-        assert_eq!(one.canonical_session_id(&upper).as_deref(), Some(ID));
-        let longest = format!("w_{}", "a".repeat(64));
-        for (text, canonical) in [
-            (format!("run_{upper}"), Some(format!("run_{ID}"))),
-            ("w_7aB".into(), Some("w_7aB".into())),
-            (longest.clone(), Some(longest.clone())),
-            (format!("{longest}a"), None),
-            ("quiet-harbor".into(), Some("quiet-harbor".into())),
-            ("Quiet-harbor".into(), None),
-            ("w_".into(), None),
-            ("W_7aB".into(), None),
-            ("run_7aB".into(), None),
-            (String::new(), None),
+        let (last, new, none) = (Resume::Continue(ID), Resume::New, Resume::NoSession);
+        for (id, reported_unsaved, unconfirmed, saved, of_one, of_two) in [
+            (None, false, false, Some(false), none, none),
+            (None, true, false, Some(false), none, new),
+            (Some(ID), true, false, Some(false), last, new),
+            (Some(ID), false, false, Some(true), last, last),
+            (Some(ID), false, true, Some(true), last, last),
+            (Some(ID), false, true, Some(false), last, new),
+            (Some(ID), false, false, Some(false), last, last),
+            (Some(ID), false, true, None, last, last),
         ] {
-            assert_eq!(one.canonical_session_id(&text), None, "{text}");
-            assert_eq!(two.canonical_session_id(&text), canonical, "{text}");
-            assert_eq!(catalog.canonical_session_id(&text), canonical, "{text}");
+            let saved = || saved.ok_or_else(|| ErrorBody::refused("The history cannot be read"));
+            let before = LastSession {
+                id,
+                reported_unsaved,
+                unconfirmed,
+                saved: &saved,
+            };
+            let case = format!("{id:?} {reported_unsaved} {unconfirmed} {:?}", saved().ok());
+            assert_eq!(one.session_to_resume(&before), Ok(of_one), "{case}");
+            assert_eq!(two.session_to_resume(&before), Ok(of_two), "{case}");
         }
+        assert!(!one.renews_unsaved_session() && two.renews_unsaved_session());
+        assert!(!one.requires_saved_session() && !two.requires_saved_session());
     }
 
     #[test]

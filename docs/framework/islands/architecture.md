@@ -318,14 +318,14 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/runtime/catalog`: Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests.
 - `kernel/interface`: Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs.
   - `kernel/interface/entries`: Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch.
-  - `kernel/interface/arguments`: Parses CLI arguments and handles model and effort options.
+  - `kernel/interface/arguments`: Parses CLI arguments.
   - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
-  - `kernel/interface/launch`: Builds the launch command and prepares the file contents and launch notes for a start or resume.
+  - `kernel/interface/launch`: Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume.
   - `kernel/interface/mcp`: Builds MCP server entries.
   - `kernel/interface/tools`: Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run. Adds, recognizes and removes shared project entries, including entries from earlier versions.
   - `kernel/interface/history`: Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes.
   - `kernel/interface/hooks`: Builds hook commands for a CLI. Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder.
-  - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions.
+  - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request.
   - `kernel/interface/typing`: Encodes keys, pastes and parts of messages as terminal input.
   - `kernel/interface/input_box`: Locates the input box where text appeared and reads its contents in later frames.
   - `kernel/interface/reading`: Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits.

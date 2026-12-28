@@ -15,13 +15,12 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
 use facade_base::programs::program_name;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::history::{Folder, directory_entries, read_metadata};
+use facade_kernel::interface::history::{Folder, directory_entries, read_metadata_bytes};
 use facade_kernel::interface::hooks::{
     Hook, HookArg, HookHost, HookOutcome, hook_command, session_start,
 };
 use facade_kernel::interface::mcp::SERVER;
 use facade_kernel::interface::reading::Reading;
-use facade_kernel::interface::session::SessionRule;
 use facade_kernel::interface::tools::{
     NativeRelay, ProjectEntries, ProjectEntry, RecoveredProject, RelayOwner, Tools, shared_entry,
 };
@@ -278,20 +277,19 @@ struct Meta {
     created_at: Option<String>,
 }
 
-fn metadata_in(
-    root: &Path,
-    scope: &Folder<'_>,
-    ids: &SessionRule,
-) -> Result<Vec<(PathBuf, Meta)>, ErrorBody> {
+fn metadata_in(root: &Path, scope: &Folder<'_>) -> Result<Vec<(PathBuf, Meta)>, ErrorBody> {
     let mut result = Vec::new();
     let sessions = root.join("sessions");
     for bucket in directory_entries(&sessions, |name| {
         name.len() == 16 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
     })? {
         for session in directory_entries(&bucket, |name| {
-            ids.canonical_id(name).as_deref() == Some(name) && scope.includes_id(name)
+            session::session_id(name).as_deref() == Some(name) && scope.includes_id(name)
         })? {
-            let Some(meta): Option<Meta> = read_metadata(&session.join("session.json"))? else {
+            // The file may be incomplete while Kiro is writing it.
+            let meta = read_metadata_bytes(&session.join("session.json"), 1024 * 1024)?
+                .and_then(|bytes| serde_json::from_slice::<Meta>(&bytes).ok());
+            let Some(meta) = meta else {
                 continue;
             };
             if session.file_name().and_then(|name| name.to_str()) == Some(meta.id.as_str())
@@ -305,12 +303,8 @@ fn metadata_in(
     Ok(result)
 }
 
-fn profile(
-    root: &Path,
-    scope: &Folder<'_>,
-    ids: &SessionRule,
-) -> Result<Option<String>, ErrorBody> {
-    for (_, meta) in metadata_in(root, scope, ids)? {
+fn profile(root: &Path, scope: &Folder<'_>) -> Result<Option<String>, ErrorBody> {
+    for (_, meta) in metadata_in(root, scope)? {
         if let Some(mode) = meta.agent_mode {
             return Ok(Some(mode));
         }
@@ -319,10 +313,10 @@ fn profile(
 }
 
 /// Looks up the profile associated with a saved Kiro session in this folder.
-fn saved_profile(rule: &Profile, folder: &Path, environment: &Env, id: &str) -> Option<String> {
+fn saved_profile(folder: &Path, environment: &Env, id: &str) -> Option<String> {
     let home = home_folder_in(environment).map(|home| folder.join(home));
     let root = config_dir(home.as_deref(), environment)?;
-    profile(&root, &Folder::new(folder, Some(id)), &rule.session)
+    profile(&root, &Folder::new(folder, Some(id)))
         .ok()
         .flatten()
 }

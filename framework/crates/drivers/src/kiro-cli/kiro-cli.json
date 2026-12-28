@@ -72,11 +72,8 @@
 	},
 	"tools": { "entry_args": ["--agent", "facade"] },
 	"session": {
-		"capture": "session_start",
-		"id": [{ "prefixed_uuid": "sess_" }],
 		"resume": ["--resume-id", "${session_id}"],
-		"options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"],
-		"prompt": { "words": "all" }
+		"options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"]
 	},
 	"typing": {},
 	"reading": {

@@ -8,8 +8,7 @@ use facade_base::files::{folder_key, real_path};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::history::{
-    Folder, History, SavedSession, directory_entries, file_url, first_text, latest,
-    read_transcript, title, uuid,
+    Folder, History, SavedSession, directory_entries, file_url, read_transcript, title, uuid,
 };
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
@@ -188,11 +187,28 @@ fn resolve_dir(value: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> 
     Some(cwd.join(value))
 }
 
+/// Returns the last string value of `field` in records of type `kind`.
+fn latest<'a>(records: &'a [Value], kind: &str, field: &str) -> Option<&'a str> {
+    (records.iter().rev())
+        .filter(|record| record["type"] == kind)
+        .find_map(|record| record[field].as_str())
+}
+
 fn first_prompt(lines: &[Value]) -> Option<&str> {
     lines
         .iter()
         .filter(|line| line["type"] == "message" && line["message"]["role"] == "user")
         .find_map(|line| first_text(&line["message"]["content"]))
+}
+
+/// Returns the first nonblank text in the message's `content`, either the string itself or one of
+/// its text parts.
+fn first_text(content: &Value) -> Option<&str> {
+    let filled = |text: &&str| !text.trim().is_empty();
+    let parts = content.as_array().into_iter().flatten();
+    let mut texts =
+        (parts.filter(|part| part["type"] == "text")).filter_map(|part| part["text"].as_str());
+    (content.as_str().filter(filled)).or_else(|| texts.find(filled))
 }
 
 fn valid_profile(name: &str) -> bool {
@@ -279,7 +295,31 @@ fn hashed_name(kind: &str, folder: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    use super::first_text;
     use crate::test_support::replays;
+
+    /// The first text is the nonblank `content` string or the first nonblank text part.
+    #[test]
+    fn the_first_text_of_a_message_is_not_blank() {
+        let part = |kind: &str, text: &str| json!({ "type": kind, "text": text });
+        let parts = [
+            part("image", "x"),
+            part("text", " "),
+            part("text", "b"),
+            part("text", "c"),
+        ];
+        for (content, first) in [
+            (json!("a prompt"), Some("a prompt")),
+            (json!("  "), None),
+            (json!(parts), Some("b")),
+            (json!([]), None),
+            (json!(null), None),
+        ] {
+            assert_eq!(first_text(&content), first, "{content}");
+        }
+    }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

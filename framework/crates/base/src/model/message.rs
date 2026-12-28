@@ -8,8 +8,8 @@ use super::terminal::first_control;
 
 /// The most characters (Unicode code points) a message carries.
 pub const MAX_MESSAGE_CHARS: usize = 8000;
-/// The most lines a message carries, whoever receives it: the most the slowest CLI to take a paste,
-/// Antigravity, takes within a delivery.
+/// The line limit for all messages, regardless of the recipient. It is the largest number of lines
+/// every CLI can accept within the delivery deadline.
 pub const MAX_MESSAGE_LINES: usize = 540;
 /// The default and maximum page sizes for inbox reads.
 pub const DEFAULT_MESSAGES: u16 = 100;

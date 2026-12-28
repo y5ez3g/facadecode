@@ -47,25 +47,12 @@
 				"--enable-shell-tool"
 			],
 			"attached": ["-w"],
-			"config": {
-				"options": ["-c", "--config"],
-				"reserved": [
-					"mcpServers.facade",
-					"model",
-					"reasoning_effort",
-					"model_reasoning_efforts"
-				]
-			},
 			"clusters": ["-c", "-w"]
 		},
 		"choices": {
 			"model": ["--model", "${value}"],
 			"effort": ["--effort", "${value}"],
-			"spelling": {
-				"model": ["--model"],
-				"effort": ["--reasoning-effort", "--effort"],
-				"config": { "model": "model", "effort": "reasoning_effort" }
-			}
+			"spelling": { "model": ["--model"], "effort": ["--reasoning-effort", "--effort"] }
 		},
 		"yolo": {
 			"work": { "args": ["--disable-approval", "--disable-sandbox"] },
@@ -94,11 +81,9 @@
 	},
 	"tools": { "managed_instructions_from_hook": true },
 	"session": {
-		"capture": "session_start",
 		"resume": ["resume", "${session_id}"],
 		"options": ["--last", "--continue"],
-		"subcommands": ["resume"],
-		"prompt": { "words": "all" }
+		"subcommands": ["resume"]
 	},
 	"typing": {
 		"enter_ms": 120,

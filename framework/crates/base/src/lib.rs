@@ -51,9 +51,9 @@ pub mod install {
         upgrade_command,
     };
     pub use crate::platform::install::{
-        HeldPrograms, LegacyStatus, LegacyUpgrade, check_this_build, install_this_build,
-        is_copied_relay, launcher, point_launchers_at, refuse_over_release, run_in_selected_home,
-        select_for_takeover, select_if_idle, selected_build, stage_for_takeover,
+        HeldPrograms, LegacyStatus, LegacyUpgrade, check_this_build, install_this_build, launcher,
+        point_launchers_at, refuse_over_release, run_in_selected_home, select_for_takeover,
+        select_if_idle, selected_build, stage_for_takeover,
     };
 
     /// Keeps the pre-rename launcher paths working after a successful install or upgrade.

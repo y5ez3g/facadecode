@@ -5,15 +5,26 @@ use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::arguments::path_argument;
 use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::interface::mcp::{MCP_CONFIG, command_entry, mcp_config};
+use facade_kernel::interface::mcp::{SERVER, env_object};
+use serde_json::json;
 
 use super::Driver;
 
 const HOOK: &str = "FAKECLI_SESSION_HOOK";
 
+/// The name of the file this run passes to `--mcp-config`.
+const MCP_CONFIG: &str = "mcp.json";
+
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        let config = plan.give_tools(run, |relay| Ok(mcp_config(command_entry(&relay.entry()))));
+        let config = plan.give_tools(run, |relay| {
+            let entry = relay.entry();
+            let server = json!({
+                "command": entry.program, "args": entry.args, "env": env_object(&entry),
+            });
+            let config = json!({ "mcpServers": { SERVER: server } });
+            Ok((MCP_CONFIG.into(), format!("{config:#}\n")))
+        });
         if let Some(config) = config {
             plan.args.tools = vec![
                 "--mcp-config".into(),

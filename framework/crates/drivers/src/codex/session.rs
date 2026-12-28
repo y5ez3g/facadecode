@@ -6,9 +6,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
+use facade_base::system::env_var;
 use facade_kernel::interface::history::{
-    self, Folder, History, SavedSession, columns, directory_entries, integer, read_database,
-    saved_file, store_error, text, title, unix_time, uuid,
+    self, Folder, History, SavedSession, columns, directory_entries, integer, metadata,
+    read_database, store_error, text, title, unix_time, uuid,
 };
 use facade_kernel::interface::session::Session;
 use serde_json::Value;
@@ -17,7 +18,12 @@ use super::Driver;
 
 impl Session for Driver {
     fn history(&self, history: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-        history.under(history.configured("CODEX_HOME", ".codex"), list)
+        let named = env_var(history.environment, "CODEX_HOME").filter(|dir| !dir.is_empty());
+        let root = match named {
+            Some(dir) => Some(history.scope.selected.join(dir)),
+            None => history.home.map(|home| home.join(".codex")),
+        };
+        history.under(root, list)
     }
 
     fn read_reported(
@@ -57,6 +63,11 @@ fn conversation(path: &Path, scope: &Folder<'_>) -> Result<Option<SavedSession>,
         return Ok(Some(session));
     }
     read_rollout(path, scope, &indexed)
+}
+
+/// Whether `path` is absolute and names a regular file.
+fn saved_file(path: &Path) -> Result<bool, ErrorBody> {
+    Ok(path.is_absolute() && metadata(path)?.is_some_and(|meta| meta.is_file()))
 }
 
 fn rollout_name(name: &str) -> bool {

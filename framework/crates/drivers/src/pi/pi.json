@@ -94,10 +94,8 @@
 	},
 	"tools": { "managed_instructions_from_hook": true },
 	"session": {
-		"capture": "session_start",
 		"resume": ["--session", "${session_id}"],
-		"options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"],
-		"prompt": { "words": "all" }
+		"options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"]
 	},
 	"typing": {},
 	"reading": {

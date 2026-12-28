@@ -48,7 +48,7 @@ pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
         "program": { "name": cli },
         "launch": { "arguments": { "reserved": [] } },
         "tools": {},
-        "session": { "capture": "none" },
+        "session": {},
         "typing": {},
         "reading": {},
     });

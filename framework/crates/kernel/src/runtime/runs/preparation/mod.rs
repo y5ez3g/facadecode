@@ -148,11 +148,12 @@ impl Preparation {
         let mut files = RunFiles::new(&self.folders, id);
         let facade = self.held.facade_launcher();
         let session_file = folder::session_file(files.path());
-        let captures = request.session.is_some() || cli_session::captures_on_start(cli);
+        let captures = request.session.is_some() || cli.profile().session.resume.is_some();
         let credential = run_credential();
         let mcp = self.held.facade_mcp();
         let run = Run {
             cli,
+            program: &found.command,
             words: &found.words,
             resume: request.session,
             origin: request.origin,
@@ -184,9 +185,7 @@ impl Preparation {
         if let GivenTools::NotGiven(why) = &composed.tools {
             notes.push(folder::without_tools(&redacted(why, &credential)));
         }
-        // The command found stands in for the program that the rule names.
-        let launch = found.started_with(composed.command.into_iter().skip(1));
-        launch::check(cli, &launch, &env, composed.scoped_effort, request.origin)?;
+        let launch = LaunchCommand::from_words(composed.command, found.folder.clone());
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
         // new session Facade picked for a CLI that takes one.
         let session = match request.session {
@@ -442,6 +441,8 @@ fn new_credential() -> String {
 #[cfg(test)]
 mod tests {
     use facade_kernel::interface::Catalog;
+    use facade_kernel::interface::hooks::save_session;
+    use facade_kernel::interface::session::{Reported, SessionChange};
 
     use super::*;
 
@@ -592,11 +593,11 @@ mod tests {
     }
 
     /// For a CLI defined by a rule file alone, the resume command must pass back the session ID
-    /// that Facade Framework chose and recorded at launch.
+    /// that Facade Framework chose and recorded at launch. This requirement applies once the CLI has
+    /// saved the session.
     #[test]
     fn a_cli_defined_by_a_rule_file_alone_gets_its_recorded_session_back() {
         let more = serde_json::json!({ "session": {
-            "capture": "launch",
             "new": ["--session", "${session_id}"],
             "resume": ["--resume", "${session_id}"],
         } });
@@ -615,6 +616,14 @@ mod tests {
         };
         assert_eq!(first.launch.args, ["--session", session.as_str()]);
 
+        let transcript = home.join("transcript");
+        std::fs::write(&transcript, "").unwrap();
+        let saved = SessionChange::Set(Reported {
+            id: session.clone(),
+            saved_in: Some(transcript),
+        });
+        let cli = plain.get("plain").unwrap().unwrap();
+        save_session(cli, report.parent().unwrap(), &saved).unwrap();
         let mut resume = launch();
         resume.session = Some(&session);
         let last_command = first.launch_command.as_deref();

@@ -189,11 +189,12 @@ fn words(text: &str, cases: bool) -> Vec<String> {
         .collect()
 }
 
-/// The long options that the CLIs' rule files hold, as string literals.
+/// The long options that the CLIs' rule files hold, as string literals. `--` marks the end of the
+/// option list and does not count as an option.
 fn cli_options() -> HashSet<String> {
     fn add(value: &serde_json::Value, options: &mut HashSet<String>) {
         match value {
-            serde_json::Value::String(text) if text.starts_with("--") => {
+            serde_json::Value::String(text) if text.starts_with("--") && text != "--" => {
                 let option = text.split('=').next().unwrap();
                 options.insert(format!("{option:?}"));
             }
@@ -382,24 +383,12 @@ const SHARED: &[(&str, &str)] = &[
         "the argument reader takes long options after one dash",
     ),
     (
-        "launch.choices.spelling.config.values",
-        "a chosen effort is spelled as the CLI takes it",
-    ),
-    (
         "launch.env.variables[].conditional",
         "a run sets the value where its tools need it",
     ),
     (
         "launch.env.variables[].set",
         "every start and resume sets the value",
-    ),
-    (
-        "launch.env.variables[].startup",
-        "a start that answers for the person sets it; none does by default",
-    ),
-    (
-        "launch.env.variables[].work",
-        "a run with YOLO on sets it; none does by default",
     ),
     (
         "launch.notes.argument_tail",
@@ -430,10 +419,6 @@ const SHARED: &[(&str, &str)] = &[
         "launch notes say what the tools' settings added",
     ),
     (
-        "launch.windows.folder_case",
-        "a folder is written as the CLI compares it",
-    ),
-    (
         "program.home_paths",
         "the program is looked for in the home folder too",
     ),
@@ -445,18 +430,6 @@ const SHARED: &[(&str, &str)] = &[
     (
         "reading.windows.narrow_selector",
         "the screen takes a width the CLI draws (TERM-45)",
-    ),
-    (
-        "session.id[].prefixed_uuid",
-        "a session ID is checked against its form",
-    ),
-    (
-        "session.id[].prefixed_word",
-        "a session ID is checked against its form",
-    ),
-    (
-        "session.needs_id",
-        "a start may hold the option only with a session ID (LIFE-48)",
     ),
     (
         "session.new",

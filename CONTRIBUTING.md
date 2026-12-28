@@ -74,9 +74,9 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
 1. Add `<cli>.json`. The [CLI rule format](docs/framework/spec/interfaces/cli-rule-format.md) describes the file. Start
    it with `"format": 1`, then add `catalog`, `program`, `launch`, `tools`, `session`, `typing` and `reading` in that
    order. All seven sections are required. Use the file stem for `catalog.cli`. Choose unique values for `catalog.order`
-   and `program.name`. Use `"capture": "none"` if the CLI supplies no session. Use the optional final section, `own`,
-   for values that only the driver's Rust code reads. Define its fields in the `Driver` struct, as
-   [Codex](framework/crates/drivers/src/codex/mod.rs) does. Omit `own` if there are no such fields.
+   and `program.name`. Use the optional final section, `own`, for values that only the driver's Rust code reads. Define
+   its fields in the `Driver` struct, as [Codex](framework/crates/drivers/src/codex/mod.rs) does. Omit `own` if there
+   are no such fields.
 2. Add `mod.rs` alongside `<cli>.json`. The build fails without `mod.rs`. Add other Rust files as needed for behavior
    the rule file cannot describe. Use the test CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
    [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates.
@@ -93,8 +93,10 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
        belong to the run.
      - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient.
    - In `launch.rs`, implement `Launch` for `Driver`. `Launch::prepare` configures tools, merges settings and sets up
-     session reporting.
-   - In `session.rs`, implement `Session` for `Driver`. `Session::history` reads the CLI's saved sessions.
+     session reporting. Implement `Launch::setting` if a configuration override can select the model or reasoning
+     effort.
+   - In `session.rs`, implement `Session` for `Driver`. `Session::history` reads the CLI's saved sessions. Implement
+     `Session::canonical_id` if the CLI's session IDs are not UUIDs.
    - Keep code shared by `launch.rs` and `session.rs` in `mod.rs`. Neither module may depend on the other.
    - Keep all Rust files directly in the CLI's folder. Start each file with a
      `//!` comment describing its purpose. Keep tests for the CLI's native formats in the files they test.

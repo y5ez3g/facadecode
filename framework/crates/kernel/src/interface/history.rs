@@ -15,13 +15,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use facade_base::files::{folder_key, immutable_uri, real_path};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::terminal::display_line;
-use facade_base::system::{SYSTEM, System, env_var};
+use facade_base::system::{SYSTEM, System};
 use memchr::memmem::Finder;
 use rusqlite::{Connection, OpenFlags, Row};
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::interface::config::data_folder;
 use crate::interface::{Env, Profile};
 
 /// Size in bytes of the window at the start of a transcript. It covers the instructions and
@@ -121,19 +119,6 @@ pub struct History<'a> {
 }
 
 impl History<'_> {
-    /// The folder the variable `name` names, or `default` in the home folder.
-    pub fn configured(&self, name: &str, default: &str) -> Option<PathBuf> {
-        env_var(self.environment, name)
-            .filter(|value| !value.is_empty())
-            .map(|value| self.scope.selected.join(value))
-            .or_else(|| self.home.map(|home| home.join(default)))
-    }
-
-    /// The folder for programs' data, as the XDG base directories name it.
-    pub fn data(&self) -> Option<PathBuf> {
-        data_folder(self.environment, self.scope.selected)
-    }
-
     /// What `read` finds under `root`, or nothing without a root.
     pub fn under(
         &self,
@@ -147,11 +132,6 @@ impl History<'_> {
 /// Reads metadata if the path exists.
 pub fn metadata(path: &Path) -> Result<Option<Metadata>, ErrorBody> {
     if_present(path, fs::metadata(path))
-}
-
-/// Checks whether an absolute path names a regular file.
-pub fn saved_file(path: &Path) -> Result<bool, ErrorBody> {
-    Ok(path.is_absolute() && metadata(path)?.is_some_and(|meta| meta.is_file()))
 }
 
 /// Treats a missing path as absent and reports other I/O errors.
@@ -191,33 +171,6 @@ pub fn directory_entries(
     Ok(paths)
 }
 
-/// Finds directories whose names encode one of the paths for the selected folder.
-pub fn stores_at(
-    scope: &Folder,
-    root: &Path,
-    encode: impl Fn(&Path) -> String,
-) -> Result<Vec<PathBuf>, ErrorBody> {
-    let names: Vec<_> = scope
-        .forms()
-        .map(|form| folder_key(Path::new(&encode(form))))
-        .collect();
-    directory_entries(root, |name| {
-        let key = folder_key(Path::new(name));
-        names.contains(&key)
-    })
-}
-
-/// Reads a JSON value if the file exists and parses successfully.
-pub fn json_file(path: &Path) -> Result<Option<Value>, ErrorBody> {
-    Ok(if_present(path, fs::read(path))?.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
-}
-
-/// Reads a small native metadata sidecar, which may be between writes during an active session.
-pub fn read_metadata<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, ErrorBody> {
-    Ok(read_metadata_bytes(path, 1024 * 1024)?
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok()))
-}
-
 /// Returns the contents of a regular file only if it fits within the byte limit.
 pub fn read_metadata_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, ErrorBody> {
     let Some((file, _)) = open_regular(path)? else {
@@ -228,27 +181,6 @@ pub fn read_metadata_bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, E
         .read_to_end(&mut bytes)
         .map_err(|error| store_error(path, error))?;
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
-}
-
-/// Collects sessions from rows accepted by the driver.
-pub fn read_index(
-    path: &Path,
-    query: impl FnOnce(&Connection) -> rusqlite::Result<Option<String>>,
-    mut session: impl FnMut(&Row<'_>) -> Result<Option<SavedSession>, ErrorBody>,
-) -> Result<Vec<SavedSession>, ErrorBody> {
-    Ok(read_database(path, |db| {
-        let error = |error| store_error(path, error);
-        let mut result = Vec::new();
-        if let Some(query) = query(db).map_err(error)? {
-            let mut statement = db.prepare(&query).map_err(error)?;
-            let mut rows = statement.query([]).map_err(error)?;
-            while let Some(row) = rows.next().map_err(error)? {
-                result.extend(session(row)?);
-            }
-        }
-        Ok(result)
-    })?
-    .unwrap_or_default())
 }
 
 /// Reads a CLI's SQLite index without writing to its database, or gives None where there is none. A
@@ -354,33 +286,6 @@ pub fn read_transcript(path: &Path, tail: bool) -> Result<Option<Transcript>, Er
     read_windows(file, &meta, tail)
         .map(Some)
         .map_err(|error| store_error(path, error))
-}
-
-/// Finds the most recent string field in records of the requested type.
-pub fn latest<'a>(lines: &'a [Value], kind: &str, field: &str) -> Option<&'a str> {
-    lines
-        .iter()
-        .rev()
-        .filter(|line| line["type"] == kind)
-        .find_map(|line| line[field].as_str())
-}
-
-/// Extracts prompt text and skips empty or markup-prefixed content.
-pub fn prompt_text(content: &Value) -> Option<&str> {
-    content
-        .as_str()
-        .or_else(|| text_parts(content).next())
-        .filter(|text| !text.trim().is_empty() && !text.trim_start().starts_with('<'))
-}
-
-/// The first text of a message's content that is not blank: the content itself, or one of its text
-/// parts.
-pub fn first_text(content: &Value) -> Option<&str> {
-    let nonempty = |text: &&str| !text.trim().is_empty();
-    content
-        .as_str()
-        .filter(nonempty)
-        .or_else(|| text_parts(content).find(nonempty))
 }
 
 /// Uses the first line of the saved name if it can be displayed, otherwise the first line of the
@@ -510,17 +415,9 @@ fn records<'a>(lines: impl Iterator<Item = &'a [u8]>) -> Vec<Value> {
         .collect()
 }
 
-/// Iterates over the text parts of a multipart message.
-fn text_parts(content: &Value) -> impl Iterator<Item = &str> {
-    (content.as_array().into_iter().flatten())
-        .filter(|part| part["type"] == "text")
-        .filter_map(|part| part["text"].as_str())
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use serde_json::json;
 
     use super::*;
 
@@ -537,6 +434,11 @@ mod tests {
         let other_records = br#"{"type":"assistant","customTitle":"custom-title"}
 {"type":"custom-title","customTitle":"Incomplete
 "#;
+        fn title(records: &[Value]) -> Option<&str> {
+            let mut titles =
+                (records.iter().rev()).filter(|record| record["type"] == "custom-title");
+            titles.find_map(|record| record["customTitle"].as_str())
+        }
         for (middle, expected) in [
             (
                 br#"{"type":"custom-title","customTitle":"Literal title"}"#.as_slice(),
@@ -556,39 +458,17 @@ mod tests {
             .concat();
             fs::write(&path, &data).unwrap();
             let log = read_transcript(&path, true).unwrap().unwrap();
-            assert!(latest(&log.head, "custom-title", "customTitle").is_none());
-            assert!(latest(log.tail(), "custom-title", "customTitle").is_none());
+            assert_eq!(title(&log.head), None);
+            assert_eq!(title(log.tail()), None);
             let range = log.middle.start as usize..log.middle.end as usize;
             let unfiltered = records(data[range].split(|&byte| byte == b'\n'));
-            assert_eq!(latest(&unfiltered, "custom-title", "customTitle"), expected);
+            assert_eq!(title(&unfiltered), expected);
             assert_eq!(
                 log.latest_middle(&path, "custom-title", "customTitle")
                     .unwrap()
                     .as_deref(),
                 expected,
             );
-        }
-    }
-
-    #[test]
-    fn the_first_text_of_a_message_is_not_blank() {
-        let text = |kind: &str, text: &str| json!({ "type": kind, "text": text });
-        for (content, first) in [
-            (json!("a prompt"), Some("a prompt")),
-            (json!("  "), None),
-            (
-                json!([
-                    text("image", "x"),
-                    text("text", " "),
-                    text("text", "b"),
-                    text("text", "c")
-                ]),
-                Some("b"),
-            ),
-            (json!([]), None),
-            (json!(null), None),
-        ] {
-            assert_eq!(first_text(&content), first, "{content}");
         }
     }
 }

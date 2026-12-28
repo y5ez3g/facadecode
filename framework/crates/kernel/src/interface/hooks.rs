@@ -61,8 +61,8 @@ pub fn session_start(hook: &Hook<'_>) -> HookOutcome {
 
 /// Updates the session file in the run folder `run`. The caller must verify the folder first.
 /// `Clear` clears the recorded session. `Set` records the session with its ID in canonical form.
-/// The file stays unchanged on `Ignore`, a write error or an ID that matches none of the formats in
-/// `session.id`.
+/// The file stays unchanged if the change is `Ignore`, the write fails or the driver does not
+/// recognize the session ID.
 pub fn save_session(cli: &Cli, run: &Path, change: &SessionChange) -> io::Result<()> {
     let session = match change {
         SessionChange::Ignore => return Ok(()),
@@ -244,24 +244,33 @@ mod tests {
     impl Reading for Titled {}
 
     impl Session for Titled {
+        fn canonical_id(&self, text: &str) -> Option<String> {
+            text.starts_with("w_").then(|| text.to_owned())
+        }
+
         fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
             Ok(Vec::new())
         }
+    }
+
+    /// Builds a catalog with two CLIs. `plain` uses the default driver and `titled` uses the test
+    /// driver.
+    fn plain_and_titled() -> Catalog {
+        let plain = profile_json("plain", &json!({})).to_string().leak();
+        let more = json!({ "catalog": { "order": 2 } });
+        let titled = profile_json("titled", &more).to_string().leak();
+        let registered = vec![
+            rule_only("plain", plain),
+            Registration::new::<Titled>("titled", titled),
+        ];
+        Catalog::new(registered.leak())
     }
 
     /// Checks that a hook naming a CLI uses only that CLI's driver to interpret the event and only
     /// that CLI's rules to validate the session ID (START-17).
     #[test]
     fn start_17_a_hook_that_names_its_cli_goes_by_that_cli_s_rule() {
-        let more = json!({ "catalog": { "order": 2 },
-            "session": { "id": [{ "prefixed_word": "w_" }] } });
-        let titled = profile_json("titled", &more).to_string().leak();
-        let plain = profile_json("plain", &json!({})).to_string().leak();
-        let registered = vec![
-            rule_only("plain", plain),
-            Registration::new::<Titled>("titled", titled),
-        ];
-        let catalog = Catalog::new(registered.leak());
+        let catalog = plain_and_titled();
         let [plain, titled] = ["plain", "titled"].map(|cli| catalog.get(cli).unwrap().unwrap());
         assert_eq!(outcome(plain, "title", "w_7aB"), HookOutcome::default());
         let change = outcome(titled, "title", "w_7aB").session;
@@ -365,10 +374,8 @@ mod tests {
     /// file unchanged. Clearing the session empties the file.
     #[test]
     fn a_session_is_recorded_in_its_cli_s_own_forms() {
-        let words = json!({ "catalog": { "order": 2 },
-            "session": { "id": [{ "prefixed_word": "w_" }] } });
-        let catalog = catalog(&[("uuids", json!({})), ("words", words)]);
-        let [uuids, words] = ["uuids", "words"].map(|cli| catalog.get(cli).unwrap().unwrap());
+        let catalog = plain_and_titled();
+        let [plain, titled] = ["plain", "titled"].map(|cli| catalog.get(cli).unwrap().unwrap());
         let run = TestFolder::new("hook-session-forms");
         let file = run.join(SESSION_FILE);
         let transcript = match SYSTEM {
@@ -385,15 +392,15 @@ mod tests {
             std::fs::read_to_string(&file).unwrap()
         };
         assert_eq!(
-            recorded(uuids, &ID.to_uppercase()),
+            recorded(plain, &ID.to_uppercase()),
             format!("{ID}\n{transcript}\n")
         );
-        assert_eq!(recorded(words, "w_7aB"), format!("w_7aB\n{transcript}\n"));
-        assert_eq!(recorded(words, ID), "before");
-        assert_eq!(recorded(uuids, "w_7aB"), "before");
-        save_session(uuids, &run, &SessionChange::Ignore).unwrap();
+        assert_eq!(recorded(titled, "w_7aB"), format!("w_7aB\n{transcript}\n"));
+        assert_eq!(recorded(titled, ID), "before");
+        assert_eq!(recorded(plain, "w_7aB"), "before");
+        save_session(plain, &run, &SessionChange::Ignore).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
-        save_session(uuids, &run, &SessionChange::Clear).unwrap();
+        save_session(plain, &run, &SessionChange::Clear).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
     }
 }
