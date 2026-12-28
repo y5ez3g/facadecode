@@ -47,9 +47,7 @@ use facade_kernel::runtime::{
 use tokio::sync::{OnceCell, broadcast};
 
 use crate::control::{Control, launch};
-use crate::records::{
-    AgentHandle, AgentRecord, Work, WorkGuard, api, catalog, cli_if_valid, handed_over_cleanly, log,
-};
+use crate::records::{AgentHandle, AgentRecord, Work, WorkGuard, api, catalog, cli_if_valid, log};
 
 /// The wait before an exit that could not be saved is saved again, doubled each time up to the
 /// longest.
@@ -116,6 +114,7 @@ impl Control {
         recovery: Recovery,
         records: Vec<AgentRecord>,
         agent_ids: &HashSet<String>,
+        end: DaemonEnd,
         progress: &RecoveryProgress,
     ) -> anyhow::Result<(Vec<RecoveredAgent>, KeeperReports)> {
         let known = KnownAgents {
@@ -124,11 +123,6 @@ impl Control {
                 .filter(|id| self.records.is_unreadable(id))
                 .cloned()
                 .collect(),
-        };
-        let end = if handed_over_cleanly() {
-            DaemonEnd::Clean
-        } else {
-            DaemonEnd::Unclean
         };
         let mut records: HashMap<String, AgentRecord> = records
             .into_iter()

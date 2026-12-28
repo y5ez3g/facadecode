@@ -353,7 +353,7 @@ Then update the rule table here; a removed rule keeps its ID retired.
    Pi and Qoder recordings; for the other CLIs the Per CLI table says "Not recorded". Option: add recordings.
 8. **Output a crashed daemon read but did not log** is gone without a marker (inferred from
    `framework/crates/kernel/src/runtime/agent/mod.rs` `ScreenStart::Recovered` and
-   `framework/crates/daemon/src/records/lifecycle/takeover.rs` `take_clean_end()`); the CLI's next repaint restores the
+   `framework/crates/base/src/bootstrap/start/mod.rs` `take_clean_end()`); the CLI's next repaint restores the
    screen but not scrollback in that gap. Options: accept; log a gap marker.
 11. **Rules without a covering test:** TERM-9, TERM-18, TERM-19, TERM-21, TERM-23, TERM-30 and TERM-42. The host
     color restoration in TERM-43 has no test either. Options: add a test for each; accept for rare paths.

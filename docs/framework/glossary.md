@@ -394,7 +394,7 @@ stay.
 | start, not launch | `service::launch`, `Supervisor::launch`, `launch_with_settings` |
 | send, not post | `Messages::post`, `Posted` |
 | folder, not dir | `socket_dir` |
-| take over or drain, not hand over | `hand_over` (takeover), `handed_over_cleanly` |
+| take over or drain, not hand over | `hand_over` (takeover) |
 | ended, not gone | `daemon_gone` (keeper) |
 | response or reply, not answer | `TypingAnswer`, `StartAnswer`, `hello_answer`, `closing_answered`, `answer_to`, `settled_answer` |
 | scrollback, not history | `HistoryKeeper` (screen) |

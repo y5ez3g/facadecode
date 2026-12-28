@@ -685,7 +685,7 @@ impl Control {
         let id = agent.id().to_string();
         let drained = agent.runs()?.wait_drained().await?;
         let (store, deleted) = (self.records.store().clone(), id.clone());
-        api::blocking(move || store.delete_listed(&deleted, cause)).await?;
+        api::blocking(move || store.delete(&deleted, Some(cause))).await?;
         pause_for_test("after-record-delete");
         if self.records.unlist(&id).is_some() {
             agent.removed();

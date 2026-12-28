@@ -15,7 +15,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use facade_base::api_v1::daemon::{
     CLOSING_TIMEOUT, DRAIN_TIMEOUT, DaemonUpgradeArgs, DaemonUpgradeResult, QUIET_TIMEOUT,
@@ -28,22 +28,6 @@ use tokio::sync::watch;
 use crate::records::lifecycle::relays::RelayFreeze;
 use crate::records::lifecycle::{Lifecycle, LifecycleActivity};
 use crate::records::{api, log};
-
-/// Whether the daemon before this one handed over cleanly, as its note said.
-static HANDED_OVER_CLEANLY: AtomicBool = AtomicBool::new(false);
-
-/// Takes the clean-end note of the daemon before, if it left one: each screen log is then whole,
-/// so recovery goes on writing it, and what the CLIs wrote meanwhile waits in their terminals.
-pub(crate) fn take_clean_end(framework: &Path) {
-    if facade_base::service::take_clean_end(framework) {
-        HANDED_OVER_CLEANLY.store(true, Ordering::SeqCst);
-    }
-}
-
-/// Whether the daemon before this one handed over cleanly.
-pub(crate) fn handed_over_cleanly() -> bool {
-    HANDED_OVER_CLEANLY.load(Ordering::SeqCst)
-}
 
 /// The refusal of a call that comes while a newer Facade Framework takes over: the request was not executed.
 fn upgrading() -> ErrorBody {

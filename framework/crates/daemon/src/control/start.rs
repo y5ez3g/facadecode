@@ -791,7 +791,7 @@ impl Control {
             Err(error) => {
                 release_name();
                 let (store, removed) = (self.records.store().clone(), id.clone());
-                let _ = api::blocking(move || store.delete(&removed)).await;
+                let _ = api::blocking(move || store.delete(&removed, None)).await;
                 return Err(error);
             }
         };

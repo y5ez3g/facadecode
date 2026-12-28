@@ -32,7 +32,7 @@ use facade_base::service::{self as base_service, Locked, StartupChannel};
 use facade_base::startup::DaemonProgress;
 use facade_base::system::random_uuid;
 use facade_base::test_points::{gate_for_test, pause_for_test};
-use facade_kernel::runtime::Runtime;
+use facade_kernel::runtime::{DaemonEnd, Runtime};
 use tokio::sync::{mpsc, watch};
 
 use crate::access::Access;
@@ -159,7 +159,13 @@ async fn start_and_serve(
     }
     facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
-    crate::records::take_clean_end(&framework);
+    // The clean-end note of the daemon before, if it left one: each screen log is then whole, so
+    // recovery goes on writing it, and what the CLIs wrote meanwhile waits in their terminals.
+    let end = if base_service::take_clean_end(&framework) {
+        DaemonEnd::Clean
+    } else {
+        DaemonEnd::Unclean
+    };
     let held = Arc::new(facade_base::install::install_this_build()?);
     startup.advance("connecting to the keeper")?;
     // As written: the keeper's socket is named after the home's spelling.
@@ -240,7 +246,8 @@ async fn start_and_serve(
         .filter_map(|record| record.prompt)
         .collect::<HashSet<_>>();
     let (recovered, reports) = {
-        let recovering = control.recover(recovery, opened.records, &opened.agent_ids, &progress);
+        let recovering =
+            control.recover(recovery, opened.records, &opened.agent_ids, end, &progress);
         tokio::pin!(recovering);
         let mut count = progress.count();
         let mut updates = tokio::time::interval(Duration::from_millis(250));

@@ -1,5 +1,5 @@
 //! The daemon exits after 30 consecutive idle seconds. Work includes client connections, open
-//! machine sessions, starts, stops, calls, sends, handovers and exits being saved. A running agent,
+//! machine sessions, starts, stops, calls, sends and exits being saved. A running agent,
 //! a listed Guest, the keeper starting or a screen checkpoint being written also keeps it awake.
 //!
 //! The exit is decided under the same lock that accepts work, so work accepted before the decision
@@ -23,7 +23,6 @@ use tokio::time::Instant;
 
 pub(crate) use log_file::{MAX_LOG_LINES, last_lines, log, prune};
 pub(crate) use relays::RelayLink;
-pub(crate) use takeover::{handed_over_cleanly, take_clean_end};
 
 /// The interface the daemon's lifecycle uses to check activity and coordinate shutdown with
 /// `control`.
@@ -63,7 +62,6 @@ pub(crate) enum Work {
     /// An open machine session, on either end, until it closes after its own idle delay.
     MachineSession,
     Start,
-    Handover,
     Stop,
     Call,
     /// A send. A takeover's drain does not wait for it: the store keeps its message for the next
@@ -73,12 +71,11 @@ pub(crate) enum Work {
 }
 
 impl Work {
-    const ALL: [Work; 9] = [
+    const ALL: [Work; 8] = [
         Work::Connection,
         Work::EndedRunRelay,
         Work::MachineSession,
         Work::Start,
-        Work::Handover,
         Work::Stop,
         Work::Call,
         Work::Send,
@@ -190,10 +187,10 @@ impl Lifecycle {
         self.counts.lock().unwrap().of(work)
     }
 
-    /// Waits up to `timeout` for the calls, starts, stops and handovers under way to end, not for
-    /// sends, whose messages the store keeps.
+    /// Waits up to `timeout` for the calls, starts and stops under way to end, not for sends, whose
+    /// messages the store keeps.
     pub(crate) async fn settle(&self, timeout: Duration) {
-        let settling = [Work::Call, Work::Start, Work::Stop, Work::Handover];
+        let settling = [Work::Call, Work::Start, Work::Stop];
         self.wait(timeout, || {
             settling.iter().all(|work| self.count(*work) == 0)
         })

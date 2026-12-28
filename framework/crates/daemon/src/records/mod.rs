@@ -18,8 +18,8 @@ pub(crate) use agents::{
 };
 pub(crate) use catalog::{catalog, cli_if_valid, renews_unsaved_session};
 pub(crate) use lifecycle::{
-    Lifecycle, LifecycleActivity, MAX_LOG_LINES, RelayLink, Work, WorkGuard, handed_over_cleanly,
-    last_lines, log, prune, remove_endpoints_and_exit, take_clean_end,
+    Lifecycle, LifecycleActivity, MAX_LOG_LINES, RelayLink, Work, WorkGuard, last_lines, log,
+    prune, remove_endpoints_and_exit,
 };
 #[cfg(feature = "perf")]
 pub(crate) use store::perf_number;

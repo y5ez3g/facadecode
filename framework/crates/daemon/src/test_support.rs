@@ -11,7 +11,7 @@ use facade_base::model::message::{Delivery, DeliveryStatus, Message, TextWritten
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
 use facade_kernel::runtime::test_support::{start_on, unconnected};
-use facade_kernel::runtime::{DrainedRun, Recovery};
+use facade_kernel::runtime::{DaemonEnd, DrainedRun, Recovery};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -32,7 +32,13 @@ pub(crate) async fn control(folder: &Path) -> Arc<Control> {
     let (control, recovery) = control_of(folder, records, network);
     let progress = RecoveryProgress::start();
     let unreadable = HashSet::new();
-    let recovering = control.recover(recovery, Vec::new(), &unreadable, &progress);
+    let recovering = control.recover(
+        recovery,
+        Vec::new(),
+        &unreadable,
+        DaemonEnd::Unclean,
+        &progress,
+    );
     let (recovered, _reports) = recovering.await.unwrap();
     assert!(recovered.is_empty());
     control

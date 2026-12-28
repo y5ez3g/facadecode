@@ -1860,7 +1860,7 @@ mod tests {
                 .unwrap();
             let number = super::number_of(&kept);
             match went {
-                true => drop(store.delete("a1").unwrap()),
+                true => drop(store.delete("a1", None).unwrap()),
                 false => drop(store.record_exit("a1", &exit, None).unwrap()),
             }
             let reference = owed_number.unwrap();
@@ -1885,8 +1885,8 @@ mod tests {
                 "{caller}"
             );
             assert_eq!(owed(&store, number), None, "{caller}");
-            store.delete("a1").unwrap();
-            store.delete("a2").unwrap();
+            store.delete("a1", None).unwrap();
+            store.delete("a2", None).unwrap();
         }
         let (kept, owed_number) = store
             .insert_with_prompt(&crate::test_support::record("a3"), &prompt(), false, None)
@@ -1993,7 +1993,7 @@ mod tests {
             )
             .unwrap()
             .into_message();
-        store.delete("a1").unwrap();
+        store.delete("a1", None).unwrap();
         assert!(store.message_table().inbox("a1").unwrap().is_empty());
         assert_eq!(numbers(&store.message_table().inbox("a2").unwrap()), ["m2"]);
         store.delete_inbox("a2").unwrap();

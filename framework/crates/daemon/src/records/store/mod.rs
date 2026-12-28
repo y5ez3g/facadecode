@@ -758,21 +758,9 @@ impl Store {
     }
 
     /// Deletes an agent's record and its inbox, in one transaction. The messages it sent stay in
-    /// their recipients' inboxes. Returns the messages deleted. Blocks.
-    pub(crate) fn delete(&self, agent_id: &str) -> anyhow::Result<Vec<Gone>> {
-        self.delete_record(agent_id, None)
-    }
-
-    /// Deletes a listed record and saves why it disappeared for stable Pin lookups.
-    pub(crate) fn delete_listed(
-        &self,
-        agent_id: &str,
-        cause: RemovalCause,
-    ) -> anyhow::Result<Vec<Gone>> {
-        self.delete_record(agent_id, Some(cause))
-    }
-
-    fn delete_record(
+    /// their recipients' inboxes. For a listed agent, `cause` saves why it disappeared, for stable
+    /// Pin lookups. An agent that was never listed has none. Returns the messages deleted. Blocks.
+    pub(crate) fn delete(
         &self,
         agent_id: &str,
         cause: Option<RemovalCause>,
@@ -1345,7 +1333,7 @@ mod tests {
             3,
             "numbers continue after a reopen and skip the uncommitted start"
         );
-        opened.store.delete("a1").unwrap();
+        opened.store.delete("a1", None).unwrap();
         opened.store.record_exit("a1", &exit, None).unwrap();
         assert!(
             Store::open(&framework, &[]).unwrap().records.is_empty(),
@@ -1595,7 +1583,7 @@ mod tests {
                 effort: Some("high".into()),
             })
         );
-        opened.store.delete("a1").unwrap();
+        opened.store.delete("a1", None).unwrap();
         opened.store.record_session("a1", None).unwrap();
         opened
             .store

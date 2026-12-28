@@ -1025,7 +1025,7 @@ mod tests {
         let waiting = self::post(&post, 1, "a2");
         self::post(&post, 2, "a3");
         let mut changes = post.subscribe();
-        post.drop_inbox("a2", store.delete("a2").unwrap());
+        post.drop_inbox("a2", store.delete("a2", None).unwrap());
         assert!(post.message("m1").is_none() && post.message("m2").is_some());
         assert_eq!(changes.try_recv().unwrap(), "a2");
         assert!(
@@ -1190,7 +1190,7 @@ mod tests {
         let (post, store) = messages();
         let mut settled = self::post(&post, 1, "a2");
         let started = Instant::now();
-        post.drop_inbox("a2", store.delete("a2").unwrap());
+        post.drop_inbox("a2", store.delete("a2", None).unwrap());
         post.settle_by_deadline(1, &mut settled, started + Duration::from_secs(29))
             .await;
         assert_eq!(Instant::now(), started);
