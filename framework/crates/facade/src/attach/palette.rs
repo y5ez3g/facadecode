@@ -30,9 +30,16 @@ const LAST_QUERY: &[u8] = b"\x1b[c";
 const RESPONSE_TIME: Duration = Duration::from_secs(1);
 const MAX_VALUE_LEN: usize = 64;
 
+/// Whether Shell can ask the terminal for its colors: a shell's background job may not read it,
+/// and a terminal without escape sequences would print the question.
+pub(super) fn asks_colors() -> bool {
+    facade_base::console::owns_input()
+        && std::env::var("TERM").map_or(cfg!(windows), |term| term != "dumb")
+}
+
 #[derive(Default)]
-pub(crate) struct Probe {
-    pub(crate) colors: TerminalColors,
+pub(super) struct Probe {
+    pub(super) colors: TerminalColors,
     lease: Option<ConsoleLease>,
     reader: Option<ConsoleReader>,
     keys: Vec<u8>,
@@ -40,8 +47,8 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
-    pub(crate) fn read() -> io::Result<Self> {
-        Self::read_queries(QUERIES.len(), crate::asks_colors())
+    pub(super) fn read() -> io::Result<Self> {
+        Self::read_queries(QUERIES.len(), asks_colors())
     }
 
     /// Reads the host colors used for handback of an already running agent's attachment.
@@ -93,7 +100,7 @@ impl Probe {
 
     /// Reads the colors for a launch that leaves the console to the shell. What the person typed
     /// meanwhile goes back to the shell.
-    pub(crate) fn read_colors() -> io::Result<TerminalColors> {
+    pub(super) fn read_colors() -> io::Result<TerminalColors> {
         let mut probe = Self::read_queries(QUERIES.len(), false)?;
         let lease = probe.lease.take();
         let colors = probe.colors;

@@ -1123,7 +1123,7 @@ fn after_enter(delivery: &Delivery) -> Option<&'static str> {
 }
 
 /// Preserves Facade Framework's lookup diagnostic and adds a command where it can help.
-pub(crate) fn about_agent(given: &str, error: anyhow::Error) -> anyhow::Error {
+fn about_agent(given: &str, error: anyhow::Error) -> anyhow::Error {
     let Some(body) = service_error(&error) else {
         return error;
     };
@@ -1221,7 +1221,7 @@ fn machine_of(given: &str) -> &str {
 
 /// The tip with the command that repairs a saved connection: quoted for this system's shell, or,
 /// where a word needs escaping no quoting gives safely, its words one per line.
-pub(crate) fn repair_tip(words: &[String]) -> String {
+fn repair_tip(words: &[String]) -> String {
     match repair_command(words) {
         Ok(command) => format!("Run '{command}'."),
         Err(words) => {
@@ -1297,7 +1297,7 @@ const TIP_LINE: &str = "\n  Tip: ";
 const NOT_EXECUTED: [&str; 2] = ["the request was not executed", "nothing was done"];
 
 /// A service's message without the clause meant for models.
-pub(crate) fn service_words(message: &str) -> String {
+fn service_words(message: &str) -> String {
     message
         .replace("; the request was not executed. ", ". ")
         .split("; ")
@@ -1307,7 +1307,7 @@ pub(crate) fn service_words(message: &str) -> String {
 }
 
 /// What `error` prints: a catalog row, the service's own words, or the error's chain.
-pub(crate) fn words(error: &anyhow::Error) -> String {
+fn words(error: &anyhow::Error) -> String {
     if let Some(problem) = error.downcast_ref::<Problem>() {
         return problem.to_string();
     }

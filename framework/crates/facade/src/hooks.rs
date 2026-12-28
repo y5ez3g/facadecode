@@ -29,6 +29,7 @@
 //! it names. Hooks of runs that earlier versions started name none and go by every CLI's rule. The
 //! session hooks skip background jobs of their session.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -46,7 +47,7 @@ use facade_kernel::interface::launch::INSTRUCTIONS_FILE;
 use facade_kernel::interface::session::{SESSION_FILE, SessionChange};
 use serde_json::Value;
 
-use crate::output::print_or_end;
+use crate::output::{print_or_end, println_or_end};
 
 /// The most hook input read.
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
@@ -337,6 +338,28 @@ fn retitle(file: &Path, command: Option<&str>, cli: Option<&str>) {
     }
 }
 
+/// Keeps a CLI running if its managed hook cannot be parsed.
+pub(crate) fn skip(error: &clap::Error) -> ! {
+    let mut words = std::env::args_os().skip(2);
+    let event = words.next();
+    let cli = words.next();
+    facade_base::log::write(
+        "facade",
+        "warn",
+        &format!("ignored a hook this build cannot use: {:?}", error.kind()),
+    );
+    if event.as_deref().is_some_and(|word| word == "instructions")
+        && let Some(output) = cli
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str)
+            .and_then(|cli| Catalog::installed().cli_if_valid(Some(cli)))
+            .and_then(|cli| cli.run_start_output(None, None, |_| None))
+    {
+        println_or_end!("{output}");
+    }
+    std::process::exit(0)
+}
+
 /// The canonical runs root in the selected Facade home.
 fn runs_root() -> Option<PathBuf> {
     paths::framework_folder()
@@ -373,9 +396,16 @@ fn run_folder(file: &Path, name: &str) -> Option<PathBuf> {
     (private_run_folder(&runs, agent)? == folder).then_some(folder)
 }
 
+/// Returns the hook's environment variables whose names and values are valid UTF-8.
+fn own_environment() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
 /// Applies the hook's session change in `folder`. A write failure must not interrupt the CLI.
 fn save_session(rules: HookRules, folder: &Path, change: &SessionChange) {
-    let env = || crate::launch_environment().0;
+    let env = || own_environment();
     let _ = facade_kernel::interface::hooks::save_session(rules, folder, change, env);
 }
 

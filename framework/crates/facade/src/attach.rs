@@ -29,17 +29,17 @@ use facade_base::{base64, clipboard, console, system, test_points};
 use facade_screen::{ParsedOutput, Screen, SelectionView};
 use unicode_width::UnicodeWidthChar;
 
-use crate::Opening;
 use crate::daemon_client::{ConnectFailure, Reconnect};
 use crate::errors::{AgentCommand, agent_failed, agent_label, cause, machine_query_detail};
 use crate::output::{ExitText, agent_address, console_size, single_line};
 
+mod launch;
 mod mouse;
 mod palette;
 
+pub(crate) use launch::{LaunchConsole, Opening, Shown};
 use mouse::{LocalMouseInput, MouseInput, Take, without_reports};
-pub(crate) use palette::Probe;
-use palette::{HostColors, Replies};
+use palette::{HostColors, Probe, Replies, asks_colors};
 
 /// Ctrl-] in plain input, Kitty keyboard encoding, and xterm modifyOtherKeys.
 /// In win32-input-mode, [`is_detach_record`] recognizes a key-down record of its character.
@@ -87,15 +87,16 @@ pub(crate) fn write_console_warning(args: std::fmt::Arguments<'_>) {
 
 /// Shows the agent's terminal until the person detaches or the agent exits or is removed. Whenever
 /// the connection closes, `reconnect` reaches the daemon again and the watch resumes at the
-/// agent's stored reference.
+/// agent's stored reference. `console` holds the terminal settings read during a foreground start or resume. It is
+/// `None` for `facade attach`.
 /// Returns the command's exit code.
 pub(crate) fn attach(
     mut client: DaemonClient,
-    target: AgentTarget,
-    opening: Opening,
-    mut probe: Probe,
+    Shown { target, opening }: Shown,
+    console: Option<LaunchConsole>,
     reconnect: &Reconnect,
 ) -> anyhow::Result<i32> {
+    let mut probe = console.and_then(|console| console.view).unwrap_or_default();
     let mut lease = probe.take_lease();
     // A foreground start or resume already used its connection for a call.
     if !matches!(opening, Opening::Attached) && supports_dedicated_watch(&client) {
@@ -143,7 +144,7 @@ pub(crate) fn attach(
     ));
     input.lock().agent_name.clone_from(&snapshot.name);
     let screen = ScreenWatch { client, watched };
-    if lease.is_none() && matches!(opening, Opening::Attached) && crate::asks_colors() {
+    if lease.is_none() && matches!(opening, Opening::Attached) && asks_colors() {
         probe = Probe::read_named()?;
         lease = probe.take_lease();
     }
@@ -273,7 +274,7 @@ impl Drop for ConsoleModes {
 }
 
 /// Why an attachment ended.
-pub(crate) enum AttachEnd {
+enum AttachEnd {
     Detached,
     AgentExited {
         exit: Option<ProcessExit>,
@@ -298,7 +299,7 @@ impl AttachEnd {
 }
 
 /// The line shown before the first redraw.
-pub(crate) fn opening_line(opening: &Opening, shown: &str) -> String {
+fn opening_line(opening: &Opening, shown: &str) -> String {
     let began = match opening {
         Opening::Started => format!("Started {shown}."),
         Opening::Resumed => format!("Resumed {shown}."),
@@ -311,7 +312,7 @@ pub(crate) fn opening_line(opening: &Opening, shown: &str) -> String {
 }
 
 /// The result shown after restoring the person's terminal.
-pub(crate) fn result_line(end: &AttachEnd, shown: &str, address: &str) -> String {
+fn result_line(end: &AttachEnd, shown: &str, address: &str) -> String {
     match end {
         AttachEnd::Detached => format!("Detached from {shown}. The agent is still running."),
         AttachEnd::AgentExited {
@@ -397,12 +398,12 @@ fn machine_connection_reason(error: &anyhow::Error) -> Option<String> {
 }
 
 /// The final warning when typed input was left waiting or dropped.
-pub(crate) fn unsent_line(unsent: usize) -> Option<String> {
+fn unsent_line(unsent: usize) -> Option<String> {
     (unsent > 0).then(|| format!("Warning: {unsent} bytes of typed input were not sent."))
 }
 
 /// The notice after the first redraw on the restored connection.
-pub(crate) fn reconnected_line(shown: &str, unsent: usize) -> Option<String> {
+fn reconnected_line(shown: &str, unsent: usize) -> Option<String> {
     (unsent > 0).then(|| format!(
         "Reconnected to {shown}.\nWarning: {unsent} bytes typed while disconnected were not sent.\n  Tip: Check the terminal and type the missing input again if needed."
     ))
@@ -2438,7 +2439,6 @@ fn restoration(alternate: bool, cli_title_shown: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use crate::Opening;
     use facade_base::process::ProcessExit;
     use facade_base::sockets::{self, ServerSocket};
     use serde_json::json;

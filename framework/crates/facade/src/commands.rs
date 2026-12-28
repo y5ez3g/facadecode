@@ -26,12 +26,12 @@ use facade_base::model::{
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
+use crate::attach::{LaunchConsole, Opening, Shown, write_console_warning};
 use crate::cli::StartOptions;
 use crate::errors::{self, AgentCommand, Problem};
 use crate::output::{
     ExitText, agent_address, print_or_end, println_or_end, roster_table, single_line,
 };
-use crate::{LaunchConsole, Opening, Shown};
 
 const ROSTER_COLUMNS: [&str; 8] = [
     "Name",
@@ -102,7 +102,7 @@ pub(crate) fn start(
     );
     facade_base::perf_mark!("c4.shell.answer", started.agent.reference.agent_id);
     warn_outside_desktop(&started.agent, started.outside_desktop);
-    if terminal.view.is_some() {
+    if terminal.foreground() {
         return Ok(Some(shown(&started.agent, Opening::Started)));
     }
     println_or_end!("Started {} in the background.", label(&started.agent));
@@ -230,7 +230,7 @@ pub(crate) fn resume(
         .map_err(|error| errors::agent_failed(AgentCommand::Resume, &reference, error))?;
     warn_outside_desktop(&resumed.agent, resumed.outside_desktop);
     let cli = &resumed.agent.cli;
-    if terminal.view.is_some() {
+    if terminal.foreground() {
         let opening = if resumed.from_saved_session == Some(true) {
             Opening::SavedSession { cli: cli.clone() }
         } else {
@@ -764,15 +764,25 @@ fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
     env
 }
 
-/// Pass the shell's environment to the daemon for local launches.
+/// Collects the shell environment for a local launch. Skips variables whose names or values are invalid UTF-8 and
+/// lists them in a warning (SHELL-10).
 fn environment() -> BTreeMap<String, String> {
-    let (mut variables, left_out) = crate::launch_environment();
+    let mut variables = BTreeMap::new();
+    let mut left_out = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        match (name.to_str(), value.to_str()) {
+            (Some(name), Some(value)) => {
+                variables.insert(name.to_owned(), value.to_owned());
+            }
+            _ => left_out.push(name.to_string_lossy().into_owned()),
+        }
+    }
     facade_kernel::interface::environment::leave_runs(
         facade_kernel::interface::catalog::Catalog::installed(),
         &mut variables,
     );
     if !left_out.is_empty() {
-        crate::attach::write_console_warning(format_args!(
+        write_console_warning(format_args!(
             "Warning: Skipped environment variables that are not valid UTF-8: {}",
             left_out.join(", ")
         ));
@@ -780,7 +790,7 @@ fn environment() -> BTreeMap<String, String> {
     variables
 }
 
-pub(crate) fn age(at: &str, now: SystemTime) -> String {
+fn age(at: &str, now: SystemTime) -> String {
     let Some(at) = parse_iso_time(at) else {
         return single_line(at);
     };
@@ -801,7 +811,7 @@ fn kind_words(kind: AgentKind) -> &'static str {
 
 /// The State row. A stopped agent names who asked for the stop where `stopped_by` does, as
 /// "Started by" names who started it (LIFE-15).
-pub(crate) fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
+fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
@@ -870,7 +880,7 @@ fn session_cell(name: Option<&str>) -> String {
     value_or_dash(&name).into()
 }
 
-pub(crate) fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
+fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
     let rows: Vec<_> = agents
         .iter()
         .map(|agent| {
@@ -893,7 +903,7 @@ pub(crate) fn list_text(agents: &[AgentListEntry], now: SystemTime) -> String {
     roster_table(&ROSTER_COLUMNS, &rows)
 }
 
-pub(crate) fn resume_list_text(
+fn resume_list_text(
     items: &[ResumeCandidate],
     machines: &[MachineQuery],
     now: SystemTime,
@@ -930,10 +940,7 @@ pub(crate) fn resume_list_text(
     roster_table(&columns, &rows)
 }
 
-pub(crate) fn inspect_text(
-    inspected: &InspectResult,
-    machine_names: &HashMap<String, String>,
-) -> String {
+fn inspect_text(inspected: &InspectResult, machine_names: &HashMap<String, String>) -> String {
     let agent = &inspected.agent;
     let managed = agent.kind == AgentKind::Managed;
     let running = managed && agent.process == ProcessState::Running;
@@ -1059,7 +1066,7 @@ fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
 }
 
 /// `clis` holds what [`machine_clis`] says for this machine, then for each other one.
-pub(crate) fn status_text(
+fn status_text(
     status: &StatusResult,
     clis: &[String],
     local_id: &str,

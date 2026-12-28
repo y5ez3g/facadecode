@@ -59,7 +59,7 @@ Options
   -h, --help                 Show help"#,
 };
 
-pub(crate) const PAGES: &[Page] = &[
+const PAGES: &[Page] = &[
     Page {
         path: "",
         intro: r#"Run AI coding agents that can collaborate across your machines.

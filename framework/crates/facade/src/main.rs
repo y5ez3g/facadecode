@@ -13,7 +13,6 @@ mod output;
 mod test_support;
 mod upgrade;
 
-use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -22,31 +21,11 @@ use facade_base::address::default_machine_name;
 use facade_base::api_v1::NoArgs;
 use facade_base::api_v1::daemon::{AgentTarget, MachineList, Scope, StopSelection};
 use facade_base::api_v1::daemon_client::DaemonClient;
-use facade_base::model::terminal::DEFAULT_TERMINAL_SIZE;
-use facade_base::model::terminal::TerminalColors;
 
+use attach::{LaunchConsole, Opening, Shown};
 use cli::{Command, MachineAction, ParseError, StartOptions, Target};
 use daemon_client::{connect_or_start, reconnect};
 use output::{print_or_end, println_or_end};
-
-/// How an attachment began, for the line before the agent's screen.
-pub(crate) enum Opening {
-    /// `start` began the agent in this terminal.
-    Started,
-    /// `resume` began a new run of an existing agent.
-    Resumed,
-    /// `resume` started a new agent from a CLI's saved session.
-    SavedSession { cli: String },
-    /// `facade attach`.
-    Attached,
-}
-
-/// An agent that `start` or `resume` began in this terminal, to attach to.
-pub(crate) struct Shown {
-    /// The exact reference to the agent just started or resumed.
-    pub(crate) target: AgentTarget,
-    pub(crate) opening: Opening,
-}
 
 /// Measurement builds count allocations; see `facade_base::perf`.
 #[cfg(feature = "perf")]
@@ -87,7 +66,7 @@ fn main() {
             std::process::exit(2);
         }
         Err(ParseError::Internal(error)) if error.use_stderr() && is_hook_line() => {
-            skip_hook_line(&error);
+            hooks::skip(&error);
         }
         Err(ParseError::Internal(error)) => error.exit(),
     };
@@ -178,50 +157,11 @@ fn dispatch(command: Command, hook_home: Option<hooks::NamedHome>) -> anyhow::Re
     run(command, hook_home.as_ref())
 }
 
-/// Captures the UTF-8 environment and reports names of entries that could not be represented.
-fn launch_environment() -> (BTreeMap<String, String>, Vec<String>) {
-    let mut carried = BTreeMap::new();
-    let mut left_out = Vec::new();
-    for (name, value) in std::env::vars_os() {
-        match (name.to_str(), value.to_str()) {
-            (Some(name), Some(value)) => {
-                carried.insert(name.to_owned(), value.to_owned());
-            }
-            _ => left_out.push(name.to_string_lossy().into_owned()),
-        }
-    }
-    (carried, left_out)
-}
-
 /// Whether this program runs as a CLI's hook: `facade hook …`.
 fn is_hook_line() -> bool {
     std::env::args_os()
         .nth(1)
         .is_some_and(|word| word == "hook")
-}
-
-/// Keeps a CLI running if its managed hook cannot be parsed.
-fn skip_hook_line(error: &clap::Error) -> ! {
-    let mut words = std::env::args_os().skip(2);
-    let event = words.next();
-    let cli = words.next();
-    facade_base::log::write(
-        "facade",
-        "warn",
-        &format!("ignored a hook this build cannot use: {:?}", error.kind()),
-    );
-    if event.as_deref().is_some_and(|word| word == "instructions")
-        && let Some(output) = cli
-            .as_deref()
-            .and_then(std::ffi::OsStr::to_str)
-            .and_then(|cli| {
-                facade_kernel::interface::catalog::Catalog::installed().cli_if_valid(Some(cli))
-            })
-            .and_then(|cli| cli.run_start_output(None, None, |_| None))
-    {
-        println_or_end!("{output}");
-    }
-    std::process::exit(0)
 }
 
 /// Prints help with the local machine's name when that page needs it.
@@ -258,26 +198,6 @@ fn local_machine_name() -> String {
     })
 }
 
-/// The person's terminal at a launch.
-struct LaunchConsole {
-    size: (u16, u16),
-    colors: TerminalColors,
-    unattended: bool,
-    /// The console a launch in the foreground keeps for its view.
-    view: Option<attach::Probe>,
-}
-
-impl LaunchConsole {
-    fn without_terminal(unattended: bool) -> Self {
-        Self {
-            size: DEFAULT_TERMINAL_SIZE,
-            colors: TerminalColors::default(),
-            unattended,
-            view: None,
-        }
-    }
-}
-
 /// Foreground commands need a console on both ends of the attachment.
 fn require_console(command: &str, tip: &str) -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -304,43 +224,6 @@ fn read_screen_tip(agent: &str) -> String {
     }
 }
 
-/// The terminal's size and colors, which a CLI in the background gets too: the person attaches to it
-/// from there. A launch without a terminal takes the defaults.
-fn launch_console(detach: bool) -> anyhow::Result<LaunchConsole> {
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Ok(LaunchConsole::without_terminal(detach));
-    }
-    let size = output::console_size().unwrap_or(DEFAULT_TERMINAL_SIZE);
-    if detach && !asks_colors() {
-        return Ok(LaunchConsole {
-            size,
-            ..LaunchConsole::without_terminal(true)
-        });
-    }
-    if detach {
-        return Ok(LaunchConsole {
-            size,
-            colors: attach::Probe::read_colors()?,
-            unattended: true,
-            view: None,
-        });
-    }
-    let probe = attach::Probe::read()?;
-    Ok(LaunchConsole {
-        size,
-        colors: probe.colors,
-        unattended: false,
-        view: Some(probe),
-    })
-}
-
-/// Whether Shell can ask the terminal for its colors: a shell's background job may not read it,
-/// and a terminal without escape sequences would print the question.
-fn asks_colors() -> bool {
-    facade_base::console::owns_input()
-        && std::env::var("TERM").map_or(cfg!(windows), |term| term != "dumb")
-}
-
 /// Shows the agent a start or resume returned, until the person detaches or it ends.
 fn show(
     client: DaemonClient,
@@ -348,10 +231,7 @@ fn show(
     terminal: LaunchConsole,
 ) -> anyhow::Result<i32> {
     match shown {
-        Some(Shown { target, opening }) => {
-            let probe = terminal.view.unwrap_or_default();
-            attach::attach(client, target, opening, probe, &reconnect)
-        }
+        Some(shown) => attach::attach(client, shown, Some(terminal), &reconnect),
         None => Ok(0),
     }
 }
@@ -465,7 +345,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
                 )?;
             }
             let mut client = connect_or_start()?;
-            let terminal = launch_console(detach)?;
+            let terminal = LaunchConsole::read(detach)?;
             let shown = commands::start(&mut client, options, &terminal)?;
             show(client, shown, terminal)
         }
@@ -481,7 +361,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
                 )?;
             }
             let mut client = connect_or_start()?;
-            let terminal = launch_console(detach)?;
+            let terminal = LaunchConsole::read(detach)?;
             let shown = commands::resume(&mut client, reference, &terminal)?;
             show(client, shown, terminal)
         }
@@ -490,14 +370,11 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
         }
         Command::Attach(Target { agent }) => {
             require_console("attach", &read_screen_tip(&agent))?;
-            let target = AgentTarget::Selector(agent);
-            attach::attach(
-                connect_or_start()?,
-                target,
-                Opening::Attached,
-                attach::Probe::default(),
-                &reconnect,
-            )
+            let shown = Shown {
+                target: AgentTarget::Selector(agent),
+                opening: Opening::Attached,
+            };
+            attach::attach(connect_or_start()?, shown, None, &reconnect)
         }
         Command::List { local, machine } => {
             commands::list(&mut connect_or_start()?, scope(local, machine)).map(done)
