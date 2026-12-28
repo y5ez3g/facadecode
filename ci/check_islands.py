@@ -647,22 +647,29 @@ class Contracts:
             self.links[here].setdefault(used, (place, f'{crate}::{path}'))
 
     def cycles(self):
-        """Check paths from a child island with a boundary to a sibling without one.
+        """Check dependencies between siblings.
 
-        Report a violation if the sibling depends directly or indirectly on the child or on their parent's layer.
+        Report each dependency in a cycle once, whether or not the siblings have boundaries. For each remaining
+        dependency, report a violation if a child with a boundary uses a sibling without a boundary and that sibling
+        depends directly or indirectly on their parent's layer.
         """
-        reach, found = followed({name: {*uses} for name, uses in self.links.items()}), []
+        siblings = {here: {used for used in uses if used.rpartition('/')[0] == here.rpartition('/')[0]}
+                    for here, uses in self.links.items()}
+        reach, found = followed(siblings), []
         for here, uses in self.links.items():
-            barred = {here, here.rpartition('/')[0]}
+            layer = here.rpartition('/')[0]
             for used, (place, path) in uses.items():
-                if here not in self.bounded or used in self.bounded or within(used, here):
+                if used not in siblings[here]:
                     continue
-                back = [at for other, (at, _) in self.links.get(used, {}).items()
-                        if barred & {other, *reach.get(other, ())}]
-                if back:
-                    found.append(f'{place}: {here}: {path} belongs to {used}. A child island with a boundary cannot '
-                                 'use a sibling that depends directly or indirectly on that child or on their '
-                                 f"parent's layer. See {back[0]}.")
+                beyond = {used, *reach.get(used, ())}
+                upward = sorted(name for name in beyond if layer in self.links.get(name, ()))
+                if here in beyond:
+                    found.append(f'{place}: {here}: {path} belongs to {used}, which depends directly or indirectly on '
+                                 f'{here}. Dependencies between siblings must not form a cycle.')
+                elif upward and here in self.bounded and used not in self.bounded:
+                    found.append(f'{place}: {here}: {path} belongs to {used}, which depends directly or indirectly on '
+                                 f'the layer of {layer}. Because {here} has a boundary, it cannot use {used}. '
+                                 f'See {self.links[upward[0]][layer][0]}.')
         return found
 
     def notes(self):

@@ -225,25 +225,37 @@ class IslandCheckTest(unittest.TestCase):
         self.assertIn('framework/crates/daemon/src/bus.rs:1: daemon/bus: the uses list does not cover kernel',
                       self.found())
 
-    def test_a_child_cannot_use_a_sibling_that_depends_on_it(self):
+    def test_siblings_cannot_depend_on_each_other_in_a_cycle(self):
         self.divide_kernel()
         self.model['islands']['kernel']['islands']['keys'] = {'does': 'Reads keys.'}
         self.write_model()
-        cycle = ('kernel/runtime: kernel::home::find belongs to kernel/home. A child island with a boundary cannot use '
-                 "a sibling that depends directly or indirectly on that child or on their parent's layer. "
-                 'See framework/crates/kernel/src/home.rs:1.')
-        for home, keys, *expected in (
-            ('use crate::catalog::List;', ''),
-            ('use crate::keys::Key;', ''),
-            ('#[cfg(test)]\nmod tests { use crate::runtime::Agent; }', ''),
-            ('use crate::runtime::Agent;', '', cycle),
-            ('use crate::keys::Key;', 'use crate::runtime::Agent;', cycle),
-            ('use crate::Kernel;', '', cycle),
+        names = {'runtime': 'runtime::Agent', 'home': 'home::find', 'keys': 'keys::Key'}
+
+        def step(here, used):
+            return (f'kernel/{here}: kernel::{names[used]} belongs to kernel/{used}, which depends directly or '
+                    f'indirectly on kernel/{here}. Dependencies between siblings must not form a cycle.')
+
+        def upward(file):
+            return ('kernel/runtime: kernel::home::find belongs to kernel/home, which depends directly or indirectly '
+                    'on the layer of kernel. Because kernel/runtime has a boundary, it cannot use kernel/home. '
+                    f'See framework/crates/kernel/src/{file}:1.')
+
+        runtime, home, keys, layer = (f'use crate::{name};' for name in (*names.values(), 'Kernel'))
+        for in_runtime, in_home, in_keys, *expected in (
+            (home, 'use crate::catalog::List;', ''),
+            (home, keys, ''),
+            (home, f'#[cfg(test)]\nmod tests {{ {runtime} }}', ''),
+            (home, runtime, '', step('home', 'runtime'), step('runtime', 'home')),
+            (home, keys, runtime, step('home', 'keys'), step('keys', 'runtime'), step('runtime', 'home')),
+            # Neither home nor keys has a boundary. Runtime can still use home, which does not depend on runtime.
+            (home, keys, home, step('home', 'keys'), step('keys', 'home')),
+            (home, layer, '', upward('home.rs')),
+            (home, keys, layer, upward('keys.rs')),
+            ('', keys, layer),
         ):
-            self.write('framework/crates/kernel/src/home.rs', home)
-            self.write('framework/crates/kernel/src/keys.rs', keys)
-            self.check_runtime('use crate::home::find;', *expected)
-            self.check_runtime('')
+            self.write('framework/crates/kernel/src/home.rs', in_home)
+            self.write('framework/crates/kernel/src/keys.rs', in_keys)
+            self.check_runtime(in_runtime, *expected)
 
     def test_external_files_must_match_the_sharing_declarations(self):
         outside = 'drivers: no island shares framework/crates/kernel/src/home.rs with this crate'

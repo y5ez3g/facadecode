@@ -213,8 +213,9 @@ An island lists its child islands under `islands`. Each child must have a `does`
   covers its descendants. A child with a boundary cannot use items defined in its parent's layer or in the layer of
   any other ancestor.
 - A child with only `does` has no boundary. Adding `never` alone does not create one. The child's code counts as part
-  of its parent. Any code in the parent can use it, with one exception. A child island with a boundary cannot use a
-  sibling that depends directly or indirectly on that child or on their parent's layer.
+  of its parent. Other code in the parent needs no contract to use this child. If the child depends directly or
+  indirectly on the parent's layer, no sibling with a boundary can use it.
+- Dependencies between siblings must not form a cycle. This rule applies whether or not the siblings have boundaries.
 - If a child depends on an island outside its parent, the parent's `uses` must cover that dependency too. Listing
   an island in `uses` also covers its descendants. In a contract between crates, `to` names the receiving crate.
 - Each child island has its own source file or folder. Code in an inline `mod` block counts as part of the file that
