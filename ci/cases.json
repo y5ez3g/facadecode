@@ -124,7 +124,7 @@
       "assertion": "With no added entry, discover the built-in Antigravity under its canonical ID agy. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -136,7 +136,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/journey.it.ts",
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -154,7 +154,7 @@
       "assertion": "With no added entry, discover the built-in Codex under its canonical ID codex. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -165,7 +165,7 @@
       "assertion": "With no added entry, discover the built-in GitHub Copilot CLI under its canonical ID copilot. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/own_session.rs:381",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -176,7 +176,7 @@
       "assertion": "With no added entry, discover the built-in Devin under its canonical ID devin. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -187,7 +187,7 @@
       "assertion": "With no added entry, discover the built-in Grok Build under its canonical ID grok. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -198,7 +198,7 @@
       "assertion": "With no added entry, discover the built-in Kiro under its canonical ID kiro-cli. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -209,7 +209,7 @@
       "assertion": "With no added entry, discover the built-in Muse Code under its canonical ID muse. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -220,7 +220,7 @@
       "assertion": "With no added entry, discover the built-in Oh My Pi under its canonical ID omp. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -231,7 +231,7 @@
       "assertion": "With no added entry, discover the built-in OpenCode under its canonical ID opencode. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -242,7 +242,7 @@
       "assertion": "With no added entry, discover the built-in Pi under its canonical ID pi. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"
@@ -253,7 +253,7 @@
       "assertion": "With no added entry, discover the built-in Qoder under its canonical ID qoder. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/providers.rs:932",
+        "framework/tests/tests/providers.rs:933",
         "framework/tests/tests/configuration.rs:1140",
         "framework/tests/tests/mcp_runs.rs:1446",
         "extension/vscode/src/test/integration/journey.it.ts:171"

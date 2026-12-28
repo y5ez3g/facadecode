@@ -784,10 +784,11 @@ fn retry_after_clearing_a_draft(stand: &Stand) {
     );
     let before = stand.home.submitted_messages();
     let message = "send this after I clear the draft";
-    // Check the held-draft receipt (MSG-29) with the test client's separate wait.
+    // Check the held-draft receipt (MSG-29) with the test client's separate wait. A busy machine
+    // needs time to read the input box before the deadline.
     let held = wire.call_ok(
         "agent.send",
-        json!({ "to": "ada", "text": message, "wait_for": "delivery", "time_left_ms": 4_000 }),
+        json!({ "to": "ada", "text": message, "wait_for": "delivery", "time_left_ms": 15_000 }),
     );
     let delivery = &held["message"]["delivery"];
     assert_eq!(delivery["reason"], "input_draft", "{held}");

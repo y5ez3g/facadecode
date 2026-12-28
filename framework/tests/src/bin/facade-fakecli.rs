@@ -44,7 +44,8 @@
 //! `FAKECLI_LOOK=claude` uses Claude Code's prompt gap and reads its SessionStart hook from `--settings` JSON.
 //! `FAKECLI_RELAY=1` forwards numbered batons through the managed run's MCP connection.
 //! `FAKECLI_FLOWER=1` calls `list_agents` when a message names it, and sends each line
-//! `FLOWER <run> <n>` it receives on to a random other managed agent of that list.
+//! `FLOWER <run> <n>` it receives on to a random other managed agent of that list. With
+//! `FAKECLI_FLOWER_ORDERED`, it sends them to the agents in turn, alternating between machines.
 //! `FAKECLI_FLOWER=start` also makes up `FLOWER <run> 1` in the opening, as a model may, and
 //! sends it to the run's first seat.
 //! `FAKECLI_RELAY=timed` adds deterministic work before and after the tool call and writes the
@@ -314,7 +315,8 @@ enum RelayLook {
     Pi,
 }
 
-/// `FAKECLI_FLOWER`: the other managed agents of the last `list_agents` answer.
+/// `FAKECLI_FLOWER`: the other managed agents of the last `list_agents` answer, one from each
+/// machine in turn.
 static FLOWER_PEERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 /// The request ID of that `list_agents` call.
 const FLOWER_ROSTER: u64 = 900;
@@ -350,16 +352,28 @@ fn remember_flower_peers(reply: &serde_json::Value) {
                     .is_some_and(|path| folder.as_deref() == Some(std::path::Path::new(path)))
         })
         .and_then(|agent| agent["id"].as_str());
-    let peers = envelope["data"]["agents"]
+    // The list keeps each machine's agents together. Number the peers of each machine and sort by
+    // that number, so that a sender reaches every machine early. The sort is stable.
+    let mut on_machine = std::collections::HashMap::new();
+    let mut peers: Vec<(usize, &str)> = envelope["data"]["agents"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|agent| agent["type"] == "managed")
         .filter_map(|agent| agent["id"].as_str())
         .filter(|address| own.is_some() && Some(*address) != own)
-        .map(str::to_owned)
+        .map(|address| {
+            let machine = address.split_once('@').map(|(_, machine)| machine);
+            let number = on_machine.entry(machine).or_insert(0);
+            *number += 1;
+            (*number, address)
+        })
         .collect();
-    *FLOWER_PEERS.lock().expect("the flower peers") = peers;
+    peers.sort_by_key(|(number, _)| *number);
+    *FLOWER_PEERS.lock().expect("the flower peers") = peers
+        .into_iter()
+        .map(|(_, address)| address.to_owned())
+        .collect();
 }
 
 /// The text of a line that is exactly `FLOWER <run> <n>`.
@@ -805,7 +819,8 @@ impl FakeCli {
         let _ = input.flush();
     }
 
-    /// `FAKECLI_FLOWER`: the opening asks for `list_agents`; each flower goes to a random peer.
+    /// `FAKECLI_FLOWER`: the opening asks for `list_agents`; each flower goes to a random peer, or
+    /// to the peers in turn with `FAKECLI_FLOWER_ORDERED`.
     fn flower(&mut self, text: &str) {
         if !text.starts_with("📨 Message ") {
             return;
