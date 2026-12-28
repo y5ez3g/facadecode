@@ -50,57 +50,39 @@ to speak of, so every other crate can depend on it and it depends on none of the
 It never does these:
 
 - Depends on another Facade Framework crate.
-- Names a CLI in non-test code, or branches by CLI, outside the texts a model reads.
+- Names a CLI or branches by CLI in production code, except in the texts a model reads and the template for a new
+  `facade.json`.
 - Starts a thread, opens the store, or keeps runtime state beyond `FORK_LOCK`, the build a test
   plays, on Linux whether process descriptors work, found once, and on Windows the terminal I/O
   thread with its completion port, started on first use.
 - Edits the person's existing `facade.json`.
 
-### Who it talks to
+### Depends on
 
-Every other crate but the relay calls base; base calls none of them.
-
-| Caller | What it takes from base |
-| --- | --- |
-| The Shell and Facade Framework MCP | Key names, key batches and the one MiB input limit |
-| The Shell and the daemon | The private launch context that carries terminal colors |
-| Every program | Builds and versions, paths and sockets, system, log, time, process identity, random numbers |
-| The keeper and the daemon | Program selection and startup, service locks and launch, process observation, terminals and terminal lines, sockets, the open-file limit, the Keeper API |
-| The daemon | Addresses, SSH bootstrap, the shared model, the Daemon API, programs, files, settings, instructions and tool definitions |
-| The `facade` program | The blocking daemon client, installed programs, SSH preparation, installer commands, the console, clipboard and desktop keys |
-| The kernel | Settings entries, shared input types and session identifiers |
-| The relay | Nothing: see [relay](relay.md) |
-
-The [Interface](#interface) lists each item by caller.
-
-#### Depends on
-
-No Facade Framework crate. `serde`, `serde_json` and `schemars` for the protocol types; `tokio` for the
-daemon's terminals, socket and process ends; on Unix `nix`, `libc` and `signal-hook`, on Windows
-`windows-sys`, for the platform; `sha2` for the home key; `base64` for terminal bytes; `unicode-segmentation` for
-display text.
+The base crate depends only on external crates. It uses `serde`, `serde_json` and `schemars` for the protocol
+types; `tokio` for the daemon's terminals, socket and process ends; on Unix `nix`, `libc` and `signal-hook`, on
+Windows `windows-sys`, for the platform; `sha2` for the home key; `base64` for terminal bytes;
+`unicode-segmentation` for display text.
 
 ### How it works
 
-The crate root holds what all four parts use: which build this is (`build.rs`), the process types
-both protocols carry (`process.rs`), the home and its key (`paths.rs`), the line limit
-(`line.rs`), timestamps (`time.rs`) and service logs (`log.rs`). `platform` and `protocol` are private,
-and the root re-exports their modules, so callers see one flat `facade_base::<module>` namespace. Each
-public item has one path there.
+The base crate has five main modules. Each arrow points from a module to one it uses, as declared in
+`framework/islands.json`.
 
 ```mermaid
 graph TD
-  texts --> protocol
-  protocol --> root[crate root]
-  platform --> root
-  settings --> root
-  root -. "pub use socket paths, ClientSocket" .-> platform
-  protocol -. "sockets::ClientSocket, connect_client_until, is_connection_lost" .-> root
+  protocol --> model
+  protocol --> platform
+  settings --> platform
+  platform --> model
+  texts --> model
 ```
 
-The root re-exports the socket paths from platform under `paths`, and the client's socket, its bounded
-open helper and `is_connection_lost` under `sockets`. Protocol's daemon client reaches the socket
-through the root.
+The crate root also contains small modules that all five can use. For example, `build.rs` identifies the
+current build, `time.rs` handles timestamps and `line.rs` sets the maximum length of a protocol line. The
+crate keeps `platform` and `protocol` private and re-exports their public interfaces at the root. Callers use
+`facade_base::<module>`, with one public path for each item. Inside the crate, code refers to items through
+the modules that define them.
 
 There are no handles or events: each part is plain functions and types, and a part reaches
 another only by the one-way imports above. The one thread is platform's terminal I/O thread on
@@ -124,7 +106,7 @@ Windows.
   For a startup report, Unix waits for readiness on the report pipe. Windows checks its inherited anonymous
   pipe for data or EOF at 10 ms intervals, capped by the caller's deadline. A background reaper waits for a
   Unix service child to exit. Windows releases the process handle.
-  [Client sockets](../../../framework/crates/base/src/platform/socket_paths.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
+  [Client sockets](../../../framework/crates/base/src/platform/sockets/client.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
 - Keeper link lines use 64 KiB read chunks on all three platforms. The Unix ancillary receive buffer holds
   up to 253 descriptors on Linux and 512 on macOS, sized by the respective kernel's rights limits. This
   gives Base room to close excess descriptors. Windows transfers duplicates of the terminal's native handles.
@@ -137,7 +119,7 @@ Windows.
   `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
   Darwin clock gives startup records the editor's time base. Performance records use `CLOCK_UPTIME_RAW`
   on macOS to match Rust's `Instant` and keep the same Linux and Windows clocks.
-  [Startup clock](../../../framework/crates/base/src/platform/startup.rs) · [Performance clock](../../../framework/crates/base/src/platform/clock.rs)
+  [Startup clock](../../../framework/crates/base/src/platform/startup.rs) · [Performance clock](../../../framework/crates/base/src/platform/perf.rs)
 
 ## Reference
 
@@ -388,12 +370,11 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 
 ### Invariants
 
-- Dependencies inside the crate run one way: texts uses protocol; protocol, platform and settings
-  use only the crate root; platform never uses protocol, and protocol uses of platform only
-  `sockets::{ClientSocket, connect_client_until, is_connection_lost}`, which the root re-exports.
-- Every branch by operating system in the crate is in `platform/`, and outside it only `rules`
-  reads `system::SYSTEM`. Each public module of platform has the same items with the same
-  signatures on every system, unless its documentation says an item is Unix's or Windows' alone.
+- The five main modules have no circular dependencies. `ci/check_islands.py` checks explicit Rust paths
+  between these modules against the dependencies and contracts in `framework/islands.json`.
+- The base crate keeps platform-specific code in `platform/`. Other crates can use `system::SYSTEM` to
+  distinguish Unix from Windows. Each public module of platform has the same items with the same signatures on
+  every system, unless its documentation says an item is Unix's or Windows' alone.
 - One limit for a protocol line, `MAX_LINE_BYTES` (64 MiB, newline included), for both protocols
   and for lines that carry descriptors.
 - A build takes over from a running one only when both versions are three numbers and its own are
@@ -418,21 +399,20 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 - Each public path has one place: a module moved inside the crate is re-exported at the root, never
   reachable by a second public path.
 
-### Parts
+### Children
 
 #### protocol
 
 The daemon and keeper types and framing, and a blocking daemon client.
 `framework/crates/base/src/protocol/` and the tests in `framework/crates/base/tests/`.
-- **Owns** the current wire DTOs, endpoint support sets, registered operations and topics, framing
-  and blocking client in `api_v1/`. It also owns shared operation traits in `operations.rs`,
-  terminal byte encoding in `base64.rs`, and the source for the generated guides.
+- **Owns** the wire types, supported API versions for each endpoint, operation traits, registered operations
+  and topics, message framing and blocking daemon client in `api_v1/`. It also owns the encoding of terminal
+  bytes in `base64.rs`, public addresses in `address/` and the source for the generated guides.
 - **Keeps:** each convention is defined once; one message per line, never longer than
   `MAX_LINE_BYTES`; `framework/protocol/` matches the types byte for byte. A client keeps its socket
   and identity, so it can reach the daemon that takes over; a call whose request ID makes it safe
   to repeat, such as a send or a start, goes again to the daemon that responds next.
-- **Never does:** touches processes, locks, the socket folder or file permissions; uses platform
-  but `sockets::{ClientSocket, connect_client_until, is_connection_lost}`, settings or texts.
+- **Never** manages processes, locks, the socket folder or file permissions.
 - **Interface** `api_v1` exports the current wire boundary. The generator verifies both endpoint
   schemas and guide examples. Run `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files`
   to refresh the checked-in output.
@@ -440,8 +420,9 @@ The daemon and keeper types and framing, and a blocking daemon client.
 #### platform
 
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
-- **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the socket paths and the client's socket
-  (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
+- **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the home, its key and the socket paths
+  (`paths.rs`); service logs (`log.rs`) and performance marks (`perf.rs`); the client's socket
+  (`sockets/client.rs`) and the daemon's listener (`sockets.rs`); the services' locks, logs and start
   (`service.rs`); on macOS, starting the keeper as its own responsible process and checking that
   it is (`responsibility.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
   `FORK_LOCK` (`process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
@@ -526,10 +507,18 @@ messages the daemon and the Shell share.
   The [Facade Framework MCP contract](../spec/interfaces/mcp.md)
   describes the tools and their results.
 
+#### model
+
+Shared data types for agents, machines, messages, processes, terminals and errors in
+`framework/crates/base/src/model/`.
+- **Appears in** the generated protocol files. The schema generator uses documentation comments on these types as
+  descriptions in `framework/protocol/`. Editing those comments can change the generated files.
+
 ### Change guide
 
-- **Files.** `framework/crates/base/src/`: the crate root, `protocol/`, `platform/` (with `<module>/unix.rs` and
-  `<module>/windows.rs`), `settings.rs` and `texts/`.
+- **Files.** `framework/crates/base/src/` includes the crate root, `model/`, `protocol/`, `platform/` (with
+  `<module>/unix.rs` and `<module>/windows.rs`), `settings.rs`, the `facade.json` template
+  (`settings.jsonc`) and `texts/`.
 - **Protocol changes.** Change the Rust definitions in `protocol/api_v1/`, then regenerate `framework/protocol/` with
   `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files` and rerun without it. Published wire changes
   follow the [compatibility review](engineering.md#compatibility-contracts) and update the
@@ -546,8 +535,8 @@ Read the code in this order:
 1. `framework/crates/base/src/lib.rs`: the parts and the public modules.
 2. `src/protocol/api_v1/daemon/registry.rs` and `src/protocol/api_v1/keeper.rs` show each
    endpoint's typed registration and the operations it visits.
-3. A local client resolves [its Facade home](../../../framework/crates/base/src/paths.rs) (`facade_home`) and
-   [daemon endpoint](../../../framework/crates/base/src/platform/socket_paths.rs) (`daemon_socket`).
+3. A local client resolves [its Facade home](../../../framework/crates/base/src/platform/paths.rs) (`facade_home`) and
+   [daemon endpoint](../../../framework/crates/base/src/platform/paths.rs) (`daemon_socket`).
    [The v1 client](../../../framework/crates/base/src/protocol/api_v1/daemon_client.rs) (`DaemonClient::connect`) sends the hello and
    checks the selected version before admitting the connection. The
    [out-of-offer test](../../../framework/crates/base/tests/daemon_client.rs) (`api_v1_client_refuses_a_selected_version_outside_its_offer`) verifies the refusal.

@@ -8,7 +8,6 @@ use std::time::Duration;
 pub use super::limits::raise_open_files;
 #[cfg(target_os = "linux")]
 pub use super::limits::{exhausted_inotify_limit, visible_inotify_descriptors};
-pub use super::programs::replace_logon_variables;
 pub use super::random::{random_u64, random_uuid};
 
 /// The operating systems Facade Framework builds for.
@@ -306,11 +305,60 @@ pub fn home_folder_in(
         .map(std::path::PathBuf::from)
 }
 
-#[cfg(test)]
-mod variable_tests {
-    use std::collections::BTreeMap;
+/// The variables that tell a CLI it runs in an SSH login.
+const LOGON_VARIABLES: [&str; 3] = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
 
-    use super::{env_var, remove_env_var, set_env_var};
+/// Gives a run the SSH variables of `own`, the daemon's environment, in place of those its starting
+/// command sent (NET-57). On Windows what a run can reach depends on the daemon's login: a daemon
+/// that the desktop start put in the desktop session opens the Credential Manager though the
+/// command came over SSH, and a CLI that sees these variables keeps its sign-ins elsewhere. Other
+/// systems keep the command's.
+pub fn replace_logon_variables(env: &mut BTreeMap<String, String>, own: &BTreeMap<String, String>) {
+    if SYSTEM == System::Windows {
+        replaced(env, |name| env_var(own, name).map(str::to_owned));
+    }
+}
+
+fn replaced(env: &mut BTreeMap<String, String>, own: impl Fn(&str) -> Option<String>) {
+    for name in LOGON_VARIABLES {
+        env.retain(|key, _| !key.eq_ignore_ascii_case(name));
+        if let Some(value) = own(name) {
+            env.insert(name.to_owned(), value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn net_57_a_run_has_its_daemon_s_ssh_variables() {
+        let env = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        // A daemon in the desktop session has none: the command's go, whatever their case.
+        let mut run = env(&[
+            ("PATH", "C:\\Windows"),
+            ("SSH_CLIENT", "192.0.2.10 50000 22"),
+            ("ssh_connection", "192.0.2.10 50000 192.0.2.20 22"),
+            ("SSH_TTY", "windows-pty"),
+        ]);
+        replaced(&mut run, |_| None);
+        assert_eq!(run, env(&[("PATH", "C:\\Windows")]));
+        // A daemon left in an SSH login gives its own.
+        let mut run = env(&[("SSH_CONNECTION", "192.0.2.10 50000 192.0.2.20 22")]);
+        replaced(&mut run, |name| {
+            (name == "SSH_CONNECTION").then(|| "192.0.2.30 40000 192.0.2.20 22".to_owned())
+        });
+        assert_eq!(
+            run,
+            env(&[("SSH_CONNECTION", "192.0.2.30 40000 192.0.2.20 22")])
+        );
+    }
 
     /// A variable is set and removed by its name as the system compares names: on Windows in any
     /// case, so that `PATH` takes the place of `Path`; on Unix only as written.
@@ -333,17 +381,14 @@ mod variable_tests {
             assert_eq!(removed, given);
         }
     }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::path::Path;
 
     /// A login shell without a terminal skips the files only terminals read; the hint names the
     /// file it reads instead.
+    #[cfg(unix)]
     #[test]
     fn a_login_shell_s_path_hint_names_the_file_it_reads() {
+        use std::path::Path;
+
         let home = crate::test_support::TestFolder::new("login-path-hint");
         let env = BTreeMap::from([("HOME".to_string(), home.to_str().unwrap().to_string())]);
         let hint =

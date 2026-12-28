@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::sockets::{
+use crate::platform::sockets::client::{
     ClientSocket, allow_timeout_on_hangup, clear_client_timeouts, connect_client_until,
     is_connection_lost,
 };
@@ -73,7 +73,7 @@ impl DaemonClient {
         let Some(writer) = connect_transport(socket, until, opening)? else {
             return Ok(None);
         };
-        crate::test_points::gate_for_test("startup-before-native-hello");
+        crate::platform::test_points::gate_for_test("startup-before-native-hello");
         let Ok(time) = remaining(until) else {
             return Ok(None);
         };
@@ -582,8 +582,8 @@ pub(crate) fn core_active_agents(
     pid: u32,
     until: Instant,
 ) -> anyhow::Result<Vec<String>> {
+    use crate::model::process::ProcessState;
     use crate::model::terminal::display_name;
-    use crate::process::ProcessState;
 
     #[derive(serde::Deserialize)]
     struct CoreAgent {

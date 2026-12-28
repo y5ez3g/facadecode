@@ -152,8 +152,8 @@ mod tests {
     use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 
     use crate::platform::sockets;
-    use crate::sockets::ClientSocket;
-    use crate::system::random_u64;
+    use crate::platform::sockets::ClientSocket;
+    use crate::platform::system::random_u64;
 
     #[test]
     fn sec_15_pipe_owner_must_match_the_account_sid() {

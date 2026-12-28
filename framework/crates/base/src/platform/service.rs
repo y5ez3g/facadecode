@@ -13,13 +13,13 @@
 //! started, another process holds the lock, or it failed and why. On Unix the lock is `flock`'s,
 //! on Windows `LockFileEx`'s.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, PipeReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use std::fs::{DirBuilder, Permissions};
+use std::fs::{DirBuilder, OpenOptions, Permissions};
 #[cfg(unix)]
 use std::io::PipeWriter;
 #[cfg(unix)]
@@ -40,17 +40,17 @@ use super::files::same_path;
 use super::process::{Presence, presence};
 #[cfg(unix)]
 use super::process::{birth, fork_lock, own_identity};
-use super::socket_paths::ClientSocket;
+use super::sockets::ClientSocket;
 #[cfg(unix)]
 use super::startup::{self, Attempt};
-use crate::process::{ProcessExit, ProcessIdentity};
+use crate::model::process::{ProcessExit, ProcessIdentity};
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
 #[cfg(windows)]
-use windows::{Child, readable_by, stop_self};
+use windows::{Child, readable_by};
 
 /// The environment variable that names a started service's startup channel.
 const STARTUP_CHANNEL: &str = "FACADE_STARTUP_CHANNEL";
@@ -102,7 +102,7 @@ impl Service {
 /// symbolic link: what it leads to is checked.
 #[cfg(unix)]
 pub fn create_private_home() -> anyhow::Result<PathBuf> {
-    make_private_home(&crate::paths::facade_home()?)
+    make_private_home(&super::paths::facade_home()?)
 }
 
 /// See [`create_private_home`]; for `home`, whatever this process's `FACADE_HOME` is.
@@ -283,7 +283,7 @@ pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, P
         return Ok(None);
     };
     if running_home.as_os_str() != home.as_os_str() && same_path(&running_home, home) {
-        let socket = crate::paths::daemon_socket_for(&running_home)?;
+        let socket = super::paths::daemon_socket_for(&running_home)?;
         Ok(Some((socket, holder)))
     } else {
         Ok(None)
@@ -292,7 +292,7 @@ pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, P
 
 /// The Facade home that contains the running executable, for an installed Shell or service.
 pub fn installed_facade_home() -> Option<PathBuf> {
-    let home = crate::paths::installation_home(crate::paths::facade_home().ok().as_deref())?;
+    let home = super::paths::installation_home(super::paths::facade_home().ok().as_deref())?;
     Some(active_installation_home(&home).unwrap_or(home))
 }
 
@@ -314,7 +314,7 @@ fn running_daemon_home(home: &Path) -> io::Result<Option<(PathBuf, ProcessIdenti
 
 pub(super) fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
     let environment = super::process::environment(daemon).ok().flatten()?;
-    crate::paths::home_from(|name| super::system::env_var(&environment, name).map(Into::into)).ok()
+    super::paths::home_from(|name| super::system::env_var(&environment, name).map(Into::into)).ok()
 }
 
 /// At the daemon's start, while the keeper's lock file names no keeper: the keeper's lock, where no
@@ -378,20 +378,6 @@ pub(crate) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
         uid,
         pid: pid as u32,
     })
-}
-
-/// Points this process's standard error at `file`, appended to and made, private, where it is
-/// missing: where a service whose log file was replaced writes from then on. Blocks while it
-/// opens the file.
-#[cfg(unix)]
-pub(crate) fn redirect_stderr(file: &Path) -> io::Result<()> {
-    let log = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(file)?;
-    nix::unistd::dup2_stderr(&log)?;
-    Ok(())
 }
 
 // Starting a service.
@@ -734,8 +720,8 @@ impl Default for RestartBackoff {
 /// they can pass to another process.
 #[cfg(unix)]
 pub(crate) fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
-    if cfg!(debug_assertions) && test_file("fail-fd-enumeration").is_some_and(|file| file.exists())
-    {
+    #[cfg(debug_assertions)]
+    if super::test_points::failing_for_test("fail-fd-enumeration") {
         return Err(io::Error::other(
             "could not enumerate inherited descriptors",
         ));
@@ -772,91 +758,6 @@ pub(crate) fn open_fds() -> io::Result<Vec<RawFd>> {
         .map(|entry| entry.map(number))
         .filter_map(Result::transpose)
         .collect()
-}
-
-// Points a scenario test stops or marks a service at, in a debug build.
-
-/// `framework/<name>`, where there is a home.
-fn test_file(name: &str) -> Option<PathBuf> {
-    Some(crate::paths::framework_folder().ok()?.join(name))
-}
-
-/// Makes the file `framework/<marker>`, and returns `framework/` where this call made it first.
-fn first_to_reach(marker: &str) -> Option<PathBuf> {
-    let path = test_file(marker)?;
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .ok()?;
-    path.parent().map(Path::to_path_buf)
-}
-
-/// In a debug build, stops this process the first time it reaches `point` in this
-/// home, where `FACADE_TEST_PAUSE_AT` names that point. A scenario test stops a service at an exact
-/// step this way; the file `framework/paused-at-<point>` shows it got there.
-pub fn pause_for_test(point: &str) {
-    let wanted = || std::env::var_os("FACADE_TEST_PAUSE_AT").is_some_and(|at| at == point);
-    if cfg!(debug_assertions) && wanted() && first_to_reach(&format!("paused-at-{point}")).is_some()
-    {
-        stop_self();
-    }
-}
-
-/// In a debug build where `FACADE_TEST_GATES` is set, marks that this process reached `point`, by
-/// the file `framework/reached-<point>`, and goes on.
-pub fn mark_for_test(point: &str) {
-    if !cfg!(debug_assertions) || std::env::var_os("FACADE_TEST_GATES").is_none() {
-        return;
-    }
-    if let Some(marker) = test_file(&format!("reached-{point}")) {
-        let _ = File::create(marker);
-    }
-}
-
-/// In a debug build where `FACADE_TEST_GATES` lists `point`, holds the calling thread the first
-/// time it reaches it, marked by `framework/reached-<point>`, until the test makes
-/// `framework/release-<point>`. Blocks as [`blocking_in_place`] does.
-pub fn gate_for_test(point: &str) {
-    let listed = || {
-        let gates = std::env::var("FACADE_TEST_GATES");
-        gates.is_ok_and(|gates| gates.split(',').any(|gate| gate == point))
-    };
-    if !cfg!(debug_assertions) || !listed() {
-        return;
-    }
-    blocking_in_place(|| {
-        let Some(framework) = first_to_reach(&format!("reached-{point}")) else {
-            return;
-        };
-        let release = framework.join(format!("release-{point}"));
-        while !release.exists() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    });
-}
-
-/// Whether a test asked for a fault or a hold by making the file `framework/<name>`.
-#[cfg(debug_assertions)]
-pub fn failing_for_test(name: &str) -> bool {
-    test_file(name).is_some_and(|file| file.exists())
-}
-
-/// Runs blocking work, such as a store write, on this thread; on a worker of the multi-thread
-/// runtime, the worker's other tasks move to another thread first.
-pub fn blocking_in_place<T>(work: impl FnOnce() -> T) -> T {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-            tokio::task::block_in_place(work)
-        }
-        _ => work(),
-    }
-}
-
-/// Stops this process, as a debugger or SIGSTOP would, until a test lets it go on.
-#[cfg(unix)]
-fn stop_self() {
-    let _ = nix::sys::signal::raise(nix::sys::signal::Signal::SIGSTOP);
 }
 
 // A started service's process.
@@ -1009,7 +910,7 @@ mod tests {
             return;
         }
         let home = framework("given-home");
-        assert_ne!(crate::paths::facade_home().unwrap(), *home);
+        assert_ne!(crate::platform::paths::facade_home().unwrap(), *home);
         let program = std::env::current_exe().unwrap();
         for service in [Service::Keeper, Service::Daemon] {
             let words = [TEST, "--exact", "--nocapture"];

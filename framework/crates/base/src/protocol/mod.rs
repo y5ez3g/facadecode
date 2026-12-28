@@ -3,4 +3,3 @@
 pub mod address;
 pub mod api_v1;
 pub mod base64;
-pub(crate) mod operations;

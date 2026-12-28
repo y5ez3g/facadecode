@@ -4,23 +4,26 @@
 //! unless their documentation says otherwise, and the code of each system sits beside them.
 
 pub mod clipboard;
-pub(crate) mod clock;
 pub mod console;
 pub mod files;
 pub(crate) mod install;
 pub(crate) mod limits;
-pub(crate) mod process;
+pub mod log;
+pub mod paths;
+pub mod perf;
+pub mod process;
 pub(crate) mod programs;
 #[cfg(target_os = "macos")]
 pub(crate) mod responsibility;
 pub(crate) mod service;
-pub(crate) mod socket_paths;
-pub(crate) mod sockets;
+pub mod sockets;
 pub mod ssh;
 pub mod startup;
 pub mod system;
+pub mod task;
 pub mod terminal;
 pub mod terminal_lines;
+pub mod test_points;
 
 #[cfg(windows)]
 mod io_thread;

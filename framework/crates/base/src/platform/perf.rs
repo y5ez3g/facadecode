@@ -18,8 +18,37 @@
 
 /// Nanoseconds on this machine's monotonic clock, the same for every process on it: Linux
 /// `CLOCK_MONOTONIC`, macOS `CLOCK_UPTIME_RAW`, Windows `QueryPerformanceCounter`.
+#[cfg(unix)]
 pub fn now_ns() -> u64 {
-    crate::platform::clock::now_ns()
+    #[cfg(target_os = "macos")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    // SAFETY: an all-zero timespec is valid.
+    let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: clock_gettime writes one timespec, for a clock every supported system has.
+    unsafe { libc::clock_gettime(CLOCK, &mut now) };
+    (now.tv_sec as u64)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(now.tv_nsec as u64)
+}
+
+/// Nanoseconds on this machine's monotonic clock, the same for every process on it: Linux
+/// `CLOCK_MONOTONIC`, macOS `CLOCK_UPTIME_RAW`, Windows `QueryPerformanceCounter`.
+#[cfg(windows)]
+pub fn now_ns() -> u64 {
+    use windows_sys::Win32::System::Performance::{
+        QueryPerformanceCounter, QueryPerformanceFrequency,
+    };
+    let (mut count, mut frequency) = (0i64, 0i64);
+    // SAFETY: both calls write one i64 through the pointer they take.
+    unsafe {
+        QueryPerformanceCounter(&mut count);
+        QueryPerformanceFrequency(&mut frequency);
+    }
+    let count = u128::try_from(count).unwrap_or(0);
+    let frequency = u128::try_from(frequency).unwrap_or(1).max(1);
+    u64::try_from(count * 1_000_000_000 / frequency).unwrap_or(u64::MAX)
 }
 
 /// Records the moment `stage` of the request `key` (any `Display`; `""` for none), with an
@@ -191,7 +220,7 @@ mod records {
     /// Starts the records of this process, named `proc`, when `<FACADE_HOME>/perf` exists. Later
     /// calls do nothing.
     pub fn start(proc: &'static str) {
-        let Ok(home) = crate::paths::facade_home() else {
+        let Ok(home) = crate::platform::paths::facade_home() else {
             return;
         };
         let folder = home.join("perf");

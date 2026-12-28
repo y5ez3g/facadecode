@@ -461,7 +461,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | The notification presentation | `extension/vscode/src/host/notify.ts` | `npm test` (`host.human.test.ts`) | EXT-10, EXT-11 and the table of notifications |
 | A word or name a person sees | `extension/l10n/package.nls.json`, the code's `vscode.l10n.t` texts | `node scripts/l10n.mjs export`, then `node scripts/l10n.mjs check`; `npm test` (`l10n.test.ts`) | EXT-12 to EXT-14, EXT-22; the glossary |
 | The editors or platforms supported | `extension/vscode/package.json` and `extension/vscode/window/package.json` `engines`, `capabilities`; `extension/scripts/framework.mjs` | `npm run package`, `npm run test:package` | EXT-15, EXT-16; quality/acceptance |
-| What another API needs | Facade Framework's template `framework/crates/base/src/texts/settings.jsonc` (a Framework change) | - | Using another API |
+| What another API needs | Facade Framework's template `framework/crates/base/src/settings.jsonc` (a Framework change) | - | Using another API |
 
 Run the commands from `extension/vscode/`.
 

@@ -4,13 +4,10 @@ use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, PipeReader, Read, Write};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{
-    AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, IntoRawHandle, OwnedHandle,
-};
+use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
@@ -20,26 +17,23 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
 };
-use windows_sys::Win32::System::Console::{
-    GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
-};
 use windows_sys::Win32::System::IO::OVERLAPPED;
 use windows_sys::Win32::System::Pipes::{
     GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PeekNamedPipe,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
+use crate::model::process::ProcessIdentity;
 use crate::platform::process::{birth, fork_lock, own_identity};
-use crate::platform::socket_paths::ClientSocket;
+use crate::platform::sockets::ClientSocket;
 use crate::platform::startup::{self, Attempt};
-use crate::process::ProcessIdentity;
 
 /// How often a start's channel is checked for its report.
 const REPORT_CHECK_INTERVAL: Duration = Duration::from_millis(10);
@@ -47,7 +41,7 @@ const REPORT_CHECK_INTERVAL: Duration = Duration::from_millis(10);
 /// Makes the home and its `framework/` and `framework/logs/` where they are missing, and returns `framework/`.
 /// They inherit their folders' access lists.
 pub fn create_private_home() -> anyhow::Result<PathBuf> {
-    make_private_home(&crate::paths::facade_home()?)
+    make_private_home(&crate::platform::paths::facade_home()?)
 }
 
 /// See [`create_private_home`]; for `home`, whatever this process's `FACADE_HOME` is.
@@ -138,33 +132,6 @@ pub(crate) fn lock_record(
     let mut text = Vec::new();
     file.read_to_end(&mut text)?;
     Ok(serde_json::from_slice(&text).ok())
-}
-
-/// Points this process's standard error at `file`, appended to and made where it is missing.
-pub(crate) fn redirect_stderr(file: &Path) -> io::Result<()> {
-    static REBOUND_STDERR: Mutex<Option<OwnedHandle>> = Mutex::new(None);
-
-    let log = OpenOptions::new().append(true).create(true).open(file)?;
-    let _stderr = io::stderr().lock();
-    let mut installed = REBOUND_STDERR.lock().unwrap();
-    // SAFETY: these queries only read the process's standard handle slots.
-    let (stderr, stdout) = unsafe {
-        (
-            GetStdHandle(STD_ERROR_HANDLE),
-            GetStdHandle(STD_OUTPUT_HANDLE),
-        )
-    };
-    // SAFETY: log remains open through the call and is retained on success.
-    if unsafe { SetStdHandle(STD_ERROR_HANDLE, log.as_raw_handle()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if let Some(previous) = installed.replace(log.into())
-        && (previous.as_raw_handle() != stderr || previous.as_raw_handle() == stdout)
-    {
-        // The previous handle can still be in use. Close only our displaced stderr-only handle.
-        let _ = previous.into_raw_handle();
-    }
-    Ok(())
 }
 
 /// Starts `program`, a `facade.exe`, as `program <service> <words>` for the Facade home `home`:
@@ -557,17 +524,6 @@ pub(super) fn readable_by(channel: &PipeReader, deadline: Instant) -> io::Result
         }
         std::thread::sleep(left.min(REPORT_CHECK_INTERVAL));
     }
-}
-
-#[link(name = "ntdll", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn NtSuspendProcess(process: HANDLE) -> i32;
-}
-
-/// Suspends this process, as SIGSTOP does on Unix, until a test lets it go on.
-pub(super) fn stop_self() {
-    // SAFETY: suspends every thread of this process, this one too, until it is resumed.
-    unsafe { NtSuspendProcess(GetCurrentProcess()) };
 }
 
 #[cfg(test)]

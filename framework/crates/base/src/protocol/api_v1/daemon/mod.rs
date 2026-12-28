@@ -205,7 +205,9 @@ pub fn decode_hello_result(
 
 #[cfg(test)]
 mod tests {
-    use crate::api_v1::{MAX_LINE_BYTES, RequestRead, ResponseBody, ServerMessage, read_request};
+    use crate::protocol::api_v1::{
+        MAX_LINE_BYTES, RequestRead, ResponseBody, ServerMessage, read_request,
+    };
 
     #[test]
     fn server_messages_distinguish_notifications_and_responses() {

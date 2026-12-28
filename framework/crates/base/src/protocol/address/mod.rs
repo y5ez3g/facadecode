@@ -2,6 +2,8 @@
 
 mod selector;
 
+use crate::model::agent::AgentRef;
+
 pub use selector::*;
 
 pub fn is_machine_name(name: &str) -> bool {
@@ -53,6 +55,16 @@ pub fn default_machine_name(hostname: &str) -> String {
         "machine".into()
     } else {
         name
+    }
+}
+
+impl AgentRef {
+    pub fn exact_address(&self) -> String {
+        format!(
+            "#{}@{}",
+            self.agent_id,
+            machine_id_selector(&self.machine_id)
+        )
     }
 }
 

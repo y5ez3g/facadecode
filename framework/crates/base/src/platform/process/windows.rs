@@ -27,7 +27,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::{Observed, Presence, ProcessObservation};
-use crate::process::ProcessIdentity;
+use crate::model::process::ProcessIdentity;
 
 /// The birth value of process `pid`; None where no process has that ID.
 pub fn birth(pid: u32) -> io::Result<Option<String>> {

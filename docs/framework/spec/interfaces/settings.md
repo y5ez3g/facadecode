@@ -7,7 +7,7 @@ the CLI entries, which edit the built-in CLIs or add others, including bare prog
 contract: where it is, how it is created, every field, how it is validated, and how older files keep working,
 among them files written for Facade Extension 0.1.5. What YOLO allows is in [security](../security.md); how a start
 uses an entry is in [startup](../startup.md). The file Facade Framework writes when there is none is the template
-[`settings.jsonc`](../../../../framework/crates/base/src/texts/settings.jsonc), which holds the defaults and
+[`settings.jsonc`](../../../../framework/crates/base/src/settings.jsonc), which holds the defaults and
 explains each built-in.
 
 ```mermaid
@@ -196,7 +196,7 @@ read. Nothing rewrites an existing file.
 ### Change guide
 
 - Top-level settings and the reader: `framework/crates/base/src/settings.rs`. The template:
-  `framework/crates/base/src/texts/settings.jsonc`. Entries: `framework/crates/kernel/src/interface/entries.rs`.
+  `framework/crates/base/src/settings.jsonc`. Entries: `framework/crates/kernel/src/interface/entries.rs`.
   Each built-in's choices and refused arguments: `framework/crates/drivers/src/<cli>/<cli>.json`.
 - Run `cargo test -p facade-base --lib settings`, `cargo test -p facade-drivers --test entries` and
   `cargo test -p facade-scenarios --test configuration --test yolo`.

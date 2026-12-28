@@ -106,7 +106,7 @@ fn safe_jump_path(path: &Path) -> bool {
 }
 
 fn unattended_ssh() -> std::process::Command {
-    let mut command = crate::programs::command("ssh");
+    let mut command = crate::platform::programs::command("ssh");
     command
         .env("LC_ALL", "C")
         .env("SSH_ASKPASS_REQUIRE", "never")

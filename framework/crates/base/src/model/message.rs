@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::process::ProcessState;
+use super::process::ProcessState;
 
 use super::agent::{
     ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, StateReason, ToolsState, error_words,
@@ -100,7 +100,7 @@ pub struct WindowDelivery {
 
 impl WindowDelivery {
     /// Encodes the SQLite and MCP grouping.
-    pub(crate) fn from_outcomes(outcomes: impl IntoIterator<Item = WindowDeliveryOutcome>) -> Self {
+    pub(super) fn from_outcomes(outcomes: impl IntoIterator<Item = WindowDeliveryOutcome>) -> Self {
         let mut delivery = Self {
             delivered: Vec::new(),
             not_delivered: Vec::new(),
@@ -515,7 +515,7 @@ impl Delivery {
 
     /// Why the message to `to` was not delivered, in words:
     /// `the delivery deadline passed before #a2 received the message`.
-    pub(crate) fn failure_reason(&self, to: &str) -> String {
+    fn failure_reason(&self, to: &str) -> String {
         match self.reason.unwrap_or(DeliveryFailure::Unknown) {
             DeliveryFailure::Ended => format!("{to} ended before the message was delivered"),
             DeliveryFailure::InputDraft => format!(
@@ -859,7 +859,7 @@ mod tests {
              terminal before starting a new agent."
         ));
         let ended_with_session = ManagedAgent {
-            exit: Some(crate::process::ProcessExit {
+            exit: Some(crate::model::process::ProcessExit {
                 code: Some(7),
                 signal: None,
                 reason: None,

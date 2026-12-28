@@ -190,7 +190,7 @@ pub struct ProtocolMismatchDetails {
 }
 
 impl ErrorBody {
-    pub(crate) fn parse_error(message: impl Into<String>) -> Self {
+    fn parse_error(message: impl Into<String>) -> Self {
         Self::new(-32700, "invalid_argument", message)
     }
 
@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn additive_fields_in_nested_replies_and_events_are_ignored() {
-        use crate::api_v1::daemon::{ScreenChange, ScreenSnapshot, StartResult};
+        use crate::protocol::api_v1::daemon::{ScreenChange, ScreenSnapshot, StartResult};
         use serde_json::json;
 
         let reference = json!({
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn those_nested_fields_are_refused_in_requests() {
-        use crate::api_v1::{daemon, keeper};
+        use crate::protocol::api_v1::{daemon, keeper};
         use serde_json::json;
 
         let size = json!({"cols": 80, "rows": 24, "future_field": 1});

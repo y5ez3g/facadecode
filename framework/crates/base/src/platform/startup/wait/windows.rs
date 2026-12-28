@@ -110,7 +110,7 @@ mod tests {
         }
         let home = Home(std::env::temp_dir().join(format!(
             "facade-startup-wake-{:016x}",
-            crate::system::random_u64()
+            crate::platform::system::random_u64()
         )));
         std::fs::create_dir(&home.0).unwrap();
         let mut observation = DirectoryChanges::open(&home.0).unwrap();

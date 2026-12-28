@@ -525,7 +525,7 @@ fn new_host_records(
                 && lookup.stdout.is_empty()),
         "ssh-keygen could not check existing native known_hosts records"
     );
-    let nonce = crate::system::random_u64();
+    let nonce = crate::platform::system::random_u64();
     let mut entries = Vec::new();
     for key in keys {
         if lookup.stdout.split(|&byte| byte == b'\n').any(|line| {

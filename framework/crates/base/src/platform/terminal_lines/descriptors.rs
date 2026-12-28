@@ -298,7 +298,7 @@ fn receive(
             }
         }
         #[cfg(not(target_os = "linux"))]
-        crate::platform::service::gate_for_test("after-rights-receipt");
+        crate::platform::test_points::gate_for_test("after-rights-receipt");
         // SAFETY: recvmsg filled `header`'s control buffer and reported its length.
         let fds = unsafe { rights_in(&header) };
         #[cfg(not(target_os = "linux"))]
@@ -630,7 +630,7 @@ mod tests {
             );
             return;
         }
-        let framework = crate::paths::framework_folder().unwrap();
+        let framework = crate::platform::paths::framework_folder().unwrap();
         let sentinel = framework.join("sentinel");
         let file = std::fs::File::create(&sentinel).unwrap();
         let (ours, theirs) = UnixStream::pair().unwrap();

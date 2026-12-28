@@ -236,7 +236,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('pending', SHADOW, 'missing extension pilot archive')
 
     def test_expanded_wire_change_needs_the_four_workflow_matrix_and_keeper_evidence(self):
-        self.prepare('framework/crates/base/src/protocol/address.rs')
+        self.prepare('framework/crates/base/src/protocol/address/mod.rs')
         self.assertEqual(self.plan['route'], 'expanded')
         self.assertEqual(set(self.plan['workflows']), {SHADOW, FRAMEWORK, EXTENSION, REMOTE})
         self.assertEqual(sum(len(jobs) for jobs in self.plan['workflows'].values()), 18)
@@ -305,7 +305,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.assertFalse(matches_workflow_path('extension/vscode/package/nested.json', 'extension/vscode/package*.json'))
 
     def test_accepts_the_manual_review_for_the_exact_expanded_evidence(self):
-        self.prepare('framework/crates/base/src/protocol/address.rs')
+        self.prepare('framework/crates/base/src/protocol/address/mod.rs')
         observed = self.snapshot['workflows']
         verified = self.evaluate('success')['verified_workflows']
         pilot = verified[SHADOW]['shadow_replay']

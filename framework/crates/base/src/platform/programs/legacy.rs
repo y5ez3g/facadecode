@@ -7,17 +7,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, ensure};
 
 use super::{Bin, LegacyStatus, LegacyUpgrade, PROGRAMS};
-use crate::api_v1::daemon_client::core_active_agents;
+use crate::model::process::ProcessIdentity;
+use crate::platform::paths::legacy_daemon_socket_for;
 use crate::platform::service::{self, Service};
-use crate::platform::socket_paths::legacy_daemon_socket_for;
-use crate::process::ProcessIdentity;
-use crate::sockets::connect_client_until;
+use crate::platform::sockets::{ClientSocket, connect_client_until};
 
 const CORE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const CORE_LOCK_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 
-pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
-    let home = crate::paths::facade_home()?;
+pub(super) fn repair(
+    bin: &Bin,
+    ask: impl FnOnce(ClientSocket, u32, Instant) -> anyhow::Result<Vec<String>>,
+) -> anyhow::Result<Option<LegacyUpgrade>> {
+    let home = crate::platform::paths::facade_home()?;
     let core = home.join("core");
     let previous = Bin(core.join("bin"));
     if !directory_exists(&core)? || !directory_exists(&previous.0)? {
@@ -38,7 +40,7 @@ pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
                 "Could not check the previous version of Facade Framework for running agents because its daemon is not running.".into(),
             ));
         };
-        match active_agents(&home, &core, &daemon) {
+        match active_agents(&home, &core, &daemon, ask) {
             Ok(agents) if !agents.is_empty() => return report(LegacyStatus::Active(agents)),
             Ok(_) => {}
             Err(error) => {
@@ -85,6 +87,7 @@ fn active_agents(
     home: &Path,
     core: &Path,
     daemon: &ProcessIdentity,
+    ask: impl FnOnce(ClientSocket, u32, Instant) -> anyhow::Result<Vec<String>>,
 ) -> anyhow::Result<Vec<String>> {
     let running_home = service::daemon_home(daemon).filter(|running| {
         running.is_absolute()
@@ -101,8 +104,7 @@ fn active_agents(
         service::authenticate_server(&writer, core, Service::Daemon).map_err(anyhow::Error::msg)?;
     ensure!(peer == *daemon, "its daemon changed while connecting");
     // Its words name the old product; the person needs only to know it did not answer.
-    core_active_agents(writer, daemon.pid, until)
-        .map_err(|_| anyhow::anyhow!("its daemon did not answer"))
+    ask(writer, daemon.pid, until).map_err(|_| anyhow::anyhow!("its daemon did not answer"))
 }
 
 fn retire_idle_core(core: &Path, daemon: &ProcessIdentity) -> anyhow::Result<(CoreLock, CoreLock)> {
@@ -136,7 +138,7 @@ fn reserve_core_until(core: &Path, until: Instant) -> anyhow::Result<(CoreLock, 
 
 #[cfg(unix)]
 fn stop_daemon(identity: &ProcessIdentity) -> io::Result<()> {
-    use crate::process::{Observed, ProcessObservation};
+    use crate::platform::process::{Observed, ProcessObservation};
     if let Observed::Watching(process) = ProcessObservation::open(identity)? {
         process.signal(nix::sys::signal::Signal::SIGTERM)?;
     }
@@ -145,7 +147,7 @@ fn stop_daemon(identity: &ProcessIdentity) -> io::Result<()> {
 
 #[cfg(windows)]
 fn stop_daemon(identity: &ProcessIdentity) -> io::Result<()> {
-    crate::process::terminate(identity)
+    crate::platform::process::terminate(identity)
 }
 
 fn directory_exists(path: &Path) -> anyhow::Result<bool> {

@@ -5,8 +5,8 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 
 use super::descriptors::{DescriptorLines, send_line};
+use crate::model::process::ProcessIdentity;
 use crate::platform::terminal::PtyMaster;
-use crate::process::ProcessIdentity;
 
 pub(super) struct Sender(UnixStream);
 

@@ -9,9 +9,9 @@
 
 use std::io;
 
-use super::socket_paths::ClientSocket;
+use super::sockets::ClientSocket;
 use super::terminal::PtyMaster;
-use crate::process::ProcessIdentity;
+use crate::model::process::ProcessIdentity;
 
 #[cfg(unix)]
 mod descriptors;

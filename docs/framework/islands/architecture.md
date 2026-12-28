@@ -291,6 +291,21 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/config`: Locates and reads CLI settings files, merges settings and quotes shell arguments.
   - `kernel/interface/rule_text`: Locates keys in a rule file for error messages.
 
+The [base](base.md) crate has these child islands:
+
+- `base/protocol`: Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon.
+- `base/settings`: Reads `facade.json` and reports any problems it finds. Creates the file from a template if it is missing.
+- `base/texts`: Provides instructions and tool definitions for models and the warnings that the Shell and MCP share.
+- `base/platform`: Provides access to files, processes, sockets, terminals, SSH and other operating system services. Installs Facade Framework's programs and starts the keeper and the daemon.
+- `base/model`: Defines the shared data types for agents, machines, messages, processes and terminals.
+- `base/key_input`: Checks key names and encodes keys as terminal input.
+- `base/launch`: Defines the launch command for a CLI. Uses environment variables to tell the daemon which terminal colors the Shell reports and whether the run is unattended.
+- `base/stop_receipt`: Records the keeper's acceptance of a request from an agent's creator to stop that agent.
+- `base/build`: Identifies this build and determines whether one build takes over from another.
+- `base/line`: Sets the maximum length of a protocol line.
+- `base/time`: Formats and parses UTC timestamps.
+- `base/space`: Recognizes the same whitespace characters as JavaScript's `trim` so Facade Framework and the editor trim text the same way.
+
 The [screen](screen.md) crate has these child islands:
 
 - `screen/terminal`: Manages alacritty's grid, terminal modes and parser. Collects the replies alacritty generates for the CLI.

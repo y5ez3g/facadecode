@@ -167,7 +167,7 @@ def frame_branches(root, boundary):
 
 def wire(root, add):
     for boundary, schema_file, method_file in (
-        ("daemon", "protocol.schema.json", WIRE / "daemon.rs"),
+        ("daemon", "protocol.schema.json", WIRE / "daemon/mod.rs"),
         ("keeper", "keeper.schema.json", WIRE / "keeper.rs"),
     ):
         source = Path("framework/protocol") / schema_file
@@ -346,7 +346,7 @@ def configuration(root, add):
     for name in names | compatibility:
         add("configuration", "cli-field", name, entries)
 
-    paths = BASE / "paths.rs"
+    paths = BASE / "platform/paths.rs"
     home = match_one((root / paths).read_text(encoding="utf-8"),
                      r'^    match (?:std::env::var_os|variable)\("([A-Z_]+)"\)\.map\(PathBuf::from\) \{$',
                      paths)

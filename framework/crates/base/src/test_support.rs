@@ -36,7 +36,7 @@ fn inside_temp(home: &Path, temp: &Path) -> io::Result<bool> {
     {
         return Ok(false);
     }
-    let temp = crate::files::real_path(temp)?;
+    let temp = crate::platform::files::real_path(temp)?;
     if temp.parent().is_none() {
         return Ok(false);
     }
@@ -45,7 +45,7 @@ fn inside_temp(home: &Path, temp: &Path) -> io::Result<bool> {
     for ancestor in home.ancestors() {
         match std::fs::symlink_metadata(ancestor) {
             Ok(_) => {
-                let home = crate::files::real_path(ancestor)?
+                let home = crate::platform::files::real_path(ancestor)?
                     .join(home.strip_prefix(ancestor).expect("ancestor of the home"));
                 return Ok(home != temp && home.starts_with(&temp));
             }
@@ -140,14 +140,17 @@ pub fn install_program(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
 
 /// Keeps `program` (the installed `facade` for `build`) open along with the `facade-mcp` beside it,
 /// if available.
-pub fn hold_programs(program: &Path, build: &str) -> io::Result<crate::install::HeldPrograms> {
-    crate::install::HeldPrograms::open(program, build)
+pub fn hold_programs(
+    program: &Path,
+    build: &str,
+) -> io::Result<crate::platform::programs::HeldPrograms> {
+    crate::platform::programs::HeldPrograms::open(program, build)
 }
 
 /// On Unix, checks that `path` grants no permissions to the group or others. On Windows, returns
 /// `true` if the metadata for `path` can be read.
 pub fn is_private(path: &Path) -> io::Result<bool> {
-    crate::files::is_private(path)
+    crate::platform::files::is_private(path)
 }
 
 /// Returns the parent PID recorded for `pid`, or `None` if no such process exists.

@@ -9,7 +9,7 @@
 //!
 //! Facade Framework validates the whole file in the same way as the extension. It keeps `yolo`, the
 //! names in `names` and the entries in `clis` separate. `facade_kernel::interface::entries` reads
-//! the CLI entries (SET-6 to SET-9). Facade Framework reads the file and never writes it.
+//! the CLI entries (SET-6 to SET-9).
 
 use std::collections::HashSet;
 use std::fmt;
@@ -17,7 +17,7 @@ use std::io::Write as _;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::texts::is_space;
+use crate::space::is_space;
 
 /// The settings file's name, in the Facade home.
 pub const SETTINGS_FILE: &str = "facade.json";
@@ -25,7 +25,7 @@ pub const SETTINGS_FILE: &str = "facade.json";
 /// The settings file Facade Framework writes where there is none (SET-2): YOLO on, the built-in
 /// names, every built-in CLI's entry with its fields, and what Facade Framework gives each CLI and why. It
 /// holds the defaults, so a home reads the same before and after it is written.
-pub const TEMPLATE: &str = include_str!("texts/settings.jsonc");
+pub const TEMPLATE: &str = include_str!("settings.jsonc");
 
 /// The settings a launch takes from the file.
 #[derive(Clone)]
@@ -116,7 +116,7 @@ const CLIS_ARE_OBJECTS: &str = "clis must be an object mapping CLI names to conf
 
 /// The path to the settings file of the Facade home, even before the file exists.
 pub fn settings_file() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::facade_home()?.join(SETTINGS_FILE))
+    Ok(crate::platform::paths::facade_home()?.join(SETTINGS_FILE))
 }
 
 /// The settings the file holds now, or every problem that keeps them from being read, as one text.
@@ -137,7 +137,7 @@ pub fn create_missing(file: &Path) {
     let Some(folder) = file.parent() else {
         return;
     };
-    if crate::files::create_private_folder_all(folder).is_err() {
+    if crate::platform::files::create_private_folder_all(folder).is_err() {
         return;
     }
     // Each call stages its own file: two at once in one daemon must not take each other's.
@@ -147,7 +147,7 @@ pub fn create_missing(file: &Path) {
         std::process::id(),
         STAGED.fetch_add(1, Ordering::Relaxed)
     ));
-    let Ok(mut staging) = crate::files::private_options()
+    let Ok(mut staging) = crate::platform::files::private_options()
         .write(true)
         .create_new(true)
         .open(&staged)
@@ -167,7 +167,7 @@ pub fn create_missing(file: &Path) {
 
 /// The settings `file` holds now, or every problem that keeps them from being read, as one text:
 /// every default where it does not exist.
-pub(crate) fn read_file(file: &Path) -> Result<Settings, String> {
+fn read_file(file: &Path) -> Result<Settings, String> {
     let shown = shown(file);
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,

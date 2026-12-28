@@ -22,7 +22,7 @@ pub(crate) fn test_terminal(cols: u16, rows: u16) -> io::Result<(Master, TestCli
     let name = format!(
         r"\\.\pipe\facade-test-terminal-{}-{:016x}",
         std::process::id(),
-        crate::system::random_u64()
+        crate::platform::system::random_u64()
     );
     let (cli_input, input) = pipe(&format!("{name}-input"), PIPE_ACCESS_INBOUND, GENERIC_WRITE)?;
     let (cli_output, output) = pipe(

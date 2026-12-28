@@ -1,6 +1,7 @@
-//! The daemon's side of its socket: the listener, and each client's connection. A Unix socket on
-//! Unix; on Windows, instances of a named pipe that lets in its owner alone. Everything here needs a
-//! tokio runtime.
+//! Provides both ends of a service connection. On Unix, services use Unix sockets. On Windows,
+//! they use named pipes that only the server's account can access. The daemon's listener and the
+//! connections it accepts require a Tokio runtime. The `client` module opens connections to the
+//! keeper and the daemon.
 
 use std::io;
 use std::path::Path;
@@ -9,6 +10,7 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+pub(crate) mod client;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -18,6 +20,10 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
+pub use client::{
+    ClientSocket, allow_timeout_on_hangup, clear_client_timeouts, connect_client_until,
+    is_connection_lost, shutdown_write_if_supported,
+};
 #[cfg(windows)]
 pub(crate) use windows::owner_only_pipe;
 #[cfg(windows)]
@@ -80,7 +86,7 @@ impl ServerPeer {
 /// A connection inside this process: the client's end, and the daemon's to serve. For the daemon's
 /// own MCP tools.
 #[cfg(any(test, feature = "test-support"))]
-pub fn pair() -> io::Result<(super::socket_paths::ClientSocket, ServerSocket)> {
+pub fn pair() -> io::Result<(ClientSocket, ServerSocket)> {
     imp::pair().map(|(client, server)| (client, ServerSocket(server)))
 }
 

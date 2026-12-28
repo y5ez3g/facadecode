@@ -198,7 +198,10 @@ fn played_by_file() -> Option<Played> {
 
 /// The build a test has this program play, and the script that runs it. Only a debug build makes
 /// one.
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
+#[cfg_attr(
+    not(debug_assertions),
+    allow(dead_code, reason = "Created only with debug assertions")
+)]
 struct Played {
     build: String,
     program: PathBuf,

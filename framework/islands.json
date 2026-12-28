@@ -451,12 +451,85 @@
 			],
 			"shares": [
 				{
-					"file": "src/paths/installation.rs",
+					"file": "src/platform/paths/installation.rs",
 					"with": ["relay"],
 					"for": "Locate the Facade home that contains the running program. The relay compiles its own copy of this file so it can build without depending on another Facade Framework crate.",
 					"on_error": "`home` returns `None` if it cannot identify the installation. The relay then uses `.facade` in the user's home folder if it can locate that folder. Otherwise it returns an error."
 				}
-			]
+			],
+			"islands": {
+				"protocol": {
+					"does": "Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon.",
+					"never": "Handles a request or starts a service.",
+					"uses": ["base/model", "base/platform"]
+				},
+				"settings": {
+					"does": "Reads `facade.json` and reports any problems it finds. Creates the file from a template if it is missing.",
+					"never": "Changes an existing settings file or interprets its CLI entries.",
+					"uses": ["base/platform"]
+				},
+				"texts": {
+					"does": "Provides instructions and tool definitions for models and the warnings that the Shell and MCP share.",
+					"never": "Decides when to display or send the text it provides.",
+					"uses": ["base/model"]
+				},
+				"platform": {
+					"does": "Provides access to files, processes, sockets, terminals, SSH and other operating system services. Installs Facade Framework's programs and starts the keeper and the daemon.",
+					"never": "Depends on `protocol`, `settings` or `texts`.",
+					"uses": ["base/model"],
+					"gives": [
+						{
+							"to": ["base/protocol"],
+							"for": "Connect to the daemon and let scenario tests pause the connection at specific points.",
+							"names": ["platform::sockets::client", "platform::test_points"],
+							"promises": "`connect_client_until` uses the caller's deadline. On Windows, it connects only to a server running under the same user account. Test points have no effect in release builds.",
+							"on_error": "Socket functions return I/O errors. If the deadline has passed, `connect_client_until` returns an I/O error of kind `TimedOut`. Test points report no errors."
+						},
+						{
+							"to": ["base/settings"],
+							"for": "Locate `facade.json` and create it as a private file.",
+							"names": ["platform::files", "platform::paths"],
+							"promises": "On macOS and Linux, only the current user can access the private files and folders these functions create. On Windows, each inherits the access control list of its parent folder.",
+							"on_error": "`paths::facade_home` returns an error if `FACADE_HOME` is a relative path or if it needs the user's home folder and cannot locate it. File operations return I/O errors."
+						}
+					]
+				},
+				"model": {
+					"does": "Defines the shared data types for agents, machines, messages, processes and terminals.",
+					"never": "Calls the operating system.",
+					"uses": [],
+					"gives": [
+						{
+							"to": ["base/platform", "base/protocol", "base/texts"],
+							"for": "Use the same data types for agents, machines, messages, processes and terminals.",
+							"names": ["model"],
+							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
+							"on_error": "If the message text is invalid, `message::check_message_text` returns the reason."
+						}
+					]
+				},
+				"key_input": {
+					"does": "Checks key names and encodes keys as terminal input."
+				},
+				"launch": {
+					"does": "Defines the launch command for a CLI. Uses environment variables to tell the daemon which terminal colors the Shell reports and whether the run is unattended."
+				},
+				"stop_receipt": {
+					"does": "Records the keeper's acceptance of a request from an agent's creator to stop that agent."
+				},
+				"build": {
+					"does": "Identifies this build and determines whether one build takes over from another."
+				},
+				"line": {
+					"does": "Sets the maximum length of a protocol line."
+				},
+				"time": {
+					"does": "Formats and parses UTC timestamps."
+				},
+				"space": {
+					"does": "Recognizes the same whitespace characters as JavaScript's `trim` so Facade Framework and the editor trim text the same way."
+				}
+			}
 		},
 		"screen": {
 			"does": "Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports.",

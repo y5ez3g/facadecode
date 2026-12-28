@@ -10,8 +10,8 @@ use super::{
     AgentRef, AgentTarget, AgentType, AgentTypeArgs, AttachResize, CallParams, ScreenBuffer,
     TerminalInput, methods,
 };
-use crate::api_v1::Operation;
-use crate::process::ProcessExit;
+use crate::model::process::ProcessExit;
+use crate::protocol::api_v1::Operation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -22,12 +22,12 @@ pub enum ProcessState {
     Unknown,
 }
 
-impl From<crate::process::ProcessState> for ProcessState {
-    fn from(state: crate::process::ProcessState) -> Self {
+impl From<crate::model::process::ProcessState> for ProcessState {
+    fn from(state: crate::model::process::ProcessState) -> Self {
         match state {
-            crate::process::ProcessState::Running => Self::Running,
-            crate::process::ProcessState::Ended => Self::Ended,
-            crate::process::ProcessState::Unknown => Self::Unknown,
+            crate::model::process::ProcessState::Running => Self::Running,
+            crate::model::process::ProcessState::Ended => Self::Ended,
+            crate::model::process::ProcessState::Unknown => Self::Unknown,
         }
     }
 }
@@ -182,7 +182,7 @@ pub fn raw_input_line(reference: AgentRef, bytes: &[u8]) -> Vec<u8> {
     call_line::<AgentType>(AgentTypeArgs {
         target: AgentTarget::Reference(reference),
         input: TerminalInput::Raw {
-            raw: crate::base64::encode(bytes),
+            raw: crate::protocol::base64::encode(bytes),
         },
     })
 }

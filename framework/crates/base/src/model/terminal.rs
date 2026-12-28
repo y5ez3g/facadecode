@@ -10,7 +10,7 @@ pub const DEFAULT_SCREEN_LINES: u16 = 50;
 pub const MAX_SCREEN_LINES: u16 = 2000;
 
 /// How Antigravity marks a long argument it cut to its last 8,000 characters before passing it on.
-pub(crate) const CUT_MARK: &str = "[Earlier output truncated]";
+pub(super) const CUT_MARK: &str = "[Earlier output truncated]";
 
 /// The reported subset of a terminal's colors as 8-bit sRGB triples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

@@ -101,7 +101,7 @@ pub(crate) const fn ssh_supports_control_master() -> bool {
 /// Returns the path to this Facade home's SSH control folder.
 #[cfg(unix)]
 fn control_path(home: &Path) -> anyhow::Result<PathBuf> {
-    Ok(super::socket_paths::socket_dir()?.join(format!("ssh-{}", crate::paths::home_key(home))))
+    Ok(super::paths::socket_dir()?.join(format!("ssh-{}", super::paths::home_key(home))))
 }
 
 /// Creates the private SSH control folder if necessary and checks its ownership and permissions
@@ -1307,8 +1307,10 @@ mod tests {
 
     #[test]
     fn net_58_the_control_folder_is_made_again_and_removed_only_when_empty() {
-        let home =
-            std::env::temp_dir().join(format!("facade-ssh-test-{}", crate::system::random_u64()));
+        let home = std::env::temp_dir().join(format!(
+            "facade-ssh-test-{}",
+            crate::platform::system::random_u64()
+        ));
         let folder = ssh_control_dir(&home).unwrap().unwrap();
         std::fs::remove_dir(&folder).unwrap();
         assert_eq!(ssh_control_dir(&home).unwrap().unwrap(), folder);
@@ -1370,7 +1372,7 @@ mod tests {
             .split_once("')")
             .unwrap()
             .0;
-        let script = String::from_utf8(crate::base64::decode(encoded).unwrap()).unwrap();
+        let script = String::from_utf8(crate::protocol::base64::decode(encoded).unwrap()).unwrap();
         for expected in [
             "/releases/0.1.6/",
             "ExpectedBuild",

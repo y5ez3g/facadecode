@@ -5,11 +5,9 @@
 //! one-shot scheduled task (SEC-46) runs `facade daemon --detach` there through the build's console
 //! host, without a window, and the command follows that start through the startup records.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::model::machine::OutsideDesktop;
-use crate::platform::system::{SYSTEM, System, env_var};
 
 /// Why this daemon runs outside a desktop session, read once as it starts (START-65): from the
 /// failure its launcher recorded in the startup attempt, else from the sessions Windows lists then.
@@ -32,29 +30,6 @@ pub fn outside_desktop(framework: &Path) -> Option<OutsideDesktop> {
     {
         let _ = framework;
         None
-    }
-}
-
-/// The variables that tell a CLI it runs in an SSH login.
-const LOGON_VARIABLES: [&str; 3] = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
-
-/// Gives a run the SSH variables of `own`, the daemon's environment, in place of those its starting
-/// command sent (NET-57). On Windows what a run can reach depends on the daemon's login: a daemon
-/// that the desktop start put in the desktop session opens the Credential Manager though the
-/// command came over SSH, and a CLI that sees these variables keeps its sign-ins elsewhere. Other
-/// systems keep the command's.
-pub fn replace_logon_variables(env: &mut BTreeMap<String, String>, own: &BTreeMap<String, String>) {
-    if SYSTEM == System::Windows {
-        replaced(env, |name| env_var(own, name).map(str::to_owned));
-    }
-}
-
-fn replaced(env: &mut BTreeMap<String, String>, own: impl Fn(&str) -> Option<String>) {
-    for name in LOGON_VARIABLES {
-        env.retain(|key, _| !key.eq_ignore_ascii_case(name));
-        if let Some(value) = own(name) {
-            env.insert(name.to_owned(), value);
-        }
     }
 }
 
@@ -231,7 +206,7 @@ mod imp {
         // Deleting the task leaves its running process alone.
         task.delete();
         if taken? {
-            crate::platform::service::mark_for_test("desktop-start-taken");
+            crate::platform::test_points::mark_for_test("desktop-start-taken");
             return Ok(None);
         }
         let why = match ran {
@@ -259,7 +234,7 @@ mod imp {
     fn taken_over(framework: &Path, generation: &str) -> io::Result<bool> {
         let until = Instant::now() + TAKE_OVER_LIMIT;
         loop {
-            if crate::startup::live(framework)? {
+            if crate::platform::startup::live(framework)? {
                 return Ok(true);
             }
             if let Some(current) = Attempt::current(framework)
@@ -412,7 +387,7 @@ mod imp {
                 "{} is missing",
                 console_host.display()
             );
-            let home = crate::paths::facade_home()?;
+            let home = crate::platform::paths::facade_home()?;
             let home = home
                 .to_str()
                 .context("the Facade Framework home's path is not valid Unicode")?;
@@ -420,7 +395,7 @@ mod imp {
             let account = TokenUserSid::current()
                 .and_then(|sid| sid.to_sid_string())
                 .context("this account's SID could not be read")?;
-            let nonce = crate::system::random_u64();
+            let nonce = crate::platform::system::random_u64();
             let name = task_name(nonce);
             let definition = task_definition(&account, &console_host, &program, &home_hex);
             let file = framework.join(format!("desktop-task-{nonce:016x}.xml"));
@@ -496,7 +471,7 @@ mod imp {
             let marker = folder.join("ran");
             let system = super::super::super::windows::system_folder().unwrap();
             let account = TokenUserSid::current().unwrap().to_sid_string().unwrap();
-            let name = task_name(crate::system::random_u64());
+            let name = task_name(crate::platform::system::random_u64());
             // cmd.exe stands in for the console host: `/d /c` and an echo in place of the program.
             let definition = super::super::task_definition(
                 &account,
@@ -546,34 +521,6 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn net_57_a_run_has_its_daemon_s_ssh_variables() {
-        let env = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
-            pairs
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-                .collect()
-        };
-        // A daemon in the desktop session has none: the command's go, whatever their case.
-        let mut run = env(&[
-            ("PATH", "C:\\Windows"),
-            ("SSH_CLIENT", "192.0.2.10 50000 22"),
-            ("ssh_connection", "192.0.2.10 50000 192.0.2.20 22"),
-            ("SSH_TTY", "windows-pty"),
-        ]);
-        replaced(&mut run, |_| None);
-        assert_eq!(run, env(&[("PATH", "C:\\Windows")]));
-        // A daemon left in an SSH login gives its own.
-        let mut run = env(&[("SSH_CONNECTION", "192.0.2.10 50000 192.0.2.20 22")]);
-        replaced(&mut run, |name| {
-            (name == "SSH_CONNECTION").then(|| "192.0.2.30 40000 192.0.2.20 22".to_owned())
-        });
-        assert_eq!(
-            run,
-            env(&[("SSH_CONNECTION", "192.0.2.30 40000 192.0.2.20 22")])
-        );
-    }
 
     fn session(id: u32, state: SessionState, same_account: bool) -> Session {
         Session {

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
-use crate::process::ProcessIdentity;
+use crate::model::process::ProcessIdentity;
 
 use super::files;
 use super::process::{Presence, own_identity, presence};
@@ -222,7 +222,7 @@ fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     let temp = path.with_extension(format!(
         "{}.{}.tmp",
         std::process::id(),
-        crate::system::random_u64()
+        super::system::random_u64()
     ));
     let written = (|| {
         files::private_options()
@@ -385,7 +385,7 @@ impl Attempt {
 
     fn begin_locked(framework: &Path) -> io::Result<Self> {
         let root = directory(framework);
-        let generation = format!("{:016x}", crate::system::random_u64());
+        let generation = format!("{:016x}", super::system::random_u64());
         let directory = root.join(&generation);
         files::create_private_folder(&directory)?;
         let origin = Origin {
@@ -1062,7 +1062,7 @@ fn take_failure(
             }
             let dispatch = DispatchedFailure {
                 failure,
-                serial: crate::system::random_u64(),
+                serial: super::system::random_u64(),
             };
             save(&sent, &dispatch)?;
             fs::remove_file(&path)?;
@@ -1239,7 +1239,7 @@ mod tests {
         fn new() -> Self {
             Self(std::env::temp_dir().join(format!(
                 "facade-startup-test-{:016x}",
-                crate::system::random_u64()
+                crate::platform::system::random_u64()
             )))
         }
     }

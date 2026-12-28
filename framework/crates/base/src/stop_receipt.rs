@@ -4,8 +4,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::files;
-use crate::process::ProcessIdentity;
+use crate::model::process::ProcessIdentity;
+use crate::platform::files;
 
 fn receipt_path(framework: &Path, agent: &str) -> io::Result<PathBuf> {
     if !files::valid_folder_name(agent) {
@@ -32,7 +32,7 @@ pub fn record(framework: &Path, agent: &str, process: &ProcessIdentity) -> io::R
     fs::rename(pending, &path)?;
     // Once published, the receipt counts as an accepted stop even if syncing the folder fails.
     if let Err(error) = files::sync_folder(folder) {
-        crate::log::write(
+        crate::platform::log::write(
             "keeper",
             "warn",
             &format!("could not sync the creator stop of {agent}: {error}"),

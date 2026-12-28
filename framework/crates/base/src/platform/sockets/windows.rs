@@ -33,7 +33,7 @@ use windows_sys::Win32::System::Pipes::{
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::platform::socket_paths::ClientSocket;
+use super::ClientSocket;
 use crate::platform::windows_token::{Local, TokenUserSid};
 
 pub(super) type Socket = NamedPipeServer;
@@ -296,7 +296,7 @@ mod tests {
         let name = format!(
             r"\\.\pipe\facade-framework-test-{}-{:016x}",
             std::process::id(),
-            crate::system::random_u64()
+            crate::platform::system::random_u64()
         );
         let path = Path::new(&name);
         let pipe = server_pipe(path).unwrap();

@@ -23,7 +23,7 @@ pub fn append(path: &Path, program: &str, level: &str, message: &str) {
     if full {
         let _ = std::fs::remove_file(path);
     }
-    let file = (crate::files::private_options().append(true).create(true)).open(path);
+    let file = (super::files::private_options().append(true).create(true)).open(path);
     if let Ok(mut file) = file {
         let _ = file.write_all(line(program, level, message).as_bytes());
     }
@@ -57,9 +57,62 @@ pub fn prune(path: &Path, now: SystemTime) -> io::Result<()> {
     if !contents.is_empty() {
         contents.push('\n');
     }
-    crate::files::create_private_file(&pruned)?.write_all(contents.as_bytes())?;
+    super::files::create_private_file(&pruned)?.write_all(contents.as_bytes())?;
     std::fs::rename(pruned, path)?;
-    crate::platform::service::redirect_stderr(path)
+    redirect_stderr(path)
+}
+
+/// Points this process's standard error at `file`, appended to and made, private, where it is
+/// missing: where a service whose log file was replaced writes from then on. Blocks while it
+/// opens the file.
+#[cfg(unix)]
+fn redirect_stderr(file: &Path) -> io::Result<()> {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let log = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(file)?;
+    nix::unistd::dup2_stderr(&log)?;
+    Ok(())
+}
+
+/// Points this process's standard error at `file`, appended to and made where it is missing.
+#[cfg(windows)]
+fn redirect_stderr(file: &Path) -> io::Result<()> {
+    use std::fs::OpenOptions;
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle, OwnedHandle};
+    use std::sync::Mutex;
+
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    };
+
+    static REBOUND_STDERR: Mutex<Option<OwnedHandle>> = Mutex::new(None);
+
+    let log = OpenOptions::new().append(true).create(true).open(file)?;
+    let _stderr = io::stderr().lock();
+    let mut installed = REBOUND_STDERR.lock().unwrap();
+    // SAFETY: these queries only read the process's standard handle slots.
+    let (stderr, stdout) = unsafe {
+        (
+            GetStdHandle(STD_ERROR_HANDLE),
+            GetStdHandle(STD_OUTPUT_HANDLE),
+        )
+    };
+    // SAFETY: log remains open through the call and is retained on success.
+    if unsafe { SetStdHandle(STD_ERROR_HANDLE, log.as_raw_handle()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if let Some(previous) = installed.replace(log.into())
+        && (previous.as_raw_handle() != stderr || previous.as_raw_handle() == stdout)
+    {
+        // The previous handle can still be in use. Close only our displaced stderr-only handle.
+        let _ = previous.into_raw_handle();
+    }
+    Ok(())
 }
 
 /// A line without a timestamp belongs to the preceding entry.
@@ -133,7 +186,7 @@ mod tests {
             drop(unread);
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
-                    "log::tests::a_line_that_cannot_be_written_is_dropped",
+                    "platform::log::tests::a_line_that_cannot_be_written_is_dropped",
                     "--exact",
                     "--test-threads=1",
                     "--nocapture",

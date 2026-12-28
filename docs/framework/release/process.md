@@ -227,7 +227,9 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | Path | Holds |
 | --- | --- |
 | `framework/crates/base/src/texts/` | MCP tool texts and the instructions a CLI reads |
+| `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
 | `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
+| `framework/crates/base/src/platform/paths.rs` | Errors locating the Facade home |
 | `framework/crates/facade/src/help.rs` | Shell help |
 | `framework/crates/facade/src/cli.rs` | Shell arguments and usage |
 | `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |

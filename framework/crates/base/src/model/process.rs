@@ -1,10 +1,8 @@
-//! Defines how the daemon and keeper protocols represent process states, exits and identities. Also
-//! provides functions to find, monitor and signal processes and to run commands with a time limit.
+//! Defines the process states, exit details and identities that the daemon and keeper protocols
+//! share.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-
-pub use crate::platform::process::*;
 
 /// The reported process state of an agent.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]

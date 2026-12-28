@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail, ensure};
 
@@ -26,12 +26,13 @@ use std::fs::{OpenOptions, Permissions};
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
 use super::files::same_path;
+use super::sockets::ClientSocket;
 
 mod desktop;
 mod legacy;
 #[cfg(windows)]
 mod windows;
-pub use desktop::{outside_desktop, replace_logon_variables};
+pub use desktop::outside_desktop;
 #[cfg(windows)]
 use windows::{copy_from_start, place};
 #[cfg(windows)]
@@ -300,7 +301,7 @@ pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
     if crate::build::needs_own_home(build, installed) {
         bail!(
             "Development build {build} cannot replace release {installed} in {}.\n  Tip: Set FACADE_HOME to the absolute path of a temporary folder, then try again.",
-            crate::paths::facade_home()?.display()
+            super::paths::facade_home()?.display()
         );
     }
     Ok(())
@@ -323,26 +324,30 @@ pub enum LegacyStatus {
 }
 
 /// Keeps the pre-rename launcher paths working after a successful install or upgrade.
-pub fn repair_legacy_launchers() -> anyhow::Result<Option<LegacyUpgrade>> {
-    legacy::repair(&Bin::here()?)
+/// `active_agents` queries the old daemon over the supplied socket for a list of running agents. It
+/// checks the daemon's process ID and uses the caller's deadline.
+pub(crate) fn repair_legacy_launchers(
+    active_agents: impl FnOnce(ClientSocket, u32, Instant) -> anyhow::Result<Vec<String>>,
+) -> anyhow::Result<Option<LegacyUpgrade>> {
+    legacy::repair(&Bin::here()?, active_agents)
 }
 
 /// Switches the home's launchers to this build only if neither service is running or starting.
 /// Returns `true` if the switch succeeds or the launchers already point to this build or a newer
 /// one. Returns `false` if a service is running or starting and prevents a required switch.
 pub fn select_if_idle() -> anyhow::Result<bool> {
-    use crate::service::{self, Service};
+    use super::service::{self, Service};
 
     let bin = Bin::here()?;
     let build = crate::build::id();
     if !bin.should_select(&build)? {
         return Ok(true);
     }
-    let framework = crate::paths::framework_folder()?;
+    let framework = super::paths::framework_folder()?;
     let live = || -> io::Result<bool> {
         Ok(service::live_holder(&framework, Service::Daemon)?.is_some()
             || service::live_holder(&framework, Service::Keeper)?.is_some()
-            || crate::startup::Attempt::current(&framework)
+            || super::startup::Attempt::current(&framework)
                 .is_some_and(|attempt| attempt.launching().unwrap_or(true)))
     };
     if live()? {
@@ -363,7 +368,7 @@ pub fn select_if_idle() -> anyhow::Result<bool> {
 #[derive(Default)]
 pub struct KeeperStart {
     /// The keeper this command started, if it started one.
-    pub candidate: Option<crate::service::Candidate>,
+    pub candidate: Option<super::service::Candidate>,
     /// Why the account's desktop session could not start the services, which this command then
     /// started in its own login (NET-56).
     pub desktop_failure: Option<String>,
@@ -372,12 +377,12 @@ pub struct KeeperStart {
 /// Selects the installed programs and commits one keeper candidate for a sleeping home. On Windows,
 /// a command in a login without a desktop has the account's desktop session start it (NET-56).
 pub fn start_keeper() -> anyhow::Result<KeeperStart> {
-    use crate::service::Service;
-    use crate::startup::Attempt;
-    use crate::test_points;
+    use super::service::Service;
+    use super::startup::Attempt;
+    use super::test_points;
 
     let bin = Bin::here()?;
-    let framework = crate::paths::framework_folder()?;
+    let framework = super::paths::framework_folder()?;
     let Some(reservation) = Attempt::reserve(&framework)? else {
         return Ok(KeeperStart::default());
     };
@@ -391,7 +396,7 @@ pub fn start_keeper() -> anyhow::Result<KeeperStart> {
         let build = crate::build::id();
         if bin.should_select(&build)? {
             bin.install_set(&crate::build::this_program()?, &build)?;
-            if crate::startup::live(&framework)? {
+            if super::startup::live(&framework)? {
                 return Ok(());
             }
             bin.point_at(&build, &[])?;
@@ -404,7 +409,7 @@ pub fn start_keeper() -> anyhow::Result<KeeperStart> {
         return Err(error);
     }
 
-    if crate::startup::live(&framework)? {
+    if super::startup::live(&framework)? {
         return Ok(KeeperStart::default());
     }
     attempt.record("launcher", "programs selected")?;
@@ -438,11 +443,11 @@ pub fn start_keeper() -> anyhow::Result<KeeperStart> {
 /// Starts the daemon image from the installed selection in the already active attempt.
 pub fn start_daemon(
     framework: &Path,
-    attempt: &crate::startup::Attempt,
-) -> anyhow::Result<(PathBuf, crate::service::Candidate)> {
+    attempt: &super::startup::Attempt,
+) -> anyhow::Result<(PathBuf, super::service::Candidate)> {
     launch_selected(
         &Bin::here()?,
-        crate::service::Service::Daemon,
+        super::service::Service::Daemon,
         attempt,
         None,
     )
@@ -457,11 +462,11 @@ const NO_PUBLISHED_VERSION: &str = "No Facade Framework version has been publish
 
 fn launch_selected(
     bin: &Bin,
-    service: crate::service::Service,
-    attempt: &crate::startup::Attempt,
+    service: super::service::Service,
+    attempt: &super::startup::Attempt,
     lease: Option<&File>,
-) -> anyhow::Result<(PathBuf, crate::service::Candidate)> {
-    let home = crate::paths::facade_home()?;
+) -> anyhow::Result<(PathBuf, super::service::Candidate)> {
+    let home = super::paths::facade_home()?;
     let launch = |build: &str| {
         let start = |image: &Path| {
             attempt.image(service, build, image)?;
@@ -485,7 +490,7 @@ fn launch_selected(
         let held =
             open_held(&image).with_context(|| format!("could not open {}", image.display()))?;
         #[cfg(windows)]
-        if service == crate::service::Service::Daemon
+        if service == super::service::Service::Daemon
             && let Some((launcher, _pinned)) = bin.matching_daemon_launcher(build, &held)
             && let Ok(candidate) = start(&launcher)
         {
@@ -494,8 +499,8 @@ fn launch_selected(
         // On macOS the keeper starts from the home's fixed file (START-66).
         #[cfg(target_os = "macos")]
         let image = match service {
-            crate::service::Service::Keeper => bin.keeper_image(&image)?,
-            crate::service::Service::Daemon => image,
+            super::service::Service::Keeper => bin.keeper_image(&image)?,
+            super::service::Service::Daemon => image,
         };
         let candidate = start(&image);
         drop(held);
@@ -513,9 +518,9 @@ fn launch_selected(
 
 /// Finds the keeper executable for `home` and starts a keeper for the daemon already running there.
 /// If neither service is running, use [`start_keeper`].
-pub fn start_keeper_for_daemon(home: &Path) -> anyhow::Result<crate::service::Candidate> {
+pub fn start_keeper_for_daemon(home: &Path) -> anyhow::Result<super::service::Candidate> {
     let program = keeper_program(home)?;
-    super::service::launch(crate::service::Service::Keeper, home, &program, &[])
+    super::service::launch(super::service::Service::Keeper, home, &program, &[])
 }
 
 /// The program a keeper that the daemon of the Facade home `home` starts runs from: on macOS the
@@ -613,7 +618,7 @@ pub fn point_launchers_at(build: &str, running: &[String]) -> anyhow::Result<()>
 /// another home that supplied this shell's PATH.
 pub fn run_in_selected_home() -> anyhow::Result<Option<i32>> {
     let program = crate::build::this_program()?;
-    let Some(installed_bin) = crate::paths::installed_bin(&program) else {
+    let Some(installed_bin) = super::paths::installed_bin(&program) else {
         return Ok(None);
     };
     let bin = Bin::here()?;
@@ -645,7 +650,7 @@ struct Bin(PathBuf);
 impl Bin {
     /// The programs' folder of the home that this process's `FACADE_HOME` names.
     fn here() -> anyhow::Result<Bin> {
-        Ok(Bin::of(&crate::paths::facade_home()?))
+        Ok(Bin::of(&super::paths::facade_home()?))
     }
 
     /// The programs' folder of the Facade home `home`.
@@ -972,7 +977,7 @@ impl HeldPrograms {
     fn launcher(&self, program: &str) -> PathBuf {
         if let Err(err) = self.restore() {
             let message = format!("Could not restore the Facade Framework programs: {err:#}");
-            crate::log::write("daemon", "warn", &message);
+            super::log::write("daemon", "warn", &message);
         }
         self.bin.0.join(program)
     }
@@ -1207,7 +1212,7 @@ mod tests {
     #[test]
     fn the_keeper_s_program_is_of_the_home_it_is_started_for() {
         let home = TestFolder::new("programs-keeper-home");
-        assert_ne!(crate::paths::facade_home().unwrap(), *home);
+        assert_ne!(crate::platform::paths::facade_home().unwrap(), *home);
         let bin = Bin::of(&home);
         bin.install(&sources(&home, "its facade"), "0.2.0").unwrap();
         bin.point_at("0.2.0", &[]).unwrap();

@@ -31,14 +31,12 @@ use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 use tokio::io::AsyncReadExt;
 
-#[cfg(unix)]
-use crate::process::ProcessExit;
-use crate::process::ProcessIdentity;
-
 #[cfg(windows)]
 mod windows;
+
 #[cfg(windows)]
 pub use super::io_thread::WaitPacket;
+pub use crate::model::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
 #[cfg(windows)]
 use windows as os;
 #[cfg(windows)]
@@ -445,7 +443,7 @@ fn proves(witness: &ProcessIdentity, group: i32) -> io::Result<bool> {
 /// read since, which removes it.
 #[cfg(unix)]
 fn proof_read_fails(pid: u32) -> bool {
-    let Ok(framework) = crate::paths::framework_folder() else {
+    let Ok(framework) = super::paths::framework_folder() else {
         return false;
     };
     let fault = framework.join("fail-proof-read");
@@ -513,7 +511,7 @@ pub fn log_group_signal(
         ),
         Err(err) => ("warn", format!("run {run}: could not send {signal}: {err}")),
     };
-    crate::log::write(service, level, &message);
+    super::log::write(service, level, &message);
 }
 
 // Where a process comes from.
@@ -730,7 +728,7 @@ mod os {
     use nix::sys::signal::Signal;
 
     use super::{Presence, ProcessSnapshot, Watch, identities_in, presence};
-    use crate::process::ProcessIdentity;
+    use crate::model::process::ProcessIdentity;
 
     /// A process descriptor that is not readable yet belongs to a process that still runs.
     pub(super) const NO_EVENT_MEANS_RUNNING: bool = true;
@@ -997,7 +995,7 @@ mod os {
     use nix::sys::signal::Signal;
 
     use super::{Presence, ProcessSnapshot, Watch, identities_in, presence};
-    use crate::process::ProcessIdentity;
+    use crate::model::process::ProcessIdentity;
 
     /// A kqueue without the exit event leaves the process's record to tell.
     pub(super) const NO_EVENT_MEANS_RUNNING: bool = false;

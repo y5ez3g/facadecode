@@ -15,7 +15,7 @@ use super::{
     StateDetail, ToolsReason, ToolsState,
 };
 use crate::key_input::{Key, paste_bytes};
-use crate::process::ProcessExit;
+use crate::model::process::ProcessExit;
 
 pub type Environment = BTreeMap<String, String>;
 
@@ -957,7 +957,10 @@ mod tests {
 
     /// `AgentInfo` exactly as Facade Framework 0.0.2 (tag `framework/0.0.2`) declares it.
     #[derive(Debug, Deserialize)]
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "The test decodes the full record but checks only some fields"
+    )]
     struct ReleasedAgentInfo {
         reference: AgentRef,
         address: String,

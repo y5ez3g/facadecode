@@ -49,7 +49,10 @@ pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
     pub(super) fn new(parent: &Path) -> anyhow::Result<Self> {
-        let path = parent.join(format!(".facade-ssh-{:016x}", crate::system::random_u64()));
+        let path = parent.join(format!(
+            ".facade-ssh-{:016x}",
+            crate::platform::system::random_u64()
+        ));
         os::create_directory(&path, Access::Account)
             .with_context(|| format!("creating private SSH directory {}", path.display()))?;
         Ok(Self(path))

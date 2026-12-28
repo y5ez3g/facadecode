@@ -11,15 +11,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::process::{ProcessExit, ProcessIdentity};
+use crate::model::process::{ProcessExit, ProcessIdentity};
 
+use super::OperationVisitor;
 use super::frame::{size_input, size_input_schema};
 use super::versions::decode_hello_offer;
 use super::{
     ApiVersion, ApiVersions, CallParams, EmptyResult, ErrorBody, ErrorData, Operation,
     ProtocolMismatchDetails, Size, decode_arguments, highest_common,
 };
-use crate::api_v1::OperationVisitor;
 
 pub const SUPPORTED_API_VERSIONS: &[ApiVersion] = &[ApiVersion::MIN];
 

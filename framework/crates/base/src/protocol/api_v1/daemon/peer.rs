@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 use crate::model::agent::HowEnded;
-use crate::process::ProcessExit;
+use crate::model::process::ProcessExit;
 
 use super::super::frame::{
     ErrorBody, Size, decode_arguments, object, object_only, object_schema, present, present_object,

@@ -3,8 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::address::machine_id_selector;
-use crate::process::{EndReason, ProcessExit, ProcessState};
+use super::process::{EndReason, ProcessExit, ProcessState};
 
 use super::machine::WindowRef;
 
@@ -463,16 +462,6 @@ pub fn is_session_id(text: &str) -> bool {
 pub struct AgentRef {
     pub machine_id: String,
     pub agent_id: String,
-}
-
-impl AgentRef {
-    pub fn exact_address(&self) -> String {
-        format!(
-            "#{}@{}",
-            self.agent_id,
-            machine_id_selector(&self.machine_id)
-        )
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
