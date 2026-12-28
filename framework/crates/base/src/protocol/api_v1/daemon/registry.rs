@@ -27,8 +27,7 @@ const PEER: &[ClientKind] = &[];
 
 fn require_access(name: &str, access: EntryAccess, kind: ClientKind) -> Result<(), ErrorBody> {
     if !access.allows(kind) {
-        return Err(ErrorBody::new(
-            -32000,
+        return Err(ErrorBody::failed(
             "refused",
             format!("{name} is unavailable to this client"),
         ));

@@ -156,13 +156,13 @@ impl DaemonClient {
 
     /// Calls an operation and returns its typed result.
     pub fn call<O: Operation>(&mut self, args: O::Args) -> anyhow::Result<O::Result> {
-        self.exchange(methods::CALL, &call_params::<O>(args)?)
+        self.exchange(methods::CALL, &CallParams::of::<O>(args))
     }
 
     /// SHELL-13, DAPI-21. Waits for a complete `stop_accepted` notice or the final response,
     /// whichever arrives first.
     pub fn call_stop(&mut self, args: StopArgs) -> anyhow::Result<BatchStopAccepted> {
-        let params = call_params::<AgentStop>(args)?;
+        let params = CallParams::of::<AgentStop>(args);
         loop {
             let id = self.ask(methods::CALL, &params, None)?;
             let answer = self.stop_answer(id);
@@ -202,7 +202,7 @@ impl DaemonClient {
         args: O::Args,
         until: Instant,
     ) -> anyhow::Result<O::Result> {
-        let params = call_params::<O>(args)?;
+        let params = CallParams::of::<O>(args);
         let result = self
             .ask(methods::CALL, &params, Some(until))
             .and_then(|id| self.answer_to(id, Some(until)));
@@ -218,7 +218,7 @@ impl DaemonClient {
         args: O::Args,
         queued: impl FnOnce(u32),
     ) -> anyhow::Result<O::Result> {
-        let params = call_params::<O>(args)?;
+        let params = CallParams::of::<O>(args);
         let mut queued = Some(queued);
         let mut report = |limit| {
             if let Some(queued) = queued.take() {
@@ -262,7 +262,7 @@ impl DaemonClient {
 
     /// Starts a call without waiting, returning its connection-local request ID.
     pub fn begin_call<O: Operation>(&mut self, args: O::Args) -> anyhow::Result<u64> {
-        self.ask(methods::CALL, &call_params::<O>(args)?, None)
+        self.ask(methods::CALL, &CallParams::of::<O>(args), None)
     }
 
     pub fn result<O: Operation>(&mut self, id: u64) -> anyhow::Result<O::Result> {
@@ -557,13 +557,6 @@ fn transfer_error(error: io::Error) -> io::Error {
         return io::Error::new(ErrorKind::TimedOut, error);
     }
     error
-}
-
-fn call_params<O: Operation>(args: O::Args) -> anyhow::Result<CallParams> {
-    Ok(CallParams {
-        op: O::NAME.to_owned(),
-        args: serde_json::to_value(args)?,
-    })
 }
 
 fn answers(response: &Response, id: u64) -> bool {

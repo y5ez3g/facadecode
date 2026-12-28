@@ -427,6 +427,16 @@ pub struct MessageRef {
     pub message_id: String,
 }
 
+/// Extracts the number from a message ID such as `m4` or `#m4`. Returns `None` if `id` is invalid
+/// or the number does not fit in a `u64`.
+pub fn message_number(id: &str) -> Option<u64> {
+    let digits = id.strip_prefix('#').unwrap_or(id).strip_prefix('m')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 /// A start's result message for its creator, with the number the creator's machine reserved.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "DeliverStartResultArgs")]
@@ -452,6 +462,22 @@ mod tests {
                 serde_json::from_value::<DeliveredVia>(json!(name)).unwrap(),
                 via
             );
+        }
+    }
+
+    #[test]
+    fn a_message_id_has_its_number_after_the_letter_m() {
+        for (id, number) in [
+            ("m4", Some(4)),
+            ("#m4", Some(4)),
+            ("m", None),
+            ("4", None),
+            ("a4", None),
+            ("m+4", None),
+            ("m4x", None),
+            ("m99999999999999999999", None),
+        ] {
+            assert_eq!(message_number(id), number, "{id}");
         }
     }
 

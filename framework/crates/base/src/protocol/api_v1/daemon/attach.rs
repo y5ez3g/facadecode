@@ -172,10 +172,7 @@ fn call_line<O: Operation>(args: O::Args) -> Vec<u8> {
     encode_line(&Request::new(
         None,
         methods::CALL,
-        CallParams {
-            op: O::NAME.to_owned(),
-            args: serde_json::to_value(args).expect("operation arguments must serialize"),
-        },
+        CallParams::of::<O>(args),
     ))
 }
 

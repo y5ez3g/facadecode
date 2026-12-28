@@ -89,6 +89,21 @@ pub struct ForwardParams {
     pub start_result: Option<MessageRef>,
 }
 
+impl ForwardParams {
+    /// Builds a request to forward `call` from `caller` to another machine. `from_name` is the
+    /// calling agent's name, if supplied. The route is empty until the sender chooses one.
+    pub fn call(caller: &Caller, call: CallParams, from_name: Option<String>) -> Self {
+        Self {
+            route: Vec::new(),
+            caller: caller.clone(),
+            request: ForwardRequest::Call(call),
+            time_left_ms: None,
+            from_name,
+            start_result: None,
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for ForwardParams {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]

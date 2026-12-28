@@ -277,11 +277,16 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `model` groups shared runtime and stored data for agents, machines, messages, terminals and
   errors. `model::agent` provides shared agent identity and session validation.
   `model::machine::is_full_id(id)` checks whether `id` is a full machine ID.
-  `model::message` validates message text and formats delivery receipts. A command-line reply
+  `model::message` validates message text and formats delivery receipts.
+  `model::message::message_number(id)` extracts the number from a message ID. For example, both `m4` and `#m4` yield 4.
+  A command-line reply
   marker follows the original message through the daemon's store and display projections.
   `DeliveredVia::ReturnedToRequest` records a confirmed handoff to the waiting command.
 - `api_v1::daemon` supplies typed operation and topic markers, request and response DTOs, and
-  audience-aware decoders. A `daemon.log` request above 200 lines is refused with its requested count.
+  audience-aware decoders. `From` converts agent and message references in both directions between `model` and the wire
+  types. For agent labels and machine query results, it converts from `model` to the wire types. `ForwardParams::call`
+  builds a request to forward a call to another machine.
+  A `daemon.log` request above 200 lines is refused with its requested count.
   The registry records forwarding eligibility. Forwarded calls carry
   exact targets where required. A forwarded Attach watch carries the holder's viewer and daemon
   start ID, scoped to that watch. Saved-connection removal accepts an expected full machine ID.
@@ -291,7 +296,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   [Daemon reference](../spec/interfaces/daemon-api.md)
 - `api_v1` supplies shared bounded line framing, `Size`, and the JSON-RPC error envelope.
   A stable reason and optional object details carry information for callers, such as the settings
-  entry behind a refusal or an endpoint's supported API versions.
+  entry behind a refusal or an endpoint's supported API versions. `ErrorBody::failed` creates an operation error with a
+  reason and a message but no details. `CallParams::of` builds a typed call. `to_json` and `from_json` convert protocol
+  values to and from JSON.
 - `api_v1::{Operation, Topic, EmptyResult, NoArgs}`.
 - `install`: `install_this_build() -> HeldPrograms` (`facade_mcp`, `facade_launcher`),
   `point_launchers_at(build, running)`, `launcher` and, on Windows, `conpty_folder`.

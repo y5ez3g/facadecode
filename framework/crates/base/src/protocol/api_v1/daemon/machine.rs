@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::super::frame::{empty_variant, present};
 use super::{Environment, LocationKind, SingleMachineScope};
+use crate::model::machine;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LocationInfo {
@@ -228,6 +229,37 @@ pub struct MachineQuery {
     pub error: Option<String>,
 }
 
+impl From<machine::MachineQueryResult> for MachineQuery {
+    fn from(result: machine::MachineQueryResult) -> Self {
+        Self {
+            machine_id: result.machine_id,
+            short_id: result.short_id,
+            name: result.name,
+            selector: result.selector,
+            state: match result.state {
+                machine::MachineState::Online => MachineState::Online,
+                machine::MachineState::Connecting => MachineState::Connecting,
+                machine::MachineState::Disconnected => MachineState::Disconnected,
+                machine::MachineState::Sleeping => MachineState::Sleeping,
+                machine::MachineState::Unreachable => MachineState::Unreachable,
+                machine::MachineState::SshInteractionRequired => {
+                    MachineState::SshInteractionRequired
+                }
+            },
+            status: match result.status {
+                machine::MachineQueryStatus::Answered => QueryStatus::Answered,
+                machine::MachineQueryStatus::Unavailable => QueryStatus::Unavailable,
+                machine::MachineQueryStatus::TimedOut => QueryStatus::TimedOut,
+                machine::MachineQueryStatus::Error => QueryStatus::Error,
+            },
+            build: result.build,
+            last_seen: result.last_seen,
+            ssh_error: result.ssh_error,
+            error: result.error,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MachineConnection {
     pub machine_id: String,
@@ -445,4 +477,44 @@ fn log_lines<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LogResult {
     pub lines: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use machine::{MachineQueryResult, MachineQueryStatus, MachineState as State};
+
+    #[test]
+    fn a_machine_query_keeps_every_field_state_and_status() {
+        for state in [
+            State::Online,
+            State::Connecting,
+            State::Disconnected,
+            State::Sleeping,
+            State::Unreachable,
+            State::SshInteractionRequired,
+        ] {
+            for status in [
+                MachineQueryStatus::Answered,
+                MachineQueryStatus::Unavailable,
+                MachineQueryStatus::TimedOut,
+                MachineQueryStatus::Error,
+            ] {
+                let result = MachineQueryResult {
+                    machine_id: "11111111-1111-4111-8111-111111111111".into(),
+                    short_id: "11111111".into(),
+                    name: "gpu".into(),
+                    selector: "id:1111".into(),
+                    build: Some("0.1.2".into()),
+                    state,
+                    status,
+                    last_seen: Some("2026-12-28T17:00:00.000Z".into()),
+                    ssh_error: Some("Connection refused".into()),
+                    error: Some("The machine is offline".into()),
+                };
+                let expected = json!(result);
+                assert_eq!(json!(MachineQuery::from(result)), expected);
+            }
+        }
+    }
 }

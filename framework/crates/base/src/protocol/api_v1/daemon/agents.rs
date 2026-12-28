@@ -15,6 +15,7 @@ use super::{
     ToolsReason, ToolsState,
 };
 use crate::model::process::{ProcessExit, ProcessState};
+use crate::model::{agent, message};
 use crate::protocol::key_input::{Key, paste_bytes};
 
 pub type Environment = BTreeMap<String, String>;
@@ -41,6 +42,24 @@ impl<'de> Deserialize<'de> for AgentRef {
             machine_id,
             agent_id,
         })
+    }
+}
+
+impl From<AgentRef> for agent::AgentRef {
+    fn from(reference: AgentRef) -> Self {
+        Self {
+            machine_id: reference.machine_id,
+            agent_id: reference.agent_id,
+        }
+    }
+}
+
+impl From<&agent::AgentRef> for AgentRef {
+    fn from(reference: &agent::AgentRef) -> Self {
+        Self {
+            machine_id: reference.machine_id.clone(),
+            agent_id: reference.agent_id.clone(),
+        }
     }
 }
 
@@ -97,6 +116,16 @@ pub enum SingleMachineScope {
     Machine {
         machine: String,
     },
+}
+
+impl SingleMachineScope {
+    /// Returns the machine selector for `Machine` and `None` for `Local`.
+    pub fn machine(self) -> Option<String> {
+        match self {
+            Self::Local => None,
+            Self::Machine { machine } => Some(machine),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -269,6 +298,24 @@ impl<'de> Deserialize<'de> for MessageRef {
             machine_id,
             message_id,
         })
+    }
+}
+
+impl From<MessageRef> for message::MessageRef {
+    fn from(reference: MessageRef) -> Self {
+        Self {
+            machine_id: reference.machine_id,
+            message_id: reference.message_id,
+        }
+    }
+}
+
+impl From<message::MessageRef> for MessageRef {
+    fn from(reference: message::MessageRef) -> Self {
+        Self {
+            machine_id: reference.machine_id,
+            message_id: reference.message_id,
+        }
     }
 }
 
@@ -803,6 +850,24 @@ pub struct AgentLabel {
     pub resumable: bool,
 }
 
+impl From<agent::AgentLabel> for AgentLabel {
+    fn from(label: agent::AgentLabel) -> Self {
+        Self {
+            reference: (&label.reference).into(),
+            address: label.address,
+            kind: if label.state == AgentState::Online {
+                AgentKind::Guest
+            } else {
+                AgentKind::Managed
+            },
+            name: label.name,
+            cli: label.cli,
+            state: label.state,
+            resumable: label.resumable,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentLookupCandidate {
     pub agent: AgentInfo,
@@ -1045,6 +1110,30 @@ mod tests {
                 .get("session_name")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_label_keeps_every_field_and_adds_the_agent_s_type() {
+        for (state, kind) in [
+            (AgentState::Online, "guest"),
+            (AgentState::Idle, "managed"),
+            (AgentState::Ended, "managed"),
+        ] {
+            let label = agent::AgentLabel {
+                reference: agent::AgentRef {
+                    machine_id: "11111111-1111-4111-8111-111111111111".into(),
+                    agent_id: "a1".into(),
+                },
+                address: "a1@gpu".into(),
+                name: "Nova".into(),
+                cli: "fixture".into(),
+                state,
+                resumable: true,
+            };
+            let mut expected = json!(label);
+            expected["type"] = json!(kind);
+            assert_eq!(json!(AgentLabel::from(label)), expected);
+        }
     }
 
     #[test]
