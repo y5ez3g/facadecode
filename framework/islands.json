@@ -18,7 +18,7 @@
 	"rule_sections": ["catalog", "program", "launch", "tools", "session", "typing", "reading"],
 	"islands": {
 		"facade": {
-			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon.",
+			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes.",
 			"never": "Makes exceptions for individual CLIs or decides which agents a caller may reach.",
 			"uses": ["daemon", "drivers", "kernel", "keeper", "screen", "base"],
 			"islands": {
@@ -96,7 +96,7 @@
 			}
 		},
 		"daemon": {
-			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent.",
+			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application.",
 			"never": "Hard-codes CLI names or manages a CLI's process or terminal directly.",
 			"uses": ["kernel", "base"],
 			"tests_use": ["drivers"],
@@ -111,7 +111,7 @@
 			],
 			"islands": {
 				"access": {
-					"does": "Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response.",
+					"does": "Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response. Acts like a controller in a Java web application.",
 					"never": "Starts or stops agents on its own or sends messages to agents directly.",
 					"uses": [
 						"daemon/control", "daemon/bus", "daemon/network", "daemon/records", "kernel", "base"
@@ -135,7 +135,7 @@
 					}
 				},
 				"control": {
-					"does": "Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit.",
+					"does": "Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit. Acts like a service in a Java web application.",
 					"never": "Reads from a client connection or delivers a message.",
 					"uses": ["daemon/bus", "daemon/network", "daemon/records", "kernel", "base"],
 					"gives": [
@@ -175,7 +175,7 @@
 					}
 				},
 				"bus": {
-					"does": "Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails.",
+					"does": "Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails. Acts like a service in a Java web application.",
 					"never": "Starts or stops an agent.",
 					"uses": ["daemon/network", "daemon/records", "kernel", "base"],
 					"gives": [
@@ -213,7 +213,7 @@
 					}
 				},
 				"network": {
-					"does": "Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it.",
+					"does": "Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it. Acts like a service in a Java web application.",
 					"never": "Decides how the local daemon handles requests from other machines.",
 					"uses": ["daemon/records", "base"],
 					"gives": [
@@ -263,7 +263,7 @@
 					}
 				},
 				"records": {
-					"does": "Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running.",
+					"does": "Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running. Acts like a repository in a Java web application.",
 					"never": "Decides which agents a caller can reach, starts or stops agents, or sends them messages.",
 					"uses": ["kernel", "base"],
 					"gives": [
@@ -299,7 +299,7 @@
 			}
 		},
 		"drivers": {
-			"does": "Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed.",
+			"does": "Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. Each driver acts like a container runtime plugin for Kubernetes.",
 			"never": "Starts a process, touches a terminal, opens the store, or uses another CLI's driver.",
 			"uses": ["kernel", "base"],
 			"tests_use": ["screen"],
@@ -314,13 +314,13 @@
 			]
 		},
 		"kernel": {
-			"does": "Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run.",
+			"does": "Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI).",
 			"never": "Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom.",
 			"uses": ["screen", "base"],
 			"tests_use": ["drivers"],
 			"islands": {
 				"runtime": {
-					"does": "Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run.",
+					"does": "Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run. Acts like the kubelet in Kubernetes.",
 					"never": "Bypasses `kernel/interface` to read a CLI's rule data or call its driver.",
 					"uses": ["kernel/interface", "screen", "base"],
 					"gives": [
@@ -422,7 +422,7 @@
 					}
 				},
 				"interface": {
-					"does": "Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs.",
+					"does": "Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs. Acts like the Container Runtime Interface (CRI) in Kubernetes. `kernel/runtime` calls the interface, and each driver implements it.",
 					"never": "Starts a program, uses a terminal or keeps track of running agents.",
 					"uses": ["screen", "base"],
 					"gives": [
@@ -549,7 +549,7 @@
 			}
 		},
 		"keeper": {
-			"does": "Holds CLI processes and their terminals so agents can keep running while one daemon replaces another.",
+			"does": "Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. Acts like a containerd shim.",
 			"never": "Interprets CLI behavior, screen contents or messages.",
 			"uses": ["base"],
 			"gives": [
@@ -563,7 +563,7 @@
 			]
 		},
 		"base": {
-			"does": "Provides shared data types, protocols, settings, paths, text for models and access to operating system services.",
+			"does": "Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions.",
 			"never": "Makes policy decisions for other islands.",
 			"uses": [],
 			"gives": [
@@ -645,7 +645,7 @@
 			],
 			"islands": {
 				"protocol": {
-					"does": "Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon.",
+					"does": "Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon. Acts like a set of interface definitions.",
 					"never": "Handles a request or starts a service.",
 					"uses": ["base/model", "base/platform"],
 					"islands": {
@@ -670,7 +670,7 @@
 					}
 				},
 				"bootstrap": {
-					"does": "Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH.",
+					"does": "Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH. Acts like `installd` and `init` combined.",
 					"never": "Depends on `protocol`, `settings` or `texts`.",
 					"uses": ["base/model", "base/platform"],
 					"islands": {
@@ -736,7 +736,7 @@
 					"uses": ["base/model"]
 				},
 				"platform": {
-					"does": "Provides access to files, processes, sockets, terminals and other operating system services. Identifies this build.",
+					"does": "Provides access to files, processes, sockets, terminals and other operating system services. Identifies this build. Acts like `libc`.",
 					"never": "Depends on `bootstrap`, `protocol`, `settings` or `texts`.",
 					"uses": ["base/model"],
 					"gives": [
@@ -906,7 +906,7 @@
 			}
 		},
 		"screen": {
-			"does": "Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports.",
+			"does": "Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library.",
 			"never": "Uses CLI-specific logic or performs I/O itself.",
 			"uses": [],
 			"gives": [
@@ -978,7 +978,7 @@
 			}
 		},
 		"relay": {
-			"does": "Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending.",
+			"does": "Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. Acts like a pipe.",
 			"never": "Changes an MCP line, invents a tool result or depends on another Facade Framework crate.",
 			"uses": []
 		}

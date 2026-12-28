@@ -228,14 +228,14 @@ An island lists its child islands under `islands`. Each child must have a `does`
 <!-- generated: islands -->
 | Level | Island | Does | Never | Uses |
 | --- | --- | --- | --- | --- |
-| 3 | [facade](facade.md) | Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. | Makes exceptions for individual CLIs or decides which agents a caller may reach. | daemon, drivers, kernel, keeper, screen, base |
-| 2 | [daemon](daemon.md) | Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. | Hard-codes CLI names or manages a CLI's process or terminal directly. | kernel, base; in tests also drivers |
-| 2 | [drivers](drivers.md) | Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. | Starts a process, touches a terminal, opens the store, or uses another CLI's driver. | kernel, base; in tests also screen |
-| 1 | [kernel](kernel.md) | Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. | Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. | screen, base; in tests also drivers |
-| 1 | [keeper](keeper.md) | Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. | Interprets CLI behavior, screen contents or messages. | base |
-| 0 | [base](base.md) | Provides shared data types, protocols, settings, paths, text for models and access to operating system services. | Makes policy decisions for other islands. | none |
-| 0 | [screen](screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. | Uses CLI-specific logic or performs I/O itself. | none |
-| 0 | [relay](relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
+| 3 | [facade](facade.md) | Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon. Acts like `kubectl` in Kubernetes. | Makes exceptions for individual CLIs or decides which agents a caller may reach. | daemon, drivers, kernel, keeper, screen, base |
+| 2 | [daemon](daemon.md) | Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent. Acts like a scheduler's brain. Its child islands follow the layered design of a Java web application. | Hard-codes CLI names or manages a CLI's process or terminal directly. | kernel, base; in tests also drivers |
+| 2 | [drivers](drivers.md) | Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed. Each driver acts like a container runtime plugin for Kubernetes. | Starts a process, touches a terminal, opens the store, or uses another CLI's driver. | kernel, base; in tests also screen |
+| 1 | [kernel](kernel.md) | Starts, resumes and stops agents. Types text into their terminals, checks that messages were submitted, reads each agent's state and cleans up after each run. Acts like a scheduler's hands, carrying out its decisions. In Kubernetes terms, it combines the roles of the kubelet and the Container Runtime Interface (CRI). | Hard-codes CLI names or screen layouts, opens the daemon's store or decides who may send messages to whom. | screen, base; in tests also drivers |
+| 1 | [keeper](keeper.md) | Holds CLI processes and their terminals so agents can keep running while one daemon replaces another. Acts like a containerd shim. | Interprets CLI behavior, screen contents or messages. | base |
+| 0 | [base](base.md) | Provides shared data types, protocols, settings, paths, text for models and access to operating system services. Acts like `libc` plus a set of protocol definitions. | Makes policy decisions for other islands. | none |
+| 0 | [screen](screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. Acts like a terminal emulation library. | Uses CLI-specific logic or performs I/O itself. | none |
+| 0 | [relay](relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. Acts like a pipe. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
 
 The [facade](facade.md) crate has these child islands:
 
@@ -252,13 +252,13 @@ The [facade](facade.md) crate has these child islands:
 
 The [daemon](daemon.md) crate has these child islands:
 
-- `daemon/access`: Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response.
+- `daemon/access`: Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response. Acts like a controller in a Java web application.
   - `daemon/access/server`: Accepts connections on the daemon's socket, reads requests in order and sends responses and change notifications.
   - `daemon/access/calls`: Routes each Daemon API request from a local client or another machine to the island that handles it.
   - `daemon/access/topics`: Notifies clients of changes to the agents, machines, messages and terminals they watch.
   - `daemon/access/relays`: Identifies the run or Guest behind each MCP relay and recognizes the relay again after a new daemon takes over.
   - `daemon/access/mcp`: Defines the schemas for Facade Framework's MCP tools, checks requests and returns tool results.
-- `daemon/control`: Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit.
+- `daemon/control`: Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit. Acts like a service in a Java web application.
   - `daemon/control/start`: Assigns the new agent a number, session and name. Saves the agent record together with the first prompt, if any. Installs the run before adding the agent to the list.
   - `daemon/control/resume`: Lists sessions available to resume and resumes the selected session on the machine where it is saved.
   - `daemon/control/stop`: Accepts stop requests in order and handles up to 32 at a time, independently of the limit on starts and resumes. Removes stopped or expired agents.
@@ -267,13 +267,13 @@ The [daemon](daemon.md) crate has these child islands:
   - `daemon/control/launch`: Prepares the CLI entry, environment, terminal size and colors for a start or resume.
   - `daemon/control/startup_slots`: Limits concurrent CLI starts and resumes. When all startup slots are in use, Shell and editor requests wait and model requests fail immediately.
   - `daemon/control/locations`: Lists available folders and worktrees, checks the folder for a new agent and creates worktrees.
-- `daemon/bus`: Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails.
+- `daemon/bus`: Saves messages and delivers them in order. Writes notices for agents and tells an agent's creator if delivery of the first prompt fails. Acts like a service in a Java web application.
   - `daemon/bus/messages`: Tracks each message from the time the daemon assigns it a number until the outcome is final. Handles inbox reads.
   - `daemon/bus/delivery`: Routes messages in order to the recipient's typist, inbox or machine. Resumes pending deliveries after a restart.
   - `daemon/bus/notices`: Notifies managed agents and Guests when an agent they started is waiting, is in Error or has exited. Also reports failed deliveries and start results.
   - `daemon/bus/command_replies`: Passes the first reply back to `facade send -r` if the command is still waiting.
   - `daemon/bus/result_waits`: Prevents the local daemon from closing a connection for inactivity while either machine waits for a reply or a start result over that connection.
-- `daemon/network`: Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it.
+- `daemon/network`: Connects this machine to others. Finds local and remote agents within the caller's reach and routes each request to the machine that handles it. Acts like a service in a Java web application.
   - `daemon/network/wire`: Reads and writes requests and responses in a machine session, starting with the `hello` exchange.
   - `daemon/network/activity`: Tracks work in a machine session and sets the deadline for closing an idle connection.
   - `daemon/network/session`: Handles requests, responses and watches for the lifetime of one connection between two machines.
@@ -283,7 +283,7 @@ The [daemon](daemon.md) crate has these child islands:
   - `daemon/network/directory`: Finds the local or remote agent named in a request. Asks other machines for their agent lists.
   - `daemon/network/lookup`: Matches a name, number or address only against agents within the caller's reach.
   - `daemon/network/remote_agents`: Keeps the agent list from each connected machine so clients can watch agents across all machines.
-- `daemon/records`: Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running.
+- `daemon/records`: Manages the store and the list of local agents, including their numbers and names. Tracks the work that keeps the daemon running. Acts like a repository in a Java web application.
   - `daemon/records/store`: Keeps agents, messages, machines and Guests in one SQLite database.
   - `daemon/records/lifecycle`: Tracks work in progress, determines when the daemon exits, coordinates handover to a newer daemon and maintains the daemon's log.
   - `daemon/records/agents`: Maintains the local agent list, combines each agent's record with the status of its run and assigns agent numbers and names.
@@ -293,7 +293,7 @@ The [daemon](daemon.md) crate has these child islands:
 
 The [kernel](kernel.md) crate has these child islands:
 
-- `kernel/runtime`: Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run.
+- `kernel/runtime`: Starts, resumes and stops agents. Sends input to their CLIs, displays their screens and reports events for each run. Acts like the kubelet in Kubernetes.
   - `kernel/runtime/agent`: Runs one task per agent. Each task manages the agent's terminal and screen, sends input to the CLI and determines the agent's state.
     - `kernel/runtime/agent/actor`: Processes one agent's events in order and passes information between the components that handle them.
     - `kernel/runtime/agent/enter`: Checks later screen frames to see whether the CLI accepted the text the person submitted with Enter.
@@ -317,7 +317,7 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/runtime/ledger`: Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon.
   - `kernel/runtime/recovery`: Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds.
   - `kernel/runtime/catalog`: Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests.
-- `kernel/interface`: Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs.
+- `kernel/interface`: Maintains the CLI catalog, defines the rule file format and driver interface, and provides algorithms shared across CLIs. Acts like the Container Runtime Interface (CRI) in Kubernetes. `kernel/runtime` calls the interface, and each driver implements it.
   - `kernel/interface/entries`: Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch.
   - `kernel/interface/arguments`: Parses CLI arguments.
   - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
@@ -335,14 +335,14 @@ The [kernel](kernel.md) crate has these child islands:
 
 The [base](base.md) crate has these child islands:
 
-- `base/protocol`: Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon.
+- `base/protocol`: Defines the daemon and keeper APIs, the versions they support and how to read and write their messages. Provides a blocking client for the daemon. Acts like a set of interface definitions.
   - `base/protocol/api_v1`: Defines the operations, topics and frames of the daemon and keeper APIs. Negotiates the protocol version and provides a blocking client for the daemon.
   - `base/protocol/address`: Reads and writes the addresses of agents, machines and messages.
   - `base/protocol/launch`: Uses environment variables to tell the daemon which terminal colors the Shell reports and whether the run is unattended.
   - `base/protocol/key_input`: Checks key names and encodes keys as terminal input.
   - `base/protocol/stop_receipt`: Records the keeper's acceptance of a request from an agent's creator to stop that agent.
   - `base/protocol/base64`: Encodes terminal bytes as Base64 strings for JSON and decodes those strings back into bytes.
-- `base/bootstrap`: Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH.
+- `base/bootstrap`: Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH. Acts like `installd` and `init` combined.
   - `base/bootstrap/start`: Starts the keeper and the daemon using the installed programs. On Windows, it can start these services in the user's desktop session.
   - `base/bootstrap/ssh`: Builds commands to connect to another machine over SSH and install Facade Framework there. Manages the keys for these connections.
   - `base/bootstrap/installer`: Looks up releases and builds commands to run the published installer.
@@ -350,7 +350,7 @@ The [base](base.md) crate has these child islands:
   - `base/bootstrap/service`: Manages the keeper and daemon locks for each Facade home, starts the service processes and records each startup attempt.
 - `base/settings`: Reads `facade.json` and reports any problems it finds. Creates the file from a template if it is missing.
 - `base/texts`: Provides instructions and tool definitions for models and the warnings that the Shell and MCP share.
-- `base/platform`: Provides access to files, processes, sockets, terminals and other operating system services. Identifies this build.
+- `base/platform`: Provides access to files, processes, sockets, terminals and other operating system services. Identifies this build. Acts like `libc`.
   - `base/platform/terminal_lines`: Sends and receives keeper protocol lines that can carry a terminal. Sets the maximum length of a protocol line.
   - `base/platform/console`: Reads keystrokes, mouse events and window size changes from the person's terminal while it displays an agent.
   - `base/platform/clipboard`: Copies text to the clipboard on the person's computer.
