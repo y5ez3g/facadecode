@@ -6,25 +6,24 @@ The daemon manages one Facade home's agents. It serves the shell, the editor, MC
 machines. The crate is `facade-daemon` in `framework/crates/daemon/`. The command `facade daemon` runs its
 public `serve()` entry point.
 
-Its documentation has two pages: this one for the layer, its store and its interfaces, and [daemon:
-modules](daemon-modules.md) for messages, records, locations, network, guests, lifecycle, server and MCP. The
-[kernel](kernel.md) runs the agents: the daemon decides which start, stop and resume and who may reach them, and asks
-the kernel's [`runtime`](kernel-runs.md#runtime) for the rest.
+This page covers the daemon, its store and its interfaces. The [daemon modules page](daemon-modules.md) describes the
+parts of each [child island](#children). The [kernel](kernel.md) runs the agents: the daemon decides which start, stop
+and resume and who may reach them, and asks the kernel's
+[`runtime`](kernel-runs.md#runtime) for the rest.
 
 ```mermaid
 flowchart LR
-    SH["Shell"] -->|Daemon API v1| SV["server"]
-    VS["VS Code"] -->|Daemon API v1| SV
-    RL["relay"] -->|relay:1, MCP lines| SV
-    PD["peer daemons"] <-->|machine sessions over SSH| NW["network"]
-    SV --> L["daemon layer: Daemon, operations, delivery"]
-    NW --> L
-    L --> ST["store: framework/facade.db"]
-    L -->|Runtime, Agent| RT["kernel: runtime"]
-    RT -->|Events, Ledger| L
+    SH["Shell"] -->|Daemon API v1| AC["access"]
+    VS["VS Code"] -->|Daemon API v1| AC
+    RL["relay"] -->|relay:1, MCP lines| AC
+    AC --> CO["control"] --> BU["bus"] --> NW["network"] --> RC["records"]
+    RC --> ST["framework/facade.db"]
+    PD["peer daemons"] <-->|machine sessions over SSH| NW
+    NW -->|requests for this machine| AC
+    CO -->|Runtime, Agent| RT["kernel: runtime"]
+    RT -->|Events| CO
+    RT -->|Ledger| BU
     RT <-->|Keeper API v1| K["keeper"]
-    L --> MS["messages"]
-    L --> MC["mcp"]
 ```
 
 ### What it owns
@@ -79,17 +78,17 @@ flowchart LR
 
 ### Children
 
-| Child | Owns | Page |
-| --- | --- | --- |
-| `messages` | Message numbers, delivery state, inbox reads and settlement | [daemon: modules](daemon-modules.md#messages) |
-| `store` | SQLite schema, migrations, table handles and transactions | [Storage format and migrations](#storage-format-and-migrations) |
-| `records` | Agent numbers, default names and target lookup | [daemon: modules](daemon-modules.md#records) |
-| `windows` | Working locations, start preflight and worktree creation | [daemon: modules](daemon-modules.md#windows-and-locations) |
-| `network` | Machine handshakes, routes, forwarded calls and saved SSH transport | [daemon: modules](daemon-modules.md#network) |
-| `guests` | External MCP connections and Guest records | [daemon: modules](daemon-modules.md#guests) |
-| `lifecycle` | Work counts, idle exit, takeover by a newer build, the daemon log | [daemon: modules](daemon-modules.md#lifecycle) |
-| `server` | The daemon protocol on its socket | [daemon: modules](daemon-modules.md#server) |
-| `mcp` | Facade Framework's MCP tools behind each relay | [daemon: modules](daemon-modules.md#mcp) |
+The daemon has five child islands. Each is a private module with its own folder under `framework/crates/daemon/src/`.
+The [island index](architecture.md#islands) describes each child's responsibilities. `lib.rs` initializes them in
+dependency order, starting with `records` and ending with `access`.
+
+| Child | Related sections |
+| --- | --- |
+| `access` | [server](daemon-modules.md#server), [mcp](daemon-modules.md#mcp), [native relay bindings](daemon-modules.md#native-relay-bindings) |
+| `control` | [locations](daemon-modules.md#locations), [guests](daemon-modules.md#guests) |
+| `bus` | [messages](daemon-modules.md#messages) |
+| `network` | [network](daemon-modules.md#network), [agent lookup](daemon-modules.md#agents-and-lookup) |
+| `records` | [the list of agents](daemon-modules.md#agents-and-lookup), [lifecycle](daemon-modules.md#lifecycle), [storage format and migrations](#storage-format-and-migrations) |
 
 ### How it works
 
@@ -97,6 +96,7 @@ flowchart LR
 |---|---|
 | `records/api.rs` | Projects typed API v1 values around the daemon's existing records and errors. |
 | `lib.rs` | Starts the daemon for this Facade home, schedules hourly cleanup and serves clients. |
+| `access/mod.rs` | Implements the server's `Service` trait. Handles `hello` requests, counts connections as work and dispatches calls, watches and relay requests. |
 | `records/agents.rs` | Maintains the list of local agents and their numbers and names. Combines each agent's record and any accepted stop request with the status of its run and publishes the result. See [the listed record](#the-listed-record). |
 | `records/store/` | Owns SQLite schema, migrations, table handles and transactions. `saved.rs` lets programs read the store without starting the daemon. The daemon publishes saved connections after the store commits. |
 | `control/mod.rs` | Renames agents and reports agent and run activity to the daemon's lifecycle manager. |
@@ -317,7 +317,7 @@ New runs record marker 3. Recovery can identify a retained live run with marker 
 held process. Relay authentication checks the saved process identity and the evidence for that marker.
 [Launch and authentication fields](../../../framework/crates/daemon/src/records/store/mod.rs) (`SCHEMA`) ·
 [Retained run adoption](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::adopt_legacy_run`) ·
-[Relay authentication](../../../framework/crates/daemon/src/access/relays/mod.rs) (`Daemon::relay_run`)
+[Relay authentication](../../../framework/crates/daemon/src/access/relays/mod.rs) (`Access::relay_run`)
 
 The extension keeps current members, hidden members and Pins in
 `$FACADE_HOME/extension/workspaces/<key>/orchestrator-workspace.json`. SQLite preserves the earlier
@@ -355,19 +355,19 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/records
 
 #### Opening and upgrading a store
 
-The current database schema is `user_version = 9`. SQLite reserves this number for the application.
+The current database schema is `user_version = 10`. SQLite reserves this number for the application.
 The daemon and Keeper negotiate their API versions independently.
 
 Fresh stores initialize in their own transaction. The open path first refuses a nonempty development
 schema missing `saved_connections` before normal WAL setup. It disables checkpoint-on-close for that
 connection to preserve the existing database and WAL.
 
-Versions below 9 enter one migration transaction. For a version below 3, the daemon first snapshots known
-machine names, adds normalized SSH arguments and last-seen timestamps, and creates the remembered-route and
-send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the message
-withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
-removal fields. For agents missing launch choices it snapshots configured model and effort where available,
-with empty original arguments.
+The daemon migrates stores with a schema version below 10 in a single transaction. For a version below 3, the daemon
+first snapshots known machine names, adds normalized SSH arguments and last-seen timestamps, and creates the
+remembered-route and send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the
+message withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
+removal fields. For agents missing launch choices it snapshots configured model and effort where available, with empty
+original arguments.
 
 Below 4 it adds nullable `agents.launch_command`. Below 5 it adds `messages.command_line_reply` with
 default false. Below 6 it adds `messages.notify_failure` with default false. Below 7 it adds nullable
@@ -391,11 +391,16 @@ so a relay can still prove its original run if the first new daemon dies before 
 The current daemon checks that the prior run record and the keeper agree before indexing it for that proof.
 (SEC-25, STORE-4)
 
+For schema versions below 10, the migration adds the nullable `messages.seen` column. The daemon leaves this column
+`NULL` for new delivery failures and still displays values saved by earlier versions. Facade Framework 0.0.4 can reopen
+a home with schema version 10 after the daemon stops. It skips migration for that version and neither reads nor writes
+this column. (MSG-54, STORE-5)
+
 The migration writes `user_version` in the same transaction. A failed migration rolls back and open fails.
-Version 9 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
-Recovery keeps unreadable agent rows and reserves their IDs. Keep a consistent backup of the whole stopped home
-and its workspace state before a format change. Opening a migrated store with older code has no general rollback
-guarantee. Use the backup if the change's approved rollback procedure requires it.
+For schema version 10 or later, the daemon skips migration and reads the store as usual. A newer layout may reach the
+ordinary writers if those reads succeed. Recovery keeps unreadable agent rows and reserves their IDs. Keep a consistent
+backup of the whole stopped home and its workspace state before a format change. Opening a migrated store with older
+code has no general rollback guarantee. Use the backup if the change's approved rollback procedure requires it.
 [Open guard](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::open`) ·
 [Migration SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`migrate`) ·
 [Agent row reads](../../../framework/crates/daemon/src/records/store/mod.rs) (`a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`)
@@ -411,9 +416,9 @@ Changes to the stored contract follow the [compatibility review](engineering.md#
 
 ### Change guide
 
-- **Files.** `framework/crates/daemon/src/`: the layer files in [How it works](#how-it-works), then each child's folder.
-  Cross-part ordering is the daemon layer's; the [operations that span islands](architecture.md#operations-that-span-islands)
-  list it.
+- **Files.** `framework/crates/daemon/src/`: `lib.rs` coordinates startup and recovery. Each [child island](#children)
+  has its own folder. For [operations that span islands](architecture.md#operations-that-span-islands), the coordinating
+  child determines the order of effects.
 - **Stored data.** A change to the schema or a stored encoding follows the
   [compatibility review](engineering.md#compatibility-contracts) and updates the
   [storage interface](../spec/interfaces/storage.md) and this page's storage section.
@@ -427,7 +432,8 @@ Changes to the stored contract follow the [compatibility review](engineering.md#
 
 Read the code in this order:
 
-1. `lib.rs`: `serve`, `start_and_serve` and the `Daemon` value.
+1. `lib.rs`: `serve` calls `start_and_serve`, which initializes the five child modules, recovers the Facade home and
+   serves clients.
 2. `access/calls.rs` dispatches protocol operations and projects public records.
 3. `records/agents.rs`: `AgentHandle` represents one listed agent. The methods on `Records` manage the list.
 4. `control/start.rs` starts a run in `start_in`. `control/resume.rs` handles `resume`, and `control/stop.rs` handles

@@ -17,14 +17,14 @@ const MESSAGES: &str = "messages-";
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The folder of result files in the Facade Framework folder `framework`.
-pub(crate) fn results_folder(framework: &Path) -> PathBuf {
+pub(in crate::access) fn results_folder(framework: &Path) -> PathBuf {
     framework.join("results")
 }
 
 /// Deletes expired result files in `folder` as of `now`. Screen and agent list files expire 30 days
 /// after their last modification. A message file expires if its name lacks a valid first message
 /// number or `kept` returns false for that number. Leaves other files untouched.
-pub(crate) fn clean_results(folder: &Path, now: SystemTime, kept: &dyn Fn(u64) -> bool) {
+pub(in crate::access) fn clean_results(folder: &Path, now: SystemTime, kept: &dyn Fn(u64) -> bool) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };

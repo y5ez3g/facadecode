@@ -15,7 +15,7 @@ mod replies;
 mod result_files;
 mod schema;
 mod terminal_tools;
-pub(crate) mod verified;
+mod verified;
 mod verified_tools;
 
 use std::collections::BTreeMap;
@@ -33,34 +33,37 @@ use facade_base::model::error::{ErrorBody, Reason};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-pub(crate) use inbox_page::project_inbox;
-pub(crate) use replies::{InboxAnswer, InboxOutput};
-pub(crate) use result_files::{clean_results, results_folder};
-pub(crate) use verified::{ActorIdentity, ActorServices, DiscoverClis};
+pub(super) use inbox_page::project_inbox;
+pub(super) use replies::{InboxAnswer, InboxOutput};
+pub(super) use result_files::{clean_results, results_folder};
+pub(super) use verified::{
+    ActorCall, ActorFuture, ActorIdentity, ActorServices, Authenticate, AuthenticatedActor,
+    DiscoverClis, ManagedInstructions, ReadInbox, Ready,
+};
 
-pub(crate) type PresenceLease = Box<dyn Send + Sync>;
+pub(super) type PresenceLease = Box<dyn Send + Sync>;
 
 /// Grants a prepared lease while the relay is open. Preparation does any verification and I/O.
-pub(crate) type AcquirePresence = Box<dyn FnOnce() -> Option<PresenceLease> + Send>;
+pub(super) type AcquirePresence = Box<dyn FnOnce() -> Option<PresenceLease> + Send>;
 
-pub(crate) struct Initialization {
-    pub(crate) instructions: Option<String>,
-    pub(crate) acquire: Option<AcquirePresence>,
+pub(super) struct Initialization {
+    pub(super) instructions: Option<String>,
+    pub(super) acquire: Option<AcquirePresence>,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum CatalogEvent {
+pub(super) enum CatalogEvent {
     Listed,
     Reconnect,
 }
 
 /// The version of the relay contract this daemon speaks, as a relay's hello names it.
-pub(crate) const RELAY_CONTRACT: u32 = 1;
+pub(super) const RELAY_CONTRACT: u32 = 1;
 
 /// A relay's hello. Its fields are the relay contract's.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RelayHelloParams {
+pub(super) struct RelayHelloParams {
     /// The relay contract version the relay speaks.
     relay: u32,
     /// The words after its program, such as `--guest <cli>`.
@@ -75,7 +78,7 @@ pub(crate) struct RelayHelloParams {
 
 impl RelayHelloParams {
     /// The hello in `params`, where it is of the relay contract this daemon speaks.
-    pub(crate) fn decode(params: Value) -> Result<RelayHelloParams, ErrorBody> {
+    pub(super) fn decode(params: Value) -> Result<RelayHelloParams, ErrorBody> {
         let hello: RelayHelloParams = decode_value(params)?;
         if hello.relay != RELAY_CONTRACT {
             let message = format!(
@@ -88,28 +91,28 @@ impl RelayHelloParams {
     }
 
     /// The words after the relay's program.
-    pub(crate) fn args(&self) -> &[String] {
+    pub(super) fn args(&self) -> &[String] {
         &self.args
     }
 
     /// The relay's environment.
-    pub(crate) fn env(&self) -> &BTreeMap<String, String> {
+    pub(super) fn env(&self) -> &BTreeMap<String, String> {
         &self.env
     }
 
     /// The folder the relay runs in, where it could read it.
-    pub(crate) fn cwd(&self) -> Option<&str> {
+    pub(super) fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
     }
 
     /// Whether this stdio relay has already opened a daemon connection.
-    pub(crate) fn reconnect(&self) -> bool {
+    pub(super) fn reconnect(&self) -> bool {
         self.reconnect
     }
 }
 
 /// One relay connection, shared by the tasks that answer its lines.
-pub(crate) struct Relay {
+pub(super) struct Relay {
     hello: RelayHelloParams,
     /// The relay's process and when it started: together they name its calls at every daemon.
     pid: u32,
@@ -139,7 +142,7 @@ enum PresenceStage {
 impl Relay {
     /// The relay whose `hello` came from process `pid`, started at `birth`. Its tools reach the
     /// daemon through `services`, as the actor they verify.
-    pub(crate) fn of_verified(
+    pub(super) fn of_verified(
         hello: RelayHelloParams,
         pid: u32,
         birth: String,
@@ -156,23 +159,23 @@ impl Relay {
         }
     }
 
-    pub(crate) fn with_cli_discovery(mut self, discover_clis: DiscoverClis) -> Self {
+    pub(super) fn with_cli_discovery(mut self, discover_clis: DiscoverClis) -> Self {
         self.verified.discover_clis = Some(discover_clis);
         self
     }
 
     /// The agent its CLI runs as, for a measurement build's records; empty for a guest.
-    pub(crate) fn perf_agent(&self) -> &str {
+    fn perf_agent(&self) -> &str {
         facade_base::system::env_var(&self.hello.env, "FACADE_AGENT").unwrap_or_default()
     }
 
     /// Whether the relay connected to a daemon before.
-    pub(crate) fn reconnect(&self) -> bool {
+    pub(super) fn reconnect(&self) -> bool {
         self.hello.reconnect()
     }
 
     /// Reads a line and applies any cancellation before the next line is taken.
-    pub(crate) fn take(
+    pub(super) fn take(
         self: &Arc<Self>,
         line: &[u8],
         arrived: Instant,
@@ -201,7 +204,7 @@ impl Relay {
         }))
     }
 
-    pub(crate) async fn settle_cancelled(&self) {
+    pub(super) async fn settle_cancelled(&self) {
         self.requests.settle_cancelled().await;
     }
 
@@ -218,7 +221,7 @@ impl Relay {
 
     /// Holds verified catalog presence until the relay's connection ends. A reconnect holds the
     /// initializer's place, so the client's own later `tools/list` still takes the catalog's.
-    pub(crate) async fn hold_verified_presence(&self, event: CatalogEvent, meta: Option<&Value>) {
+    pub(super) async fn hold_verified_presence(&self, event: CatalogEvent, meta: Option<&Value>) {
         let stage = match event {
             CatalogEvent::Listed => PresenceStage::Listed,
             CatalogEvent::Reconnect => PresenceStage::Initialized,
@@ -265,7 +268,7 @@ impl Relay {
     }
 
     /// Prevents further acquisition and releases both leases outside the lock.
-    pub(crate) fn close_presence(&self) {
+    pub(super) fn close_presence(&self) {
         let held = self
             .presence
             .lock()
@@ -448,7 +451,7 @@ fn optional(arguments: &Map<String, Value>, key: &str) -> Option<String> {
 #[cfg(test)]
 impl Relay {
     /// A relay whose tools reach no daemon, as unit tests have none.
-    pub(crate) fn for_test() -> Relay {
+    fn for_test() -> Relay {
         let hello = RelayHelloParams {
             relay: RELAY_CONTRACT,
             args: Vec::new(),

@@ -101,12 +101,42 @@
 			],
 			"islands": {
 				"access": {
-					"does": "Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response."
+					"does": "Handles requests from local clients, MCP relays and other machines. Checks the caller's identity, routes each request to the responsible island and returns the response.",
+					"never": "Starts or stops agents on its own or sends messages to agents directly.",
+					"uses": [
+						"daemon/control", "daemon/bus", "daemon/network", "daemon/records", "kernel", "base"
+					],
+					"islands": {
+						"server": {
+							"does": "Accepts connections on the daemon's socket, reads requests in order and sends responses and change notifications."
+						},
+						"calls": {
+							"does": "Routes each Daemon API request from a local client or another machine to the island that handles it."
+						},
+						"topics": {
+							"does": "Notifies clients of changes to the agents, machines, messages and terminals they watch."
+						},
+						"relays": {
+							"does": "Identifies the run or Guest behind each MCP relay and recognizes the relay again after a new daemon takes over."
+						},
+						"mcp": {
+							"does": "Defines the schemas for Facade Framework's MCP tools, checks requests and returns tool results."
+						}
+					}
 				},
 				"control": {
 					"does": "Starts, resumes, stops, renames and removes agents on this machine and on other machines. Adds Guests to the agent list and tracks each run until the daemon saves its exit.",
 					"never": "Reads from a client connection or delivers a message.",
 					"uses": ["daemon/bus", "daemon/network", "daemon/records", "kernel", "base"],
+					"gives": [
+						{
+							"to": ["daemon/access"],
+							"for": "Start, resume, stop, rename and remove agents. List available start locations and sessions to resume. Add the Guest behind an MCP relay to the agent list.",
+							"names": ["control"],
+							"promises": "`Control` saves the agent record together with the first prompt, if any. It then installs the run before adding the agent to the list. It removes a managed agent only after the CLI exits.",
+							"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client. If a start fails after the daemon creates a worktree, the error explains that the worktree remains."
+						}
+					],
 					"islands": {
 						"start": {
 							"does": "Assigns the new agent a number, session and name. Saves the agent record together with the first prompt, if any. Installs the run before adding the agent to the list."
@@ -145,6 +175,13 @@
 							"names": ["bus"],
 							"promises": "`Bus` delivers the first prompt already saved by `Control`. It does not save a second copy. If the agent's creator is on this machine, `Bus` saves the exit and the notice for the creator in one transaction.",
 							"on_error": "If saving the exit fails, the call returns the error and `Control` retries. If delivery of the first prompt fails, `Bus` marks the message as failed and the agent keeps running."
+						},
+						{
+							"to": ["daemon/access"],
+							"for": "Send a message, read an inbox and accept messages from another machine.",
+							"names": ["bus"],
+							"promises": "`Bus` saves each message before acknowledging it. An inbox read marks a message as delivered only if the read returns it. `Bus::read_inbox` runs the caller's selection function while holding the delivery lock. The function must not call any `Bus` method or wait for a lock that other code can hold while waiting for the delivery lock.",
+							"on_error": "A failed call returns the `ErrorBody` that the daemon passes on to its client."
 						}
 					],
 					"islands": {
@@ -176,6 +213,13 @@
 							"names": ["network"],
 							"promises": "A successful agent lookup identifies exactly one agent within the caller's reach. A query across machines returns one result per machine and identifies those that did not respond in time. While the caller holds a `RouteHold`, the local daemon does not close the connection for inactivity. The connection can still close for other reasons.",
 							"on_error": "A lookup error tells the caller whether the request matched no agents or several agents. Errors from other machines show the addresses used on this machine. If a call cannot reach the other machine, the error identifies that machine."
+						},
+						{
+							"to": ["daemon/access"],
+							"for": "Accept connections from other machines, handle their requests, update the machine list and watch for changes to machines and their agents.",
+							"names": ["network"],
+							"promises": "`Network` passes each request for this machine to the handler that `Access` supplies and sends the response back to the calling machine.",
+							"on_error": "A lookup error tells the caller whether the request matched no agents or several agents. An error about a machine identifies that machine."
 						}
 					],
 					"islands": {
@@ -214,7 +258,7 @@
 					"uses": ["kernel", "base"],
 					"gives": [
 						{
-							"to": ["daemon/network", "daemon/bus", "daemon/control"],
+							"to": ["daemon/network", "daemon/bus", "daemon/control", "daemon/access"],
 							"for": "Look up this machine and its agents, read and write stored records, track work in progress, convert values for the Daemon API and write to the daemon's log.",
 							"names": ["records"],
 							"promises": "The store commits each write before returning success. A write to several tables uses one transaction. The daemon announces changes to each agent in order. The last update for a removed managed agent is the removal itself. `Records::list` runs the caller's function while holding the lock on the agent list. The function must not read the list again, call a `Bus` method or acquire any of the calling island's locks. While the caller holds a `WorkGuard`, the daemon does not exit for inactivity.",

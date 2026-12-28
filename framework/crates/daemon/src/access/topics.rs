@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::Daemon;
+use crate::access::Access;
 use crate::access::server::{ShellWatch, Watch, WatchChange};
 use crate::control::check_size;
 use crate::network::{AgentAddresses, OperationTarget, Reach, WatchRoute};
@@ -32,7 +32,7 @@ const CHANGES_WAITING: usize = 64;
 type ExitNotice = oneshot::Receiver<Instant>;
 
 #[derive(Clone)]
-pub(crate) struct ViewerBinding {
+pub(super) struct ViewerBinding {
     caller: Caller,
     target: ViewerTarget,
 }
@@ -48,8 +48,8 @@ enum ViewerTarget {
     },
 }
 
-impl Daemon {
-    pub(crate) async fn start_watch(
+impl Access {
+    pub(super) async fn start_watch(
         self: &Arc<Self>,
         caller: &Caller,
         topic: wire::DaemonWatch,
@@ -76,7 +76,7 @@ impl Daemon {
         }
     }
 
-    pub(crate) async fn start_shell_watch(
+    pub(super) async fn start_shell_watch(
         self: &Arc<Self>,
         caller: &Caller,
         args: wire::AttachArgs,
@@ -141,7 +141,7 @@ impl Daemon {
         }
     }
 
-    pub(crate) async fn end_viewer(&self, viewer: u64) {
+    pub(super) async fn end_viewer(&self, viewer: u64) {
         let ending = self.watch_ends.lock().unwrap().remove(&viewer);
         if let Some(ViewerBinding {
             target: ViewerTarget::Local(_, seat),
@@ -152,7 +152,7 @@ impl Daemon {
         }
     }
 
-    pub(crate) fn attach_binding(&self, viewer: u64) -> Option<wire::AttachBinding> {
+    pub(super) fn attach_binding(&self, viewer: u64) -> Option<wire::AttachBinding> {
         let local = self
             .watch_ends
             .lock()
@@ -175,7 +175,7 @@ impl Daemon {
             .ok_or_else(viewer_ended)
     }
 
-    pub(crate) async fn resize_active_viewer(
+    pub(super) async fn resize_active_viewer(
         &self,
         caller: &Caller,
         viewer: u64,
@@ -220,7 +220,7 @@ impl Daemon {
         }
     }
 
-    pub(crate) async fn resize_forwarded_viewer(
+    pub(super) async fn resize_forwarded_viewer(
         &self,
         caller: &Caller,
         args: wire::InternalAttachResizeArgs,
@@ -363,7 +363,7 @@ impl Daemon {
                 target: ViewerTarget::Local(agent.clone(), Arc::new(seat)),
             },
         );
-        let daemon = self.clone();
+        let access = self.clone();
         tokio::spawn(async move {
             let forward = async {
                 while let Some(change) = feed.recv().await {
@@ -379,7 +379,7 @@ impl Daemon {
                 () = changes.closed() => {}
                 _ = stalled => { let _ = changes.send(WatchChange::Disconnect).await; }
             }
-            daemon.end_viewer(viewer).await;
+            access.end_viewer(viewer).await;
         });
         Ok((watch, exit))
     }
@@ -483,7 +483,7 @@ impl Daemon {
                 },
             },
         );
-        let daemon = self.clone();
+        let access = self.clone();
         tokio::spawn(async move {
             let forward = async {
                 while let Some(change) = subscription.next().await {
@@ -494,7 +494,7 @@ impl Daemon {
                             }
                         }
                         Err(error) => {
-                            let error = daemon.network.remote_error(&reference.machine_id, error);
+                            let error = access.network.remote_error(&reference.machine_id, error);
                             let _ = changes
                                 .send(WatchChange::Ended(api::project_error(error)))
                                 .await;
@@ -505,7 +505,7 @@ impl Daemon {
                 let _ = changes.send(WatchChange::Disconnect).await;
             };
             tokio::select! { () = forward => {}, () = changes.closed() => {} }
-            daemon.end_viewer(viewer).await;
+            access.end_viewer(viewer).await;
         });
         Ok((watch, exit))
     }
@@ -532,7 +532,7 @@ impl Daemon {
             Vec::new()
         };
         let snapshot = AgentsSnapshot { agents, machines };
-        let daemon = self.clone();
+        let access = self.clone();
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
         tokio::spawn(async move {
             loop {
@@ -540,7 +540,7 @@ impl Daemon {
                     update = local.recv() => {
                         let update = match update {
                             Ok(AgentsUpdate::Updated { agent }) if reach.reaches(&agent) => {
-                                let Ok(agent) = daemon.network.public_agent(*agent) else {
+                                let Ok(agent) = access.network.public_agent(*agent) else {
                                     let _ = changes.send(WatchChange::Disconnect).await;
                                     return;
                                 };
@@ -548,7 +548,7 @@ impl Daemon {
                                 AgentsChange::Updated { agent: Box::new(agent) }
                             }
                             Ok(AgentsUpdate::Removed { machine_id, agent_id }) if listed.remove(&agent_id) => {
-                                let cause = blocking_in_place(|| daemon.records.store().removal_cause(&agent_id));
+                                let cause = blocking_in_place(|| access.records.store().removal_cause(&agent_id));
                                 let cause = match cause {
                                     Ok(Some(RemovalCause::Expired)) => AgentRemoval::Expired,
                                     Ok(Some(RemovalCause::Removed)) | Ok(None) => AgentRemoval::Removed,
@@ -583,11 +583,11 @@ impl Daemon {
                         if matches!(update, Err(RecvError::Closed)) { return; }
                         // LIFE-2, DAPI-19. A peer's addition or rename can change the local selector too.
                         let refreshed = (|| {
-                            let mut addresses = daemon.network.agent_addresses()?;
-                            let selector = addresses.selector(daemon.records.machine_id())?;
+                            let mut addresses = access.network.agent_addresses()?;
+                            let selector = addresses.selector(access.records.machine_id())?;
                             if selector == local_selector { return Ok(Vec::new()); }
                             local_selector = selector;
-                            daemon.watched_local_agents(&reach, &mut addresses)
+                            access.watched_local_agents(&reach, &mut addresses)
                         })();
                         let Ok(agents) = refreshed else {
                             let _ = changes.send(WatchChange::Disconnect).await;
@@ -637,7 +637,7 @@ impl Daemon {
             .map(|row| (row.machine_id.clone(), row.clone()))
             .collect();
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
-        let daemon = self.clone();
+        let access = self.clone();
         tokio::spawn(async move {
             loop {
                 let next = tokio::select! {
@@ -647,7 +647,7 @@ impl Daemon {
                 if matches!(next, Err(RecvError::Closed)) {
                     return;
                 }
-                let Ok(rows) = daemon.network.machine_roster(disclose_ssh) else {
+                let Ok(rows) = access.network.machine_roster(disclose_ssh) else {
                     let _ = changes.send(WatchChange::Disconnect).await;
                     return;
                 };

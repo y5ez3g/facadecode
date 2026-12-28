@@ -20,21 +20,21 @@ use crate::bus::{InboxRead, SendControl};
 use crate::records::api::Cancel;
 
 #[derive(Clone)]
-pub(crate) struct ActorIdentity {
-    pub(crate) reference: AgentRef,
-    pub(crate) kind: AgentKind,
-    pub(crate) receives_terminal_messages: bool,
+pub(in crate::access) struct ActorIdentity {
+    pub(in crate::access) reference: AgentRef,
+    pub(in crate::access) kind: AgentKind,
+    pub(in crate::access) receives_terminal_messages: bool,
 }
 
-pub(crate) struct AuthenticatedActor {
-    pub(crate) identity: ActorIdentity,
+pub(in crate::access) struct AuthenticatedActor {
+    pub(in crate::access) identity: ActorIdentity,
     /// The live connection may hold this after it has served its catalog.
-    pub(crate) acquire: Option<AcquirePresence>,
+    pub(in crate::access) acquire: Option<AcquirePresence>,
 }
 
-pub(crate) type ActorFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub(in crate::access) type ActorFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-pub(crate) type Authenticate = Box<
+pub(in crate::access) type Authenticate = Box<
     dyn for<'a> Fn(
             Option<&'a str>,
             Option<&'a Value>,
@@ -44,7 +44,7 @@ pub(crate) type Authenticate = Box<
         + Sync,
 >;
 
-pub(crate) type ActorCall = Box<
+pub(in crate::access) type ActorCall = Box<
     dyn for<'a> Fn(
             &'a AgentRef,
             wire::DaemonCall,
@@ -56,7 +56,7 @@ pub(crate) type ActorCall = Box<
         + Sync,
 >;
 
-pub(crate) type ReadInbox = Box<
+pub(in crate::access) type ReadInbox = Box<
     dyn for<'a> Fn(
             &'a AgentRef,
             InboxRead,
@@ -67,7 +67,7 @@ pub(crate) type ReadInbox = Box<
         + Sync,
 >;
 
-pub(crate) type DiscoverClis = Box<
+pub(in crate::access) type DiscoverClis = Box<
     dyn for<'a> Fn(
             &'a AgentRef,
             &'a [wire::MachineQuery],
@@ -78,7 +78,7 @@ pub(crate) type DiscoverClis = Box<
 >;
 
 /// The instructions for the verified run and its prepared initialize lease.
-pub(crate) type ManagedInstructions = Box<
+pub(in crate::access) type ManagedInstructions = Box<
     dyn for<'a> Fn(
             Option<&'a str>,
             Option<&'a Value>,
@@ -88,7 +88,7 @@ pub(crate) type ManagedInstructions = Box<
 >;
 
 /// Prepares catalog presence for a verified run without joining a Guest.
-pub(crate) type Ready = Box<
+pub(in crate::access) type Ready = Box<
     dyn for<'a> Fn(
             Option<&'a str>,
             Option<&'a Value>,
@@ -98,12 +98,12 @@ pub(crate) type Ready = Box<
         + Sync,
 >;
 
-pub(crate) struct ActorServices {
-    pub(crate) authenticate: Authenticate,
-    pub(crate) call: ActorCall,
-    pub(crate) read_inbox: ReadInbox,
-    pub(crate) managed_instructions: ManagedInstructions,
-    pub(crate) ready: Ready,
+pub(in crate::access) struct ActorServices {
+    pub(in crate::access) authenticate: Authenticate,
+    pub(in crate::access) call: ActorCall,
+    pub(in crate::access) read_inbox: ReadInbox,
+    pub(in crate::access) managed_instructions: ManagedInstructions,
+    pub(in crate::access) ready: Ready,
 }
 
 pub(super) struct Verified {

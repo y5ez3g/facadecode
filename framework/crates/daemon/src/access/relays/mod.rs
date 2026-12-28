@@ -2,7 +2,7 @@
 
 mod bindings;
 use bindings::Ancestry;
-pub(crate) use bindings::Bindings;
+pub(super) use bindings::Bindings;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,7 +21,7 @@ use facade_kernel::interface::mcp::NativeRelayHost;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::Daemon;
+use crate::access::Access;
 use crate::access::mcp::{
     self, AcquirePresence, ActorIdentity, ActorServices, CatalogEvent, DiscoverClis, InboxAnswer,
     InboxOutput, Initialization, Relay, RelayHelloParams,
@@ -131,9 +131,9 @@ impl BoundActor {
         }
     }
 
-    fn current(&self, daemon: &Daemon, process: &RelayProcess) -> Result<CurrentActor, ErrorBody> {
+    fn current(&self, access: &Access, process: &RelayProcess) -> Result<CurrentActor, ErrorBody> {
         let unavailable = || ErrorBody::new(Reason::Unavailable, "This relay's run has ended");
-        let handle = daemon
+        let handle = access
             .records
             .agent(&self.reference.agent_id)
             .ok_or_else(unavailable)?;
@@ -149,7 +149,7 @@ impl BoundActor {
             None => {
                 info.guest
                     && info.process == ProcessState::Running
-                    && daemon.control.guest_of(process).as_ref() == Some(&self.reference.agent_id)
+                    && access.control.guest_of(process).as_ref() == Some(&self.reference.agent_id)
             }
         };
         current
@@ -159,14 +159,14 @@ impl BoundActor {
 }
 
 struct RelayConnection {
-    daemon: Arc<Daemon>,
+    access: Arc<Access>,
     relay: Arc<Relay>,
     process: RelayProcess,
     link: Arc<RelayLink>,
 }
 
-impl Daemon {
-    pub(crate) async fn accept_relay(
+impl Access {
+    pub(super) async fn accept_relay(
         self: &Arc<Self>,
         params: Value,
         peer_pid: Option<u32>,
@@ -205,7 +205,7 @@ impl Daemon {
             });
         }
         let lines = RelayConnection {
-            daemon: self.clone(),
+            access: self.clone(),
             relay,
             process,
             link: link.clone(),
@@ -231,15 +231,15 @@ impl Daemon {
 
     fn relay(self: &Arc<Self>, hello: RelayHelloParams, evidence: Arc<RelayEvidence>) -> Relay {
         let (pid, birth) = (evidence.process.pid, evidence.process.birth.clone());
-        let authenticate: mcp::verified::Authenticate = {
-            let (daemon, evidence) = (self.clone(), evidence.clone());
+        let authenticate: mcp::Authenticate = {
+            let (access, evidence) = (self.clone(), evidence.clone());
             Box::new(
                 move |credential: Option<&str>, meta: Option<&Value>, app: Option<&str>| {
-                    let (daemon, evidence) = (daemon.clone(), evidence.clone());
+                    let (access, evidence) = (access.clone(), evidence.clone());
                     Box::pin(async move {
                         let _authenticating = evidence.authenticating.lock().await;
                         let (current, acquire) =
-                            match daemon.relay_run(&evidence, credential, meta).await? {
+                            match access.relay_run(&evidence, credential, meta).await? {
                                 RelayRole::Managed(ManagedRun {
                                     current,
                                     generation,
@@ -264,10 +264,10 @@ impl Daemon {
                                 RelayRole::Guest => {
                                     if evidence.actor.get().is_none() {
                                         let join = evidence.guest_join(app);
-                                        let id = daemon.control.join_guest(join).await?;
+                                        let id = access.control.join_guest(join).await?;
                                         let actor = BoundActor {
                                             reference: AgentRef {
-                                                machine_id: daemon.records.machine_id().to_owned(),
+                                                machine_id: access.records.machine_id().to_owned(),
                                                 agent_id: id,
                                             },
                                             run: None,
@@ -277,35 +277,35 @@ impl Daemon {
                                     (
                                         evidence
                                             .bound_actor()?
-                                            .current(&daemon, &evidence.process)?,
+                                            .current(&access, &evidence.process)?,
                                         None,
                                     )
                                 }
                             };
                         let identity = evidence.bound_actor()?.identity(&current.handle);
-                        Ok(mcp::verified::AuthenticatedActor { identity, acquire })
+                        Ok(mcp::AuthenticatedActor { identity, acquire })
                     })
                 },
             )
         };
-        let call: mcp::verified::ActorCall = {
-            let (daemon, evidence) = (self.clone(), evidence.clone());
+        let call: mcp::ActorCall = {
+            let (access, evidence) = (self.clone(), evidence.clone());
             Box::new(
                 move |reference: &AgentRef,
                       call: wire::DaemonCall,
                       control,
                       cancel,
                       stop_accepted| {
-                    let (daemon, evidence) = (daemon.clone(), evidence.clone());
+                    let (access, evidence) = (access.clone(), evidence.clone());
                     Box::pin(async move {
                         call.authorize(wire::ClientKind::Mcp)?;
-                        if let Some(error) = daemon.records.lifecycle().draining() {
+                        if let Some(error) = access.records.lifecycle().draining() {
                             return Err(error);
                         }
                         let actor = attached_actor(&evidence.actor, reference)
                             .map_err(api::project_error)?;
                         let CurrentActor { handle, info } = actor
-                            .current(&daemon, &evidence.process)
+                            .current(&access, &evidence.process)
                             .map_err(api::project_error)?;
                         let project_guest_reply = match &call {
                             wire::DaemonCall::AgentSend(args) if info.guest => args
@@ -319,7 +319,7 @@ impl Daemon {
                         };
                         let caller = agent_caller(&info);
                         drop(info);
-                        let calling = daemon.call_with_result(
+                        let calling = access.call_with_result(
                             &caller,
                             call,
                             WhenFull::Refuse,
@@ -334,7 +334,7 @@ impl Daemon {
                                 && error == missing
                             {
                                 blocking_in_place(|| {
-                                    daemon.control.log_guest_warning(
+                                    access.control.log_guest_warning(
                                         &evidence.guest_join(None),
                                         &reference.agent_id,
                                         managed_cli,
@@ -363,14 +363,14 @@ impl Daemon {
                 },
             )
         };
-        let read_inbox: mcp::verified::ReadInbox = {
-            let (daemon, evidence) = (self.clone(), evidence.clone());
+        let read_inbox: mcp::ReadInbox = {
+            let (access, evidence) = (self.clone(), evidence.clone());
             Box::new(
                 move |reference: &AgentRef, read: InboxRead, cancel: Cancel, output| {
-                    let (daemon, evidence) = (daemon.clone(), evidence.clone());
+                    let (access, evidence) = (access.clone(), evidence.clone());
                     Box::pin(async move {
                         let actor = attached_actor(&evidence.actor, reference)?;
-                        daemon
+                        access
                             .read_relay_inbox(actor, &evidence, read, cancel, output)
                             .await
                     })
@@ -378,15 +378,15 @@ impl Daemon {
             )
         };
         let discover_clis: DiscoverClis = {
-            let (daemon, evidence) = (self.clone(), evidence.clone());
+            let (access, evidence) = (self.clone(), evidence.clone());
             Box::new(move |reference, machines, deadline| {
-                let (daemon, evidence) = (daemon.clone(), evidence.clone());
+                let (access, evidence) = (access.clone(), evidence.clone());
                 Box::pin(async move {
                     let actor = attached_actor(&evidence.actor, reference)
-                        .and_then(|actor| actor.current(&daemon, &evidence.process));
+                        .and_then(|actor| actor.current(&access, &evidence.process));
                     match actor {
                         Ok(current) => {
-                            daemon
+                            access
                                 .relay_clis(current.info, machines, deadline.into())
                                 .await
                         }
@@ -399,15 +399,15 @@ impl Daemon {
                 })
             })
         };
-        let managed_instructions: mcp::verified::ManagedInstructions = {
-            let daemon = self.clone();
+        let managed_instructions: mcp::ManagedInstructions = {
+            let access = self.clone();
             let evidence = evidence.clone();
             Box::new(move |credential, meta| {
-                let (daemon, evidence) = (daemon.clone(), evidence.clone());
+                let (access, evidence) = (access.clone(), evidence.clone());
                 Box::pin(async move {
                     let role = {
                         let _authenticating = evidence.authenticating.lock().await;
-                        daemon.relay_run(&evidence, credential, meta).await?
+                        access.relay_run(&evidence, credential, meta).await?
                     };
                     let RelayRole::Managed(ManagedRun {
                         current: CurrentActor { handle, info },
@@ -426,11 +426,11 @@ impl Daemon {
                         (Some(String::new()), handle)
                     } else {
                         let instructions = blocking_in_place(|| {
-                            daemon.control.instructions_for_current_run(&info)
+                            access.control.instructions_for_current_run(&info)
                         })?;
                         let current = evidence
                             .bound_actor()?
-                            .current(&daemon, &evidence.process)?;
+                            .current(&access, &evidence.process)?;
                         (Some(instructions), current.handle)
                     };
                     let acquire = deferred_tool_list(&handle).then(|| {
@@ -443,14 +443,14 @@ impl Daemon {
                 })
             })
         };
-        let ready: mcp::verified::Ready = {
-            let daemon = self.clone();
+        let ready: mcp::Ready = {
+            let access = self.clone();
             Box::new(move |credential, meta, event| {
-                let (daemon, evidence) = (daemon.clone(), evidence.clone());
+                let (access, evidence) = (access.clone(), evidence.clone());
                 Box::pin(async move {
                     let role = {
                         let _authenticating = evidence.authenticating.lock().await;
-                        daemon.relay_run(&evidence, credential, meta).await?
+                        access.relay_run(&evidence, credential, meta).await?
                     };
                     let RelayRole::Managed(ManagedRun {
                         current: CurrentActor { handle, .. },
@@ -558,7 +558,7 @@ impl Daemon {
             {
                 continue;
             }
-            let daemon = self.clone();
+            let access = self.clone();
             let machine = machine.machine_id.clone();
             let caller = caller.clone();
             let managed_folder = (!info.guest).then(|| info.cwd.clone());
@@ -567,13 +567,13 @@ impl Daemon {
                 let lookup = async {
                     if local {
                         let environment = if managed_folder.is_some() {
-                            daemon.control.environment_of(&agent_id).await?
+                            access.control.environment_of(&agent_id).await?
                         } else {
                             BTreeMap::new()
                         };
-                        daemon.control.list_clis(managed_folder, environment).await
+                        access.control.list_clis(managed_folder, environment).await
                     } else {
-                        let value = daemon
+                        let value = access
                             .network
                             .call::<wire::CliList>(
                                 &machine,
@@ -930,14 +930,14 @@ impl RelayLines for RelayConnection {
             .take(line, arrived, outbox.clone(), self.link.clone())
     }
 
-    fn settle_cancelled(&self) -> mcp::verified::ActorFuture<'_, ()> {
+    fn settle_cancelled(&self) -> mcp::ActorFuture<'_, ()> {
         Box::pin(self.relay.settle_cancelled())
     }
 
     fn ended(&self, closing_answered: bool) {
         self.relay.close_presence();
         if !closing_answered {
-            self.daemon.control.end_relay_guest(&self.process);
+            self.access.control.end_relay_guest(&self.process);
         }
     }
 }

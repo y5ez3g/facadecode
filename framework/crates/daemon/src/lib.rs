@@ -2,26 +2,13 @@
 //! starts the keeper for its first run. Each service keeps a copy of every terminal, so either can
 //! replace the other after it ends. The daemon recovers readable agent records, exits, checkpoints
 //! and screen logs before it accepts clients (`control/runs.rs`), and exits after 30 idle seconds
-//! (`lifecycle/`).
+//! (`records/lifecycle/`).
 //!
-//! Its parts each own their data and are joined here, never to each other:
-//!
-//! - `messages` tracks deliveries and message numbers.
-//! - `records` manages the store, agent list, agent numbers and names.
-//! - `control` starts and stops agents, manages runs and working locations, and tracks Guests.
-//! - `lifecycle` tracks work, idle shutdown, handover and the daemon log.
-//! - `network` manages SSH sessions, routes and forwarding.
-//! - `server` handles client connections. `mcp` serves Facade Framework's MCP tools through each
-//!   relay.
-//!
-//! The kernel's `runtime` runs the CLIs. `records/agents.rs` joins what it says of a run to the agent's
-//! record, and `control/runs.rs` saves what the run reports.
-//!
-//! The following files coordinate operations across modules (`records/agents.rs`,
-//! `control/start.rs`, `control/stop.rs`, `control/runs.rs`, `bus/delivery/mod.rs`,
-//! `bus/notices.rs`, `control/guests/presence.rs`, `access/topics.rs`, `access/relays/mod.rs`,
-//! `access/calls.rs`).
+//! Builds `records`, `network`, `bus`, `control` and `access` in that order. Each module depends
+//! only on earlier modules in the list. The daemon then recovers the Facade home, schedules hourly
+//! cleanup and starts serving clients.
 
+#![warn(missing_docs, unreachable_pub)]
 #![expect(
     clippy::result_large_err,
     reason = "The API v1 boundaries use the shared structured wire error by value."
@@ -35,9 +22,8 @@ mod records;
 #[cfg(test)]
 mod test_support;
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use facade_base::api_v1::daemon as wire;
@@ -46,9 +32,10 @@ use facade_base::service::{self as base_service, Locked, StartupChannel};
 use facade_base::startup::DaemonProgress;
 use facade_base::system::random_uuid;
 use facade_base::test_points::{gate_for_test, pause_for_test};
-use facade_kernel::runtime::{Connected, Recovery, Runtime};
+use facade_kernel::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
 
+use crate::access::Access;
 use crate::bus::Bus;
 use crate::control::{Control, RecoveryProgress};
 use crate::network::{Network, RemoveOverSsh};
@@ -56,25 +43,13 @@ use crate::records::{Records, Store, log, time_limits};
 
 pub use crate::records::saved;
 
+/// The store schema version used by the scenario tests.
 #[cfg(feature = "test-support")]
-pub use crate::records::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
+pub const STORE_SCHEMA_VERSION: i64 = crate::records::SCHEMA_VERSION;
 
 /// How often a running daemon deletes old messages, guests not heard from, and result files no one
 /// can use.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-
-/// The shared state of the daemon and its modules.
-pub(crate) struct Daemon {
-    records: Arc<Records>,
-    network: Arc<Network>,
-    bus: Arc<Bus>,
-    control: Arc<Control>,
-    relay_bindings: crate::access::relays::Bindings,
-    /// `framework/results/`, MCP results too long to return inline.
-    results: PathBuf,
-    /// What each open watch lets go of when it ends, by its viewer number.
-    watch_ends: Mutex<HashMap<u64, crate::access::topics::ViewerBinding>>,
-}
 
 /// Runs the daemon for this Facade home (`facade daemon`). The keeper starts the daemon in the
 /// background. The daemon can also run in the foreground. This function returns immediately if
@@ -223,16 +198,30 @@ async fn start_and_serve(
             .await,
     };
     let records = Arc::new(Records::new(opened.machine_id, opened.store));
-    let network = Network::new(
+    let network = Arc::new(Network::new(
         records.clone(),
         machine,
         Some(home),
         network_events,
         remove_over_ssh,
-    );
+    ));
+    let bus = Arc::new(Bus::new(records.clone(), network.clone()));
+    let (runtime, recovery) = connected.open(Arc::new(bus.delivery_handle()));
     let outside_desktop = base_service::outside_desktop(&framework);
-    let (daemon, recovery) = Daemon::new(&framework, records, network, connected, outside_desktop);
-    let daemon = Arc::new(daemon);
+    let control = Arc::new(Control::new(
+        records.clone(),
+        network.clone(),
+        bus.clone(),
+        runtime,
+        outside_desktop,
+    ));
+    let access = Arc::new(Access::new(
+        &framework,
+        records.clone(),
+        network.clone(),
+        bus.clone(),
+        control.clone(),
+    ));
     if outside_desktop == Some(OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
             .and_then(|attempt| attempt.desktop_failure())
@@ -243,10 +232,8 @@ async fn start_and_serve(
             &format!("started outside the Windows desktop because {why}"),
         );
     }
-    daemon
-        .records
-        .keep_unreadable(opened.agent_ids.difference(&readable).cloned().collect());
-    daemon.sweep(SystemTime::now());
+    records.keep_unreadable(opened.agent_ids.difference(&readable).cloned().collect());
+    sweep(&bus, &access, SystemTime::now());
     startup.advance("recovering the home")?;
     gate_for_test("before-recovery");
     let recovered_prompts = opened
@@ -255,10 +242,7 @@ async fn start_and_serve(
         .filter_map(|record| record.prompt)
         .collect::<HashSet<_>>();
     let (recovered, reports) = {
-        let recovering =
-            daemon
-                .control
-                .recover(recovery, opened.records, &opened.agent_ids, &progress);
+        let recovering = control.recover(recovery, opened.records, &opened.agent_ids, &progress);
         tokio::pin!(recovering);
         let mut count = progress.count();
         let mut updates = tokio::time::interval(Duration::from_millis(250));
@@ -277,26 +261,21 @@ async fn start_and_serve(
     };
     facade_base::perf_mark!("c6.daemon.recovered", "");
     startup.advance("records recovered")?;
-    daemon.control.restore_guests()?;
-    daemon.bus.take_up_messages(&recovered_prompts).await?;
+    control.restore_guests()?;
+    bus.take_up_messages(&recovered_prompts).await?;
     for back in recovered {
         if let Some(process) = &back.legacy_relay {
-            daemon
-                .relay_bindings
-                .remember_legacy_run(back.agent.id(), process, back.agent.rule());
+            access.remember_legacy_run(&back.agent, process);
         }
-        daemon
-            .control
-            .follow_run(back.agent, back.events, back.draining);
+        control.follow_run(back.agent, back.events, back.draining);
     }
-    daemon
-        .control
+    control
         .expire_agents(&time_limits::kept_since(SystemTime::now()))
         .await;
     reports.serve();
-    daemon.bus.deliver_results();
-    daemon.control.follow_session_names();
-    tokio::spawn(sweep_every_hour(daemon.clone()));
+    bus.deliver_results();
+    control.follow_session_names();
+    tokio::spawn(sweep_every_hour(control.clone(), bus, access.clone()));
     // LIFE-49. A Facade home can contain thousands of old startup folders. Delete them in the
     // background so clients need not wait.
     tokio::task::spawn_blocking(move || {
@@ -308,98 +287,70 @@ async fn start_and_serve(
         }
     });
     // Clients are accepted only after recovery, so that they see every readable agent.
-    let listener = crate::access::server::bind()?;
+    let listener = crate::access::bind()?;
     facade_base::perf_mark!("c6.daemon.listening", "");
-    let weak_daemon = Arc::downgrade(&daemon);
-    daemon.network.start(network_events_rx, move |request| {
-        let Some(daemon) = weak_daemon.upgrade() else {
+    // `access` holds a strong reference to the network. The network's callback uses a weak
+    // reference to `access` to avoid a cycle.
+    let weak_access = Arc::downgrade(&access);
+    network.start(network_events_rx, move |request| {
+        let Some(access) = weak_access.upgrade() else {
             return false;
         };
-        tokio::spawn(async move { daemon.serve_target(request).await });
+        tokio::spawn(async move { access.serve_target(request).await });
         true
     })?;
     let (closing, closed) = watch::channel(false);
     let (paused, observed_paused) = watch::channel(false);
-    tokio::spawn(daemon.records.lifecycle().clone().exit_when_idle(
-        daemon.control.clone(),
-        closing,
-        observed_paused,
-    ));
-    crate::access::server::serve(listener, daemon, closed, paused, || {
-        facade_base::perf_mark!("c6.daemon.accepting", "");
-        startup.ready()?;
-        if let Some(channel) = channel.take() {
-            channel.started();
-        }
-        Ok(())
-    })
-    .await
+    tokio::spawn(
+        records
+            .lifecycle()
+            .clone()
+            .exit_when_idle(control, closing, observed_paused),
+    );
+    access
+        .serve(listener, closed, paused, || {
+            facade_base::perf_mark!("c6.daemon.accepting", "");
+            startup.ready()?;
+            if let Some(channel) = channel.take() {
+                channel.started();
+            }
+            Ok(())
+        })
+        .await
 }
 
-impl Daemon {
-    /// The daemon, and what brings back the agents of the one before.
-    fn new(
-        framework: &Path,
-        records: Arc<Records>,
-        network: Network,
-        connected: Connected,
-        outside_desktop: Option<OutsideDesktop>,
-    ) -> (Self, Recovery) {
-        let store = records.store().clone();
-        let network = Arc::new(network);
-        let bus = Arc::new(Bus::new(records.clone(), network.clone()));
-        let (runtime, recovery) = connected.open(Arc::new(bus.delivery_handle()));
-        let control = Control::new(
-            records.clone(),
-            network.clone(),
-            bus.clone(),
-            runtime,
-            outside_desktop,
+/// Deletes messages more than 30 days old, removes expired MCP result files and stale relay
+/// bindings, and prunes the daemon log.
+fn sweep(bus: &Bus, access: &Access, now: SystemTime) {
+    match bus.expire(now) {
+        Ok(0) => {}
+        Ok(deleted) => log(
+            "info",
+            &format!("deleted {deleted} messages kept for 30 days"),
+        ),
+        Err(err) => log("warn", &format!("{err:#}")),
+    }
+    access.sweep(now);
+    if let Err(err) = crate::records::prune(now) {
+        log(
+            "warn",
+            &format!("could not prune the daemon's log: {err:#}"),
         );
-        let daemon = Self {
-            relay_bindings: crate::access::relays::Bindings::new(store.native_relay_table()),
-            results: crate::access::mcp::results_folder(framework),
-            watch_ends: Mutex::default(),
-            records,
-            network,
-            bus,
-            control: Arc::new(control),
-        };
-        (daemon, recovery)
-    }
-
-    /// The hourly cleanup, in this order: guests not heard from for as long as messages are
-    /// kept end, messages kept for 30 days go, then the result files no one can use.
-    fn sweep(&self, now: SystemTime) {
-        match self.bus.expire(now) {
-            Ok(0) => {}
-            Ok(deleted) => log(
-                "info",
-                &format!("deleted {deleted} messages kept for 30 days"),
-            ),
-            Err(err) => log("warn", &format!("{err:#}")),
-        }
-        crate::access::mcp::clean_results(&self.results, now, &|number| self.bus.keeps(number));
-        self.relay_bindings.sweep();
-        if let Err(err) = crate::records::prune(now) {
-            log(
-                "warn",
-                &format!("could not prune the daemon's log: {err:#}"),
-            );
-        }
     }
 }
 
-async fn sweep_every_hour(daemon: Arc<Daemon>) {
+/// Runs once an hour. Ends Guest sessions that joined through hooks and have been silent for 30
+/// days, removes agents whose runs ended more than 30 days ago and calls [`sweep`].
+async fn sweep_every_hour(control: Arc<Control>, bus: Arc<Bus>, access: Arc<Access>) {
     let first = tokio::time::Instant::now() + SWEEP_INTERVAL;
     let mut hours = tokio::time::interval_at(first, SWEEP_INTERVAL);
     loop {
         hours.tick().await;
         let now = SystemTime::now();
         let before = time_limits::kept_since(now);
-        daemon.control.end_unheard_guests(&before);
-        daemon.control.expire_agents(&before).await;
-        let sweeping = daemon.clone();
-        let _ = tokio::task::spawn_blocking(move || sweeping.sweep(now)).await;
+        control.end_unheard_guests(&before);
+        control.expire_agents(&before).await;
+        let (bus, access) = (bus.clone(), access.clone());
+        let _ = tokio::task::spawn_blocking(move || sweep(&bus, &access, now)).await;
     }
 }

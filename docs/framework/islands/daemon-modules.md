@@ -2,37 +2,25 @@
 
 ## Guide
 
-The [daemon](daemon.md)'s child islands: how messages are numbered and settled, how agents are numbered and found,
-where agents start, how machines connect, how Guests join, how the daemon ends or hands over to a newer build, how
-clients connect and how the MCP tools are served. The daemon's layer calls them in a fixed order; none of them calls a
-sibling. This page was split from the daemon page because of its size.
+This page describes the modules within the [daemon's child islands](daemon.md#children). It covers how the daemon
+numbers and delivers messages, assigns agent numbers, looks up agents, chooses working locations, connects machines,
+registers Guests, serves clients and provides MCP tools. It also covers shutdown and handover to a newer build. This
+page was split from the daemon page because of its size.
 
-```mermaid
-flowchart LR
-    SV["server<br/>(Service trait)"] --> L["daemon layer"]
-    L --> MS["messages"]
-    L --> RC["records"]
-    L --> WL["windows and locations"]
-    L --> NW["network"]
-    L --> GU["guests"]
-    L --> LC["lifecycle"]
-    L --> MC["mcp"]
-    NW <--> P["peer daemons"]
-```
-
-| Child | Owns | Reports to the layer through |
+| Section | Code in `framework/crates/daemon/src/` | How it reports back to the calling island |
 | --- | --- | --- |
-| [messages](#messages) | Message numbers in the inbox transaction, delivery state, inbox reads and settlement | `MessageTable`, the agent's `Ledger` as `DeliveryHandle`, `Messages::read_inbox` |
-| [records](#records) | Agent numbers, default names and target lookup within the caller's reach | return values |
-| [windows and locations](#windows-and-locations) | Location reading, start preflight and worktree creation | return values |
-| [network](#network) | Machine handshakes, routes, forwarded calls and saved SSH transport | return values and route events |
-| [guests](#guests) | External MCP connections and Guest records | `GuestEvent` |
-| [lifecycle](#lifecycle) | Work counts, idle exit, takeover, the daemon log | `LifecycleActivity` |
-| [server](#server) | The daemon protocol on its socket | the `Service` trait |
-| [mcp](#mcp) | The MCP tools behind each relay | `ActorServices` closures |
+| [messages](#messages) | `bus/messages/`, `bus/delivery/` | return values |
+| [agents and lookup](#agents-and-lookup) | `records/agents.rs`, `network/lookup.rs` | return values and updates on the `agents` topic |
+| [locations](#locations) | `control/locations/` | return values |
+| [network](#network) | `network/` | return values, `CallProgress` and the request handler passed to `Network::start` |
+| [guests](#guests) | `control/guests/` | return values |
+| [native relay bindings](#native-relay-bindings) | `access/relays/` | return values |
+| [lifecycle](#lifecycle) | `records/lifecycle/` | the `LifecycleActivity` trait |
+| [server](#server) | `access/server/` | the `Service` trait |
+| [mcp](#mcp) | `access/mcp/` | the closures in `ActorServices` |
 
-Each child's boundaries are under its "Never does" where it has one; the shared rules are the
-[rules between islands](architecture.md#rules-between-islands).
+The [rules between islands](architecture.md#rules-between-islands) apply to all these modules. The server section lists
+additional restrictions under "Never does".
 
 ## Reference
 
@@ -105,9 +93,10 @@ the private reply receipt. The persisted original remains identifiable after the
   facts through the kernel's `Ledger`, which `DeliveryHandle` implements, and relays read through
   `Messages::read_inbox`.
 
-### records
+### agents and lookup
 
-Records owns agent numbers, default names and target lookup within the caller's reach.
+`records/agents.rs` assigns agent numbers and default names. `network/lookup.rs` resolves agent references within the
+caller's reach.
 
 - The SQLite number is committed before a start can use it. Removing a record never lowers the
   counter. The daemon chooses a default name from the configured or built-in pool without querying
@@ -132,7 +121,7 @@ Records owns agent numbers, default names and target lookup within the caller's 
   address, name, kind, state, CLI, title, session name, folder and latest start time. Shell, MCP
   and the editor use that row.
 
-### windows and locations
+### locations
 
 The location reader checks the requested directory on the selected machine and returns its repository,
 checkouts or ordinary folder. A query without explicit folders can show the login home and recent
@@ -273,17 +262,18 @@ lines to the person's clients. Base owns the shared `framework/clean-end` note.
   After confirmation, takeover selects the launcher, settles pastes and work, asks the actors to go
   quiet, records the clean end through Base's `service::mark_clean_end` when all actors
   quiesce, and sends `closing` to ordinary API clients. The keeper holds the terminals throughout.
-- The parent implements `LifecycleActivity` to report activity, screen writes and keeper details. Through it the
-  lifecycle also settles pastes, quiets the agents and closes the runs, with the kernel's `Runtime::pause_pastes`,
-  `quiesce` and `close`. The new daemon consumes the clean-end note through Base's `service::take_clean_end` after
-  taking `daemon.lock` and before connecting to the keeper. The result selects how it recovers screens.
+- `Control` implements `LifecycleActivity` to report agent and run activity, screen writes and keeper details. Through
+  it the lifecycle also settles pastes, quiets the agents and closes the runs, with the kernel's
+  `Runtime::pause_pastes`, `quiesce` and `close`. The new daemon consumes the clean-end note through Base's
+  `service::take_clean_end` after taking `daemon.lock` and before connecting to the keeper. The result selects how it
+  recovers screens.
 - The Windows MSVC executable requests the segment heap in its embedded manifest so the heap can
   return idle pages after message bursts and groups of terminal exits.
 
 ### server
 
-The daemon protocol on its socket: it reads requests, hands them to the daemon through the `Service`
-trait and writes responses and watch changes back, without knowing what any operation means.
+The server reads requests from the daemon socket, passes them to `Access` through the `Service` trait and sends
+responses and watch updates back to clients.
 
 - **Owns:** the listening socket (base's `DaemonListener`); each connection with its outbox, its call slots, the calls a
   `cancel` can name, its lanes and its watches; the watch and viewer numbers.
@@ -318,14 +308,14 @@ trait and writes responses and watch changes back, without knowing what any oper
     acknowledgement so the daemon can settle cancellations that arrived before it.
   - While the daemon decides to exit, arriving connections are closed before `hello`.
   - Once base reports `termination_requested`, it removes the daemon socket and exits.
-- **Never does:** decide what a hello, operation, topic or relay means; call the agent list,
-  messages, guests, windows or mcp; count calls as the daemon's work (each call counts its own).
+- **Never does:** interpret `hello` requests, operations, topics or relay requests. It never accesses the agent list or
+  calls the message, Guest, location or MCP modules directly. Each call accounts for its own work.
 - **Interface:**
   - `bind() -> Result<DaemonListener>`; `serve(listener: DaemonListener, service: Arc<S>, closing:
     watch::Receiver<bool>, paused: watch::Sender<bool>)`: accepts clients, pausing while
     `closing` is true and saying so in `paused`; `serve_connection(service, socket: ServerSocket)`: one
     connection.
-  - `trait Service`, implemented by the daemon:
+  - `trait Service`, implemented by `Access`:
     - `hello(HelloParams, api_version, peer_pid) -> (HelloResult, Client, Hold)` runs after the
       server selects a supported API version and checks the client kind.
     - `call(&Client, DaemonCall, WhenFull, Cancel) -> Result<Value>`
@@ -378,11 +368,11 @@ name the same session, managed process and folder in an event recorded during th
 process's lifetime. A recovered protocol 2 run also requires its legacy marker.
 Resume has a new credential scope even when it uses the same Agent ID.
 
-At initialization the parent can verify a managed run and consult its installed CLI rule. A run
-whose rule supplies the managed instructions through a hook receives the general connection text,
-as does a connection whose run is still unknown. For other verified runs the parent renders the
-managed instructions from the installed record and checks the run again before returning the text.
-It uses the same address, creation source and run context as launch preparation.
+During MCP initialization, the daemon can verify a managed run and check its CLI rule. A run whose rule supplies the
+managed instructions through a hook receives the general connection text, as does a connection whose run is still
+unknown. For other verified runs, the daemon uses the installed run's record to render the managed instructions and
+verifies the run again before returning them. It uses the same address, creation source and run context as launch
+preparation.
 
 The daemon dispatches tools for the verified actor through its typed operation registry. The
 validated process brings a run's tools online. The daemon rechecks the run for each new request.
@@ -427,12 +417,11 @@ An answer to a command-line reply address returns `returned_to_request` after th
 
 ### Change guide
 
-- **Files.** One folder or file per child under `framework/crates/daemon/src/`: `bus/messages/`, `network/lookup.rs`, `control/locations/`,
-  `network/` with `network/directory.rs` and `network/machines.rs`, `control/guests/`, `records/lifecycle/`, `access/server/`, `access/mcp/` with
-  `access/relays/mod.rs`.
-- **Tests.** `cargo test --locked -p facade-daemon`, then the scenarios for the child: `--test reliability` (messages),
-  `--test takeover` (lifecycle), `--test 'machines_*'` (network), `--test guests` and
-  `--test 'mcp*'` (guests, mcp), `--test protocol` (server), from `framework/`. See [testing](../quality/testing.md).
+- **Files.** See the [table](#guide) for each module's files and folders. The `network/` folder includes
+  `network/directory.rs` and `network/machines.rs`. The code in `access/mcp/` works with `access/relays/mod.rs`.
+- **Tests.** Run `cargo test --locked -p facade-daemon`, then run the relevant scenarios with `--test reliability`
+  (messages), `--test takeover` (lifecycle), `--test 'machines_*'` (network), `--test guests` and `--test 'mcp*'`
+  (guests, mcp), `--test protocol` (server), from `framework/`. See [testing](../quality/testing.md).
 - **Docs.** This page; the [Daemon API](../spec/interfaces/daemon-api.md) for wire changes; the
   [network spec](../spec/network.md), [messaging spec](../spec/messaging.md),
   [lifecycle spec](../spec/lifecycle.md) and [MCP interface](../spec/interfaces/mcp.md) for behavior a person or

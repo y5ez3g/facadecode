@@ -25,7 +25,8 @@ pub(crate) use log_file::{MAX_LOG_LINES, last_lines, log, prune};
 pub(crate) use relays::RelayLink;
 pub(crate) use takeover::{handed_over_cleanly, take_clean_end};
 
-/// Work and terminal actions provided by the daemon's layer.
+/// The interface the daemon's lifecycle uses to check activity and coordinate shutdown with
+/// `control`.
 pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn holds_agents(&self) -> bool;
     fn runs_busy(&self) -> Option<Busy>;

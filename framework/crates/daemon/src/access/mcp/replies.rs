@@ -11,13 +11,13 @@ use crate::access::server::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 use crate::bus::InboxSelection;
 use crate::records::RelayLink;
 
-pub(crate) enum InboxAnswer {
+pub(in crate::access) enum InboxAnswer {
     Page(Value),
     Answered,
 }
 
 #[derive(Clone)]
-pub(crate) struct ReplyTarget {
+pub(super) struct ReplyTarget {
     outbox: Outbox,
     pub(super) link: Arc<RelayLink>,
     id: Box<RawValue>,
@@ -100,12 +100,12 @@ impl EffectRoom {
     }
 }
 
-pub(crate) struct InboxOutput {
+pub(in crate::access) struct InboxOutput {
     pub(super) target: ReplyTarget,
 }
 
 impl InboxOutput {
-    pub(crate) fn prepare(
+    pub(in crate::access) fn prepare(
         &self,
         count: usize,
         page: Value,

@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 
 /// The most bytes waiting to be written on one connection. A sender waits for room; a longer line
 /// waits until it is alone.
-pub(crate) const MAX_OUTBOX_BYTES: usize = 8 * 1024 * 1024;
+pub(in crate::access) const MAX_OUTBOX_BYTES: usize = 8 * 1024 * 1024;
 
 /// The room a line takes while it waits.
 fn weight(bytes: usize) -> u32 {
@@ -22,23 +22,23 @@ fn weight(bytes: usize) -> u32 {
 
 /// The sending side of a connection. Clones send into the same order.
 #[derive(Clone)]
-pub(crate) struct Outbox {
+pub(in crate::access) struct Outbox {
     lines: mpsc::UnboundedSender<Vec<u8>>,
     room: Arc<Semaphore>,
 }
 
 /// Room held for one complete response, until it is enqueued or the effect is abandoned.
-pub(crate) struct OutboxRoom {
+pub(in crate::access) struct OutboxRoom {
     lines: mpsc::UnboundedSender<Vec<u8>>,
     permit: OwnedSemaphorePermit,
 }
 
 impl OutboxRoom {
-    pub(crate) fn fits(&self, bytes: usize) -> bool {
+    pub(in crate::access) fn fits(&self, bytes: usize) -> bool {
         self.permit.num_permits() >= weight(bytes) as usize
     }
 
-    pub(crate) fn send(mut self, line: Vec<u8>) -> bool {
+    pub(in crate::access) fn send(mut self, line: Vec<u8>) -> bool {
         let used = self
             .permit
             .split(weight(line.len()) as usize)
@@ -53,7 +53,7 @@ impl OutboxRoom {
 
 impl Outbox {
     #[cfg(test)]
-    pub(crate) fn for_test() -> (Outbox, impl FnMut() -> Vec<u8>) {
+    pub(in crate::access) fn for_test() -> (Outbox, impl FnMut() -> Vec<u8>) {
         let (lines, mut waiting) = mpsc::unbounded_channel::<Vec<u8>>();
         let room = Arc::new(Semaphore::new(MAX_OUTBOX_BYTES));
         let outbox = Outbox {
@@ -95,7 +95,7 @@ impl Outbox {
             .is_ok_and(|room| room.send(line))
     }
 
-    pub(crate) fn try_reserve(
+    pub(in crate::access) fn try_reserve(
         &self,
         bytes: usize,
     ) -> Result<OutboxRoom, tokio::sync::TryAcquireError> {
@@ -106,7 +106,7 @@ impl Outbox {
         })
     }
 
-    pub(crate) async fn reserve(
+    pub(in crate::access) async fn reserve(
         &self,
         bytes: usize,
     ) -> Result<OutboxRoom, tokio::sync::AcquireError> {

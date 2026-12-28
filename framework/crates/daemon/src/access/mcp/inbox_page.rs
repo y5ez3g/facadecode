@@ -34,7 +34,7 @@ struct ReadMessagesResult {
 }
 
 /// Return the complete inline envelope and the number of candidate messages it contains.
-pub(crate) fn project_inbox(
+pub(in crate::access) fn project_inbox(
     snapshot: &MessagesSnapshot,
     machine_id: &str,
     machines: &[MachineIdentity],

@@ -31,7 +31,7 @@ pub(crate) use store::{
 };
 
 #[cfg(feature = "test-support")]
-pub use store::SCHEMA_VERSION;
+pub(crate) use store::SCHEMA_VERSION;
 pub use store::saved;
 
 /// The local machine's ID, store, agent list and lifecycle state.

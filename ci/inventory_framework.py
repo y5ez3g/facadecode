@@ -245,7 +245,7 @@ def relay(root, add, schema, branches, source):
     daemon_source = MCP / "mod.rs"
     sender = (root / relay_source).read_text(encoding="utf-8")
     receiver = (root / daemon_source).read_text(encoding="utf-8")
-    pattern = r"^(?:pub\(crate\) )?const RELAY_CONTRACT: u32 = (\d+);$"
+    pattern = r"^(?:pub\(\w+\) )?const RELAY_CONTRACT: u32 = (\d+);$"
     version = int(match_one(sender, pattern, relay_source))
     require(version == int(match_one(receiver, pattern, daemon_source)), relay_source,
             "relay and daemon disagree about the contract version")

@@ -27,35 +27,35 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::records::api::{self, Cancel};
 use crate::records::{RelayLink, log};
 
-pub(crate) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
+pub(super) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 
 /// Who a connection is, as its hello settled it.
-pub(crate) struct Client {
-    pub(crate) kind: ClientKind,
-    pub(crate) api_version: ApiVersion,
+pub(super) struct Client {
+    pub(super) kind: ClientKind,
+    pub(super) api_version: ApiVersion,
 }
 
 /// An ID shared by local and forwarded watches on this daemon.
-pub(crate) fn next_viewer() -> u64 {
+pub(super) fn next_viewer() -> u64 {
     static NEXT_VIEWER: AtomicU64 = AtomicU64::new(1);
     NEXT_VIEWER.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A watch the service started: its snapshot, then its changes. The watch ends when the sender of
 /// `changes` is dropped.
-pub(crate) struct Watch {
-    pub(crate) snapshot: Value,
-    pub(crate) changes: mpsc::Receiver<WatchChange>,
+pub(super) struct Watch {
+    pub(super) snapshot: Value,
+    pub(super) changes: mpsc::Receiver<WatchChange>,
 }
 
 /// A Shell Attach watch and the exit time supplied independently of its screen feed.
-pub(crate) struct ShellWatch {
-    pub(crate) watch: Watch,
-    pub(crate) exit: oneshot::Receiver<tokio::time::Instant>,
+pub(super) struct ShellWatch {
+    pub(super) watch: Watch,
+    pub(super) exit: oneshot::Receiver<tokio::time::Instant>,
 }
 
 /// What a watch sends after its snapshot.
-pub(crate) enum WatchChange {
+pub(super) enum WatchChange {
     /// A change, sent to the client as it is.
     Change(Value),
     /// A remote watch ended with a reported reason.
@@ -66,7 +66,7 @@ pub(crate) enum WatchChange {
 }
 
 /// What a call's input does when its agent has no room for it.
-pub(crate) enum WhenFull {
+pub(super) enum WhenFull {
     /// It fails at once with `capacity_exceeded`: a call with a request ID.
     Refuse,
     /// It waits for room until its [`Cancel`], which the server triggers once the client closes: a
@@ -75,13 +75,13 @@ pub(crate) enum WhenFull {
 }
 
 #[derive(Default)]
-pub(crate) struct CallStatus {
-    pub(crate) send_arrived: Option<std::time::Instant>,
-    pub(crate) progress: Option<crate::network::CallProgress>,
+pub(super) struct CallStatus {
+    pub(super) send_arrived: Option<std::time::Instant>,
+    pub(super) progress: Option<crate::network::CallProgress>,
 }
 
-/// What the server asks of the daemon. The daemon's own layer implements it.
-pub(crate) trait Service: Send + Sync + 'static {
+/// The interface the server uses to handle requests. `Access` implements it.
+pub(super) trait Service: Send + Sync + 'static {
     /// Held for as long as a connection that said hello is open, such as an editor window's
     /// presence.
     type Hold: Send;
@@ -193,17 +193,17 @@ pub(crate) trait Service: Send + Sync + 'static {
     fn relay_run_ended(&self, _work: &mut Self::Work) {}
 }
 
-pub(crate) type RelayResponse = Pin<Box<dyn Future<Output = Option<Vec<u8>>> + Send>>;
+pub(super) type RelayResponse = Pin<Box<dyn Future<Output = Option<Vec<u8>>> + Send>>;
 
-pub(crate) struct RelayHandshake {
-    pub(crate) answer: Value,
-    pub(crate) lines: Arc<dyn RelayLines>,
-    pub(crate) link: Arc<RelayLink>,
-    pub(crate) run_ended: Pin<Box<dyn Future<Output = ()> + Send>>,
+pub(super) struct RelayHandshake {
+    pub(super) answer: Value,
+    pub(super) lines: Arc<dyn RelayLines>,
+    pub(super) link: Arc<RelayLink>,
+    pub(super) run_ended: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
 /// What answers one relay's MCP lines.
-pub(crate) trait RelayLines: Send + Sync {
+pub(super) trait RelayLines: Send + Sync {
     /// Reads a line, applying a cancellation immediately or giving work for its response.
     fn take(&self, line: &[u8], arrived: Instant, outbox: &Outbox) -> Option<RelayResponse>;
     /// Waits for the cancellation effects of all requests read before closing was confirmed.
@@ -214,7 +214,7 @@ pub(crate) trait RelayLines: Send + Sync {
 }
 
 /// Whether hello `params` are a relay's: they carry its relay contract.
-pub(crate) fn is_relay_hello(params: &Value) -> bool {
+pub(super) fn is_relay_hello(params: &Value) -> bool {
     params.get("relay").is_some()
 }
 
@@ -234,7 +234,7 @@ pub(crate) fn bind() -> anyhow::Result<DaemonListener> {
 /// Accepts clients, one task each. While `closing` is true the daemon decides to exit: arriving
 /// connections are closed before their hello, and `paused` says so. Once `closing` turns false
 /// again, accepting goes on with the same listener.
-pub(crate) async fn serve<S: Service>(
+pub(super) async fn serve<S: Service>(
     mut listener: DaemonListener,
     service: Arc<S>,
     mut closing: watch::Receiver<bool>,
@@ -264,7 +264,7 @@ pub(crate) async fn serve<S: Service>(
 }
 
 /// Serves one connected socket until it closes.
-pub(crate) async fn serve_connection<S: Service>(service: Arc<S>, socket: ServerSocket) {
+async fn serve_connection<S: Service>(service: Arc<S>, socket: ServerSocket) {
     if let Err(err) = connection::serve(service, socket).await {
         log("warn", &format!("a connection ended: {err}"));
     }

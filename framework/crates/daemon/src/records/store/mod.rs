@@ -52,7 +52,7 @@ pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 10;
+pub(crate) const SCHEMA_VERSION: i64 = 10;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -911,7 +911,7 @@ impl Store {
         )
     }
 
-    /// The handles of the tables the daemon's parts own.
+    /// Returns a handle to the table that allocates agent numbers.
     pub(super) fn number_table(self: &Arc<Self>) -> NumberTable {
         NumberTable(self.clone())
     }

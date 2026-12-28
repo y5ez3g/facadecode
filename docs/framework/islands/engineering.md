@@ -217,8 +217,6 @@ The Architecture and quality Reviewer runs these from the worktree's root (ENG-5
 # References that leave an island: run for each child's folder or file. Each line must be a shared value,
 # a handle the parent gave, or a dependency the parent drew.
 git grep -nE 'super::|crate::' -- <child folder or file>
-# impl Daemon: only in the daemon's layer.
-git grep -nE 'impl.*[ :]Daemon \{' -- framework/crates/daemon/src
 # CLI names outside drivers: none outside tests and the texts a model reads.
 git grep -niE '"(agy|claude|codex|muse|opencode|pi)"' -- framework/crates ':!framework/crates/drivers' ':!*.md'
 # Look for platform-specific implementation outside the platform, Keeper and Relay owners.

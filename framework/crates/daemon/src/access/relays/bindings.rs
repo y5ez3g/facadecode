@@ -16,13 +16,13 @@ struct LegacyRuns {
     depth: usize,
 }
 
-pub(crate) struct Bindings {
+pub(in crate::access) struct Bindings {
     table: NativeRelayTable,
     legacy: Mutex<LegacyRuns>,
 }
 
 impl Bindings {
-    pub(crate) fn new(table: NativeRelayTable) -> Self {
+    pub(in crate::access) fn new(table: NativeRelayTable) -> Self {
         Self {
             table,
             legacy: Mutex::default(),
@@ -59,7 +59,7 @@ impl Bindings {
 
     /// The keeper and the old committed run record already agreed on this process. Index it
     /// before serving relays, so an old relay needs only to look up its observed ancestors.
-    pub(crate) fn remember_legacy_run(
+    pub(in crate::access) fn remember_legacy_run(
         &self,
         agent_id: &str,
         process: &ProcessIdentity,
@@ -113,7 +113,7 @@ impl Bindings {
             .is_some_and(|cutoff| process::born_before(&process.birth, cutoff))
     }
 
-    pub(crate) fn sweep(&self) {
+    pub(in crate::access) fn sweep(&self) {
         // If the store is unavailable, keep the rows for the next sweep.
         let _ = self.table.sweep();
     }

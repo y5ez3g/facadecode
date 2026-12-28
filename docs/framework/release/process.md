@@ -241,6 +241,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/facade/src/machine/` | Machine setup and removal messages, the notice before Windows asks for administrator permission, and errors when editing SSH keys |
 | `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
 | `framework/crates/facade/src/daemon_client.rs` | Startup and installation errors |
+| `framework/crates/daemon/src/access/mod.rs` | Errors when the daemon refuses a request, including during shutdown |
 | `framework/crates/daemon/src/access/calls.rs` | Errors the daemon gives a person, such as a removal's |
 | `framework/crates/daemon/src/access/topics.rs` | Subscription and terminal viewer errors |
 | `framework/crates/daemon/src/control/start.rs` | Agent startup errors |

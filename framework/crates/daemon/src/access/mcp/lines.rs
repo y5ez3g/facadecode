@@ -405,7 +405,7 @@ mod tests {
     use facade_base::model::agent::{AgentKind, AgentRef};
 
     use super::*;
-    use crate::access::mcp::{ActorIdentity, verified::AuthenticatedActor};
+    use crate::access::mcp::{ActorIdentity, AuthenticatedActor};
 
     fn answered(line: &str) -> Value {
         Relay::for_test()
