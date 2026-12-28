@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::bus::messages::{Deliveries, warn};
-use crate::{MAX_TERMINAL_SEND, delivery_limit};
+use crate::records::time_limits;
 use facade_base::{task::blocking_in_place, test_points::pause_for_test};
 use facade_kernel::runtime::ledger::{Ledger, Outcome, PasteDecision, Settlement};
 
@@ -87,8 +87,8 @@ impl Ledger for DeliveryHandle {
             Some(granted) if granted.is_empty() => PasteDecision::Gone,
             Some(_) => {
                 let until = deadline
-                    .max(now + needs + delivery_limit())
-                    .min(now + MAX_TERMINAL_SEND);
+                    .max(now + needs + time_limits::delivery_limit())
+                    .min(now + time_limits::MAX_TERMINAL_SEND);
                 if until != deadline {
                     self.move_deadline(&[number], until);
                 }

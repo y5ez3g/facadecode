@@ -5,7 +5,28 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::records::store::Store;
-use crate::{SavedConnection, SavedReader, SavedSsh};
+
+/// The SSH destination and optional Facade home saved for a machine.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SavedConnection {
+    pub(crate) machine_id: String,
+    pub(crate) ssh_destination: String,
+    pub(crate) remote_home: Option<String>,
+}
+
+/// A saved SSH connection and its normalized login arguments.
+pub(crate) struct SavedSsh {
+    pub(crate) config: SavedConnection,
+    pub(crate) argv: Vec<String>,
+    pub(crate) reader: Option<SavedReader>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SavedReader {
+    UnixCommand,
+    UnixShell,
+    WindowsShell,
+}
 
 pub(crate) struct MachineObservation<'a> {
     pub(crate) machine_id: &'a str,

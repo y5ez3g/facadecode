@@ -70,7 +70,7 @@ mod tests {
 
     use super::*;
     use crate::records::store::Store;
-    use crate::records::store::tests::{framework, record};
+    use crate::test_support::{framework, record};
 
     /// `facade start --help` needs the saved machine name even when the daemon is asleep. Reading
     /// the name must not create a store.

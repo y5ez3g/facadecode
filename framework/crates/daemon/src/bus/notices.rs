@@ -26,16 +26,17 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
+use crate::Daemon;
 use crate::bus::delivery::{pending_message, settled_answer};
 use crate::bus::messages::{
-    self, Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled,
+    Due, Earlier, Posted, PostedResult, PromptNotice, PromptWatch, Settled,
 };
 use crate::bus::result_waits::start_key;
 use crate::network::machines::machine_address_part;
 use crate::records::agents::AgentHandle;
 use crate::records::api;
 use crate::records::lifecycle::Work;
-use crate::{Daemon, log};
+use crate::records::log;
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
@@ -403,7 +404,7 @@ impl Daemon {
                     .await)
         {
             self.messages
-                .settle_by_deadline(messages::number(&message), &mut settled, due.instant)
+                .settle_by_deadline(api::number(&message), &mut settled, due.instant)
                 .await;
         }
         Ok(())
@@ -561,7 +562,7 @@ impl Daemon {
         let to = self.get_agent(&message.to)?;
         if to.is_guest() || self.hand_to_typist(&to, &message, deadline, false).await {
             self.messages
-                .settle_by_deadline(messages::number(&message), &mut settled, deadline)
+                .settle_by_deadline(api::number(&message), &mut settled, deadline)
                 .await;
         }
         settled.borrow().clone()

@@ -19,15 +19,7 @@ use facade_base::model::agent::AgentRef;
 use facade_base::model::agent::AgentState;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
-#[cfg(test)]
-use facade_base::model::message::HUMAN;
-#[cfg(test)]
-use facade_base::model::terminal::display_name;
-#[cfg(test)]
-use facade_base::process::ProcessState;
 
-#[cfg(test)]
-use crate::agent_number;
 use crate::records::store::NumberTable;
 
 /// The agents a client reaches.
@@ -76,16 +68,6 @@ impl Reach {
             ),
         )
     }
-}
-
-/// What a reference names.
-#[derive(Debug, PartialEq, Eq)]
-#[cfg(test)]
-pub(crate) enum Named {
-    /// The agent with this ID.
-    Agent(String),
-    /// The person, who is no agent.
-    Person,
 }
 
 /// The agent numbers, and the names and records the daemon holds aside: default names picked for
@@ -407,150 +389,6 @@ pub(crate) fn list_row_with_session(
     }
 }
 
-/// The reach of the agent `caller` describes, or the person's where there is none.
-#[cfg(test)]
-pub(crate) fn reach_of(caller: Option<&ManagedAgent>) -> Reach {
-    match caller {
-        None => Reach::All,
-        Some(info) => Reach::from(&Caller::Agent {
-            agent: crate::records::api::wire_ref(&info.reference()),
-            root: crate::records::api::wire_ref(&root_of(info)),
-            yolo: info.yolo,
-        }),
-    }
-}
-
-/// What `reference` names among `agents`, within `reach`. An agent is named by its ID (`a3`, `#a3`
-/// or `3`), by a unique name with or without `@`, or by a name and then its ID, such as
-/// `@Pixel #a3`, where the ID decides. An ID out of reach is refused; a name only names agents in
-/// reach. `#human` names the person, and so do `human` and `@human` while no agent in reach has
-/// that name, in any case. With `running_only`, ended agents are left out of names, and a name only
-/// ended agents have fails as ended.
-#[cfg(test)]
-pub(crate) fn resolve(
-    agents: &[ManagedAgent],
-    reference: &str,
-    reach: &Reach,
-    running_only: bool,
-) -> Result<Named, ErrorBody> {
-    let text = reference.trim();
-    let in_reach: Vec<&ManagedAgent> = agents.iter().filter(|info| reach.reaches(info)).collect();
-    if text.eq_ignore_ascii_case("#human") {
-        return Ok(Named::Person);
-    }
-    if text
-        .strip_prefix('@')
-        .unwrap_or(text)
-        .eq_ignore_ascii_case(HUMAN)
-    {
-        return person_unless_named(text, &in_reach);
-    }
-    let id_at_end = id_at_end(reference);
-    let id = normalize_agent_reference(id_at_end.unwrap_or(reference));
-    if let Some(info) = agents.iter().find(|info| info.agent_id == id) {
-        return match reach.reaches(info) {
-            true => Ok(Named::Agent(id)),
-            false => Err(Reach::refusal(&id)),
-        };
-    }
-    if id_at_end.is_some() {
-        return Err(no_agent(reference, &in_reach));
-    }
-    let name = reference.strip_prefix('@').unwrap_or(reference);
-    let (live, ended): (Vec<&ManagedAgent>, Vec<&ManagedAgent>) = in_reach
-        .iter()
-        .copied()
-        .filter(|info| info.name == name)
-        .partition(|info| !running_only || info.process != ProcessState::Ended);
-    match (live.as_slice(), ended.is_empty()) {
-        ([only], _) => Ok(Named::Agent(only.agent_id.clone())),
-        ([], true) => Err(no_agent(reference, &in_reach)),
-        ([], false) => Err(ErrorBody::new(
-            Reason::Ended,
-            format!("{reference} ended: #{} takes no messages", ids(&ended)),
-        )),
-        _ => Err(ErrorBody::new(
-            Reason::AmbiguousReference,
-            format!(
-                "{reference} names several agents; the request was not executed; give its ID, such as #a3"
-            ),
-        )),
-    }
-}
-
-/// An agent ID from the ways a person writes one: `a3`, `#a3` and `3` all give `a3`. Anything else
-/// loses only a leading `#`.
-#[cfg(test)]
-pub(crate) fn normalize_agent_reference(reference: &str) -> String {
-    let rest = reference.strip_prefix('#').unwrap_or(reference);
-    match rest.bytes().all(|byte| byte.is_ascii_digit()) && !rest.is_empty() {
-        true => format!("a{rest}"),
-        false => rest.to_string(),
-    }
-}
-
-/// `human` or `@human` (`text`) names the person while no agent in reach has that name; otherwise
-/// it is ambiguous.
-#[cfg(test)]
-fn person_unless_named(text: &str, in_reach: &[&ManagedAgent]) -> Result<Named, ErrorBody> {
-    let named: Vec<&ManagedAgent> = in_reach
-        .iter()
-        .copied()
-        .filter(|info| info.name.eq_ignore_ascii_case(HUMAN))
-        .collect();
-    if named.is_empty() {
-        return Ok(Named::Person);
-    }
-    Err(ErrorBody::new(
-        Reason::AmbiguousReference,
-        format!(
-            "{text} names the person and #{}; use #human for the person, or the agent's ID",
-            ids(&named)
-        ),
-    ))
-}
-
-/// The failure of a reference that names no agent, listing the agents in reach so the caller can
-/// correct it.
-#[cfg(test)]
-fn no_agent(reference: &str, in_reach: &[&ManagedAgent]) -> ErrorBody {
-    let mut listed: Vec<(u64, String)> = in_reach
-        .iter()
-        .map(|info| {
-            let label = format!("#{} {}", info.agent_id, display_name(&info.name));
-            (agent_number(&info.agent_id), label)
-        })
-        .collect();
-    listed.sort();
-    let listed: Vec<String> = listed.into_iter().map(|(_, label)| label).collect();
-    let message = match listed.is_empty() {
-        true => format!("no agent {reference}; the request was not executed; no agents are listed"),
-        false => format!(
-            "no agent {reference}; the request was not executed; you can reach {}",
-            listed.join(", ")
-        ),
-    };
-    ErrorBody::new(Reason::NotFound, message)
-}
-
-/// The IDs of `agents` by number, joined as `a1, #a4` to follow a `#`.
-#[cfg(test)]
-fn ids(agents: &[&ManagedAgent]) -> String {
-    let mut ids: Vec<&str> = agents.iter().map(|info| info.agent_id.as_str()).collect();
-    ids.sort_by_key(|id| agent_number(id));
-    ids.join(", #")
-}
-
-/// The ID at the end of a reference written as Facade Framework writes an agent, a name and then its ID, such
-/// as `#a3` in `@Pixel #a3`.
-#[cfg(test)]
-fn id_at_end(reference: &str) -> Option<&str> {
-    let (_, last) = reference.trim().rsplit_once(char::is_whitespace)?;
-    let digits = last.strip_prefix("#a")?;
-    let is_id = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
-    is_id.then_some(last)
-}
-
 /// Picks a name from the configured pool, or the built-in pool when no names are configured.
 /// Prefer an unused name, comparing without case and surrounding spaces.
 fn default_name<'a>(taken: impl Iterator<Item = &'a str>, names: Option<&[String]>) -> String {
@@ -602,54 +440,13 @@ const DEFAULT_NAMES: [&str; 140] = [
 ];
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use facade_base::model::agent::{ManagedAgentState, ToolsState};
+mod tests {
+    use serde_json::json;
 
     use super::*;
+    use crate::test_support::{MACHINE, agent};
 
-    const LOCAL_MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
     const OTHER_MACHINE: &str = "adc7bed6-e018-47ba-aa88-2040512d915b";
-
-    /// Agent `id`, named `name`, started by `creator` in the tree of `root`, its run's YOLO `yolo`.
-    pub(crate) fn agent(
-        id: &str,
-        name: &str,
-        creator: Option<&str>,
-        root: &str,
-        yolo: bool,
-    ) -> ManagedAgent {
-        ManagedAgent {
-            address: None,
-            label: None,
-            unreachable: false,
-            agent_id: id.into(),
-            name: name.into(),
-            cli: "fake".into(),
-            cwd: "/w".into(),
-            machine_id: LOCAL_MACHINE.into(),
-            windows: Vec::new(),
-            location_source_window: None,
-            location_id: "loc-1".into(),
-            pid: Some(1),
-            process: ProcessState::Running,
-            cols: Some(80),
-            rows: Some(24),
-            created_at: "2026-11-12T00:00:00.000Z".into(),
-            creator: creator.map(str::to_string),
-            creator_machine_id: None,
-            root: root.into(),
-            root_machine_id: None,
-            yolo,
-            exit: None,
-            session: None,
-            state: ManagedAgentState::Idle,
-            state_detail: None,
-            said: None,
-            tools_state: ToolsState::NotInjected,
-            tools_reason: None,
-            guest: false,
-        }
-    }
 
     /// Two trees: the person's Ada, her child Bea and grandchild Cy, all YOLO off; and the person's
     /// Dan, YOLO on, and his child Eve, YOLO off, named `human`.
@@ -671,15 +468,38 @@ pub(crate) mod tests {
                 .find(|info| info.agent_id == id)
                 .expect("a listed caller")
         });
-        reach_of(info)
+        info.map_or(Reach::All, |info| {
+            Reach::from(&Caller::Agent {
+                agent: crate::records::api::wire_ref(&info.reference()),
+                root: crate::records::api::wire_ref(&root_of(info)),
+                yolo: info.yolo,
+            })
+        })
     }
 
-    /// The agent `reference` names, from Cy's or another reach.
-    fn agent_named(agents: &[ManagedAgent], reference: &str, reach: &Reach) -> String {
-        match resolve(agents, reference, reach, false) {
-            Ok(Named::Agent(id)) => id,
-            other => panic!("{reference}: {other:?}"),
-        }
+    /// Returns the ID of the agent that matches `key` within `reach`.
+    fn agent_named(
+        agents: &[ManagedAgent],
+        key: AgentKey<'_>,
+        reach: &Reach,
+    ) -> Result<String, ErrorBody> {
+        let candidate = |info: &ManagedAgent| LookupCandidate {
+            info: serde_json::from_value(json!({
+                "reference": crate::records::api::wire_ref(&info.reference()),
+                "root": crate::records::api::wire_ref(&root_of(info)),
+                "address": info.agent_id, "type": "managed", "name": info.name,
+                "cli": info.cli, "args": [], "cwd": info.cwd, "process": "running",
+                "state": "idle", "tools_state": "ready", "yolo": info.yolo,
+                "created_at": info.created_at, "started_at": info.created_at,
+            }))
+            .unwrap(),
+            has_rule: true,
+            renews: false,
+            stop_pending: false,
+        };
+        let candidates: Vec<_> = agents.iter().map(candidate).collect();
+        let found = lookup(key, reach, OperationTarget::Inspect, &candidates)?;
+        Ok(found.agent_id)
     }
 
     /// An agent whose run has YOLO off reaches its whole creation tree, ancestors, descendants and
@@ -719,8 +539,8 @@ pub(crate) mod tests {
 
         let remote = ManagedAgent {
             machine_id: OTHER_MACHINE.into(),
-            creator_machine_id: Some(LOCAL_MACHINE.into()),
-            root_machine_id: Some(LOCAL_MACHINE.into()),
+            creator_machine_id: Some(MACHINE.into()),
+            root_machine_id: Some(MACHINE.into()),
             ..agent("a6", "Gia", Some("a3"), "a1", false)
         };
         assert!(
@@ -738,61 +558,33 @@ pub(crate) mod tests {
         );
     }
 
-    /// A reference resolves among the agents in reach: an ID out of reach is refused, saying why, a
-    /// name out of reach names nothing and lists only the agents in reach, and `@human` names the
-    /// person while no agent in reach has that name.
+    /// Checks that a reference resolves only within the caller's reach (SEC-8). The lookup refuses
+    /// an ID or name that matches only agents outside that reach. A name is unambiguous if just one
+    /// agent within reach has it.
     #[test]
     fn a_reference_resolves_within_reach() {
-        let agents = agents();
+        let mut agents = agents();
+        agents.push(agent("a6", "Bea", None, "a6", false));
         let cy = reach(&agents, Some("a3"));
-        assert_eq!(agent_named(&agents, "#a1", &cy), "a1");
-        assert_eq!(agent_named(&agents, "@Bea", &cy), "a2");
-        let refused = resolve(&agents, "#a4", &cy, false).expect_err("refused");
-        assert_eq!(refused.data.reason, Reason::Refused);
+        let named = |key: AgentKey<'_>, reach: &Reach| agent_named(&agents, key, reach);
+        assert_eq!(named(AgentKey::Number("a1"), &cy).unwrap(), "a1");
+        assert_eq!(named(AgentKey::Name("Bea"), &cy).unwrap(), "a2");
+        for outside in [AgentKey::Number("a4"), AgentKey::Name("Dan")] {
+            let refused = named(outside, &cy).expect_err("refused");
+            assert_eq!(refused.data.reason, Reason::Refused);
+            assert_eq!(refused.message, "That agent is outside your creation tree");
+        }
         assert_eq!(
-            refused.message,
+            Reach::refusal("a4").message,
             "a4 is outside your creation tree; YOLO is off, so the request was not executed"
         );
-        let unknown = resolve(&agents, "@Dan", &cy, false).expect_err("not found");
+        let unknown = named(AgentKey::Name("Fay"), &cy).expect_err("not found");
         assert_eq!(unknown.data.reason, Reason::NotFound);
-        assert_eq!(
-            unknown.message,
-            "no agent @Dan; the request was not executed; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
-        );
-        assert_eq!(
-            resolve(&agents, "@human", &cy, true),
-            Ok(Named::Person),
-            "Eve, named human, is out of reach"
-        );
-        assert_eq!(
-            resolve(&agents, "@human", &Reach::All, true)
-                .err()
-                .map(|error| error.data.reason),
-            Some(Reason::AmbiguousReference)
-        );
-        assert_eq!(agent_named(&agents, "@Dan", &Reach::All), "a4");
-    }
 
-    #[test]
-    fn an_agent_is_named_by_its_id_with_or_without_its_hash_or_by_its_number_alone() {
-        for reference in ["#a3", "a3", "3"] {
-            assert_eq!(normalize_agent_reference(reference), "a3", "{reference}");
-        }
-        for reference in ["Coil", "a", "#Coil"] {
-            assert_eq!(
-                normalize_agent_reference(reference),
-                reference.trim_start_matches('#'),
-                "{reference} is a name"
-            );
-        }
-        assert_eq!(
-            (
-                agent_number("a3"),
-                agent_number("a12"),
-                agent_number("Coil")
-            ),
-            (3, 12, u64::MAX)
-        );
+        assert_eq!(named(AgentKey::Name("Dan"), &Reach::All).unwrap(), "a4");
+        let ambiguous = named(AgentKey::Name("Bea"), &Reach::All).expect_err("ambiguous");
+        assert_eq!(ambiguous.data.reason, Reason::AmbiguousReference);
+        assert_eq!(ambiguous.data.candidates, ["a2", "a6"]);
     }
 
     /// A name is one no agent has while one is left, ignoring case and surrounding spaces.

@@ -1,10 +1,10 @@
 //! Messages between agents and the person, and what becomes of each.
 //!
 //! Every message has a number (#mN), given here as the table keeps it, and stays in its recipient's
-//! inbox for [`KEPT_FOR`], across daemon restarts. Only the messages still being delivered live in
-//! memory, as open deliveries. An open delivery ends once: its recipient's typist types it, a read
-//! (a `messages` snapshot, or a guest's prompt or turn-end hook) takes it, its deadline passes,
-//! or the person's window delivery is settled.
+//! inbox for [`KEPT_FOR`](time_limits::KEPT_FOR), across daemon restarts. Only the messages still
+//! being delivered live in memory, as open deliveries. An open delivery ends once: its recipient's
+//! typist types it, a read (a `messages` snapshot, or a guest's prompt or turn-end hook) takes it,
+//! its deadline passes, or the person's window delivery is settled.
 //!
 //! The rules, each kept under the one lock over the open deliveries:
 //! - The table hears of a fact before anyone acts on it: a message before it is answered or typed,
@@ -31,7 +31,7 @@ mod settle;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::task::blocking_in_place;
@@ -48,8 +48,9 @@ use facade_base::{
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
+use crate::records::api::Cancel;
 use crate::records::store::{Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding};
-use crate::{Cancel, REQUEST_HOUR};
+use crate::records::{api, time_limits};
 
 pub(crate) use handle::DeliveryHandle;
 pub(crate) use human::human_result;
@@ -57,16 +58,13 @@ pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
 pub(crate) use outcome::Due;
 pub(crate) use restart::{Recipient, TakeUp, decide};
 
-/// How long messages are kept (MSG-9, STORE-12).
-pub(crate) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-
 /// How long past a deadline the typist has to say how the delivery ended, and as long again where
 /// its paste had begun.
 pub(crate) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
 
 /// A send's whole time: its delivery and the typist's grace to answer on both sides of it.
 pub(crate) const SEND_TIME: Duration =
-    crate::DELIVERY_TIME.saturating_add(RESPONSE_GRACE.saturating_mul(2));
+    time_limits::DELIVERY_TIME.saturating_add(RESPONSE_GRACE.saturating_mul(2));
 
 /// How many changes a slow `messages` watcher may fall behind by before it misses some.
 const CHANGES_QUEUED: usize = 1024;
@@ -178,20 +176,6 @@ pub(crate) enum PostedResult {
         args: AgentDeliverStartResultArgs,
         deadline: Instant,
     },
-}
-
-/// The number of message `message`, which the table numbered.
-pub(crate) fn number(message: &Message) -> u64 {
-    parse_number(&message.message_id).expect("a numbered message")
-}
-
-/// The number in a message ID, written `m4` or `#m4`.
-fn parse_number(id: &str) -> Option<u64> {
-    let digits = id.strip_prefix('#').unwrap_or(id).strip_prefix('m')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
 }
 
 fn warn(message: &str) {
@@ -328,7 +312,7 @@ impl Deliveries {
             expected_reply_to: None,
             settled,
         };
-        open.insert(number(&delivery.message), delivery);
+        open.insert(api::number(&delivery.message), delivery);
         receiver
     }
 
@@ -342,7 +326,7 @@ impl Deliveries {
         notify_failure: bool,
         binding: Option<&SendRouteBinding>,
     ) -> Result<Kept, ErrorBody> {
-        let since = hour_ago();
+        let since = time_limits::an_hour_ago();
         let request = request_id.map(|id| RequestId {
             id,
             since: &since,
@@ -367,7 +351,7 @@ impl Deliveries {
                     && wait.active()
                 {
                     open.agents
-                        .get_mut(&number(&message))
+                        .get_mut(&api::number(&message))
                         .expect("the message's delivery was just opened")
                         .note_reply_wait(&wait, &self.machine_id, &facade_base::time::iso_now());
                 }
@@ -398,22 +382,13 @@ impl Deliveries {
                 window_delivery,
             });
         }
-        match open.agents.get(&number(&message)) {
+        match open.agents.get(&api::number(&message)) {
             Some(delivery) => {
                 Earlier::Delivering(delivery.message.clone(), delivery.settled.subscribe())
             }
             None => Earlier::Settled(message),
         }
     }
-}
-
-/// An hour before now, as the table writes times: a request ID finds messages kept since.
-fn hour_ago() -> String {
-    let now = SystemTime::now();
-    facade_base::time::iso_time(
-        now.checked_sub(REQUEST_HOUR)
-            .unwrap_or(SystemTime::UNIX_EPOCH),
-    )
 }
 
 /// The daemon's messages.
@@ -466,6 +441,16 @@ impl Messages {
         self.post_with_route(message, request_id, caller_window_id, notify_failure, None)
     }
 
+    /// Posts `message` with no request ID, as a new message: its numbered self and the receiver its
+    /// settlement reaches.
+    #[cfg(test)]
+    pub(crate) fn post_new(&self, message: Message) -> (Message, watch::Receiver<Option<Settled>>) {
+        match self.post(message, None, None, false).unwrap() {
+            Posted::New(message, settled) => (message, settled),
+            Posted::Earlier(_) => unreachable!("a message with no request ID is new"),
+        }
+    }
+
     pub(crate) fn post_with_route(
         &self,
         message: Message,
@@ -495,7 +480,7 @@ impl Messages {
         caller_window_id: Option<&str>,
     ) -> Result<Option<Earlier>, ErrorBody> {
         let open = self.deliveries.lock();
-        let since = hour_ago();
+        let since = time_limits::an_hour_ago();
         let request = RequestId {
             id: request_id,
             since: &since,
@@ -517,7 +502,7 @@ impl Messages {
         request_id: Option<&str>,
     ) -> Result<Message, ErrorBody> {
         let _open = self.deliveries.lock();
-        let since = hour_ago();
+        let since = time_limits::an_hour_ago();
         let request = request_id.map(|id| RequestId {
             id,
             since: &since,
@@ -638,7 +623,7 @@ impl Messages {
 
     /// Message `id` as it stands, where it is kept.
     pub(crate) fn message(&self, id: &str) -> Option<Message> {
-        let number = parse_number(id)?;
+        let number = api::parse_number(id)?;
         let mut message = blocking_in_place(|| self.deliveries.table.message(number))
             .unwrap_or_else(|err| {
                 warn(&format!("{err:#}"));
@@ -656,7 +641,7 @@ impl Messages {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -674,24 +659,12 @@ pub(crate) mod tests {
     use super::inbox::MessagesWatchArgs;
     use super::*;
     use crate::records::store::{AgentRecord, Store};
-    use crate::{DELIVERY_TIME, delivery_ceiling, delivery_limit};
+    use crate::test_support::message;
     use facade_base::test_support::TestFolder;
     use facade_kernel::runtime::ledger::{Ledger, Outcome};
 
-    /// Posts `message` with no request ID, as a new message: its numbered self and the receiver its
-    /// settlement reaches.
-    pub(crate) fn post_new(
-        messages: &Messages,
-        message: Message,
-    ) -> (Message, watch::Receiver<Option<Settled>>) {
-        match messages.post(message, None, None, false).unwrap() {
-            Posted::New(message, settled) => (message, settled),
-            Posted::Earlier(_) => unreachable!("a message with no request ID is new"),
-        }
-    }
-
     /// Messages over a store in memory, and that store.
-    pub(crate) fn messages() -> (Arc<Messages>, Arc<Store>) {
+    fn messages() -> (Arc<Messages>, Arc<Store>) {
         let store = Store::in_memory();
         let messages = Messages::new(store.message_table(), store.test_machine_id());
         (Arc::new(messages), store)
@@ -702,36 +675,6 @@ pub(crate) mod tests {
         let opened = Store::open(folder, &[]).unwrap();
         let messages = Messages::new(opened.store.message_table(), opened.machine_id);
         (messages, opened.store)
-    }
-
-    /// A pending message from #a1 Ada to `to`, which the store numbers as it keeps it.
-    pub(crate) fn message(number: u64, to: &str) -> Message {
-        Message {
-            message_ref: None,
-            from_machine_id: None,
-            reply_to_machine_id: None,
-            message_id: format!("m{number}"),
-            from: "a1".into(),
-            from_name: Some("Ada".into()),
-            to: to.into(),
-            text: format!("message {number}"),
-            reply_to: None,
-            command_line_reply: false,
-            from_window: None,
-            call_id: None,
-            result: None,
-            at: "2026-11-10T00:00:00.000Z".into(),
-            delivery: Delivery {
-                status: DeliveryStatus::Pending,
-                reason: None,
-                seen: None,
-                text_written: TextWritten::None,
-                enter_written: Some(false),
-                deadline: Some("2026-11-10T00:00:29.500Z".into()),
-                delivered_via: None,
-                delivered_at: None,
-            },
-        }
     }
 
     /// The message as `settled` says it was settled and kept.
@@ -752,7 +695,7 @@ pub(crate) mod tests {
 
     /// Posts message `number`, which must be the next number the store gives.
     fn post(messages: &Messages, number: u64, to: &str) -> watch::Receiver<Option<Settled>> {
-        let (posted, settled) = post_new(messages, message(number, to));
+        let (posted, settled) = messages.post_new(message(number, to));
         assert_eq!(
             posted.message_id,
             format!("m{number}"),
@@ -964,7 +907,7 @@ pub(crate) mod tests {
         assert_eq!(left(Some(1_200)), Duration::from_millis(1_200));
         assert_eq!(left(Some(60_000)), Duration::from_millis(29_500));
         assert_eq!(left(None), Duration::from_millis(29_500));
-        assert_eq!(DELIVERY_TIME, Duration::from_millis(29_500));
+        assert_eq!(time_limits::DELIVERY_TIME, Duration::from_millis(29_500));
     }
 
     /// The default read returns what was not delivered, delivers it, and never returns it again;
@@ -1190,7 +1133,7 @@ pub(crate) mod tests {
         let post_for_read = |number| {
             let mut message = message(number, "a2");
             message.delivery.deadline = Some(Due::now().at);
-            post_new(&post, message).1
+            post.post_new(message).1
         };
         let typing = post_for_read(1);
         let read = post_for_read(2);
@@ -1205,7 +1148,7 @@ pub(crate) mod tests {
                 "a2",
                 false,
                 InboxRead::default(),
-                crate::Cancel::default(),
+                api::Cancel::default(),
                 |page, _: Option<()>| {
                     assert_eq!(ids(page), ["m2", "m3"]);
                     Ok(super::InboxSelection::ready(1, page.messages[0].clone()))
@@ -1230,7 +1173,7 @@ pub(crate) mod tests {
                     after: Some(first.message_id),
                     ..InboxRead::default()
                 },
-                crate::Cancel::default(),
+                api::Cancel::default(),
                 |page, _: Option<()>| {
                     Ok(super::InboxSelection::ready(
                         page.messages.len(),
@@ -1315,7 +1258,7 @@ pub(crate) mod tests {
         let waiting = self::post(&post, 1, "a2");
         self::post(&post, 2, "a3");
         let mut changes = post.subscribe();
-        post.drop_inbox("a2", store.delete("a2", crate::an_hour_ago).unwrap());
+        post.drop_inbox("a2", store.delete("a2").unwrap());
         assert!(post.message("m1").is_none() && post.message("m2").is_some());
         assert!(matches!(
             changes.try_recv(),
@@ -1344,13 +1287,10 @@ pub(crate) mod tests {
         let (post, _store) = messages();
         let now = facade_base::time::parse_iso_time("2026-12-10T00:00:00.001Z").unwrap();
         self::post(&post, 1, "a2");
-        post_new(
-            &post,
-            Message {
-                at: "2026-11-10T00:00:00.002Z".into(),
-                ..message(2, "a2")
-            },
-        );
+        post.post_new(Message {
+            at: "2026-11-10T00:00:00.002Z".into(),
+            ..message(2, "a2")
+        });
         let mut changes = post.subscribe();
         assert_eq!(
             post.expire(now).unwrap(),
@@ -1366,7 +1306,7 @@ pub(crate) mod tests {
             "watchers are told of the expired one alone"
         );
         assert!(!post.keeps(1) && post.keeps(2));
-        assert_eq!(post_new(&post, message(3, "a2")).0.message_id, "m3");
+        assert_eq!(post.post_new(message(3, "a2")).0.message_id, "m3");
     }
 
     /// A message neither its typist nor a read settled by its deadline and a grace is settled here:
@@ -1490,7 +1430,7 @@ pub(crate) mod tests {
         let (post, store) = messages();
         let mut settled = self::post(&post, 1, "a2");
         let started = Instant::now();
-        post.drop_inbox("a2", store.delete("a2", crate::an_hour_ago).unwrap());
+        post.drop_inbox("a2", store.delete("a2").unwrap());
         post.settle_by_deadline(1, &mut settled, started + Duration::from_secs(29))
             .await;
         assert_eq!(Instant::now(), started);
@@ -1560,18 +1500,18 @@ pub(crate) mod tests {
             .insert_with_prompt(&record(to), &prompt, true, None)
             .unwrap();
         let owed = owed.expect("a prompt from an agent owes it a result");
-        let number_owed = parse_number(&owed.message_id).unwrap();
+        let number_owed = api::parse_number(&owed.message_id).unwrap();
         let mut info = agent(to);
         info.machine_id.clone_from(&owed.machine_id);
         drop(post.deliver_prompt(
             kept.clone(),
             Some(OwedResult::new(
                 owed,
-                PromptWatch::new(number(&kept)),
+                PromptWatch::new(api::number(&kept)),
                 move || (info.clone(), 0),
             )),
         ));
-        (number(&kept), number_owed)
+        (api::number(&kept), number_owed)
     }
 
     /// A typed or read prompt uses no result number. A prompt failure settles and writes the
@@ -1777,7 +1717,7 @@ pub(crate) mod tests {
                 Recipient::Running,
                 now
             ),
-            TakeUp::Type(delivery_ceiling())
+            TakeUp::Type(time_limits::delivery_ceiling())
         );
         // A deadline that cannot be read has passed.
         assert_eq!(
@@ -1795,11 +1735,11 @@ pub(crate) mod tests {
         };
         assert_eq!(
             decide(&held, None, Recipient::Running, now),
-            TakeUp::Type(delivery_limit())
+            TakeUp::Type(time_limits::delivery_limit())
         );
         assert_eq!(
             decide(&held, None, Recipient::NotListed, now),
-            TakeUp::Wait(delivery_limit())
+            TakeUp::Wait(time_limits::delivery_limit())
         );
         assert_eq!(
             decide(&held, None, Recipient::Ended, now),

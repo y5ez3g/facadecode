@@ -9,7 +9,7 @@ use facade_base::model::message::MessageRef;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::Cancel;
+use crate::records::api::Cancel;
 
 #[derive(Default)]
 pub(crate) struct CommandReplies(Mutex<HashMap<String, Waiting>>);

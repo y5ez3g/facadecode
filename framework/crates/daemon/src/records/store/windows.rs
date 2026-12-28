@@ -9,7 +9,9 @@ use rusqlite::Connection;
 use rusqlite::params;
 
 #[cfg(test)]
-use crate::records::store::{Store, WindowDescription, WindowRow, log};
+use crate::records::log;
+#[cfg(test)]
+use crate::records::store::{Store, WindowDescription, WindowRow};
 
 pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(

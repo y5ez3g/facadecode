@@ -32,11 +32,8 @@ use facade_kernel::runtime::{
 
 use crate::Daemon;
 use crate::records::agents::AgentHandle;
+use crate::records::log;
 use crate::records::store::AgentRecord;
-
-fn log(level: &str, message: &str) {
-    facade_base::log::write("daemon", level, message);
-}
 
 /// How far recovery has come, counted in steps.
 pub(crate) struct RecoveryProgress {

@@ -16,7 +16,6 @@ use facade_base::model::machine::{MachineResponseState, MachineStateRow};
 use tokio::task::AbortHandle;
 
 use crate::Daemon;
-use crate::access::calls::value_of;
 use crate::network::connections::RequestFailure;
 use crate::network::machines::{identities, machine_address_part};
 use crate::records::api;
@@ -166,7 +165,7 @@ impl Daemon {
                         Err(failure) => {
                             let (state, received_at) = failure.observation();
                             let error = api::received_error(failure.into());
-                            crate::log("warn", &error.message);
+                            crate::records::log("warn", &error.message);
                             let retry =
                                 matches!(error.data.reason, Reason::Unavailable | Reason::Internal);
                             (state, received_at, retry)
@@ -234,7 +233,7 @@ impl Daemon {
             },
             request: wire::ForwardRequest::Watch(wire::WatchParams {
                 topic: wire::AgentsTopic::NAME.to_string(),
-                args: value_of(api_v1::NoArgs {}),
+                args: api::value_of(api_v1::NoArgs {}),
             }),
             time_left_ms: None,
             from_name: None,
@@ -319,7 +318,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::network::directory::tests::holder_with_records;
+    use crate::test_support::holder_with_records;
 
     /// A connected machine's part of the view, with the agents its list named, each with its name
     /// and process state. One that has not sent its list has none.

@@ -27,7 +27,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::records::store::{Store, log};
+use crate::records::store::Store;
+use crate::records::{log, time_limits};
 
 /// What a message not yet delivered satisfies. `messages_undelivered` holds the messages it
 /// selects, and a query that repeats it uses that index.
@@ -152,7 +153,6 @@ fn keep_send_route(
     request_id: &str,
     target: &str,
     route: &SendRoute,
-    route_cutoff: impl FnOnce() -> String,
 ) -> rusqlite::Result<(SendRoute, bool)> {
     let inserted = connection.execute(
         "INSERT INTO send_routes
@@ -170,7 +170,7 @@ fn keep_send_route(
             route.reply.as_ref().map(|reply| &reply.message_id),
             route.reply.as_ref().map(|reply| &reply.machine_id),
             facade_base::time::iso_now(),
-            route_cutoff()
+            time_limits::send_route_cutoff()
         ],
     )?;
     if inserted != 0 {
@@ -731,7 +731,6 @@ impl MessageTable {
         sender: &str,
         request_id: &str,
         target: &str,
-        route_cutoff: impl FnOnce() -> String,
     ) -> anyhow::Result<Option<SendRoute>> {
         use rusqlite::OptionalExtension;
         self.0.with(
@@ -741,7 +740,7 @@ impl MessageTable {
                     .query_row(
                         "SELECT machine_id, agent_id, reply_message_id, reply_machine_id FROM send_routes
                 WHERE sender = ?1 AND request_id = ?2 AND target = ?3 AND at >= ?4",
-                        params![sender, request_id, target, route_cutoff()],
+                        params![sender, request_id, target, time_limits::send_route_cutoff()],
                         read_send_route,
                     )
                     .optional()
@@ -757,13 +756,10 @@ impl MessageTable {
         request_id: &str,
         target: &str,
         route: &SendRoute,
-        route_cutoff: impl FnOnce() -> String,
     ) -> anyhow::Result<(SendRoute, bool)> {
         self.0.transaction(
             || "save the original send recipient".into(),
-            |connection| {
-                keep_send_route(connection, sender, request_id, target, route, route_cutoff)
-            },
+            |connection| keep_send_route(connection, sender, request_id, target, route),
         )
     }
 
@@ -789,7 +785,6 @@ impl MessageTable {
                             request.id,
                             &binding.target,
                             &binding.route,
-                            crate::send_route_cutoff,
                         )?;
                         if pinned != binding.route {
                             return Ok(None);
@@ -1277,7 +1272,7 @@ mod tests {
     use facade_base::model::message::{DeliveredVia, DeliveryFailure, DeliveryStatus, TextWritten};
 
     use super::*;
-    use crate::bus::messages::tests::message;
+    use crate::test_support::message;
 
     /// A test's own framework folder, deleted when it is dropped.
     struct Facade(PathBuf);
@@ -1447,14 +1442,14 @@ mod tests {
             let store = framework.open();
             let (_, replay) = store
                 .message_table()
-                .keep_send_target("a1", "r1", "helper", &route, crate::send_route_cutoff)
+                .keep_send_target("a1", "r1", "helper", &route)
                 .unwrap();
             assert!(!replay);
         }
         let store = framework.open();
         let retained = store
             .message_table()
-            .send_target("a1", "r1", "helper", crate::send_route_cutoff)
+            .send_target("a1", "r1", "helper")
             .unwrap()
             .unwrap();
         assert_eq!(retained.recipient, route.recipient);
@@ -1574,12 +1569,7 @@ mod tests {
         };
         let retained = |routes: &MessageTable| {
             routes
-                .send_target(
-                    &message.from,
-                    request.id,
-                    &binding.target,
-                    crate::send_route_cutoff,
-                )
+                .send_target(&message.from, request.id, &binding.target)
                 .unwrap()
         };
         {
@@ -1863,16 +1853,9 @@ mod tests {
     fn a_prompt_owes_one_result_written_in_the_transaction_that_settles_it() {
         let framework = Facade::new("prompt");
         let store = framework.open();
-        store
-            .insert(&crate::records::store::tests::record("a1"))
-            .unwrap();
+        store.insert(&crate::test_support::record("a1")).unwrap();
         let (kept, owed_number) = store
-            .insert_with_prompt(
-                &crate::records::store::tests::record("a2"),
-                &prompt(),
-                true,
-                None,
-            )
+            .insert_with_prompt(&crate::test_support::record("a2"), &prompt(), true, None)
             .unwrap();
         let reference = owed_number.unwrap();
         assert_eq!(
@@ -1962,16 +1945,9 @@ mod tests {
     #[test]
     fn a_prompt_whose_result_cannot_be_written_is_not_settled() {
         let store = Store::in_memory();
-        store
-            .insert(&crate::records::store::tests::record("a1"))
-            .unwrap();
+        store.insert(&crate::test_support::record("a1")).unwrap();
         let (kept, reference) = store
-            .insert_with_prompt(
-                &crate::records::store::tests::record("a2"),
-                &prompt(),
-                true,
-                None,
-            )
+            .insert_with_prompt(&crate::test_support::record("a2"), &prompt(), true, None)
             .unwrap();
         let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON messages WHEN NEW.\"from\" = 'facade' \
                       BEGIN SELECT RAISE(ABORT, 'refused'); END;";
@@ -2018,20 +1994,13 @@ mod tests {
             at: "t".into(),
         };
         for (caller, went) in [("removed", true), ("ended", false)] {
-            store
-                .insert(&crate::records::store::tests::record("a1"))
-                .unwrap();
+            store.insert(&crate::test_support::record("a1")).unwrap();
             let (kept, owed_number) = store
-                .insert_with_prompt(
-                    &crate::records::store::tests::record("a2"),
-                    &prompt(),
-                    true,
-                    None,
-                )
+                .insert_with_prompt(&crate::test_support::record("a2"), &prompt(), true, None)
                 .unwrap();
             let number = super::number_of(&kept);
             match went {
-                true => drop(store.delete("a1", crate::an_hour_ago).unwrap()),
+                true => drop(store.delete("a1").unwrap()),
                 false => drop(store.record_exit("a1", &exit, None).unwrap()),
             }
             let reference = owed_number.unwrap();
@@ -2056,16 +2025,11 @@ mod tests {
                 "{caller}"
             );
             assert_eq!(owed(&store, number), None, "{caller}");
-            store.delete("a1", crate::an_hour_ago).unwrap();
-            store.delete("a2", crate::an_hour_ago).unwrap();
+            store.delete("a1").unwrap();
+            store.delete("a2").unwrap();
         }
         let (kept, owed_number) = store
-            .insert_with_prompt(
-                &crate::records::store::tests::record("a3"),
-                &prompt(),
-                false,
-                None,
-            )
+            .insert_with_prompt(&crate::test_support::record("a3"), &prompt(), false, None)
             .unwrap();
         assert_eq!(
             (owed_number, owed(&store, super::number_of(&kept))),
@@ -2074,12 +2038,7 @@ mod tests {
         );
         assert!(
             store
-                .insert_with_prompt(
-                    &crate::records::store::tests::record("a3"),
-                    &prompt(),
-                    true,
-                    None
-                )
+                .insert_with_prompt(&crate::test_support::record("a3"), &prompt(), true, None)
                 .is_err(),
             "a record already kept"
         );
@@ -2195,9 +2154,7 @@ mod tests {
     #[test]
     fn an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays() {
         let store = Store::in_memory();
-        store
-            .insert(&crate::records::store::tests::record("a1"))
-            .unwrap();
+        store.insert(&crate::test_support::record("a1")).unwrap();
         store
             .insert_message(&message(0, "a1"), None)
             .unwrap()
@@ -2212,10 +2169,10 @@ mod tests {
             )
             .unwrap()
             .into_message();
-        store.delete("a1", crate::an_hour_ago).unwrap();
+        store.delete("a1").unwrap();
         assert!(store.message_table().inbox("a1").unwrap().is_empty());
         assert_eq!(numbers(&store.message_table().inbox("a2").unwrap()), ["m2"]);
-        store.delete_inbox("a2", crate::an_hour_ago).unwrap();
+        store.delete_inbox("a2").unwrap();
         assert!(!store.message_table().keeps_message(2).unwrap());
     }
 
@@ -2262,7 +2219,7 @@ mod tests {
                 .expire_messages(
                     "2026-10-12T00:00:00.000Z",
                     || request.since.to_string(),
-                    crate::send_route_cutoff
+                    time_limits::send_route_cutoff
                 )
                 .unwrap(),
             [Gone {
@@ -2283,7 +2240,7 @@ mod tests {
             .expire_messages(
                 "2026-12-01T00:00:00.000Z",
                 || "2026-11-10T00:00:00.001Z".to_string(),
-                crate::send_route_cutoff,
+                time_limits::send_route_cutoff,
             )
             .unwrap();
         let local = local_machine(&store.connection.lock().unwrap()).unwrap();

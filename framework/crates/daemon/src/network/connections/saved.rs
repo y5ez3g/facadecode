@@ -21,7 +21,7 @@ use crate::network::{
     connections::{Event, Network, SessionId, advertise, expected},
     wire,
 };
-use crate::{SavedReader, SavedSsh};
+use crate::records::store::{SavedReader, SavedSsh};
 
 pub(in crate::network) struct Waiter {
     reply: oneshot::Sender<Result<ConnectedMachine, ErrorBody>>,

@@ -33,7 +33,7 @@ use crate::network::session::{
     Deadline, Delivery, Output, Peer, Reply, SessionHandler, WatchObserver, remaining,
 };
 use crate::network::wire::Reader;
-use crate::{SavedConnection, SavedSsh};
+use crate::records::store::{SavedConnection, SavedSsh};
 
 pub(crate) use self::routes::is_uuid_v4;
 pub(crate) use crate::network::session::{Subscription, WatchRoute};
@@ -210,7 +210,7 @@ impl Network {
     fn control_dir(&self) -> Option<PathBuf> {
         let home = self.0.home.as_deref()?;
         facade_base::ssh::ssh_control_dir(home).unwrap_or_else(|error| {
-            crate::log(
+            crate::records::log(
                 "warn",
                 &format!("could not use the private SSH control folder: {error:#}"),
             );
@@ -1181,7 +1181,7 @@ mod tests {
         for (id, name) in [(&previous_id, "previous"), (&unseen_id, "unseen")] {
             middle.restore_saved_ssh(
                 SavedSsh {
-                    config: crate::SavedConnection {
+                    config: crate::records::store::SavedConnection {
                         machine_id: id.clone(),
                         ssh_destination: name.into(),
                         remote_home: None,

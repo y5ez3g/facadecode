@@ -218,9 +218,9 @@ mod tests {
             .collect();
         assert_eq!(heard, ["a9"], "only the one not heard from since");
         store
-            .insert_message(&crate::bus::messages::tests::message(0, "a9"), None)
+            .insert_message(&crate::test_support::message(0, "a9"), None)
             .unwrap();
-        store.delete_guest("a9", crate::an_hour_ago).unwrap();
+        store.delete_guest("a9").unwrap();
         assert_eq!(store.guest_table().guests().unwrap().len(), 1);
         assert!(
             store.message_table().inbox("a9").unwrap().is_empty(),

@@ -24,10 +24,11 @@ use facade_kernel::runtime::{
 };
 use tokio::sync::{broadcast, watch};
 
+use crate::Daemon;
 use crate::bus::messages::Due;
 use crate::control::resume::SessionNameRead;
 use crate::records::lifecycle::{Work, WorkGuard};
-use crate::{Daemon, blocking, log};
+use crate::records::{api, log};
 
 /// The wait before an exit that could not be saved is saved again, doubled each time up to the
 /// longest.
@@ -482,7 +483,9 @@ impl Daemon {
     ) {
         gate_for_test("before-session-commit");
         let (store, id, saving) = (self.store.clone(), agent.id().to_owned(), session.clone());
-        if let Err(error) = blocking(move || store.record_session(&id, saving.as_deref())).await {
+        if let Err(error) =
+            api::blocking(move || store.record_session(&id, saving.as_deref())).await
+        {
             log(
                 "warn",
                 &format!(
@@ -537,7 +540,7 @@ impl Daemon {
                 Ok(local) => {
                     let (daemon, id, exit) =
                         (self.clone(), agent.id().to_owned(), end.exit.clone());
-                    blocking(move || {
+                    api::blocking(move || {
                         let (messages, store) = (&daemon.messages, &daemon.store);
                         messages.record_exit(store, &id, &exit, first_prompt, local, &due)
                     })
@@ -572,7 +575,7 @@ impl Daemon {
     async fn release_store_cache(&self) {
         if self.runtime.busy().is_none() {
             let store = self.store.clone();
-            if let Err(error) = blocking(move || store.release_cache()).await {
+            if let Err(error) = api::blocking(move || store.release_cache()).await {
                 log("warn", &error.message);
             }
         }
@@ -627,109 +630,17 @@ async fn take_events(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use std::collections::HashSet;
-    use std::path::Path;
-
-    use facade_base::api_v1::daemon::ConnectedMachine;
+mod tests {
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, FACADE, Message};
-    use facade_base::terminal::{TestCli, test_terminal};
+    use facade_base::terminal::TestCli;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::DrainedRun;
-    use facade_kernel::runtime::test_support::{lose_actor, report_exit, start_on, unconnected};
-    use tokio::sync::{mpsc, oneshot};
+    use facade_kernel::runtime::test_support::{lose_actor, report_exit};
+    use tokio::sync::oneshot;
     use tokio::time::{Instant, timeout};
 
     use super::*;
     use crate::bus::messages::Change;
-    use crate::bus::messages::tests::{message, post_new};
-    use crate::control::runs::RecoveryProgress;
-    use crate::network::connections::Network;
-    use crate::records::store::Store;
-
-    pub(crate) const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
-    pub(crate) const FIVE_SECONDS: Duration = Duration::from_secs(5);
-
-    /// A daemon of the Facade home `folder` over an empty store that has recovered, with no keeper
-    /// and no process started.
-    pub(crate) async fn daemon(folder: &Path) -> Arc<Daemon> {
-        // The kernel finds an agent's CLI among those a test installs here.
-        crate::records::catalog::catalog();
-        let machine = ConnectedMachine {
-            machine_id: MACHINE.into(),
-            boot_id: facade_base::system::random_uuid(),
-            name: "keeper-fixture".into(),
-            build: facade_base::build::id(),
-            ssh_cleans_processes: None,
-        };
-        let program = folder.join("facade-fixture");
-        std::fs::write(&program, []).unwrap();
-        let held = Arc::new(facade_base::test_support::hold_programs(&program, "fixture").unwrap());
-        let framework = folder.join("framework");
-        std::fs::create_dir_all(&framework).unwrap();
-        let (daemon, recovery) = Daemon::new(
-            &framework,
-            Store::in_memory(),
-            MACHINE.into(),
-            Network::new(machine, None, mpsc::unbounded_channel().0),
-            unconnected(folder, held),
-            |_, _, _, _| unreachable!("no test removes a machine"),
-        );
-        let progress = RecoveryProgress::start();
-        let unreadable = HashSet::new();
-        let recovering = daemon.recover(recovery, Vec::new(), &unreadable, &progress);
-        let (recovered, _reports) = recovering.await.unwrap();
-        assert!(recovered.is_empty());
-        Arc::new(daemon)
-    }
-
-    /// Agent #a1 Pixel, a Claude Code at its empty input, saved, listed and followed, with the
-    /// CLI's end of its terminal. `creator` started it, and has a record of its own. `tools` says
-    /// whether the CLI was given Facade Framework's tools.
-    pub(crate) async fn pixel(
-        daemon: &Arc<Daemon>,
-        creator: Option<&str>,
-        tools: bool,
-    ) -> (AgentHandle, TestCli) {
-        if let Some(creator) = creator {
-            let record = crate::records::store::tests::record(creator);
-            daemon.store.insert(&record).unwrap();
-        }
-        let mut record = crate::records::store::tests::record("a1");
-        record.creator = creator.map(str::to_owned);
-        daemon.store.insert(&record).unwrap();
-
-        let (master, mut cli) = test_terminal(80, 24).unwrap();
-        let border = "─".repeat(80);
-        let input = format!("\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}\r\n{border}\x1b[2;3H");
-        cli.write_output(input.as_bytes()).unwrap();
-        let started = start_on(&daemon.runtime, "a1", "claude", tools, master);
-        let installed = started.install().await.unwrap();
-        let info = crate::network::lookup::tests::agent("a1", "Pixel", creator, "a1", true);
-        let runs = installed.agent().clone();
-        let agent = AgentHandle::new(runs, info, Some("claude".into()), None);
-        let listed = agent.clone();
-        daemon.agents.lock().unwrap().insert("a1".into(), listed);
-        daemon.follow_run(agent.clone(), installed.mark_listed(), false);
-        (agent, cli)
-    }
-
-    pub(crate) fn exit_with(code: i32) -> ProcessExit {
-        ProcessExit {
-            code: Some(code),
-            signal: None,
-            reason: None,
-            at: "2026-11-10T00:00:00.000Z".into(),
-        }
-    }
-
-    /// Waits until nothing is left of `agent`'s ended run.
-    pub(crate) async fn run_over(agent: &AgentHandle) -> DrainedRun<'_> {
-        timeout(FIVE_SECONDS, agent.runs().unwrap().wait_drained())
-            .await
-            .expect("the ended run is let go of")
-            .unwrap()
-    }
+    use crate::test_support::{FIVE_SECONDS, daemon, exit_with, message, pixel, run_over};
 
     /// Whether the store holds an exit of `agent`: it takes only the first one.
     fn exit_is_saved(daemon: &Daemon, agent: &AgentHandle) -> bool {
@@ -800,7 +711,7 @@ pub(crate) mod tests {
             from: "a2".into(),
             ..message(0, "a1")
         };
-        let (sent, _settled) = post_new(&daemon.messages, sent);
+        let (sent, _settled) = daemon.messages.post_new(sent);
         let due = Instant::now() + Duration::from_secs(30);
         assert!(daemon.hand_to_typist(&agent, &sent, due, false).await);
         cli_reads(&cli, "\x1b[200~📨\x1b[201~".as_bytes()).await;

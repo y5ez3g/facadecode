@@ -10,8 +10,9 @@ use facade_base::{
     model::terminal::TerminalColors,
 };
 
+use crate::Daemon;
 use crate::records::agents::AgentHandle;
-use crate::{Daemon, an_hour_ago, log};
+use crate::records::{log, time_limits};
 
 impl Daemon {
     /// Ends the guest of `cli`'s `session`, as its session-end hook or its process's end says.
@@ -30,7 +31,7 @@ impl Daemon {
         guest.mark_ended();
         // Its record and inbox go before anything else can settle: a result its start's prompt
         // owes it is then never written.
-        let gone = match blocking_in_place(|| self.store.delete_guest(id, an_hour_ago)) {
+        let gone = match blocking_in_place(|| self.store.delete_guest(id)) {
             Ok(gone) => gone,
             Err(err) => {
                 log("warn", &format!("{err:#}"));
@@ -50,14 +51,10 @@ impl Daemon {
     /// Lists again the guests a daemon before this one had; ends those that ended meanwhile, by
     /// the machine's restart or 30 days without a word, with their inboxes.
     pub(crate) fn restore_guests(&self) -> anyhow::Result<()> {
-        let kept_since = facade_base::time::iso_time(
-            std::time::SystemTime::now()
-                .checked_sub(crate::bus::messages::KEPT_FOR)
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
-        );
+        let kept_since = time_limits::kept_since(std::time::SystemTime::now());
         let restored = self.guests.restore(&kept_since)?;
         for record in restored.ended {
-            blocking_in_place(|| self.store.delete_guest(&record.agent_id, an_hour_ago))?;
+            blocking_in_place(|| self.store.delete_guest(&record.agent_id))?;
         }
         let mut agents = self.agents.lock().unwrap();
         for info in restored.listed {

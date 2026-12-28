@@ -18,14 +18,15 @@ use facade_base::api_v1::daemon::{
     AttachArgs, ClientKind, DaemonCall, DaemonWatch, HelloParams, HelloResult, MachineConnectArgs,
     MachineConnectResult, TerminalColors,
 };
-use facade_base::api_v1::{ApiVersion, ErrorBody, ErrorData, Size};
+use facade_base::api_v1::{ApiVersion, ErrorBody, Size};
 use facade_base::sockets::{DaemonListener, ServerReader, ServerSocket, ServerWriter};
 use serde_json::Value;
 use tokio::io::BufReader;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::Cancel;
+use crate::records::api::{self, Cancel};
 use crate::records::lifecycle::RelayLink;
+use crate::records::log;
 
 pub(crate) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 
@@ -147,7 +148,7 @@ pub(crate) trait Service: Send + Sync + 'static {
         _viewer: u64,
     ) -> impl Future<Output = Result<ShellWatch, ErrorBody>> + Send {
         async {
-            Err(operation_error(
+            Err(api::error(
                 "unsupported",
                 "This daemon does not support dedicated Shell Attach",
             ))
@@ -218,17 +219,6 @@ pub(crate) fn is_relay_hello(params: &Value) -> bool {
     params.get("relay").is_some()
 }
 
-fn operation_error(reason: &str, message: impl Into<String>) -> ErrorBody {
-    ErrorBody {
-        code: -32000,
-        message: message.into(),
-        data: ErrorData {
-            reason: reason.into(),
-            details: None,
-        },
-    }
-}
-
 /// Binds the client socket. This daemon holds the daemon lock, so a socket already there belongs
 /// to a daemon that ended.
 pub(crate) fn bind() -> anyhow::Result<DaemonListener> {
@@ -286,10 +276,6 @@ async fn exit_on_signal() {
     facade_base::service::termination_requested().await;
     log("info", "shutdown requested; removing the daemon socket");
     crate::remove_endpoints_and_exit()
-}
-
-fn log(level: &str, message: &str) {
-    facade_base::log::write("daemon", level, message);
 }
 
 #[cfg(test)]
@@ -412,7 +398,7 @@ mod tests {
         }
 
         fn draining(&self) -> Option<ErrorBody> {
-            let refused = operation_error("upgrading", "a newer Facade is taking over");
+            let refused = api::error("upgrading", "a newer Facade is taking over");
             self.draining.lock().unwrap().then_some(refused)
         }
 

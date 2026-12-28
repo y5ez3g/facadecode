@@ -38,6 +38,7 @@ use serde_json::Value;
 use tokio::io::BufReader;
 use tokio::sync::watch;
 
+use crate::Daemon;
 use crate::access::server::{self, CallStatus, Client, WhenFull};
 use crate::bus::delivery::SendControl;
 use crate::control::start::StartOrigin;
@@ -49,10 +50,10 @@ use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
 use crate::network::machines::{AgentAddresses, MachineStream};
 use crate::records::agents::AgentHandle;
 use crate::records::api;
+use crate::records::api::Cancel;
 use crate::records::api::decode_value;
 use crate::records::lifecycle::{Work, WorkGuard};
 use crate::records::store::{CreationSource, LaunchDetails};
-use crate::{Cancel, Daemon, effect_time_left};
 use facade_kernel::runtime::{InputWait, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -146,19 +147,19 @@ pub(crate) enum CallResult {
 
 impl CallResult {
     fn serialized(result: impl Serialize) -> Self {
-        Self::Wire(value_of(result))
+        Self::Wire(api::value_of(result))
     }
 
     fn into_wire(self) -> Value {
         match self {
-            Self::Listed(result) => value_of(result),
-            Self::Started(result) => value_of(result),
-            Self::Stopped(result) => value_of(result),
-            Self::Inspected(result, _) => value_of(result),
-            Self::Screen(result) => value_of(result),
-            Self::Typed(result) => value_of(result),
-            Self::Sent(result) => value_of(result),
-            Self::Machines(result) => value_of(result),
+            Self::Listed(result) => api::value_of(result),
+            Self::Started(result) => api::value_of(result),
+            Self::Stopped(result) => api::value_of(result),
+            Self::Inspected(result, _) => api::value_of(result),
+            Self::Screen(result) => api::value_of(result),
+            Self::Typed(result) => api::value_of(result),
+            Self::Sent(result) => api::value_of(result),
+            Self::Machines(result) => api::value_of(result),
             Self::Wire(result) => result,
         }
     }
@@ -476,7 +477,7 @@ impl Daemon {
                         .data
                         .details
                         .get_or_insert_default()
-                        .insert("removed".into(), value_of(removed));
+                        .insert("removed".into(), api::value_of(removed));
                 }
                 return Err(error);
             }
@@ -712,7 +713,7 @@ impl Daemon {
             InternalDeliverWaitNotice(args) if forwarded => {
                 self.deliver_wait_notice(
                     caller,
-                    decode_value(value_of(args))?,
+                    decode_value(api::value_of(args))?,
                     incoming.and_then(|call| call.remaining),
                 )
                 .await?;
@@ -772,12 +773,12 @@ impl Daemon {
             if args.folder_is_default {
                 args.folder = None;
             }
-            if effect_time_left(deadline).is_ok() {
+            if api::effect_time_left(deadline).is_ok() {
                 self.ensure_route_to_run(&machine, caller).await?;
             }
             let has_key = args.request_id.is_some();
             let start_result =
-                if by_model && args.prompt.is_some() && effect_time_left(deadline).is_ok() {
+                if by_model && args.prompt.is_some() && api::effect_time_left(deadline).is_ok() {
                     Some(wire::MessageRef {
                         message_id: self.messages.reserve_result()?.message_id,
                         machine_id: self.machine_id.clone(),
@@ -787,7 +788,7 @@ impl Daemon {
                 };
             let call = api::call::<wire::AgentStart>(args);
             let owed = start_result.clone();
-            let result = match effect_time_left(deadline) {
+            let result = match api::effect_time_left(deadline) {
                 Ok(_) => {
                     let request = wire::ForwardParams {
                         route: Vec::new(),
@@ -864,7 +865,7 @@ impl Daemon {
             },
             wait,
         };
-        if effect_time_left(deadline).is_err() {
+        if api::effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
             let started = self.start(args, origin).await?;
             self.result_waits.keep_start(owed);
@@ -939,7 +940,7 @@ impl Daemon {
                 AgentAction::Type(_, deadline) => *deadline,
                 _ => None,
             };
-            effect_time_left(deadline)?;
+            api::effect_time_left(deadline)?;
             let name = sender_from(caller, self.caller_name(caller)).from_name;
             let result = self
                 .forward_call(
@@ -1071,22 +1072,22 @@ impl Daemon {
                 return Err(ErrorBody::refused("The machine reported a different agent"));
             }
             screen.address = self.agent_address(reference)?;
-            return Ok(value_of(screen));
+            return Ok(api::value_of(screen));
         }
         if operation == wire::AgentRemove::NAME {
-            response["address"] = value_of(self.agent_address(reference)?);
+            response["address"] = api::value_of(self.agent_address(reference)?);
         }
         if matches!(
             operation,
             wire::AgentInspect::NAME | wire::AgentRename::NAME
         ) {
-            response["agent"]["address"] = value_of(self.agent_address(reference)?);
+            response["agent"]["address"] = api::value_of(self.agent_address(reference)?);
         }
         if operation == wire::AgentInspect::NAME && response["started_by"]["kind"] == "agent" {
             let info: wire::AgentInfo = decode_value(response["agent"].clone())?;
             if let Some(creator) = info.creator {
                 response["started_by"]["address"] =
-                    value_of(self.agent_address(&api::agent_ref(creator))?);
+                    api::value_of(self.agent_address(&api::agent_ref(creator))?);
             }
         }
         // LIFE-15: the stopping agent's address in this machine's view, as for its creator.
@@ -1097,7 +1098,7 @@ impl Daemon {
                 .and_then(|detail| detail.stopped_by)
                 .and_then(|stopper| stopper.agent_ref())
             {
-                response["stopped_by"]["address"] = value_of(self.agent_address(&stopper)?);
+                response["stopped_by"]["address"] = api::value_of(self.agent_address(&stopper)?);
             }
         }
         if operation == wire::AgentType::NAME
@@ -1105,7 +1106,7 @@ impl Daemon {
         {
             let mut label: AgentLabel = decode_value(agent.take())?;
             self.project_agent_label(reference, &mut label)?;
-            *agent = value_of(api::wire_label(label));
+            *agent = api::value_of(api::wire_label(label));
         }
         Ok(response)
     }
@@ -1529,7 +1530,7 @@ impl Daemon {
         deadline: Option<Instant>,
     ) -> Result<(), ErrorBody> {
         facade_base::test_points::gate_for_test("before-type-input");
-        effect_time_left(deadline)?;
+        api::effect_time_left(deadline)?;
         let wait = match when_full {
             WhenFull::Refuse => InputWait::Refuse,
             WhenFull::Wait => cancel
@@ -1575,7 +1576,7 @@ impl Daemon {
                 .network_call::<wire::CliList>(&id, caller, args, wait)
                 .await;
         }
-        Ok(value_of(
+        Ok(api::value_of(
             self.cli_list(args.folder, args.env.unwrap_or_default())
                 .await?,
         ))
@@ -1630,7 +1631,7 @@ impl Daemon {
                     }),
             );
         }
-        Ok(value_of(wire::LocationListResult { locations }))
+        Ok(api::value_of(wire::LocationListResult { locations }))
     }
 
     async fn status_request(
@@ -1649,7 +1650,7 @@ impl Daemon {
                 .network_call::<wire::DaemonStatus>(&id, caller, wire::StatusArgs::default(), None)
                 .await;
         }
-        Ok(value_of(wire::StatusResult {
+        Ok(api::value_of(wire::StatusResult {
             home: facade_base::paths::facade_home()
                 .map_err(ErrorBody::internal)?
                 .display()
@@ -1935,17 +1936,13 @@ pub(crate) fn not_listed(id: &str) -> ErrorBody {
     ErrorBody::new(Reason::NotFound, message)
 }
 
-pub(crate) fn value_of(value: impl Serialize) -> Value {
-    serde_json::to_value(value).expect("protocol value must serialize")
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
     use tokio::time::timeout;
 
     use super::*;
-    use crate::records::agents::tests::{FIVE_SECONDS, daemon, pixel};
+    use crate::test_support::{FIVE_SECONDS, daemon, pixel};
 
     /// `older_lines` means more lines are available above the ones returned. Only `trimmed`
     /// indicates that the screen has discarded rows.

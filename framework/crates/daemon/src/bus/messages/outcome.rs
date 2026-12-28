@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use facade_base::model::message::{DeliveredVia, Delivery, DeliveryStatus, TextWritten};
 use tokio::time::Instant;
 
-use crate::delivery_limit;
+use crate::records::time_limits;
 
 /// The delivery a read gives a message at `at`. Where its typist had begun pasting it, nobody knows
 /// how much of it reached the terminal.
@@ -54,9 +54,10 @@ impl Due {
     }
 
     /// What is left of a send's 30 seconds, `time_left_ms` as the call reached the daemon, and never
-    /// more than [`delivery_limit`]: the rest went on the way (MSG-1, MSG-18 to MSG-21, MSG-23, MCP-11).
+    /// more than [`delivery_limit`](time_limits::delivery_limit): the rest went on the way (MSG-1,
+    /// MSG-18 to MSG-21, MSG-23, MCP-11).
     pub(crate) fn within(time_left_ms: Option<u64>) -> Due {
-        let limit = delivery_limit();
+        let limit = time_limits::delivery_limit();
         let left = time_left_ms.map_or(limit, |ms| limit.min(Duration::from_millis(ms)));
         Due {
             instant: Instant::now() + left,

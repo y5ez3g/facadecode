@@ -16,6 +16,15 @@
 //! cannot be read at all is logged and skipped, and its ID still keeps the run, screen files and
 //! session files that go with it from cleanup. A database that cannot be read stops the start.
 
+mod guests;
+mod integrations;
+mod machines;
+mod membership;
+mod messages;
+mod native_relays;
+pub mod saved;
+mod windows;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -30,19 +39,10 @@ use facade_kernel::interface::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
 
-use crate::StartKey;
-
-mod guests;
-mod integrations;
-mod machines;
-mod membership;
-mod messages;
-mod native_relays;
-pub mod saved;
-mod windows;
+use crate::records::{log, time_limits};
 
 pub(crate) use guests::{GuestRecord, GuestTable};
-pub(crate) use machines::MachineObservation;
+pub(crate) use machines::{MachineObservation, SavedConnection, SavedReader, SavedSsh};
 pub(crate) use messages::{
     CommandRequest, Gone, InboxPage, Kept, KeptMessage, MessageTable, RequestId, SendRoute,
     SendRouteBinding, Settlement,
@@ -50,6 +50,8 @@ pub(crate) use messages::{
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
 use windows::WindowTable;
+
+use crate::records::api;
 
 /// The schema version written to SQLite's `user_version` after migration.
 pub const SCHEMA_VERSION: i64 = 10;
@@ -93,8 +95,16 @@ const SCHEMA: &str = "
 	);
 ";
 
-fn log(level: &str, message: &str) {
-    facade_base::log::write("daemon", level, message);
+#[cfg(feature = "perf")]
+pub(crate) fn perf_number<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>> {
+    match std::env::var(name) {
+        Ok(value) => value
+            .parse()
+            .map(Some)
+            .map_err(|_| anyhow::anyhow!("{name} has an invalid numeric value")),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(err) => Err(anyhow::anyhow!("could not read {name}: {err}")),
+    }
 }
 
 /// The recorded description of a logical editor window.
@@ -168,6 +178,15 @@ pub(crate) struct AgentRecord {
     pub(crate) prompt: Option<u64>,
     /// Its location's ID: the location its folder is, or the innermost one its folder is inside.
     pub(crate) location_id: String,
+}
+
+/// A request is scoped to its caller and the machine holding the start.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct StartKey {
+    pub(crate) machine_id: String,
+    pub(crate) agent_id: Option<String>,
+    pub(crate) window_id: Option<String>,
+    pub(crate) request_id: String,
 }
 
 /// The record and the receipts kept for a repeated start.
@@ -335,7 +354,7 @@ impl Store {
         let cache_kib = 2_000;
         #[cfg(feature = "perf")]
         let cache_kib = {
-            let measured: Option<i32> = crate::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
+            let measured: Option<i32> = perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
             anyhow::ensure!(
                 measured.is_none_or(|kib| kib > 0),
                 "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
@@ -824,12 +843,8 @@ impl Store {
 
     /// Deletes an agent's record and its inbox, in one transaction. The messages it sent stay in
     /// their recipients' inboxes. Returns the messages deleted. Blocks.
-    pub(crate) fn delete(
-        &self,
-        agent_id: &str,
-        receipt_cutoff: impl FnOnce() -> String,
-    ) -> anyhow::Result<Vec<Gone>> {
-        self.delete_record(agent_id, None, receipt_cutoff)
+    pub(crate) fn delete(&self, agent_id: &str) -> anyhow::Result<Vec<Gone>> {
+        self.delete_record(agent_id, None)
     }
 
     /// Deletes a listed record and saves why it disappeared for stable Pin lookups.
@@ -837,16 +852,14 @@ impl Store {
         &self,
         agent_id: &str,
         cause: RemovalCause,
-        receipt_cutoff: impl FnOnce() -> String,
     ) -> anyhow::Result<Vec<Gone>> {
-        self.delete_record(agent_id, Some(cause), receipt_cutoff)
+        self.delete_record(agent_id, Some(cause))
     }
 
     fn delete_record(
         &self,
         agent_id: &str,
         cause: Option<RemovalCause>,
-        receipt_cutoff: impl FnOnce() -> String,
     ) -> anyhow::Result<Vec<Gone>> {
         self.transaction(
             || format!("delete the record of {agent_id}"),
@@ -860,7 +873,7 @@ impl Store {
                 }
                 transaction.execute("DELETE FROM agents WHERE agent_id = ?1", [agent_id])?;
                 transaction.execute("DELETE FROM agent_windows WHERE agent_id = ?1", [agent_id])?;
-                messages::delete_inbox(transaction, agent_id, &receipt_cutoff())
+                messages::delete_inbox(transaction, agent_id, &time_limits::an_hour_ago())
             },
         )
     }
@@ -890,16 +903,12 @@ impl Store {
 
     /// Deletes a guest's record and its inbox, in one transaction. The messages it sent stay in
     /// their recipients' inboxes. Returns the messages deleted. Blocks.
-    pub(crate) fn delete_guest(
-        &self,
-        agent_id: &str,
-        receipt_cutoff: impl FnOnce() -> String,
-    ) -> anyhow::Result<Vec<Gone>> {
+    pub(crate) fn delete_guest(&self, agent_id: &str) -> anyhow::Result<Vec<Gone>> {
         self.transaction(
             || format!("delete the record of guest {agent_id}"),
             |transaction| {
                 transaction.execute("DELETE FROM guests WHERE agent_id = ?1", [agent_id])?;
-                messages::delete_inbox(transaction, agent_id, &receipt_cutoff())
+                messages::delete_inbox(transaction, agent_id, &time_limits::an_hour_ago())
             },
         )
     }
@@ -1130,7 +1139,7 @@ fn write_launch(
 fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<()> {
     let next = held
         .iter()
-        .filter_map(|id| crate::agent_number(id).checked_add(1))
+        .filter_map(|id| api::agent_number(id).checked_add(1))
         .max()
         .unwrap_or(1);
     let transaction = connection.transaction()?;
@@ -1405,56 +1414,18 @@ impl Store {
     ) -> anyhow::Result<Vec<GuestRecord>> {
         self.guest_table().guests_heard_before(before)
     }
-    pub(crate) fn delete_inbox(
-        &self,
-        owner: &str,
-        receipt_cutoff: impl FnOnce() -> String,
-    ) -> anyhow::Result<Vec<Gone>> {
+    pub(crate) fn delete_inbox(&self, owner: &str) -> anyhow::Result<Vec<Gone>> {
         self.transaction(
             || "delete an inbox".to_string(),
-            |transaction| messages::delete_inbox(transaction, owner, &receipt_cutoff()),
+            |transaction| messages::delete_inbox(transaction, owner, &time_limits::an_hour_ago()),
         )
     }
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    pub(crate) fn framework(test: &str) -> facade_base::test_support::TestFolder {
-        facade_base::test_support::TestFolder::new(&format!("store-{test}"))
-    }
-
-    pub(crate) fn record(id: &str) -> AgentRecord {
-        AgentRecord {
-            agent_id: id.into(),
-            name: "Pixel".into(),
-            cli: "claude".into(),
-            cwd: "/work".into(),
-            pid: 42,
-            run_birth: None,
-            created_at: "2026-11-09T17:22:05.123Z".into(),
-            exit: None,
-            creator_stop: false,
-            rule: Some("claude".into()),
-            session: None,
-            windows: vec![WindowRef {
-                machine_id: "test-machine".into(),
-                window_id: "terminal".into(),
-            }],
-            location_source_window: None,
-            creator: None,
-            creator_machine_id: None,
-            start_machine_id: "test-machine".into(),
-            start_window_id: None,
-            root: id.into(),
-            root_machine_id: "test-machine".into(),
-            yolo: true,
-            request_id: None,
-            prompt: None,
-            location_id: facade_base::model::machine::location_id("/work"),
-        }
-    }
+    use crate::test_support::{framework, record};
 
     #[test]
     fn the_store_opens_with_the_shared_page_cache_target() {
@@ -1506,7 +1477,7 @@ pub(crate) mod tests {
             3,
             "numbers continue after a reopen and skip the uncommitted start"
         );
-        opened.store.delete("a1", crate::an_hour_ago).unwrap();
+        opened.store.delete("a1").unwrap();
         opened.store.record_exit("a1", &exit, None).unwrap();
         assert!(
             Store::open(&framework, &[]).unwrap().records.is_empty(),
@@ -1757,7 +1728,7 @@ pub(crate) mod tests {
                 effort: Some("high".into()),
             })
         );
-        opened.store.delete("a1", crate::an_hour_ago).unwrap();
+        opened.store.delete("a1").unwrap();
         opened.store.record_session("a1", None).unwrap();
         opened
             .store
@@ -1889,7 +1860,7 @@ pub(crate) mod tests {
     fn message_numbers_and_new_names_survive_a_reopen() {
         let framework = framework("messages");
         let store = Store::open(&framework, &[]).unwrap().store;
-        let message = || crate::bus::messages::tests::message(0, "a2");
+        let message = || crate::test_support::message(0, "a2");
         let numbered = |store: &Arc<Store>| {
             store
                 .insert_message(&message(), None)

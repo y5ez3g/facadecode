@@ -31,15 +31,16 @@ mod bus;
 mod control;
 mod network;
 mod records;
+#[cfg(test)]
+mod test_support;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use facade_base::api_v1::{ApiVersion, daemon as wire};
 use facade_base::model::agent::AgentsUpdate;
-use facade_base::model::error::ErrorBody;
 use facade_base::model::{agent::AgentKind, machine::OutsideDesktop};
 use facade_base::process::ProcessState;
 use facade_base::service::{self as base_service, Locked, StartupChannel};
@@ -59,7 +60,8 @@ use crate::network::connections::Network;
 use crate::network::lookup::Records;
 use crate::records::agents::AgentHandle;
 use crate::records::lifecycle::{Lifecycle, LifecycleActivity, Work};
-use crate::records::store::Store;
+use crate::records::store::{StartKey, Store};
+use crate::records::{log, time_limits};
 
 pub use crate::records::store::saved;
 
@@ -72,142 +74,6 @@ const MAX_QUEUED_AGENT_CHANGES: usize = 1024;
 /// can use.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// How long a request ID answers again.
-const REQUEST_HOUR: Duration = Duration::from_secs(60 * 60);
-
-/// Default time to deliver a message after the daemon saves it (MSG-18). MCP has the same time to
-/// accept a send after the call arrives. Starting a paste can extend the delivery deadline (MSG-55).
-const DELIVERY_TIME: Duration = SEND_TIMEOUT.saturating_sub(ANSWER_GRACE);
-/// The budget to accept a send into the recipient's inbox.
-const SEND_TIMEOUT: Duration = Duration::from_secs(30);
-/// Time kept for the daemon's delivery receipt to reach the relay.
-const ANSWER_GRACE: Duration = Duration::from_millis(500);
-const MAX_TERMINAL_SEND: Duration = Duration::from_secs(300);
-
-/// The time an hour before now, as request IDs look back to.
-fn an_hour_ago() -> String {
-    facade_base::time::iso_time(
-        SystemTime::now()
-            .checked_sub(REQUEST_HOUR)
-            .unwrap_or(SystemTime::UNIX_EPOCH),
-    )
-}
-
-/// The origin sets a route before the receiver dates its receipt. Keep the route for the
-/// one-hour receipt window plus the maximum time a send can spend getting there.
-fn send_route_cutoff() -> String {
-    let age = REQUEST_HOUR.saturating_add(delivery_ceiling());
-    facade_base::time::iso_time(
-        SystemTime::now()
-            .checked_sub(age)
-            .unwrap_or(SystemTime::UNIX_EPOCH),
-    )
-}
-
-/// The largest persisted delivery window this daemon can admit.
-pub(crate) fn delivery_ceiling() -> Duration {
-    delivery_limit().max(MAX_TERMINAL_SEND)
-}
-
-/// The default delivery time, [`DELIVERY_TIME`]. A debug build reads a longer one from
-/// `FACADE_TEST_DELIVERY_MS`, once.
-fn delivery_limit() -> Duration {
-    static LIMIT: OnceLock<Duration> = OnceLock::new();
-    *LIMIT.get_or_init(|| {
-        #[cfg(debug_assertions)]
-        if let Some(ms) = std::env::var("FACADE_TEST_DELIVERY_MS")
-            .ok()
-            .and_then(|ms| ms.parse::<u64>().ok())
-        {
-            return Duration::from_millis(ms);
-        }
-        DELIVERY_TIME
-    })
-}
-
-/// The number of agent ID `id`, such as 3 for `a3`, to sort by; the largest for anything else.
-fn agent_number(id: &str) -> u64 {
-    let digits = id.strip_prefix('a').unwrap_or("");
-    digits.parse().unwrap_or(u64::MAX)
-}
-
-/// A request is scoped to its caller and the machine holding the start.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct StartKey {
-    pub(crate) machine_id: String,
-    pub(crate) agent_id: Option<String>,
-    pub(crate) window_id: Option<String>,
-    pub(crate) request_id: String,
-}
-
-/// The SSH destination and optional Facade home saved for a machine.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SavedConnection {
-    pub(crate) machine_id: String,
-    pub(crate) ssh_destination: String,
-    pub(crate) remote_home: Option<String>,
-}
-
-/// A saved SSH connection and its normalized login arguments.
-pub(crate) struct SavedSsh {
-    pub(crate) config: SavedConnection,
-    pub(crate) argv: Vec<String>,
-    pub(crate) reader: Option<SavedReader>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SavedReader {
-    UnixCommand,
-    UnixShell,
-    WindowsShell,
-}
-
-/// Time left to begin the effect itself. Request-key receipt lookups may outlive this budget.
-pub(crate) fn effect_time_left(deadline: Option<Instant>) -> Result<Option<Duration>, ErrorBody> {
-    deadline
-        .map(|deadline| {
-            deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-                .ok_or_else(ErrorBody::deadline_passed)
-        })
-        .transpose()
-}
-
-/// A call's cancellation, which its client's `cancel` asks for. A closed connection asks for none.
-#[derive(Clone, Default)]
-pub(crate) struct Cancel(Option<watch::Receiver<bool>>);
-
-impl Cancel {
-    /// The cancellation `cancel` asks for once it turns true.
-    pub(crate) fn of(cancel: watch::Receiver<bool>) -> Cancel {
-        Cancel(Some(cancel))
-    }
-
-    pub(crate) fn is_requested(&self) -> bool {
-        self.0.as_ref().is_some_and(|cancel| *cancel.borrow())
-    }
-
-    /// Waits until the call is cancelled: never where it cannot be.
-    pub(crate) async fn requested(&mut self) {
-        if let Some(cancel) = self.0.as_mut()
-            && cancel.wait_for(|cancelled| *cancelled).await.is_ok()
-        {
-            return;
-        }
-        std::future::pending().await
-    }
-
-    /// What turns true once the call is cancelled. None where it cannot be.
-    pub(crate) fn into_watch(self) -> Option<watch::Receiver<bool>> {
-        self.0
-    }
-}
-
-fn log(level: &str, message: &str) {
-    facade_base::log::write("daemon", level, message);
-}
-
 /// Removes the daemon socket and, if empty, the SSH control folder, then exits (NET-58).
 pub(crate) fn remove_endpoints_and_exit() -> ! {
     if let Ok(socket) = facade_base::paths::daemon_socket() {
@@ -217,16 +83,6 @@ pub(crate) fn remove_endpoints_and_exit() -> ! {
         facade_base::ssh::remove_ssh_control_dir(&home);
     }
     std::process::exit(0)
-}
-
-/// Runs blocking work on a blocking worker; a failure is an internal error.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
-) -> Result<T, ErrorBody> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(ErrorBody::internal)?
-        .map_err(ErrorBody::internal)
 }
 
 /// The daemon: its parts, the agent list and the store that joins them.
@@ -416,6 +272,8 @@ pub fn serve(remove_over_ssh: RemoveOverSsh) -> anyhow::Result<()> {
 fn apply_perf_runtime_overrides(builder: &mut tokio::runtime::Builder) -> anyhow::Result<()> {
     use std::num::NonZeroUsize;
 
+    use crate::records::store::perf_number;
+
     if let Some(workers) = perf_number::<NonZeroUsize>("FACADE_PERF_WORKERS")? {
         builder.worker_threads(workers.get());
     }
@@ -426,18 +284,6 @@ fn apply_perf_runtime_overrides(builder: &mut tokio::runtime::Builder) -> anyhow
         builder.thread_keep_alive(Duration::from_millis(ms));
     }
     Ok(())
-}
-
-#[cfg(feature = "perf")]
-fn perf_number<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>> {
-    match std::env::var(name) {
-        Ok(value) => value
-            .parse()
-            .map(Some)
-            .map_err(|_| anyhow::anyhow!("{name} has an invalid numeric value")),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(err) => Err(anyhow::anyhow!("could not read {name}: {err}")),
-    }
 }
 
 /// Reports a failed start on the startup channel, which the starting command prints.
@@ -579,7 +425,9 @@ async fn start_and_serve(
     for back in recovered {
         daemon.follow_run(back.agent, back.events, back.draining);
     }
-    daemon.expire_agents(&kept_since(SystemTime::now())).await;
+    daemon
+        .expire_agents(&time_limits::kept_since(SystemTime::now()))
+        .await;
     reports.serve();
     if let Some(results) = daemon.messages.take_results() {
         tokio::spawn(crate::bus::notices::deliver_results(
@@ -773,17 +621,10 @@ async fn sweep_every_hour(daemon: Arc<Daemon>) {
     loop {
         hours.tick().await;
         let now = SystemTime::now();
-        let before = kept_since(now);
+        let before = time_limits::kept_since(now);
         daemon.end_unheard_guests(&before);
         daemon.expire_agents(&before).await;
         let sweeping = daemon.clone();
         let _ = tokio::task::spawn_blocking(move || sweeping.sweep(now)).await;
     }
-}
-
-fn kept_since(now: SystemTime) -> String {
-    facade_base::time::iso_time(
-        now.checked_sub(crate::bus::messages::KEPT_FOR)
-            .unwrap_or(SystemTime::UNIX_EPOCH),
-    )
 }

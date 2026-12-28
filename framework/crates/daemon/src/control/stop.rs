@@ -13,14 +13,16 @@ use facade_kernel::runtime::StopBy;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
+use crate::Daemon;
 use crate::access::calls::{CallProgress, StopNotice, agent_label_of, sender_from};
 use crate::control::startup_slots::StartupSlots;
 use crate::network::directory::{QueriedAgents, require_person};
 use crate::network::lookup::OperationTarget;
 use crate::records::agents::{AgentHandle, StopAnswer, StopTicket, StoppedRun};
 use crate::records::api;
+use crate::records::api::Cancel;
 use crate::records::lifecycle::{Work, WorkGuard};
-use crate::{Cancel, Daemon, effect_time_left, log};
+use crate::records::log;
 
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
@@ -85,7 +87,7 @@ impl Daemon {
         deadline: Option<Instant>,
     ) -> Result<(Arc<StopTicket>, ManagedAgent), ErrorBody> {
         facade_base::test_points::gate_for_test("before-stop-run");
-        effect_time_left(deadline)?;
+        api::effect_time_left(deadline)?;
         if cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
@@ -565,7 +567,7 @@ impl Daemon {
                     "The stop was cancelled before execution",
                 ));
             }
-            effect_time_left(request.deadline)
+            api::effect_time_left(request.deadline)
         };
         check_call()?;
         let from_name = if request.explicit {
@@ -673,9 +675,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::records::agents::tests::{
-        FIVE_SECONDS, MACHINE, daemon, exit_with, pixel, run_over,
-    };
+    use crate::test_support::{FIVE_SECONDS, MACHINE, daemon, exit_with, pixel, run_over};
 
     async fn reads_tools(agent: &AgentHandle, state: ToolsState) {
         timeout(FIVE_SECONDS, async {

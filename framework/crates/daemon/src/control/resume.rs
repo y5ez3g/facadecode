@@ -29,7 +29,7 @@ use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 
 use crate::access::calls::{
-    check_size, launch_environment, sender_from, shell_launch_colors, shell_unattended, value_of,
+    check_size, launch_environment, sender_from, shell_launch_colors, shell_unattended,
 };
 use crate::control::start::{RestartRequest, StartOrigin, StartRequest};
 use crate::network::directory::{LIST_DEADLINE, Query, machine_query_result, require_person};
@@ -469,14 +469,14 @@ impl Daemon {
             agent.id().to_owned(),
             session.to_owned(),
         );
-        match crate::blocking(move || {
+        match api::blocking(move || {
             store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
         })
         .await
         {
             Ok(true) => agent.publish(&self.changes),
             Ok(false) => {}
-            Err(error) => crate::log(
+            Err(error) => crate::records::log(
                 "warn",
                 &format!(
                     "could not save the session name of {}: {}",
@@ -1046,7 +1046,7 @@ impl Daemon {
             caller: caller.clone(),
             request: wire::ForwardRequest::Call(api_v1::CallParams {
                 op: wire::AgentResume::NAME.into(),
-                args: value_of(wire::ResumeArgs { target, size, env }),
+                args: api::value_of(wire::ResumeArgs { target, size, env }),
             }),
             time_left_ms: None,
             from_name: None,

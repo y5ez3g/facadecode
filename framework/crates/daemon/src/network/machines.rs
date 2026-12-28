@@ -18,6 +18,7 @@ use facade_base::{
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
+use crate::Daemon;
 use crate::access::server::Client;
 use crate::network::connections::{Event, FrontConnection, MachineGreeting, is_uuid_v4};
 use crate::network::directory::{machine_query_failure, machine_query_result, machine_selector};
@@ -25,7 +26,7 @@ use crate::network::lookup::root_of;
 use crate::records::api;
 use crate::records::lifecycle::{Work, WorkGuard};
 use crate::records::store::MachineObservation;
-use crate::{Daemon, SavedConnection, SavedSsh};
+use crate::records::store::{SavedConnection, SavedSsh};
 
 /// The agent addresses in one machine view, with a selector shared by all rows of a holder.
 pub(crate) struct AgentAddresses {
@@ -93,7 +94,7 @@ pub(crate) async fn follow_network(
                         .store
                         .remember_topology(observations, &retired_routes)
                 }) {
-                    crate::log(
+                    crate::records::log(
                         "warn",
                         &format!("could not save the machine topology: {error:#}"),
                     );
@@ -102,7 +103,7 @@ pub(crate) async fn follow_network(
                 daemon.publish_machine_table();
             }
             Event::ConnectionFailed { config, error } => {
-                crate::log(
+                crate::records::log(
                     "warn",
                     &format!("saved machine {}: {}", config.machine_id, error.message),
                 );
@@ -117,17 +118,20 @@ pub(crate) async fn follow_network(
                     && let Err(error) =
                         blocking_in_place(|| daemon.store.remember_ssh_reader(&machine_id, reader))
                 {
-                    crate::log("warn", &format!("could not save an SSH reader: {error:#}"));
+                    crate::records::log(
+                        "warn",
+                        &format!("could not save an SSH reader: {error:#}"),
+                    );
                 }
             }
-            Event::SessionOpened { session, machine } => crate::log(
+            Event::SessionOpened { session, machine } => crate::records::log(
                 "info",
                 &format!("machine {} opened session {session:?}", machine.machine_id),
             ),
             Event::SessionClosed {
                 session,
                 machine_id,
-            } => crate::log(
+            } => crate::records::log(
                 "info",
                 &format!("machine {machine_id} closed session {session:?}"),
             ),
@@ -738,7 +742,7 @@ impl Daemon {
         });
         match revoked {
             Ok((true, path)) => {
-                crate::log(
+                crate::records::log(
                     "info",
                     &format!(
                         "revoked the SSH authorization of machine {name} ({machine_id}) in {}",
@@ -749,7 +753,7 @@ impl Daemon {
             }
             Ok((false, _)) => wire::RemovalStatus::Absent.into(),
             Err(error) => {
-                crate::log(
+                crate::records::log(
                     "warn",
                     &format!(
                         "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"

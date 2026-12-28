@@ -22,11 +22,10 @@ use tokio::time::Instant;
 use crate::bus::messages::outcome::read_delivery;
 #[cfg(test)]
 use crate::bus::messages::warn;
-use crate::bus::messages::{
-    Deliveries, Due, GuestReplyWait, KEPT_FOR, Messages, OpenMap, Settled, number, parse_number,
-};
+use crate::bus::messages::{Deliveries, Due, GuestReplyWait, Messages, OpenMap, Settled};
+use crate::records::api::Cancel;
 use crate::records::store::{CommandRequest, Gone, InboxPage};
-use crate::{Cancel, an_hour_ago, send_route_cutoff};
+use crate::records::{api, time_limits};
 
 /// The most message IDs one `messages` watch selects.
 #[cfg(test)]
@@ -319,7 +318,7 @@ impl Messages {
         if reference.machine_id != self.deliveries.machine_id {
             return Ok(None);
         }
-        let Some(number) = parse_number(&reference.message_id) else {
+        let Some(number) = api::parse_number(&reference.message_id) else {
             return Ok(None);
         };
         let kept = blocking_in_place(|| self.deliveries.table.inbox_message(owner, number))
@@ -382,12 +381,13 @@ impl Messages {
                 "ids takes 1 to {MAX_MESSAGE_IDS} message IDs"
             )));
         }
-        let wanted: Vec<u64> = ids.iter().filter_map(|id| parse_number(id)).collect();
+        let wanted: Vec<u64> = ids.iter().filter_map(|id| api::parse_number(id)).collect();
         let table = &self.deliveries.table;
         let messages = blocking_in_place(|| table.inbox_messages(owner, &wanted))
             .map_err(ErrorBody::internal)?;
         let found = |id: &String| {
-            parse_number(id).is_some_and(|wanted| messages.iter().any(|m| number(m) == wanted))
+            api::parse_number(id)
+                .is_some_and(|wanted| messages.iter().any(|m| api::number(m) == wanted))
         };
         let not_found: Vec<String> = ids.iter().filter(|id| !found(id)).cloned().collect();
         if messages.is_empty() {
@@ -477,16 +477,17 @@ impl Messages {
         }
     }
 
-    /// Deletes the messages older than [`KEPT_FOR`] at `now`, telling watchers each is gone.
-    /// Returns how many it deleted.
+    /// Deletes the messages older than [`KEPT_FOR`](time_limits::KEPT_FOR) at `now`, telling
+    /// watchers each is gone. Returns how many it deleted.
     pub(crate) fn expire(&self, now: SystemTime) -> anyhow::Result<usize> {
-        let before = now.checked_sub(KEPT_FOR).unwrap_or(SystemTime::UNIX_EPOCH);
-        let before = facade_base::time::iso_time(before);
+        let before = time_limits::kept_since(now);
         let _open = self.deliveries.lock();
         let gone = blocking_in_place(|| {
-            self.deliveries
-                .table
-                .expire_messages(&before, an_hour_ago, send_route_cutoff)
+            self.deliveries.table.expire_messages(
+                &before,
+                time_limits::an_hour_ago,
+                time_limits::send_route_cutoff,
+            )
         })?;
         let count = gone.len();
         for message in gone {
@@ -522,7 +523,7 @@ impl Deliveries {
             let typing = match mode {
                 #[cfg(test)]
                 ReadMode::Compatibility => open
-                    .get(&number(message))
+                    .get(&api::number(message))
                     .is_some_and(|delivery| delivery.pasted),
                 ReadMode::Unstarted => false,
             };
@@ -534,7 +535,7 @@ impl Deliveries {
         }
         let writes: Vec<(u64, &Delivery)> = delivered
             .iter()
-            .map(|message| (number(message), &message.delivery))
+            .map(|message| (api::number(message), &message.delivery))
             .collect();
         let recorded = blocking_in_place(|| match mode {
             #[cfg(test)]
@@ -544,10 +545,12 @@ impl Deliveries {
         .map_err(ErrorBody::internal)?;
         pause_for_test("after-read-commit");
         for message in delivered {
-            if matches!(mode, ReadMode::Unstarted) && !recorded.settled.contains(&number(message)) {
+            if matches!(mode, ReadMode::Unstarted)
+                && !recorded.settled.contains(&api::number(message))
+            {
                 continue;
             }
-            if let Some(ended) = open.remove(&number(message)) {
+            if let Some(ended) = open.remove(&api::number(message)) {
                 ended
                     .settled
                     .send_replace(Some(Settled::Kept(Box::new(message.clone()))));
@@ -570,7 +573,7 @@ pub(crate) fn read_before_deadline() -> ErrorBody {
 }
 
 fn stored_number(id: &str) -> Option<u64> {
-    parse_number(id).filter(|number| i64::try_from(*number).is_ok())
+    api::parse_number(id).filter(|number| i64::try_from(*number).is_ok())
 }
 
 fn cursor_number(cursor: &str) -> Result<u64, ErrorBody> {

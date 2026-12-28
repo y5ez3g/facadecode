@@ -5,3 +5,6 @@ pub(crate) mod api;
 pub(crate) mod catalog;
 pub(crate) mod lifecycle;
 pub(crate) mod store;
+pub(crate) mod time_limits;
+
+pub(crate) use lifecycle::log;

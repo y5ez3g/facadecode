@@ -19,6 +19,7 @@ use crate::access::mcp::envelope;
 use crate::access::mcp::verified_tools::ToolReply;
 use crate::access::mcp::{ActorIdentity, Problems, Relay, ToolCall, optional, text};
 use crate::bus::delivery::{SEND_BEFORE_DEADLINE, SendControl, SendTurn};
+use crate::records::time_limits;
 
 /// Refuses a message's text as Facade Framework would before keeping it.
 pub(super) fn check_send(arguments: &Map<String, Value>, problems: &mut Problems) {
@@ -43,7 +44,7 @@ pub(super) async fn send_verified(
     call: &ToolCall,
     send_turn: Option<SendTurn>,
 ) -> ToolReply {
-    let send_deadline = call.arrived + crate::DELIVERY_TIME;
+    let send_deadline = call.arrived + time_limits::DELIVERY_TIME;
     let left = send_deadline.saturating_duration_since(Instant::now());
     if left.is_zero() && call.replay == crate::access::mcp::lines::Replay::First {
         return send_before_deadline().into();
@@ -109,7 +110,7 @@ fn send_before_deadline() -> Value {
         "timeout",
         format!(
             "The {}-second deadline expired before the send was accepted; nothing was sent",
-            crate::SEND_TIMEOUT.as_secs()
+            time_limits::SEND_TIMEOUT.as_secs()
         ),
     )
 }

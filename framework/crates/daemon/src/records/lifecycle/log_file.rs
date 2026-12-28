@@ -12,6 +12,10 @@ use facade_base::model::error::ErrorBody;
 /// The most lines `daemon.log` gives.
 pub(crate) const MAX_LOG_LINES: u32 = 200;
 
+pub(crate) fn log(level: &str, message: &str) {
+    facade_base::log::write("daemon", level, message);
+}
+
 /// The daemon's log file.
 fn log_file() -> anyhow::Result<PathBuf> {
     Ok(facade_base::paths::framework_folder()?

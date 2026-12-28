@@ -8,10 +8,10 @@ use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{AgentRef, AgentTarget, AgentTypeArgs, DaemonCall};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
-use crate::Cancel;
 use crate::access::server::connection::{Peer, shell_ended};
 use crate::access::server::outbox::Outbox;
 use crate::access::server::{Client, Service, WhenFull};
+use crate::records::api::Cancel;
 
 /// The most request bytes of typing waiting in one lane. A longer request waits until it is alone.
 const MAX_LANE_BYTES: usize = 1024 * 1024;
@@ -177,5 +177,5 @@ fn no_room() -> ErrorBody {
          earlier input was answered",
         MAX_LANE_BYTES / 1024
     );
-    crate::access::server::operation_error("capacity_exceeded", message)
+    crate::records::api::error("capacity_exceeded", message)
 }

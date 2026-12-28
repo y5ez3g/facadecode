@@ -27,6 +27,7 @@ use std::time::Instant;
 
 use crate::access::server::Outbox;
 use crate::bus::delivery::SendOrder;
+use crate::records::api;
 use crate::records::api::decode_value;
 use crate::records::lifecycle::RelayLink;
 use facade_base::model::error::{ErrorBody, Reason};
@@ -355,11 +356,10 @@ impl ToolCall {
         }
     }
 
-    fn cancellation(&self) -> crate::Cancel {
-        self.registration.as_ref().map_or_else(
-            crate::Cancel::default,
-            in_flight::Registration::cancellation,
-        )
+    fn cancellation(&self) -> api::Cancel {
+        self.registration
+            .as_ref()
+            .map_or_else(api::Cancel::default, in_flight::Registration::cancellation)
     }
 }
 

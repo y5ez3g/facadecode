@@ -35,6 +35,7 @@ use facade_base::{
 use tokio::sync::{OwnedRwLockReadGuard, watch};
 use tokio::time::Instant;
 
+use crate::Daemon;
 use crate::access::calls::{Forwarded, sender_from};
 use crate::bus::command_replies::{Answer, CommandWait};
 use crate::bus::messages::{
@@ -42,14 +43,14 @@ use crate::bus::messages::{
 };
 use crate::bus::notices::render_start_result;
 use crate::bus::result_waits::reply_key;
-use crate::control::start::{check_request_id, request_words};
 use crate::network::lookup::{OperationTarget, Reach};
 use crate::records::agents::AgentHandle;
-use crate::records::api;
+use crate::records::api::Cancel;
 use crate::records::api::decode_value;
 use crate::records::lifecycle::{RelayLink, Work};
+use crate::records::log;
 use crate::records::store::{KeptMessage, SendRoute, SendRouteBinding};
-use crate::{Cancel, Daemon, MAX_TERMINAL_SEND, delivery_limit, log, send_route_cutoff};
+use crate::records::{api, time_limits};
 use facade_kernel::runtime::ledger::Outcome;
 use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
 
@@ -393,10 +394,10 @@ impl Daemon {
                 args.wait_for,
                 Some(wire::SendWait::Delivery | wire::SendWait::Result)
             );
-        let default = delivery_limit();
+        let default = time_limits::delivery_limit();
         let cap = match args.wait_for {
             None => default,
-            Some(_) if terminal => MAX_TERMINAL_SEND,
+            Some(_) if terminal => time_limits::MAX_TERMINAL_SEND,
             Some(_) => Duration::from_secs(30),
         };
         let left = budget.unwrap_or(default).min(cap);
@@ -437,7 +438,7 @@ impl Daemon {
             let sender = sender_from(caller, self.caller_name(caller));
             let request = args.request_id.as_deref();
             if let Some(id) = request {
-                check_request_id(id)?;
+                api::check_request_id(id)?;
             }
             let target = match &args.to {
                 wire::AgentTarget::Selector(address) => Cow::Borrowed(address.as_str()),
@@ -450,7 +451,7 @@ impl Daemon {
             let retained = if let Some(request) = request {
                 let _store = self.send_store_turn(control.relay.as_deref()).await;
                 facade_base::task::blocking_in_place(|| {
-                    table.send_target(&sender.from, request, target, send_route_cutoff)
+                    table.send_target(&sender.from, request, target)
                 })
                 .map_err(ErrorBody::internal)?
             } else {
@@ -518,7 +519,7 @@ impl Daemon {
                             // Recheck under the save turn. An earlier attempt with this ID may
                             // have saved while the address was being resolved (MSG-4).
                             let retained = facade_base::task::blocking_in_place(|| {
-                                table.send_target(&sender.from, request, target, send_route_cutoff)
+                                table.send_target(&sender.from, request, target)
                             })
                             .map_err(ErrorBody::internal)?;
                             if let Some(retained) = retained {
@@ -539,13 +540,7 @@ impl Daemon {
                             // A remote inbox may accept the message before we see its answer.
                             // Make the route durable before forwarding (MSG-45).
                             let pinned = facade_base::task::blocking_in_place(|| {
-                                table.keep_send_target(
-                                    &sender.from,
-                                    request,
-                                    target,
-                                    &route,
-                                    send_route_cutoff,
-                                )
+                                table.keep_send_target(&sender.from, request, target, &route)
                             })
                             .map_err(ErrorBody::internal)?;
                             drop(turn);
@@ -714,7 +709,7 @@ impl Daemon {
                 self.result_waits.keep(
                     reply_key(&origin, &request),
                     hold,
-                    crate::MAX_TERMINAL_SEND,
+                    time_limits::MAX_TERMINAL_SEND,
                 );
             }
             let candidate = candidate.filter(|_| allow_reply_hint);
@@ -777,7 +772,7 @@ impl Daemon {
         }
         let request_id = args.request_id.as_deref();
         if let Some(request_id) = request_id {
-            check_request_id(request_id)?;
+            api::check_request_id(request_id)?;
         }
         facade_base::model::message::check_message_text(&args.text)
             .map_err(ErrorBody::invalid_argument)?;
@@ -894,7 +889,7 @@ impl Daemon {
                 "Only the original agent can answer the command line",
             ));
         };
-        check_request_id(&args.request_id)?;
+        api::check_request_id(&args.request_id)?;
         facade_base::model::message::check_message_text(&args.reply.text)
             .map_err(ErrorBody::invalid_argument)?;
         let original = api::message_ref(args.original);
@@ -1065,7 +1060,7 @@ impl Daemon {
         let notify_failure = wait_inbox && matches!(caller, Caller::Agent { .. });
         let call_until = due.instant;
         if let Some(request_id) = args.request_id.as_deref() {
-            check_request_id(request_id)?;
+            api::check_request_id(request_id)?;
             let earlier = {
                 let _store = if binding.is_none() {
                     self.send_store_turn(relay.as_deref()).await
@@ -1090,7 +1085,6 @@ impl Daemon {
                             request_id,
                             &binding.route.target,
                             &binding.route.route,
-                            send_route_cutoff,
                         )
                     })
                     .map_err(ErrorBody::internal)?;
@@ -1203,7 +1197,7 @@ impl Daemon {
                 facade_base::perf_mark_at!(saving, "c1.commit.inbox.start", message.message_id);
                 facade_base::perf_mark!("c1.commit.inbox.end", message.message_id);
                 if let Some(original) = &message.reply_to {
-                    facade_base::perf_mark!("c2.reply.saved", original, messages::number(&message));
+                    facade_base::perf_mark!("c2.reply.saved", original, api::number(&message));
                 }
                 (message, settled)
             }
@@ -1225,7 +1219,7 @@ impl Daemon {
                 "#{inbox} sent {} to #{}{}",
                 message.message_id,
                 to.id(),
-                request_words(args.request_id.as_deref())
+                api::request_words(args.request_id.as_deref())
             ),
         );
         let handoff = if to.is_guest() {
@@ -1264,7 +1258,7 @@ impl Daemon {
                 if handed || settled.borrow().is_none() {
                     daemon
                         .messages
-                        .settle_by_deadline(messages::number(&deliver), &mut settled, deadline)
+                        .settle_by_deadline(api::number(&deliver), &mut settled, deadline)
                         .await;
                 }
                 if notify_failure {
@@ -1286,7 +1280,7 @@ impl Daemon {
             return Ok(Box::pin(async move { Ok(receipt) }));
         }
         Ok(Box::pin(async move {
-            let number = messages::number(&message);
+            let number = api::number(&message);
             {
                 let delivered = async {
                     if let Some(task) = background {
@@ -1346,7 +1340,7 @@ impl Daemon {
     ) {
         if agent.is_guest() || self.hand_to_typist(agent, message, deadline, false).await {
             self.messages
-                .settle_by_deadline(messages::number(message), settled, deadline)
+                .settle_by_deadline(api::number(message), settled, deadline)
                 .await;
         }
     }
@@ -1410,7 +1404,7 @@ impl Daemon {
                     || (wait_for != Some(wire::SendWait::Inbox)
                         && message.delivery.deadline.is_some()) =>
             {
-                let number = messages::number(&message);
+                let number = api::number(&message);
                 let delivery = async {
                     let settling = async {
                         let _ = settled.wait_for(Option::is_some).await;
@@ -1502,7 +1496,7 @@ impl Daemon {
         mut settled: watch::Receiver<Option<Settled>>,
         mut place: PromptHold,
     ) {
-        let (id, number) = (agent.id().to_string(), messages::number(&prompt));
+        let (id, number) = (agent.id().to_string(), api::number(&prompt));
         let started = tokio::select! {
             biased;
             _ = settled.wait_for(Option::is_some) => false,
@@ -1580,7 +1574,7 @@ impl Daemon {
     ) -> bool {
         facade_base::perf_mark!("c1.daemon.handed", message.message_id);
         let pending = PendingMessage {
-            number: messages::number(message),
+            number: api::number(message),
             text: self.message_text(message),
             said: submission_of(message),
             due,
@@ -1594,7 +1588,7 @@ impl Daemon {
             return true;
         };
         self.messages
-            .settle(&[messages::number(message)], Outcome::untyped(failure));
+            .settle(&[api::number(message)], Outcome::untyped(failure));
         false
     }
 
@@ -1608,7 +1602,7 @@ impl Daemon {
         let mut typists: BTreeMap<String, TypistWork> = BTreeMap::new();
         let mut first_prompts = HashMap::new();
         for kept in self.messages.pending()? {
-            let is_prompt = recovered_prompts.contains(&messages::number(&kept.message));
+            let is_prompt = recovered_prompts.contains(&api::number(&kept.message));
             if let Some((id, prompt)) = self.take_up(kept, is_prompt, now, started, &mut typists) {
                 first_prompts.insert(id, prompt);
             }
@@ -1651,7 +1645,7 @@ impl Daemon {
         };
         let decided = messages::decide(&message, paste, whereabouts, now);
         // A start's prompt still owes its result, which describes its agent as the prompt settles.
-        let number = messages::number(&message);
+        let number = api::number(&message);
         let mut first_prompt = None;
         let owes = result_owed.zip(recipient).map(|(reference, agent)| {
             let prompt = PromptWatch::new(number);
@@ -1677,7 +1671,7 @@ impl Daemon {
         }
         if message.delivery.deadline.is_none() && !matches!(decided, TakeUp::Settle(_)) {
             // A prompt whose delivery had not begun begins it now; a later restart keeps the rest.
-            let deadline = facade_base::time::iso_time(now + crate::delivery_limit());
+            let deadline = facade_base::time::iso_time(now + time_limits::delivery_limit());
             self.messages.begin_prompt(number, &deadline, None);
         }
         match decided {
@@ -1721,7 +1715,7 @@ impl Daemon {
     /// Settles a message taken up at the restart, in a task of its own, where nothing else settles
     /// it by `deadline` and the graces. Nobody waits for its response.
     fn await_settlement(self: &Arc<Self>, (message, mut settled): Delivering, deadline: Instant) {
-        let (daemon, number) = (self.clone(), messages::number(&message));
+        let (daemon, number) = (self.clone(), api::number(&message));
         tokio::spawn(async move {
             daemon
                 .messages

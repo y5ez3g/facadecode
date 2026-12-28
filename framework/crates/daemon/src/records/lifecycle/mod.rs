@@ -21,9 +21,7 @@ use facade_kernel::runtime::{BegunPastes, Busy};
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
-use crate::log;
-
-pub(crate) use log_file::{MAX_LOG_LINES, last_lines, prune};
+pub(crate) use log_file::{MAX_LOG_LINES, last_lines, log, prune};
 pub(crate) use relays::RelayLink;
 pub(crate) use takeover::{handed_over_cleanly, take_clean_end};
 

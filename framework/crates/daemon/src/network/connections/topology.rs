@@ -22,7 +22,7 @@ use crate::network::{
     connections::{Event, FrontConnection, MachineGreeting, SessionId, advertise},
     wire,
 };
-use crate::{SavedConnection, SavedReader};
+use crate::records::store::{SavedConnection, SavedReader};
 
 pub(in crate::network) struct Topology {
     pub(in crate::network) local: ConnectedMachine,

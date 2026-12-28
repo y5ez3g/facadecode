@@ -18,7 +18,7 @@ use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::Daemon;
-use crate::access::calls::{check_size, terminal_colors, value_of};
+use crate::access::calls::{check_size, terminal_colors};
 use crate::access::server::{ShellWatch, Watch, WatchChange};
 use crate::network::connections::WatchRoute;
 use crate::network::lookup::{OperationTarget, Reach};
@@ -350,7 +350,7 @@ impl Daemon {
             working: drawn.working,
             narrow_selector: drawn.narrow_selector,
         };
-        let snapshot = value_of(snapshot);
+        let snapshot = api::value_of(snapshot);
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
         let watch = Watch {
             snapshot,
@@ -372,7 +372,7 @@ impl Daemon {
                 while let Some(change) = feed.recv().await {
                     let update = screen_change(change);
                     let removed = update == wire::ScreenChange::Removed;
-                    if !send(&changes, value_of(update)).await || removed {
+                    if !send(&changes, api::value_of(update)).await || removed {
                         return;
                     }
                 }
@@ -403,7 +403,7 @@ impl Daemon {
             caller: caller.clone(),
             request: wire::ForwardRequest::Watch(wire::WatchParams {
                 topic: wire::AttachTopic::NAME.into(),
-                args: value_of(wire::AttachArgs {
+                args: api::value_of(wire::AttachArgs {
                     target: wire::AgentTarget::Reference(api::wire_ref(&reference)),
                     size: args.size,
                     viewer: args.viewer,
@@ -456,7 +456,7 @@ impl Daemon {
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
         let ended = snapshot.process == Some(wire::ProcessState::Ended) || snapshot.exit.is_some();
         let watch = Watch {
-            snapshot: value_of(snapshot),
+            snapshot: api::value_of(snapshot),
             changes: sent,
         };
         if ended {
@@ -575,12 +575,12 @@ impl Daemon {
                             }
                             Err(RecvError::Closed) => return,
                         };
-                        if !send(&changes, value_of(update)).await { return; }
+                        if !send(&changes, api::value_of(update)).await { return; }
                     }
                     update = watch_update(&mut remote) => {
                         match update {
                             Ok(update) => {
-                                if !send(&changes, value_of(update)).await { return; }
+                                if !send(&changes, api::value_of(update)).await { return; }
                             }
                             Err(_) => {
                                 let _ = changes.send(WatchChange::Disconnect).await;
@@ -604,7 +604,7 @@ impl Daemon {
                         };
                         for agent in agents {
                             if listed.contains(&agent.reference.agent_id) && !send(&changes,
-                                value_of(AgentsChange::Updated { agent: Box::new(agent) }),
+                                api::value_of(AgentsChange::Updated { agent: Box::new(agent) }),
                             ).await { return; }
                         }
                     }
@@ -613,7 +613,7 @@ impl Daemon {
             }
         });
         Ok(Watch {
-            snapshot: value_of(snapshot),
+            snapshot: api::value_of(snapshot),
             changes: sent,
         })
     }
@@ -683,7 +683,7 @@ impl Daemon {
             }
         });
         Ok(Watch {
-            snapshot: value_of(
+            snapshot: api::value_of(
                 snapshot
                     .into_iter()
                     .map(|machine| api::project_machine(machine, disclose_ssh))

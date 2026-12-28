@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+use crate::Daemon;
 use crate::access::server::{Watch, WatchChange, WhenFull};
 use crate::network::connections::{
     QueryRoute, RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest,
@@ -26,8 +27,8 @@ use crate::network::connections::{
 use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
 use crate::network::machines::{offline_machine, project_machine_query};
 use crate::records::api;
+use crate::records::api::Cancel;
 use crate::records::api::decode_value;
-use crate::{Cancel, Daemon};
 
 /// How long a query waits for what an awake machine answers: its agent records and session labels,
 /// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
@@ -932,92 +933,23 @@ pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use std::path::Path;
     use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
 
     use serde_json::json;
 
     use crate::control::resume::ResumeFilter;
-    use crate::network::connections::Network;
-    use crate::records::agents::AgentHandle;
-    use crate::records::store::Store;
+    use crate::test_support::{MACHINE, holder_with_records};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::test_support::unconnected;
-
-    const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
-
-    pub(crate) fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
-        let store = Store::in_memory();
-        let network = Network::new(
-            wire::ConnectedMachine {
-                machine_id: HOLDER.into(),
-                boot_id: facade_base::system::random_uuid(),
-                name: "holder".into(),
-                build: facade_base::build::id(),
-                ssh_cleans_processes: None,
-            },
-            None,
-            mpsc::unbounded_channel().0,
-        );
-        // Hold a fixture file for the run registry. No processes or background tasks are started.
-        let program = folder.join("bin").join("test-build").join("facade");
-        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        std::fs::write(&program, []).unwrap();
-        let held =
-            Arc::new(facade_base::test_support::hold_programs(&program, "test-build").unwrap());
-        let framework = folder.join("framework");
-        std::fs::create_dir_all(&framework).unwrap();
-        let connected = unconnected(folder, held);
-        let (daemon, _recovery) = Daemon::new(
-            &framework,
-            store,
-            HOLDER.into(),
-            network,
-            connected,
-            |_, _, _, _| unreachable!("no test removes a machine"),
-        );
-        let daemon = Arc::new(daemon);
-        for number in 1..=count {
-            let id = format!("a{number}");
-            let name = format!("Worker {number}");
-            let session = format!("test-session-{number}");
-            let mut saved = crate::records::store::tests::record(&id);
-            saved.name.clone_from(&name);
-            saved.session = Some(session.clone());
-            if number == count {
-                saved.created_at = "2026-11-13T00:00:00.000Z".into();
-            }
-            daemon.store.insert(&saved).unwrap();
-            if number % 2 == 1 {
-                daemon
-                    .store
-                    .record_session_name(
-                        &id,
-                        &session,
-                        Some(&format!("Conversation {number}")),
-                        false,
-                    )
-                    .unwrap();
-            }
-            let mut info = lookup::tests::agent(&id, &name, None, &id, false);
-            info.cli = "claude".into();
-            info.session = Some(session);
-            info.created_at = saved.created_at;
-            let handle = AgentHandle::for_record(info, "claude".into());
-            daemon.agents.lock().unwrap().insert(id, handle);
-        }
-        daemon
-    }
 
     /// DAPI-11, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
     /// the store connection mutex inside the projection, after the machine scope is resolved.
     #[tokio::test]
     async fn record_projections_use_one_launch_snapshot_for_every_nonempty_batch() {
         let person = Caller::Terminal {
-            machine_id: HOLDER.into(),
+            machine_id: MACHINE.into(),
         };
         for count in [0, 1, 500] {
             let folder = TestFolder::new(&format!("launch-projection-{count}"));
@@ -1051,7 +983,7 @@ pub(crate) mod tests {
                 .read_agent_records(&person, local_scope(), true, false, None)
                 .await
                 .unwrap();
-            let list = agent_list_result(HOLDER, roster).agents;
+            let list = agent_list_result(MACHINE, roster).agents;
             assert_reads("local roster", before);
             assert_eq!(list.len(), count);
             if count > 0 {
@@ -1086,11 +1018,11 @@ pub(crate) mod tests {
             if count > 1 {
                 let caller = Caller::Agent {
                     agent: wire::AgentRef {
-                        machine_id: HOLDER.into(),
+                        machine_id: MACHINE.into(),
                         agent_id: "a1".into(),
                     },
                     root: wire::AgentRef {
-                        machine_id: HOLDER.into(),
+                        machine_id: MACHINE.into(),
                         agent_id: "a1".into(),
                     },
                     yolo: false,
@@ -1155,7 +1087,7 @@ pub(crate) mod tests {
         let folder = TestFolder::new("older-peer-session-name");
         let daemon = holder_with_records(&folder, 1);
         let caller = Caller::Terminal {
-            machine_id: HOLDER.into(),
+            machine_id: MACHINE.into(),
         };
         let records = daemon.local_agent_records(&caller, true).unwrap();
         let mut reply = serde_json::to_value(records).unwrap();
@@ -1166,7 +1098,7 @@ pub(crate) mod tests {
         agent.get_mut("reference").unwrap()["machine_id"] = json!("older");
         let mut queried = QueriedAgents::default();
         queried.add_peer_records("older", decode_value(reply).unwrap(), true);
-        let rows = agent_list_result(HOLDER, queried).agents;
+        let rows = agent_list_result(MACHINE, queried).agents;
         assert_eq!(rows[0].reference.machine_id, "older");
         assert_eq!(rows[0].session_name.as_deref(), Some("Conversation 1"));
     }

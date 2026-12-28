@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use crate::bus::messages::{Deliveries, Messages, OwedResult, Settled};
 use crate::records::store::KeptMessage;
-use crate::{delivery_ceiling, delivery_limit};
+use crate::records::time_limits;
 use facade_kernel::runtime::ledger::Outcome;
 
 impl Messages {
@@ -99,10 +99,10 @@ pub(crate) fn decide(
 /// a whole delivery's time; a deadline that cannot be read has passed.
 fn time_left(message: &Message, now: SystemTime) -> Duration {
     let Some(deadline) = message.delivery.deadline.as_deref() else {
-        return delivery_limit();
+        return time_limits::delivery_limit();
     };
     facade_base::time::parse_iso_time(deadline)
         .and_then(|deadline| deadline.duration_since(now).ok())
         .unwrap_or_default()
-        .min(delivery_ceiling())
+        .min(time_limits::delivery_ceiling())
 }

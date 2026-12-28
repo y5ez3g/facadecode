@@ -1,17 +1,20 @@
 //! Translates daemon wire values at the boundary with stored and in-process records.
 
+use std::time::{Duration, Instant};
+
 use facade_base::api_v1::{self, Operation, daemon as wire};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentRef, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineQueryStatus;
 use facade_base::model::machine::MachineState;
-use facade_base::model::message::DeliveredVia;
+use facade_base::model::message::{DeliveredVia, Message};
 use facade_base::model::terminal::TerminalColors;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 
-use crate::access::calls::value_of;
 use crate::control::start::StartRequest;
 
 pub(crate) fn error(reason: &str, message: impl Into<String>) -> api_v1::ErrorBody {
@@ -28,6 +31,10 @@ pub(crate) fn error(reason: &str, message: impl Into<String>) -> api_v1::ErrorBo
 /// Decodes the JSON `value`, such as a reply from another machine, into the requested type.
 pub(crate) fn decode_value<T: DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
     serde_json::from_value(value).map_err(|err| ErrorBody::invalid_argument(err.to_string()))
+}
+
+pub(crate) fn value_of(value: impl Serialize) -> Value {
+    serde_json::to_value(value).expect("protocol value must serialize")
 }
 
 pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
@@ -181,6 +188,12 @@ pub(crate) fn wire_ref(reference: &AgentRef) -> wire::AgentRef {
     }
 }
 
+/// The number of agent ID `id`, such as 3 for `a3`, to sort by; the largest for anything else.
+pub(crate) fn agent_number(id: &str) -> u64 {
+    let digits = id.strip_prefix('a').unwrap_or("");
+    digits.parse().unwrap_or(u64::MAX)
+}
+
 pub(crate) fn single_machine(scope: Option<wire::SingleMachineScope>) -> Option<String> {
     match scope {
         Some(wire::SingleMachineScope::Machine { machine }) => Some(machine),
@@ -312,9 +325,103 @@ pub(crate) fn wire_message_ref(
     }
 }
 
+/// The number of message `message`, which the table numbered.
+pub(crate) fn number(message: &Message) -> u64 {
+    parse_number(&message.message_id).expect("a numbered message")
+}
+
+/// The number in a message ID, written `m4` or `#m4`.
+pub(crate) fn parse_number(id: &str) -> Option<u64> {
+    let digits = id.strip_prefix('#').unwrap_or(id).strip_prefix('m')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 pub(crate) fn call<O: Operation>(args: O::Args) -> api_v1::CallParams {
     api_v1::CallParams {
         op: O::NAME.into(),
         args: value_of(args),
+    }
+}
+
+/// Refuses a request ID that is not 1 to 200 characters.
+pub(crate) fn check_request_id(request_id: &str) -> Result<(), ErrorBody> {
+    let count = request_id.chars().count();
+    if (1..=200).contains(&count) {
+        return Ok(());
+    }
+    Err(ErrorBody::invalid_argument(format!(
+        "request_id must contain 1 to 200 characters; received {count}"
+    )))
+}
+
+/// How a log line names a call's request ID, where it has one.
+pub(crate) fn request_words(request_id: Option<&str>) -> String {
+    request_id
+        .map(|id| format!(", request {id}"))
+        .unwrap_or_default()
+}
+
+/// Time left to begin the effect itself. Request-key receipt lookups may outlive this budget.
+pub(crate) fn effect_time_left(deadline: Option<Instant>) -> Result<Option<Duration>, ErrorBody> {
+    deadline
+        .map(|deadline| {
+            deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(ErrorBody::deadline_passed)
+        })
+        .transpose()
+}
+
+/// A call's cancellation, which its client's `cancel` asks for. A closed connection asks for none.
+#[derive(Clone, Default)]
+pub(crate) struct Cancel(Option<watch::Receiver<bool>>);
+
+impl Cancel {
+    /// The cancellation `cancel` asks for once it turns true.
+    pub(crate) fn of(cancel: watch::Receiver<bool>) -> Cancel {
+        Cancel(Some(cancel))
+    }
+
+    pub(crate) fn is_requested(&self) -> bool {
+        self.0.as_ref().is_some_and(|cancel| *cancel.borrow())
+    }
+
+    /// Waits until the call is cancelled: never where it cannot be.
+    pub(crate) async fn requested(&mut self) {
+        if let Some(cancel) = self.0.as_mut()
+            && cancel.wait_for(|cancelled| *cancelled).await.is_ok()
+        {
+            return;
+        }
+        std::future::pending().await
+    }
+
+    /// What turns true once the call is cancelled. None where it cannot be.
+    pub(crate) fn into_watch(self) -> Option<watch::Receiver<bool>> {
+        self.0
+    }
+}
+
+/// Runs blocking work on a blocking worker; a failure is an internal error.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, ErrorBody> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(ErrorBody::internal)?
+        .map_err(ErrorBody::internal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_numbers_sort_by_value_and_names_come_last() {
+        assert_eq!(["a3", "a12", "Coil"].map(agent_number), [3, 12, u64::MAX]);
     }
 }

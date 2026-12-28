@@ -26,15 +26,18 @@ use facade_kernel::runtime::{
 use std::path::Path;
 use tokio::sync::watch;
 
-use crate::bus::messages::{self, OwedResult, PromptWatch};
+use crate::Daemon;
+use crate::bus::messages::{OwedResult, PromptWatch};
 use crate::control::launch::{self, Configured};
 use crate::control::startup_slots::{StartupSlot, StartupWait};
 use crate::records::agents::AgentHandle;
+use crate::records::api::Cancel;
 use crate::records::lifecycle::Work;
+use crate::records::store::StartKey;
 use crate::records::store::{
     AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause,
 };
-use crate::{Cancel, Daemon, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, log};
+use crate::records::{api, log, time_limits};
 
 /// The launch note of a child kept at YOLO off by the agent that started it (SEC-9).
 const YOLO_OFF_FOR_CREATOR: &str = "YOLO is off for this run because the agent that started it \
@@ -172,29 +175,11 @@ impl Drop for StartUnderWay {
     }
 }
 
-/// How a log line names a call's request ID, where it has one.
-pub(crate) fn request_words(request_id: Option<&str>) -> String {
-    request_id
-        .map(|id| format!(", request {id}"))
-        .unwrap_or_default()
-}
-
-/// Refuses a request ID that is not 1 to 200 characters.
-pub(crate) fn check_request_id(request_id: &str) -> Result<(), ErrorBody> {
-    let count = request_id.chars().count();
-    if (1..=200).contains(&count) {
-        return Ok(());
-    }
-    Err(ErrorBody::invalid_argument(format!(
-        "request_id must contain 1 to 200 characters; received {count}"
-    )))
-}
-
 impl Daemon {
     /// The listed agents, in number order.
     pub(crate) fn agents(&self) -> Vec<AgentHandle> {
         let mut agents: Vec<AgentHandle> = self.agents.lock().unwrap().values().cloned().collect();
-        agents.sort_by_key(|agent| agent_number(agent.id()));
+        agents.sort_by_key(|agent| api::agent_number(agent.id()));
         agents
     }
 
@@ -243,7 +228,7 @@ impl Daemon {
         let Some(request_id) = args.request_id.clone() else {
             return self.start_once(args, origin, None).await;
         };
-        check_request_id(&request_id)?;
+        api::check_request_id(&request_id)?;
         let key = origin.key(request_id.clone());
         let from = origin.sender.from.clone();
         let under_way = {
@@ -260,7 +245,7 @@ impl Daemon {
                 );
                 return Ok(answer);
             } else {
-                effect_time_left(origin.deadline)?;
+                api::effect_time_left(origin.deadline)?;
                 let (answer, answered) = watch::channel(None);
                 starting.insert(key.clone(), answered);
                 Ok(StartUnderWay {
@@ -304,7 +289,7 @@ impl Daemon {
     /// repeat answers it: as it stands now, with its prompt as it stands, and the result an
     /// agent's start is owed.
     fn started_before(&self, key: &StartKey) -> Result<Option<Started>, ErrorBody> {
-        let since = an_hour_ago();
+        let since = time_limits::an_hour_ago();
         let found = facade_base::task::blocking_in_place(|| self.store.find_start(key, &since))
             .map_err(ErrorBody::internal)?;
         let Some(kept) = found else {
@@ -336,7 +321,7 @@ impl Daemon {
         mut origin: StartOrigin,
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
-        effect_time_left(origin.deadline)?;
+        api::effect_time_left(origin.deadline)?;
         gate_for_test("before-start-run");
         let by_model = origin.launch == LaunchOrigin::Agent;
         let reservation = if by_model {
@@ -352,7 +337,7 @@ impl Daemon {
         if session.is_some() {
             launch::check_session(&configured)?;
         }
-        effect_time_left(origin.deadline)?;
+        api::effect_time_left(origin.deadline)?;
         let slot = match reservation {
             Some(slot) => slot,
             None => {
@@ -361,7 +346,7 @@ impl Daemon {
                     .await?
             }
         };
-        effect_time_left(origin.deadline)?;
+        api::effect_time_left(origin.deadline)?;
         let Some(_starting) = self.lifecycle.begin(Work::Start) else {
             return Err(ErrorBody::new(
                 Reason::Unavailable,
@@ -463,9 +448,9 @@ impl Daemon {
             resolved,
         } = destination;
         // START-68: before the agent gets its number, and never past the start's deadline.
-        let left = effect_time_left(origin.deadline)?;
+        let left = api::effect_time_left(origin.deadline)?;
         let program = self.runtime.check_version(resolved, left).await?;
-        effect_time_left(origin.deadline)?;
+        api::effect_time_left(origin.deadline)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
         // A person's start takes the setting.
@@ -626,7 +611,7 @@ impl Daemon {
         };
         let kept = match args.prompt.clone() {
             None => {
-                blocking(move || {
+                api::blocking(move || {
                     store
                         .insert_launch(
                             &record,
@@ -658,7 +643,7 @@ impl Daemon {
                         machine_id,
                         message_id,
                     });
-                blocking(move || {
+                api::blocking(move || {
                     store
                         .insert_launch_with_prompt(
                             &record,
@@ -690,7 +675,7 @@ impl Daemon {
             Err(error) => {
                 release_name();
                 let (store, removed) = (self.store.clone(), id.clone());
-                let _ = blocking(move || store.delete(&removed, an_hour_ago)).await;
+                let _ = api::blocking(move || store.delete(&removed)).await;
                 return Err(error);
             }
         };
@@ -698,7 +683,7 @@ impl Daemon {
             installed.agent().clone(),
             info.clone(),
             built_in.map(|cli| cli.name().to_owned()),
-            kept.as_ref().map(|(prompt, _)| messages::number(prompt)),
+            kept.as_ref().map(|(prompt, _)| api::number(prompt)),
         );
         // A prompt holds the run's messages from before the agent is listed, so that none goes
         // ahead of it.
@@ -707,7 +692,7 @@ impl Daemon {
             Some((mut prompt, owed)) => {
                 let owes = owed.clone().map(|reference| {
                     let agent = handle.clone();
-                    let started_prompt = PromptWatch::new(messages::number(&prompt));
+                    let started_prompt = PromptWatch::new(api::number(&prompt));
                     watch_prompt = Some(started_prompt.clone());
                     OwedResult::new(reference, started_prompt, move || {
                         agent.prompt_result_facts()
@@ -751,7 +736,7 @@ impl Daemon {
                 "#{} started #{}{call}{}",
                 sender.from,
                 info.agent_id,
-                request_words(args.request_id.as_deref())
+                api::request_words(args.request_id.as_deref())
             ),
         );
         Ok(Started {
@@ -855,7 +840,7 @@ impl Daemon {
         let id = agent.id().to_string();
         let drained = agent.runs()?.wait_drained().await?;
         let (store, deleted) = (self.store.clone(), id.clone());
-        blocking(move || store.delete_listed(&deleted, cause, an_hour_ago)).await?;
+        api::blocking(move || store.delete_listed(&deleted, cause)).await?;
         pause_for_test("after-record-delete");
         if self.agents.lock().unwrap().remove(&id).is_some() {
             agent.removed(&self.changes);
@@ -1046,7 +1031,7 @@ impl Daemon {
         let run = started.facts();
         let (process, digest) = (run.process.clone(), run.credential_digest);
         let launch_command = run.launch_command.clone();
-        blocking(move || {
+        api::blocking(move || {
             store.record_restart(
                 &committed,
                 &process,
@@ -1181,7 +1166,7 @@ impl Daemon {
         let _changing = agent.lock_run_change().await;
         let previous = agent.info().name;
         let (store, saved, saving) = (self.store.clone(), id.clone(), name.clone());
-        let renamed = blocking(move || store.rename(&saved, &saving)).await;
+        let renamed = api::blocking(move || store.rename(&saved, &saving)).await;
         let renamed = renamed.map(|()| agent.rename(name.clone(), &self.changes));
         if reserved {
             self.records.release_name(&name);
@@ -1197,7 +1182,7 @@ mod tests {
     use facade_kernel::runtime::test_support::report_exit;
 
     use super::*;
-    use crate::records::agents::tests::{MACHINE, daemon, exit_with, pixel, run_over};
+    use crate::test_support::{MACHINE, daemon, exit_with, pixel, run_over};
 
     /// An agent whose record the store does not delete stays as it was: listed, with its screen.
     #[tokio::test]

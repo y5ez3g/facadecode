@@ -22,6 +22,7 @@ use facade_kernel::interface::mcp::NativeRelayHost;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use crate::Daemon;
 use crate::access::mcp::{
     self, AcquirePresence, ActorIdentity, ActorServices, CatalogEvent, DiscoverClis, InboxAnswer,
     InboxOutput, Initialization, Relay, RelayHelloParams,
@@ -32,9 +33,10 @@ use crate::bus::messages::{InboxRead, InboxSelection};
 use crate::control::guests::{GuestJoin, RelayProcess};
 use crate::network::machines::agent_caller;
 use crate::records::agents::AgentHandle;
+use crate::records::api::Cancel;
 use crate::records::catalog::{self, catalog};
 use crate::records::lifecycle::RelayLink;
-use crate::{Cancel, Daemon, log, records::api};
+use crate::records::{api, log};
 use facade_kernel::runtime::{RunId, RunIdentity, ToolsStage};
 
 struct RelayEvidence {

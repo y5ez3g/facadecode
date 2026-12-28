@@ -24,6 +24,7 @@ use facade_base::{
     model::machine::location_id,
 };
 
+use crate::records::log;
 use crate::records::store::{GuestRecord, GuestTable};
 
 use roster::Roster;
@@ -341,10 +342,6 @@ fn ended_at_start(heard_at: &str, started: Option<&str>, kept_since: &str) -> Op
         }
         _ => None,
     }
-}
-
-fn log(level: &str, message: &str) {
-    facade_base::log::write("daemon", level, message);
 }
 
 #[cfg(test)]

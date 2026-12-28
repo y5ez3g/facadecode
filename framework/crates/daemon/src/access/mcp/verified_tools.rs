@@ -27,6 +27,7 @@ use crate::access::mcp::{
 };
 use crate::bus::delivery::SendTurn;
 use crate::bus::messages::{InboxRead, read_before_deadline};
+use crate::records::api;
 use crate::records::api::decode_value;
 
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -317,7 +318,7 @@ async fn stop(
     actor: &ActorIdentity,
     arguments: &Map<String, Value>,
     deadline: Instant,
-    cancel: crate::Cancel,
+    cancel: api::Cancel,
 ) -> Value {
     let agent = text(arguments, "agent");
     let selection = StopSelection::Targets {
