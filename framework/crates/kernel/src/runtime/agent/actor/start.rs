@@ -212,15 +212,15 @@ mod tests {
         write_input,
     };
     use crate::runtime::agent::readiness::Readiness;
-    use crate::runtime::agent::screen::ScreenLog;
-    use crate::runtime::agent::startup_diagnostic::StartupDiagnostic;
+    use crate::runtime::agent::screen::{SCROLLBACK_ROWS, ScreenLog};
+    use crate::runtime::agent::startup::{START_TIMEOUT, StartupDiagnostic};
     use crate::runtime::agent::state::{Kept, StateTracker, Viewing};
     use crate::runtime::agent::terminal::{TerminalEvent, TerminalWait};
     use crate::runtime::agent::typist::{MessageTyping, Typist};
     use crate::runtime::agent::{
-        ActorStart, AgentCommand, ESCAPE_DELAY, FIRST_RUN, Input, MAX_QUEUED_COMMANDS,
-        SCROLLBACK_ROWS, START_TIMEOUT, ScreenStart, StateStart, Submission, ToolsConnection,
-        ToolsConnections, ToolsStage, screen as screen_log, spawn,
+        ActorStart, AgentCommand, ESCAPE_DELAY, FIRST_RUN, Input, MAX_QUEUED_COMMANDS, ScreenStart,
+        StateStart, Submission, ToolsConnection, ToolsConnections, ToolsStage,
+        screen as screen_log, spawn,
     };
     use crate::runtime::events::{Reporter, RunId};
     use crate::runtime::ledger::Ledger;
@@ -264,13 +264,10 @@ mod tests {
             StartupDiagnostic::Checking(tokio::spawn(async move { diagnostic.await.ok() }));
         actor.record_state();
         assert!(!actor.start_prompt_ready());
-        assert_eq!(
-            actor.state_at,
-            Some(started + crate::runtime::agent::START_TIMEOUT)
-        );
+        assert_eq!(actor.state_at, Some(started + START_TIMEOUT));
         let mut events = reports(&mut actor);
 
-        tokio::time::advance(crate::runtime::agent::START_TIMEOUT).await;
+        tokio::time::advance(START_TIMEOUT).await;
         actor.publish_state();
         let status =
             published(&actor, &mut events).expect("the startup error is reported at the deadline");
@@ -638,8 +635,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_trust_answer_readies_tools_on_the_first_composer() {
-        use crate::runtime::agent::START_TIMEOUT;
-
         let home = facade_base::test_support::TestFolder::new("actor-slow-startup-trust");
         let (messages, _) = messages();
         let deliveries = messages.delivery_handle();

@@ -357,10 +357,7 @@
 									"does": "Reads from and writes to the terminal. Distinguishes output that was already available before a write from output that arrived later."
 								},
 								"screen": {
-									"does": "Logs screen changes to disk and replays the log to restore the agent's screen."
-								},
-								"frames": {
-									"does": "Captures one frame for all readers and reuses it until the screen changes."
+									"does": "Logs screen changes to disk and replays the log to restore the agent's screen. Captures one frame for all readers and reuses it until the screen changes."
 								},
 								"reading": {
 									"does": "Reports the state of the input box to clients based on the last complete frame and subsequent edits."
@@ -377,11 +374,8 @@
 								"readiness": {
 									"does": "Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt."
 								},
-								"startup_window": {
-									"does": "Limits how long a CLI or its relay may take to become ready."
-								},
-								"startup_diagnostic": {
-									"does": "Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
+								"startup": {
+									"does": "Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
 								}
 							}
 						},

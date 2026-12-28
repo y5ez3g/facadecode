@@ -7,9 +7,9 @@ use facade_screen::Screen;
 
 use super::codec::*;
 use super::disk::*;
-use super::{
-    FALLBACK_SIZE, MAX_LOG_BYTES, SCROLLBACK_ROWS, ScreenLog, forced_checkpoint_losses, warn,
-};
+use super::{MAX_LOG_BYTES, SCROLLBACK_ROWS, ScreenLog, forced_checkpoint_losses, warn};
+
+const FALLBACK_SIZE: (u16, u16) = (80, 24);
 
 /// The recovered screen and its append log. An unreadable chain is preserved with no log.
 pub(crate) struct RecoveredScreen {

@@ -168,7 +168,8 @@ mod tests {
         read_queued_input, receive_delivery, record, recorded_output, recovered, reports,
         test_actor_sized, write_input, write_person_bytes,
     };
-    use crate::runtime::agent::screen::ScreenLog;
+    use crate::runtime::agent::screen::{SCROLLBACK_ROWS, ScreenLog};
+    use crate::runtime::agent::startup::START_TIMEOUT;
     use crate::runtime::agent::state::Kept;
     use crate::runtime::agent::terminal::{self, TerminalEvent};
     use crate::runtime::agent::typist::{MessageTyping, Typing};
@@ -177,8 +178,7 @@ mod tests {
     };
     use crate::runtime::agent::{
         ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection,
-        MAX_QUEUED_COMMANDS, SCROLLBACK_ROWS, START_TIMEOUT, ScreenStart, StateStart, Submission,
-        screen as screen_log, spawn,
+        MAX_QUEUED_COMMANDS, ScreenStart, StateStart, Submission, screen as screen_log, spawn,
     };
     use crate::runtime::events::{Events, Reporter, RunId};
     use crate::runtime::runs::ToolsGiven;

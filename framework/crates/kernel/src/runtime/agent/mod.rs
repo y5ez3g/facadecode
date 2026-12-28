@@ -12,14 +12,12 @@
 mod actor;
 mod card;
 mod enter;
-mod frames;
 mod glyph;
 mod person;
 mod readiness;
 mod reading;
 mod screen;
-mod startup_diagnostic;
-mod startup_window;
+mod startup;
 mod state;
 mod terminal;
 mod typist;
@@ -51,11 +49,12 @@ use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-pub(crate) use frames::release_view_storage;
 use screen::{ScreenLog, narrows_selector};
 pub(crate) use screen::{
-    Screens, recover_screen, saved_size, screen_writes, stop_optional_checkpoints,
+    Screens, recover_screen, release_view_storage, saved_size, screen_writes,
+    stop_optional_checkpoints,
 };
+pub use startup::MAX_START_TIME;
 pub(crate) use state::{Kept, instant_of};
 pub(crate) use typist::MessageTyping;
 pub use typist::Typing;
@@ -63,8 +62,6 @@ use viewers::ViewerSender;
 pub use viewers::{ViewerChange, ViewerReceiver, ViewerSnapshot};
 pub(crate) use viewers::{viewer_channel, viewer_channel_with_exit};
 
-/// Rows of scrollback each agent's screen keeps.
-const SCROLLBACK_ROWS: usize = 10_000;
 /// The room of an agent's command channel.
 pub(crate) const MAX_QUEUED_COMMANDS: usize = 1024;
 /// The number of an agent's first run.
@@ -90,14 +87,6 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 /// The longest a CLI takes to draw what it read: what the input shows is waited for this long. On
 /// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
-/// How long a run may start without evidence of startup progress (START-44, START-46).
-const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// Grace period measured from the first verified relay connection, subject to `MAX_START_TIME`
-/// (START-44, START-46).
-const RELAY_GRACE: Duration = Duration::from_secs(120);
-/// Startup limit with evidence of progress. A relay that connects at the initial deadline still
-/// gets the full grace period (START-44, START-46).
-pub const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);

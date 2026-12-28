@@ -9,7 +9,8 @@ use facade_kernel::interface::reading::{self, Frame, Pattern, ToolsPanel, TrustQ
 use facade_screen::Screen;
 use tokio::time::Instant;
 
-use super::{ESCAPE_DELAY, START_TIMEOUT, typist::QUIET};
+use super::startup::START_TIMEOUT;
+use super::{ESCAPE_DELAY, typist::QUIET};
 use crate::runtime::runs::ToolsGiven;
 
 const SCREEN_STILL: Duration = Duration::from_secs(1);

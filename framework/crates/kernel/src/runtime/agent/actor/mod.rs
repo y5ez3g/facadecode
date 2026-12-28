@@ -39,7 +39,7 @@ use super::glyph::Glyph;
 use super::person::{HeldEnter, PersonKeys};
 use super::readiness::Readiness;
 use super::screen::LoggedScreen;
-use super::startup_diagnostic::StartupDiagnostic;
+use super::startup::StartupDiagnostic;
 use super::state::{Kept, StateTracker, UnknownHold, keep, state_file};
 use super::terminal::{CheckedInput, Terminal, TerminalWait};
 use super::typist::input_gate::InputGate;

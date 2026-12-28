@@ -41,11 +41,11 @@ fn recycle(frame: Arc<Frame>) {
 
 /// The last frame taken of one screen, with the screen's revision it was taken at.
 #[derive(Default)]
-pub(super) struct Frames(Mutex<Option<(u64, Arc<Frame>)>>);
+pub(in crate::runtime::agent) struct Frames(Mutex<Option<(u64, Arc<Frame>)>>);
 
 impl Frames {
     /// What `screen` shows now: the frame taken last, where nothing was drawn since.
-    pub(super) fn of(&self, screen: &Screen) -> Arc<Frame> {
+    pub(in crate::runtime::agent) fn of(&self, screen: &Screen) -> Arc<Frame> {
         let revision = screen.revision();
         let mut last = self.0.lock().unwrap();
         if let Some((taken, frame)) = &*last

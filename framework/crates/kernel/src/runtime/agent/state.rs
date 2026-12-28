@@ -21,7 +21,7 @@ use facade_screen::{BlockKind, ReportedState, Screen, StatusEvent, StatusReport}
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
-use super::startup_window::{StartupOutput, StartupWindow};
+use super::startup::{StartupOutput, StartupWindow};
 use super::{STATE_HOLD, Submission, ToolsConnections, ToolsStage};
 use crate::runtime::runs::ToolsGiven;
 
@@ -1061,7 +1061,8 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 
 #[cfg(test)]
 mod tests {
-    use crate::runtime::agent::{FIRST_RUN, START_TIMEOUT, STATE_HOLD, ToolsStage};
+    use crate::runtime::agent::startup::START_TIMEOUT;
+    use crate::runtime::agent::{FIRST_RUN, STATE_HOLD, ToolsStage};
     use facade_base::model::message::{HUMAN, Sender};
 
     /// Grok Build: its MCP client replaces its first connection as it opens the session,

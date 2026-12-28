@@ -2,6 +2,7 @@
 mod admission;
 mod codec;
 mod disk;
+mod frames;
 mod recovery;
 
 use std::fs::File;
@@ -15,22 +16,23 @@ use facade_kernel::interface::reading::Frame;
 use facade_screen::{FeedEvent, ParsedOutput, QueryColors, Screen};
 use tokio::task::JoinHandle;
 
-use super::SCROLLBACK_ROWS;
-use super::frames::Frames;
 use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
 use codec::*;
 pub(crate) use disk::Screens;
 use disk::*;
+pub(super) use frames::Frames;
+pub(crate) use frames::release_view_storage;
 use recovery::recover;
 pub(crate) use recovery::{load, recover_screen, saved_size};
 
+/// Rows of scrollback each agent's screen keeps.
+pub(super) const SCROLLBACK_ROWS: usize = 10_000;
 /// The most bytes one feed takes; used to bound a complete disk record.
 pub(crate) const MAX_FEED_BYTES: usize = 64 * 1024;
 /// Maximum bytes in a screen log, including its header and record framing.
 pub(crate) const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 const CHECKPOINT_AFTER_BYTES: u64 = 4 * 1024 * 1024;
-const FALLBACK_SIZE: (u16, u16) = (80, 24);
 static SCREEN_WRITERS: Writers = Writers::new();
 
 /// The checkpoint task's publication and cleanup result; waiting holds no lock.

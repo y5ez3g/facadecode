@@ -301,15 +301,13 @@ The [kernel](kernel.md) crate has these child islands:
     - `kernel/runtime/agent/card`: Tracks the text the person enters in the input box so the agent's card can show the submitted line.
     - `kernel/runtime/agent/typist`: Processes typing requests and messages one at a time and records the outcome of each delivery.
     - `kernel/runtime/agent/terminal`: Reads from and writes to the terminal. Distinguishes output that was already available before a write from output that arrived later.
-    - `kernel/runtime/agent/screen`: Logs screen changes to disk and replays the log to restore the agent's screen.
-    - `kernel/runtime/agent/frames`: Captures one frame for all readers and reuses it until the screen changes.
+    - `kernel/runtime/agent/screen`: Logs screen changes to disk and replays the log to restore the agent's screen. Captures one frame for all readers and reuses it until the screen changes.
     - `kernel/runtime/agent/reading`: Reports the state of the input box to clients based on the last complete frame and subsequent edits.
     - `kernel/runtime/agent/state`: Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery.
     - `kernel/runtime/agent/glyph`: Picks the glyph that shows the agent's state.
     - `kernel/runtime/agent/viewers`: Sends screen changes to viewers and a full frame to any viewer that missed output.
     - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt.
-    - `kernel/runtime/agent/startup_window`: Limits how long a CLI or its relay may take to become ready.
-    - `kernel/runtime/agent/startup_diagnostic`: Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
+    - `kernel/runtime/agent/startup`: Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
     - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it.
     - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and project entries, and tracks the session the CLI reports.

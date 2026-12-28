@@ -63,7 +63,7 @@ It never does these:
 | Kernel, the agent actor | `feed_observing`, `ParsedOutput`, the input boundary, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor/` |
 | Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
-| Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
+| Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/screen/frames.rs` |
 | Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/interface/reading.rs` |
 | Daemon, through the kernel | The fields of `LastLines` | `daemon/src/access/calls.rs` |
 | Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach/mod.rs` |

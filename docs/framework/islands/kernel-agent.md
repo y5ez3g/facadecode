@@ -180,14 +180,13 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
   - For recovery: `recover_screen`, `saved_size`, `screen_writes`, `Kept::read` and `instant_of`.
 
 The agent layer includes `agent/mod.rs` (the interface above), `agent/actor/` (the task's loop), `agent/person.rs` (the
-person's keys), `agent/enter.rs` (whether the CLI accepted the text the person submitted with Enter), `agent/frames.rs`
-(the frame the readers share) and `agent/card.rs` (the person's line as the message
-box shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what
-each child learns to the next. Its loop waits on commands, the terminal, tools connections and timers. Output goes from
-the terminal into the screen, then to viewers, state, readiness and the typist. Readiness hands the keys it wants
-pressed to a closure that turns them into typist calls. The typist's output goes into the terminal's input queue. The
-actor feeds each state reading to the status glyph and sends any title update through viewers. Only the actor changes
-the status and reports that it changed.
+person's keys), `agent/enter.rs` (whether the CLI accepted the text the person submitted with Enter) and `agent/card.rs`
+(the person's line as the message box shows it). The actor owns the seven components described below and passes
+information between them. Its loop waits on commands, the terminal, tools connections and timers. Output goes from the
+terminal into the screen, then to viewers, state, readiness and the typist. Readiness hands the keys it wants pressed to
+a closure that turns them into typist calls. The typist's output goes into the terminal's input queue. The actor feeds
+each state reading to the status glyph and sends any title update through viewers. Only the actor changes the status and
+reports that it changed.
 
 #### terminal
 
@@ -228,7 +227,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 `LoggedScreen`: the agent's screen and its screen log, in memory or left in its files. `Screens`
 manages `framework/screens/`, which contains one folder per agent.
 
-- **Owns:** the `Screen`, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
+- **Owns:** the `Screen`, the frame its readers share, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
 - **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean screen requests a checkpoint slot in arrival order. It keeps logging while it waits. The released slot wakes the oldest eligible request, and that checkpoint holds the slot from capture through publication. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A retry that confirms a published generation still rotates a full log before taking more output. A quiet agent cancels its queued optional request. The exit barrier closes optional admission before counting the writers already active. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
 - **Never does:** touch the terminal, read CLI rules or track viewers. Only `Screens` deletes an agent's screen folder, and only at the request of `runtime`.
 - **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` and `set_narrow_selector(bool)` (TERM-45), each for the screen it holds and every screen it holds later; reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover_screen` and `saved_size`. Before replaying the log, `recover_screen` calls `narrows_selector(rule)` to determine how the screen counts columns (TERM-45). `Runtime::close` waits for `screen_writes()` to reach 0 before the daemon exits or a newer build takes over.
@@ -280,7 +279,7 @@ manages `framework/screens/`, which contains one folder per agent.
     the result to the existing detail text while the same run still has that startup error. Each failing run confirms
     that the kernel refuses another instance for the account. Concurrent failures share a count of visible inotify
     descriptors for the daemon's account for up to one second. The diagnosis relies on the Linux inotify limit and
-    `/proc`. [Startup diagnosis](../../../framework/crates/kernel/src/runtime/agent/startup_diagnostic.rs)
+    `/proc`. [Startup diagnosis](../../../framework/crates/kernel/src/runtime/agent/startup.rs)
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
@@ -452,8 +451,8 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
 ### Change guide
 
 - **Files.** `framework/crates/kernel/src/runtime/agent/`: `mod.rs` (the interface), `actor/` (the loop), `person.rs`
-  (the person's keys), `enter.rs` (whether the CLI accepted the text the person submitted with Enter), `frames.rs` (the
-  frame the readers share), `card.rs` (the person's line from the message box) and one module per child.
+  (the person's keys), `enter.rs` (whether the CLI accepted the text the person submitted with Enter), `card.rs` (the
+  person's line from the message box) and one module per child.
 - **Tests.** `cargo test --locked -p facade-kernel --test runtime` for the actor's unit tests, and the scenarios that
   type, deliver and attach (`--test reliability`, `--test prompts`, `--test 'attach*'`) from `framework/`. A change to
   delivery or typing for a real CLI needs real-CLI acceptance as [acceptance](../quality/acceptance.md) describes.
