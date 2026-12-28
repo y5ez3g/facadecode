@@ -1,10 +1,12 @@
 //! Adds new and returning Guests to the agent list and removes their records and inboxes when they
 //! leave.
 
-use facade_base::model::agent::{AgentsUpdate, ManagedAgent};
+use std::sync::atomic::AtomicBool;
+
+use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::ErrorBody;
 use facade_base::task::blocking_in_place;
-use facade_base::test_points::gate_for_test;
+use facade_base::test_points::{gate_for_test, mark_for_test};
 
 use crate::control::guests::{GuestJoin, RelayProcess};
 use crate::control::{Control, launch};
@@ -29,10 +31,7 @@ impl Control {
         };
         gate_for_test("before-guest-inbox-removal");
         self.bus.drop_inbox(id, gone);
-        self.records.announce(AgentsUpdate::Removed {
-            agent_id: id.to_string(),
-            machine_id: self.records.machine_id().to_owned(),
-        });
+        guest.removed();
         // With its last guest gone, the daemon may become idle.
         self.records.lifecycle().note_change();
     }
@@ -68,12 +67,21 @@ impl Control {
         }
     }
 
-    /// Adds the Guest behind the relay to the agent list if needed and returns its ID.
-    pub(crate) async fn join_guest(&self, join: GuestJoin) -> Result<String, ErrorBody> {
+    /// Returns the ID of the relay's Guest, creating a Guest only on the first connection (MCP-4).
+    /// Returns `Ok(None)` if the relay disconnects before registration or if its Guest has already
+    /// ended by the time the daemon handles a call on a new connection.
+    pub(crate) async fn join_guest(
+        &self,
+        join: GuestJoin,
+        disconnected: &AtomicBool,
+    ) -> Result<Option<String>, ErrorBody> {
+        mark_for_test("guest-join-requested");
         let _joining = self.guests.joining().await;
-        if let Some(id) = self.guests.member_of(&join.process) {
-            self.guests.register_join(&id, &join);
-            return Ok(id);
+        if let Some(id) = self.guests.rejoin(&join) {
+            return Ok(Some(id));
+        }
+        if join.reconnect {
+            return Ok(None);
         }
         let id = self.records.next_id().await?;
         let names = launch::settings_names();
@@ -85,12 +93,15 @@ impl Control {
             self.records.release_name(&name);
             return Err(err);
         }
-        let guest = self.records.guest(info.clone());
-        self.records.list([guest], Some(&name), || ());
-        self.guests.register_join(&id, &join);
-        self.records.announce(AgentsUpdate::Updated {
-            agent: Box::new(info),
-        });
-        Ok(id)
+        let guest = self.records.guest(info);
+        self.records.list([guest.clone()], Some(&name), || ());
+        gate_for_test("before-guest-registration");
+        if !self.guests.register_join(&id, &join, disconnected) {
+            self.end_listed_guest(&id);
+            return Ok(None);
+        }
+        gate_for_test("before-guest-announcement");
+        guest.publish();
+        Ok(Some(id))
     }
 }

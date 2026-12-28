@@ -15,6 +15,7 @@ mod presence;
 mod roster;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use facade_base::model::error::ErrorBody;
@@ -43,6 +44,8 @@ pub(crate) struct GuestJoin {
     /// The relay's directory for display.
     pub(crate) cwd: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
+    /// Whether the relay has previously connected to a daemon.
+    pub(crate) reconnect: bool,
 }
 
 impl GuestJoin {
@@ -144,13 +147,29 @@ impl Guests {
             .cloned()
     }
 
-    /// Associates a new or returning guest with its verified relay and current environment.
-    fn register_join(&self, id: &str, join: &GuestJoin) {
+    /// Updates the Guest's environment with the one in `join` and returns the Guest's ID. Returns
+    /// `None` if the relay has no Guest.
+    fn rejoin(&self, join: &GuestJoin) -> Option<String> {
         let mut roster = self.roster.lock().unwrap();
+        let id = roster.members.get(&member_session(&join.process))?.clone();
+        roster.environments.insert(id.clone(), join.env.clone());
+        Some(id)
+    }
+
+    /// Associates a new Guest with its verified relay and the relay's environment. If `disconnected`
+    /// is set, returns `false` without changing the Guest list.
+    fn register_join(&self, id: &str, join: &GuestJoin, disconnected: &AtomicBool) -> bool {
+        let mut roster = self.roster.lock().unwrap();
+        // `RelayConnection::ended()` sets the flag before looking up the Guest under this same lock.
+        // Either this check sees the flag or `ended()` finds the registered Guest.
+        if disconnected.load(Ordering::Relaxed) {
+            return false;
+        }
         roster
             .members
             .insert(member_session(&join.process), id.to_string());
         roster.environments.insert(id.to_string(), join.env.clone());
+        true
     }
 
     /// Lets go of the member whose relay is `relay`: the member it was, if any.

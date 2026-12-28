@@ -512,11 +512,6 @@ impl Records {
         self.changes.subscribe()
     }
 
-    /// Notifies clients watching the `agents` topic when a Guest joins or leaves.
-    pub(crate) fn announce(&self, update: AgentsUpdate) {
-        let _ = self.changes.send(update);
-    }
-
     pub(crate) fn active_count(&self) -> usize {
         self.agents()
             .iter()

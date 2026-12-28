@@ -828,6 +828,113 @@ fn an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay(
     );
 }
 
+/// SEC-26. If the relay disconnects while a Guest joins, the Guest must be absent from both the
+/// daemon's list and the client's view of it.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn a_guest_that_disconnects_while_it_joins_does_not_stay_listed() {
+    for gate in ["before-guest-registration", "before-guest-announcement"] {
+        let home = TestHome::new("guestjoining");
+        home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+        let mut wire = connect(&home);
+        let watching = wire.request("watch", json!({ "topic": "agents", "args": {} }));
+        let watch = watching["result"]["watch"].as_u64().expect("a watch ID");
+        let mut relay = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
+        relay.send(
+            "tools/call",
+            json!({ "name": "list_agents", "arguments": {} }),
+        );
+        home.wait_for_gate(gate);
+        assert_eq!(
+            guest_rows(&home).len(),
+            1,
+            "{gate}: expected the Guest to be joining"
+        );
+        // Kill the relay. Let the join finish once the daemon has handled the disconnect.
+        drop(relay);
+        home.wait_for_gate("relay-disconnected");
+        home.release_gate(gate);
+        assert!(
+            wait_until(LOADED_TIMEOUT, || guest_rows(&home).is_empty()),
+            "{gate}: the daemon still lists {:?}",
+            guest_rows(&home)
+        );
+        // The next Guest joins only after the first join finishes. By the time the watch shows the
+        // next Guest, it has received any late `updated` change for the first one.
+        let (_next, row) = member(&home);
+        let shown = || {
+            let mut ids = std::collections::BTreeSet::new();
+            for sent in wire.changes(watch) {
+                let change = &sent["change"];
+                if change["kind"] == "removed" {
+                    ids.remove(&change["agent_id"].to_string());
+                } else {
+                    ids.insert(change["agent"]["reference"]["agent_id"].to_string());
+                }
+            }
+            ids
+        };
+        let expected = std::collections::BTreeSet::from([row["reference"]["agent_id"].to_string()]);
+        assert!(
+            wait_until(LOADED_TIMEOUT, || shown() == expected),
+            "{gate}: the watch shows {:?} but should show {expected:?}",
+            shown()
+        );
+    }
+}
+
+/// MCP-4. A relay reconnects while its Guest is still listed. The Guest ends while a call on the
+/// new connection waits for another relay to finish joining. The daemon must refuse the call and
+/// must not create a second Guest for the relay.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn a_relay_that_reconnects_does_not_join_as_a_second_guest() {
+    let home = TestHome::new("guestreconnect");
+    let gate = "before-guest-registration";
+    // Let the first Guest register without waiting at the gate.
+    home.fault(&format!("release-{gate}"), "");
+    home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    // The test process acts as the relay on both connections.
+    let mut lost = McpTestClient::relay(&home, &[], &[]);
+    let listed = lost.call("list_agents", json!({}));
+    assert_eq!(listed["status"], "success", "{listed}");
+    let mut again = DaemonTestClient::open(&home);
+    let hello = again.request(
+        "hello",
+        json!({ "relay": 1, "args": [], "env": {}, "cwd": home.path, "reconnect": true }),
+    );
+    assert_eq!(hello["result"]["relay"], 1, "{hello}");
+
+    // Pause another relay's join at the gate so the call on the new connection has to wait.
+    for marker in ["release", "reached"] {
+        std::fs::remove_file(home.path.join(format!("framework/{marker}-{gate}"))).unwrap();
+    }
+    let list = json!({ "name": "list_agents", "arguments": {} });
+    let mut other = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
+    let joining = other.send("tools/call", list.clone());
+    home.wait_for_gate(gate);
+    // Remove the marker left by earlier joins. When it reappears, the daemon has found the relay's
+    // Guest for the call on the new connection and is about to wait for the other relay to finish
+    // joining.
+    let requested = "guest-join-requested";
+    std::fs::remove_file(home.path.join(format!("framework/reached-{requested}"))).unwrap();
+    let call = again.send("tools/call", list);
+    home.wait_for_gate(requested);
+    drop(lost);
+    home.wait_for_gate("relay-disconnected");
+    home.release_gate(gate);
+
+    let refused = again
+        .wait_for_response(call, LOADED_TIMEOUT)
+        .expect("the daemon did not answer the call");
+    let refused = &refused["result"]["structuredContent"];
+    assert_eq!(refused["reason"], "refused", "{refused}");
+    let joined = other.tool_answer(joining);
+    assert_eq!(joined["status"], "success", "{joined}");
+    let rows = guest_rows(&home);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+}
+
 /// SEC-19: a relay that presents a run credential no run holds is never taken for a Guest. Its
 /// MCP handshake and tool list answer as a Guest's do, but every tool call is refused with the
 /// reason and nothing joins the roster; the daemon logs the refusal once, without the credential.

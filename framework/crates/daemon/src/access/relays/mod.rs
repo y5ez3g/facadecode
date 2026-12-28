@@ -16,6 +16,7 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{self, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
+use facade_base::test_points::mark_for_test;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use serde_json::{Value, json};
@@ -47,6 +48,10 @@ struct RelayEvidence {
     verified_run: VerifiedRelayRun,
     /// The daemon has logged that this relay's run credential matches no run (SEC-19).
     unknown_credential_logged: AtomicBool,
+    /// Whether the relay disconnected without answering `closing`. If this flag is set when the daemon
+    /// tries to register the Guest, it skips registration and removes the Guest from the agent list
+    /// (SEC-26).
+    disconnected: AtomicBool,
     /// When the relay connected to the daemon.
     connected_at: tokio::time::Instant,
 }
@@ -69,6 +74,7 @@ impl RelayEvidence {
                 .map(str::to_owned),
             cwd: self.cwd.clone(),
             env: self.env.clone(),
+            reconnect: self.reconnect,
         }
     }
 }
@@ -162,7 +168,7 @@ impl BoundActor {
 struct RelayConnection {
     access: Arc<Access>,
     relay: Arc<Relay>,
-    process: RelayProcess,
+    evidence: Arc<RelayEvidence>,
     link: Arc<RelayLink>,
 }
 
@@ -177,7 +183,7 @@ impl Access {
         let link = self.records.lifecycle().relays.join()?;
         let (verified_run, mut run) = watch::channel(None);
         let evidence = Arc::new(RelayEvidence {
-            process: process.clone(),
+            process,
             env: hello
                 .env()
                 .iter()
@@ -191,9 +197,10 @@ impl Access {
             waited_for_starts: AtomicBool::new(false),
             verified_run,
             unknown_credential_logged: AtomicBool::new(false),
+            disconnected: AtomicBool::new(false),
             connected_at: tokio::time::Instant::now(),
         });
-        let relay = Arc::new(self.relay(hello, evidence));
+        let relay = Arc::new(self.relay(hello, evidence.clone()));
         if relay.reconnect() {
             let relay = relay.clone();
             tokio::spawn(async move {
@@ -205,7 +212,7 @@ impl Access {
         let lines = RelayConnection {
             access: self.clone(),
             relay,
-            process,
+            evidence,
             link: link.clone(),
         };
         Ok(RelayHandshake {
@@ -256,7 +263,11 @@ impl Access {
                                 RelayRole::Guest => {
                                     if evidence.actor.get().is_none() {
                                         let join = evidence.guest_join(app);
-                                        let id = access.control.join_guest(join).await?;
+                                        let id = access
+                                            .control
+                                            .join_guest(join, &evidence.disconnected)
+                                            .await?
+                                            .ok_or_else(native_reconnect_required)?;
                                         let actor = BoundActor {
                                             reference: AgentRef {
                                                 machine_id: access.records.machine_id().to_owned(),
@@ -812,7 +823,9 @@ impl RelayLines for RelayConnection {
     fn ended(&self, closing_answered: bool) {
         self.relay.close_presence();
         if !closing_answered {
-            self.access.control.end_relay_guest(&self.process);
+            self.evidence.disconnected.store(true, Ordering::Relaxed);
+            self.access.control.end_relay_guest(&self.evidence.process);
+            mark_for_test("relay-disconnected");
         }
     }
 }
