@@ -5,6 +5,12 @@
 //! Every end of an attachment restores the person's terminal exactly once and reports the result to
 //! stderr. Ctrl-] waits up to one second for the keys typed before it. Termination signals do not wait.
 
+mod launch;
+mod mouse;
+mod palette;
+
+pub(crate) use launch::{LaunchConsole, Opening, Shown};
+
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Write};
@@ -33,11 +39,6 @@ use crate::daemon_client::{ConnectFailure, Reconnect};
 use crate::errors::{AgentCommand, agent_failed, agent_label, cause, machine_query_detail};
 use crate::output::{ExitText, agent_address, console_size, single_line};
 
-mod launch;
-mod mouse;
-mod palette;
-
-pub(crate) use launch::{LaunchConsole, Opening, Shown};
 use mouse::{LocalMouseInput, MouseInput, Take, without_reports};
 use palette::{HostColors, Probe, Replies, asks_colors};
 
@@ -2450,7 +2451,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_watch_on_a_closed_connection_leaves_the_call_to_say_so() {
-        let client = crate::daemon_client::tests::client_of_a_closed_daemon("watch");
+        let client = crate::test_support::client_of_a_closed_daemon("watch");
         set_watch_timeout(&client, Instant::now() + Duration::from_secs(10)).unwrap();
     }
 

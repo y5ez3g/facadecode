@@ -178,7 +178,7 @@ and report the selected build and launcher folder when available. An SSH install
 | `facade daemon --detach`, `--takeover`, `--install-only` | Startup for the editor and relay; the installer's takeover | [Connections and installation](#connections-and-installation) |
 | `facade machine serve` | The hidden remote endpoint over SSH | [machine](#machine) |
 
-### Modules
+### Children
 
 #### commands
 
@@ -195,7 +195,7 @@ the facts the daemon supplies when the result cannot be confirmed.
 
 #### attach
 
-`attach.rs` owns the console until the attachment ends. It reports itself as a Shell client on its machine.
+`attach/mod.rs` owns the console until the attachment ends. It reports itself as a Shell client on its machine.
 On every connection, the console chooses `watch attach.shell` if the Terminal hello advertises it, and
 `watch attach` otherwise. A foreground start or resume opens a fresh Terminal connection for the
 dedicated watch and keeps the launch connection when using ordinary Attach. The console sends capacity
@@ -336,7 +336,7 @@ The only run file a hook can change is the run's own session file. The inherited
 
 #### machine
 
-`machine.rs` runs the machine commands. `add` and `connect` accept the person's login SSH arguments in order,
+`machine/mod.rs` runs the machine commands. `add` and `connect` accept the person's login SSH arguments in order,
 with Facade Framework options before the SSH arguments. SSH can ask for credentials or host keys in the person's console.
 `machine list` reads the local machine table without opening SSH. A saved connection with no live session or
 observed error displays `Disconnected`. Facade Framework reports a confirmed sleeping machine, a connection
@@ -407,8 +407,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
 ### Change guide
 
 - **Files.** `framework/crates/facade/src/`: `main.rs` (dispatch), `cli.rs` (syntax), `help.rs` (pages and examples),
-  `output.rs` (command output and table formatting), `errors.rs` (Shell guidance), `commands.rs`, `attach.rs` and
-  `attach/`, `hooks.rs`, `machine.rs`, `daemon_client.rs` and `upgrade.rs`.
+  `output.rs` (command output and table formatting), `errors.rs` (Shell guidance), `commands.rs`, `attach/`,
+  `hooks.rs`, `machine/`, `daemon_client.rs` and `upgrade.rs`.
 - **Tests.** `cargo test --locked -p facade` and the scenarios
   `cargo test --locked -p facade-scenarios --test cli --test commands` from `framework/`; Attach changes also run
   `--test 'attach*'`. A change to what a person sees or types needs real-terminal acceptance as

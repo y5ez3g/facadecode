@@ -1,5 +1,7 @@
 //! The `facade` program: terminal commands, and the keeper and daemon services.
 
+#![warn(unreachable_pub)]
+
 mod attach;
 mod cli;
 mod commands;

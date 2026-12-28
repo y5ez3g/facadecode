@@ -1,5 +1,10 @@
 //! Machine commands and the foreground SSH connection.
 
+mod admin;
+mod roster;
+
+pub(crate) use admin::remove_over_ssh;
+
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::Shutdown;
@@ -28,11 +33,6 @@ use serde::Deserialize;
 use crate::cli::{MachineAction, ServeArgs, SshTarget};
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
 use crate::output::{println_or_end, single_line};
-
-mod admin;
-mod roster;
-
-pub(crate) use admin::remove_over_ssh;
 
 /// What starts an SSH login.
 #[derive(Clone, Copy)]

@@ -1163,54 +1163,10 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-
-    /// A client whose daemon answered its hello and has since closed the connection.
     #[cfg(unix)]
-    pub(crate) fn client_of_a_closed_daemon(name: &str) -> DaemonClient {
-        use std::io::{BufRead as _, BufReader};
-        use std::os::unix::net::UnixListener;
-
-        // A short path: a socket's must stay within 103 bytes.
-        let folder = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir(&folder).unwrap();
-        let socket = folder.join("d");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let hello = daemon::HelloResult {
-            api_version: daemon::SUPPORTED_API_VERSIONS[0],
-            build: "0.1.0".into(),
-            machine_id: "machine".into(),
-            pid: 1,
-            agent_count: 0,
-            ops: Vec::new(),
-            topics: Vec::new(),
-            keeper: None,
-            machine: None,
-            project_restore_warnings: Vec::new(),
-        };
-        let (connected, close) = std::sync::mpsc::channel::<()>();
-        let daemon_end = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
-            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-            let answer = serde_json::json!({
-                "jsonrpc": "2.0", "id": request["id"], "result": hello,
-            });
-            writeln!(stream, "{answer}").unwrap();
-            let _ = close.recv();
-        });
-        let until = Instant::now() + Duration::from_secs(10);
-        let client = DaemonClient::connect(&socket, until, &mut |_| true)
-            .unwrap()
-            .expect("the hello is answered");
-        connected.send(()).unwrap();
-        daemon_end.join().unwrap();
-        std::fs::remove_dir_all(&folder).unwrap();
-        client
-    }
+    use crate::test_support::client_of_a_closed_daemon;
 
     /// macOS refuses to set a timeout once the daemon has closed. A takeover then goes on to what
     /// the connection says: the request cannot be sent, and the old daemon is gone.

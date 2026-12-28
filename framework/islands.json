@@ -20,7 +20,70 @@
 		"facade": {
 			"does": "Handles Shell commands and calls from CLI hooks in the `facade` program. Starts the keeper and the daemon.",
 			"never": "Makes exceptions for individual CLIs or decides which agents a caller may reach.",
-			"uses": ["daemon", "drivers", "kernel", "keeper", "screen", "base"]
+			"uses": ["daemon", "drivers", "kernel", "keeper", "screen", "base"],
+			"islands": {
+				"cli": {
+					"does": "Defines Shell commands and their arguments. Reports usage errors before the Shell connects to the daemon."
+				},
+				"help": {
+					"does": "Provides help pages and examples for public commands.",
+					"uses": []
+				},
+				"output": {
+					"does": "Prints results to standard output and formats tables, agent addresses and exit information."
+				},
+				"errors": {
+					"does": "Turns failures into error messages, tips and exit codes."
+				},
+				"daemon_client": {
+					"does": "Connects to the daemon. Starts Facade Framework if needed and handles takeovers from older builds. Reports startup and takeover progress to the editor and installers.",
+					"never": "Decides how a command uses the connection.",
+					"uses": ["base"],
+					"gives": [
+						{
+							"to": ["facade/attach"],
+							"for": "Reconnect an attached terminal to the daemon after the connection closes.",
+							"names": ["daemon_client::ConnectFailure", "daemon_client::Reconnect"],
+							"promises": "A function of type `Reconnect` makes one attempt per call. The attempt ends by the caller's deadline. The function checks for cancellation only between operations. If the caller cancels during an operation, the attempt can continue until the deadline.",
+							"on_error": "`ConnectFailure` distinguishes timeouts from permanent failures and cancellations. The caller can retry after a timeout."
+						}
+					]
+				},
+				"commands": {
+					"does": "Runs agent commands and `facade status` over an existing connection and prints the results.",
+					"never": "Selects the daemon, opens the initial connection or starts a service.",
+					"uses": ["facade/attach", "kernel", "base"]
+				},
+				"attach": {
+					"does": "Displays an agent's screen in the person's terminal. Forwards keystrokes, mouse input and terminal size changes to the agent.",
+					"never": "Decides how to reach the daemon or when an agent starts.",
+					"uses": ["facade/daemon_client", "screen", "base"],
+					"gives": [
+						{
+							"to": ["facade/commands"],
+							"for": "Use the terminal settings that `main.rs` reads before starting or resuming an agent, tell Attach which agent to display and print warnings.",
+							"names": ["attach"],
+							"promises": "`LaunchConsole` holds the terminal size and colors for the launch. `write_console_warning` prints a complete line even while the launch has control of the terminal.",
+							"on_error": "`write_console_warning` does not return an error."
+						}
+					]
+				},
+				"hooks": {
+					"does": "Handles `facade hook`. Records the session a CLI reports and prints the run's instructions or a tool approval in the CLI's format. Exits with code 0 even on error (SHELL-22).",
+					"never": "Connects to the daemon or starts a service.",
+					"uses": ["daemon", "kernel", "base"]
+				},
+				"machine": {
+					"does": "Runs `facade machine` commands and connects machines over SSH.",
+					"never": "Stores the machine list or decides how to reach the local daemon.",
+					"uses": ["base"]
+				},
+				"upgrade": {
+					"does": "Runs the installer for a newer release and reports the result.",
+					"never": "Connects to the daemon.",
+					"uses": ["base"]
+				}
+			}
 		},
 		"daemon": {
 			"does": "Decides who may send messages to whom, what to save, whom to notify, when messages are due and which machine runs each agent.",
