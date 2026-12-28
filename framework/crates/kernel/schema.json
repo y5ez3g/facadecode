@@ -669,14 +669,6 @@
         "name": {
           "type": "string",
           "description": "The program's file name, found on the `PATH` the CLI starts with."
-        },
-        "home_paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Where else to look, relative to the person's home folder, in order.",
-          "default": []
         }
       },
       "required": [

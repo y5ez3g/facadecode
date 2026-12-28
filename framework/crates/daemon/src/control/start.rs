@@ -19,7 +19,7 @@ use facade_base::{
     model::message::{Message, Sender},
 };
 use facade_kernel::interface::launch::LaunchOrigin;
-use facade_kernel::runtime::{LaunchRequest, ResolvedProgram, RunRequest, StartSlot};
+use facade_kernel::runtime::{LaunchRequest, RunRequest, StartSlot};
 use tokio::sync::watch;
 
 use crate::bus::pending_message;
@@ -78,7 +78,7 @@ struct AdmittedStart {
 struct Destination {
     cwd: String,
     location_id: String,
-    resolved: ResolvedProgram,
+    command: Vec<String>,
 }
 
 impl StartOrigin {
@@ -494,7 +494,7 @@ impl Control {
             .await?;
         let start = async {
             let destination = Destination {
-                resolved: configured.resolve(&made.path, &settings, &args)?,
+                command: configured.command(&made.path, &settings, &args)?,
                 cwd: made.path.clone(),
                 location_id: made.location_id,
             };
@@ -544,7 +544,7 @@ impl Control {
         }
         locations::preflight(Path::new(folder), args.worktree.as_deref()).await?;
         let destination = Destination {
-            resolved: configured.resolve(folder, &settings, args)?,
+            command: configured.command(folder, &settings, args)?,
             cwd: folder.to_string(),
             location_id: location_id(folder),
         };
@@ -564,11 +564,12 @@ impl Control {
         let Destination {
             cwd: folder,
             location_id: location,
-            resolved,
+            command,
         } = destination;
         // START-68: before the agent gets its number, and never past the start's deadline.
         let left = api::effect_time_left(origin.deadline)?;
-        let program = self.runtime.check_version(resolved, left).await?;
+        let want = configured.request(&folder, &args);
+        let program = self.runtime.resolve(want, command, left)?;
         api::effect_time_left(origin.deadline)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.

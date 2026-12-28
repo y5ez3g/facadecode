@@ -20,8 +20,10 @@ fn boss(home: &TestHome) -> (McpTestClient, String) {
     (McpTestClient::open(home, "a1"), cwd)
 }
 
-/// START-63: fill the target's slots, keep a person queued without a row, and refuse the
-/// model before it can create a worktree or reserve an agent.
+/// START-63: fill the target's slots, keep a person queued without a row, and refuse the model
+/// before it can create a worktree or reserve an agent. A queued start uses the program chosen
+/// before it entered the queue, even if another program with the same name appears earlier on
+/// `PATH` while it waits.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -89,12 +91,14 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
             holder = agent.to_owned();
         }
     }
-    let request = shell.send(
-        "call",
-        json!({
-            "op": "agent.start", "args": args("queued-person")
-        }),
-    );
+    let earlier = home.folder().join("earlier");
+    let mut queued = args("queued-person");
+    queued["env"]["PATH"] = json!(format!(
+        "{}{PATH_SEPARATOR}{}",
+        earlier.display(),
+        home.test_path()
+    ));
+    let request = shell.send("call", json!({ "op": "agent.start", "args": queued }));
     let another_request = shell.send("call", json!({ "op": "agent.list", "args": {} }));
     assert!(
         wait_until(secs(5), || shell.start_notices()
@@ -133,6 +137,7 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
         .success()
     );
     assert!(home.listed_agent("queued-person").is_none());
+    install_program(&earlier, "facade-fakecli", &facade_scenarios::shell());
     home.run_facade_ok(&["stop", &holder]);
     let final_reply = shell.wait_for_response(request, LOADED_TIMEOUT).unwrap();
     assert_eq!(final_reply["result"]["agent"]["name"], "queued-person");
@@ -140,6 +145,9 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
         shell.start_notices(),
         [json!({ "id": request, "limit": 2 })]
     );
+    let command = home.inspect_agent("queued-person")["launch_command"].to_string();
+    assert!(command.contains("facade-fakecli"), "{command}");
+    assert!(!command.contains("earlier"), "{command}");
 }
 
 /// START-63 and ENG-9: an old Shell can complete its pending call on a daemon with the queue.

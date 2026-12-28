@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::model::error::{ErrorBody, ProgramNotOnPath, Reason};
-use facade_base::programs::{on_path, program_of, runnable};
+use facade_base::programs::{direct_command, on_path, program_of, runnable};
 use facade_base::settings::{Json, Member, Node, Settings};
 use facade_base::system::{env_var, same_variable};
 use facade_base::texts::is_space;
 use regex::{Captures, Regex};
 
-use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE, check_version, version_probe};
+use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE};
 
 /// Every field an entry may have. Problems with an entry come in this order
 /// (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).
@@ -309,42 +309,34 @@ impl Entry {
         format!("{}.{}", self.setting, self.program_key)
     }
 
-    /// Finds the program in `folder` with the entry's effective environment.
-    pub fn resolve_program(&self, folder: &Path, env: &Env) -> Result<PathBuf, ErrorBody> {
-        self.find_program(folder, env, None)
-    }
-
-    /// As [`Self::resolve_program`], where `env`'s PATH came from a login shell without a terminal:
-    /// a program not on it says so, and then `login_shell`, what that shell reads.
-    pub fn resolve_program_from_login_shell(
+    /// Returns the command to start the program found by [`Self::find_program`].
+    pub fn command(
         &self,
         folder: &Path,
         env: &Env,
-        login_shell: &str,
-    ) -> Result<PathBuf, ErrorBody> {
-        self.find_program(folder, env, Some(login_shell))
+        login_shell: Option<&str>,
+    ) -> Result<Vec<String>, ErrorBody> {
+        let file = self.find_program(folder, env, login_shell)?;
+        Ok(match self.cli() {
+            Some(cli) => cli.command(&file, env, folder),
+            None => direct_command(&file, env, folder),
+        })
     }
 
-    /// Returns the command to run if the driver needs one to check the version of what `command`
-    /// starts. The driver can also read the version from package metadata.
-    pub fn launch_version_probe(
+    /// Checks whether the driver supports the CLI version selected by `command` and the launch
+    /// arguments `words`. The driver can use `ask` to run a command. See
+    /// [`Program::check_version`](crate::interface::Program::check_version).
+    pub fn check_version(
         &self,
         command: &[String],
-        launch_args: &[String],
-    ) -> Result<Option<Vec<String>>, ErrorBody> {
-        let Some(cli) = self.cli() else {
-            return Ok(None);
-        };
-        version_probe(cli, command, launch_args)
-            .map_err(|reason| self.error(Reason::Unsupported, reason))
-    }
-
-    /// Checks the version probe output against the built-in CLI's requirements.
-    pub fn check_launch_version(&self, output: &str) -> Result<(), ErrorBody> {
+        words: &[String],
+        ask: &dyn Fn(&[String]) -> Option<String>,
+    ) -> Result<(), ErrorBody> {
         let Some(cli) = self.cli() else {
             return Ok(());
         };
-        check_version(cli, output).map_err(|reason| self.error(Reason::Unsupported, reason))
+        (cli.driver().check_version(command, words, ask))
+            .map_err(|why| self.error(Reason::Unsupported, why))
     }
 
     /// Whether its type accepts a model from Facade Framework (SET-12).
@@ -551,7 +543,11 @@ impl Entry {
         entry
     }
 
-    fn find_program(
+    /// Finds the program using `folder` as the working folder and `env` as the entry's effective
+    /// environment. If `PATH` in `env` came from a login shell without a terminal, `login_shell`
+    /// supplies a hint naming the file that shell reads. The error includes this hint if the
+    /// program is missing from `PATH`.
+    pub fn find_program(
         &self,
         folder: &Path,
         env: &Env,
@@ -598,7 +594,7 @@ impl Entry {
                     .cli()
                     .map_or("", |cli| cli.profile().program.name.as_str());
                 on_path(program, path, folder)
-                    .or_else(|| self.own_install(env))
+                    .or_else(|| self.cli()?.driver().installed(env))
                     .ok_or_else(|| {
                         missing = Some(program);
                         format!(
@@ -620,13 +616,6 @@ impl Entry {
             });
             error
         })
-    }
-
-    fn own_install(&self, env: &Env) -> Option<PathBuf> {
-        let home = facade_base::system::home_folder_in(env)?;
-        let paths = &self.cli()?.profile().program.home_paths;
-        let mut files = paths.iter().map(|path| home.join(path));
-        files.find(|file| runnable(file))
     }
 
     fn error(&self, reason: Reason, problem: String) -> ErrorBody {

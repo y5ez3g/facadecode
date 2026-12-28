@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::model::agent::WaitKind;
-use facade_base::system::{env_var, home_folder_in};
+use facade_base::programs::direct_command;
+use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
@@ -63,8 +64,12 @@ const MANAGED_SERVER: &str = "FACADE_MUSE_MANAGED_SERVER";
 // Muse Code's installer puts a batch wrapper on PATH; the native program it runs stands in its
 // place.
 impl Program for Driver {
-    fn native_command(&self, file: &Path, env: &Env, _: &Path) -> Option<Vec<String>> {
-        command(file, env)
+    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+        let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
+        (SYSTEM == System::Windows && is_cmd)
+            .then(|| command(file, env))
+            .flatten()
+            .unwrap_or_else(|| direct_command(file, env, folder))
     }
 }
 

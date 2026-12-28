@@ -7,8 +7,7 @@
 		"legacy_entry": true
 	},
 	"program": {
-		"name": "opencode",
-		"home_paths": [".opencode/bin/opencode"]
+		"name": "opencode"
 	},
 	"launch": {
 		"args": ["--standalone"],

@@ -46,15 +46,15 @@ use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
-pub use preparation::{CheckedProgram, ProgramRequest, ResolvedProgram, SessionUpdate};
 pub(crate) use preparation::{FirstRead, Follower, SessionReport, note_automatic_trust};
+pub use preparation::{ProgramRequest, ResolvedProgram, SessionUpdate};
 
 /// The details of a run, including the program, its working folder, the optional session to resume
 /// and who requested the run.
 pub struct RunRequest<'a> {
-    /// The program with its words, environment and folder, from [`Runs::check_version`]. Facade
-    /// Framework's variables go on top.
-    pub program: CheckedProgram,
+    /// The resolved command, arguments, environment and working folder. Facade Framework adds its
+    /// own environment variables when preparing the run.
+    pub program: ResolvedProgram,
     /// Who requested the run.
     pub origin: LaunchOrigin,
     /// Whether it starts without a person present.
@@ -304,13 +304,14 @@ impl Runs {
         Ok(self.preparation.creator_environment(read))
     }
 
-    /// Refuses a version of the CLI in `found` that its driver does not support.
-    pub(crate) async fn check_version(
+    /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
+    pub(crate) fn resolve(
         &self,
-        found: ResolvedProgram,
+        request: ProgramRequest<'_>,
+        command: Vec<String>,
         left: Option<Duration>,
-    ) -> Result<CheckedProgram, ErrorBody> {
-        self.preparation.check_version(found, left).await
+    ) -> Result<ResolvedProgram, ErrorBody> {
+        self.preparation.resolve(request, command, left)
     }
 
     /// Which session a resume of agent `id` continues, of the one that its record holds.

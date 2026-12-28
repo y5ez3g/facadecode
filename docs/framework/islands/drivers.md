@@ -99,10 +99,14 @@ on `Driver`. These methods can use the kernel's argument and file helpers.
   `Driver` struct from the optional `own` section. The struct defines which fields `own` accepts. If validation
   fails, the error identifies the first problem by file, line, column and full path to the key. If the JSON reader
   can identify only the containing object, the error gives the path to that object (SET-9).
-- The kernel's `interface::direct_command` delegates wrapper detection to the CLI's driver. Pi's `pi.cmd`, whole as Pi's
-  installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
-  on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
-  channel its installer chose. A file that is not exactly that is base's to start.
+- `Program::command` returns the command the driver chooses to start the CLI. Pi's `pi.cmd`, whole as Pi's installer
+  writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program on `PATH`; Muse Code's wrapper
+  starts `muse-bin-<version>.exe` beside it, for the version and channel its installer chose. A file that is not exactly
+  that is base's to start.
+- `Program::installed` looks for the program in the CLI's own installation folder. The kernel calls it only if it cannot
+  find the default program on `PATH`. OpenCode's driver checks `~/.opencode/bin`.
+- `Program::check_version` rejects a launch if the driver does not support the CLI's version. OpenCode's driver rejects
+  OpenCode 1.x (START-68).
 - The kernel's `arguments.rs`: how a CLI reads its arguments, from the rule's `launch.arguments`. A `Reader` identifies
   options, positional arguments and the end of the options. In an entry's `args`, `problems` rejects options that Facade
   Framework sets itself. It also rejects options listed in `standalone` and identifies the feature a managed run would
@@ -159,7 +163,7 @@ fields. Keep the keys in the order shown below, omit values that match their def
 | | `order` | a unique non-negative integer giving the CLI's position in lists, lowest first |
 | | `test_only` | include the rule only in debug and measurement builds, after the shipping rules |
 | | `legacy_entry` | whether earlier settings can name this built-in directly as a type |
-| `program` | `name`, `home_paths` | the program on `PATH`, and files under the person's home to look for after it |
+| `program` | `name` | the default program name to look up on `PATH` |
 | `launch` | `args` | literal arguments after the program |
 | | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | | `choices` | arguments for passing a model or reasoning effort to the CLI and the options a person can use to choose either |
@@ -266,7 +270,7 @@ require no Rust code in the CLI's rule file. Release builds exclude test-only CL
 
 | Trait | Operations | Why the driver supplies them |
 | --- | --- | --- |
-| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `native_command`, `version_probe`, `check_version` | A wrapper can specify the path to an installed executable. A probe reads metadata or requests a command, and the matching check reads its output. |
+| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `installed`, `command`, `check_version` | An installer may put the program in a folder that is not on `PATH`. A wrapper can specify the path to an installed executable. Only the driver knows which versions it supports and how to determine the installed version. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
 | | `leave_run` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |

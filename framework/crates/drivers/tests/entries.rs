@@ -86,7 +86,7 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
                 in ~/.zprofile.";
     let read = entries(r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#);
     let gone = select(&read, "gone", &folder, &env).unwrap();
-    let terminal = gone.resolve_program(&folder, &env).unwrap_err();
+    let terminal = gone.find_program(&folder, &env, None).unwrap_err();
     assert_eq!(terminal.data.reason, Reason::NotFound);
     assert_eq!(
         terminal.message,
@@ -102,9 +102,7 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
             login_shell: None,
         })
     );
-    let login = gone
-        .resolve_program_from_login_shell(&folder, &env, hint)
-        .unwrap_err();
+    let login = gone.find_program(&folder, &env, Some(hint)).unwrap_err();
     assert_eq!(
         login.message,
         format!(
@@ -124,9 +122,7 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
 
     let defaults = entries("{}");
     let codex = select(&defaults, "codex", &folder, &env).unwrap();
-    let built_in = codex
-        .resolve_program_from_login_shell(&folder, &env, hint)
-        .unwrap_err();
+    let built_in = codex.find_program(&folder, &env, Some(hint)).unwrap_err();
     assert_eq!(
         built_in.message,
         format!(
@@ -142,9 +138,7 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
         folder.to_str().unwrap().replace('\\', "\\\\")
     ));
     let bad = select(&unrunnable, "bad", &folder, &env).unwrap();
-    let error = bad
-        .resolve_program_from_login_shell(&folder, &env, hint)
-        .unwrap_err();
+    let error = bad.find_program(&folder, &env, Some(hint)).unwrap_err();
     assert!(!error.message.contains(hint), "{}", error.message);
     assert_eq!(error.data.program_not_on_path, None);
 }

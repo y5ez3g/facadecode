@@ -110,7 +110,11 @@ pub(super) fn command(
     folder: &Path,
 ) -> Result<Command> {
     let program = resolve(named, environment, folder)?;
-    let words = facade_kernel::interface::direct_command(cli, &program, &text(environment), folder);
+    let variables = text(environment);
+    let words = match cli {
+        Some(cli) => cli.command(&program, &variables, folder),
+        None => programs::direct_command(&program, &variables, folder),
+    };
     let (program, args) = words.split_first().context("the flower program is empty")?;
     let mut command = Command::new(program);
     command

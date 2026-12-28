@@ -31,7 +31,7 @@ use crate::runtime::runs::RunRequest;
 
 pub(super) use folder::RunFiles;
 pub(crate) use folder::note_automatic_trust;
-pub use program::{CheckedProgram, ProgramRequest, ResolvedProgram};
+pub use program::{ProgramRequest, ResolvedProgram};
 pub use session::SessionUpdate;
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
@@ -78,14 +78,14 @@ impl Preparation {
         environment::creator_environment(read, &self.folders, &self.own)
     }
 
-    /// Refuses a version of the CLI in `found` that its driver does not support (START-68), asking
-    /// for at most two seconds, or `left` where that is less.
-    pub(crate) async fn check_version(
+    /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
+    pub(crate) fn resolve(
         &self,
-        found: ResolvedProgram,
+        request: ProgramRequest<'_>,
+        command: Vec<String>,
         left: Option<Duration>,
-    ) -> Result<CheckedProgram, ErrorBody> {
-        found.check_version(&self.home, left).await
+    ) -> Result<ResolvedProgram, ErrorBody> {
+        request.resolve(command, &self.home, left)
     }
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
@@ -117,7 +117,7 @@ impl Preparation {
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = &self.home;
-        let found = &request.program.0;
+        let found = &request.program;
         let inherited = found.env.clone();
         let (mut env, built) = environment::build(inherited, &found.folder, home, id, &self.own);
         let mut notes = request.notes.clone();
@@ -494,11 +494,27 @@ mod tests {
         folder: &Path,
         env: &[(&str, &str)],
     ) -> ResolvedProgram {
+        resolving(catalog, clis, name, folder, env, |request| {
+            let command = request.command().unwrap();
+            request.resolve(command, folder, None).unwrap()
+        })
+    }
+
+    /// Calls `resolve` with a request to launch the `clis` entry named `name` in `folder` with the
+    /// environment `env`.
+    fn resolving<T>(
+        catalog: &'static Catalog,
+        clis: &str,
+        name: &str,
+        folder: &Path,
+        env: &[(&str, &str)],
+        resolve: impl FnOnce(ProgramRequest<'_>) -> T,
+    ) -> T {
         let settings = format!(r#"{{"clis":{clis}}}"#);
         let settings = facade_base::settings::parse(&settings, "facade.json").unwrap();
         let entries = facade_kernel::interface::entries::read(catalog, &settings);
         let env = env.iter().map(|(name, value)| (*name, *value));
-        let found = ProgramRequest {
+        resolve(ProgramRequest {
             entry: entries.iter().find(|entry| entry.name == name).unwrap(),
             options: Default::default(),
             env: &env
@@ -506,14 +522,13 @@ mod tests {
                 .collect(),
             from_login_shell: false,
             folder: folder.to_str().unwrap(),
-        };
-        found.resolve().unwrap()
+        })
     }
 
-    /// A person's launch of `found`, its version not asked.
+    /// Builds a request to launch `found` on behalf of a person.
     fn request(found: ResolvedProgram) -> RunRequest<'static> {
         RunRequest {
-            program: CheckedProgram(found),
+            program: found,
             origin: launch::LaunchOrigin::Person,
             unattended: false,
             yolo: false,
@@ -757,8 +772,8 @@ mod tests {
     /// different `FACADE_HOME`. The runtime refuses the launch if the program reports an
     /// unsupported version.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_version_check_runs_in_the_given_home() {
+    #[test]
+    fn a_version_check_runs_in_the_given_home() {
         let home = facade_base::test_support::TestFolder::new("version-given-home");
         let preparation = preparation(&home);
         let program = home.join("opencode");
@@ -779,8 +794,11 @@ mod tests {
         let mut refused = None;
         // A busy machine may not have run it within the check's two seconds.
         for _ in 0..5 {
-            let found = resolved("{}", "opencode", &home, &env);
-            refused = preparation.check_version(found, None).await.err();
+            let resolve = |request: ProgramRequest<'_>| {
+                let command = request.command().unwrap();
+                preparation.resolve(request, command, None).err()
+            };
+            refused = resolving(catalog::catalog(), "{}", "opencode", &home, &env, resolve);
             if refused.is_some() {
                 break;
             }
@@ -995,8 +1013,8 @@ mod tests {
     /// A version command that takes too long ends with the processes it started, and the start goes
     /// on without its answer.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_version_check_that_takes_too_long_leaves_no_process_running() {
+    #[test]
+    fn a_version_check_that_takes_too_long_leaves_no_process_running() {
         use std::os::unix::fs::PermissionsExt;
         let folder = facade_base::test_support::TestFolder::new("version-limit");
         let program = folder.join("opencode");
@@ -1007,9 +1025,13 @@ mod tests {
         let mut child = None;
         // A busy machine may not have started the child by a short limit.
         for limit in [200, 500, 1000, 2000, 2000, 2000].map(Duration::from_millis) {
-            let found = resolved("{}", "opencode", &folder, &[("PATH", &path)]);
-            let checked = preparation.check_version(found, Some(limit)).await;
-            assert!(checked.is_ok(), "{:?}", checked.err());
+            let env = [("PATH", path.as_str())];
+            let resolve = |request: ProgramRequest<'_>| {
+                let command = request.command().unwrap();
+                preparation.resolve(request, command, Some(limit)).err()
+            };
+            let refused = resolving(catalog::catalog(), "{}", "opencode", &folder, &env, resolve);
+            assert!(refused.is_none(), "{refused:?}");
             child = std::fs::read_to_string(folder.join("child"))
                 .ok()
                 .and_then(|pid| pid.trim().parse::<u32>().ok());
@@ -1024,8 +1046,63 @@ mod tests {
             .is_some_and(|found| found.exited != Some(true))
         {
             assert!(std::time::Instant::now() < until, "the child runs on");
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// On Windows, a timeout stops only the version command itself. The launch continues without
+    /// waiting for a child process that still has the command's stdout pipe open (START-68).
+    #[cfg(windows)]
+    #[test]
+    fn a_version_check_that_takes_too_long_does_not_wait_for_its_child() {
+        use facade_base::process::{Observed, ProcessIdentity, ProcessObservation, birth};
+        use facade_base::programs::{encoded_powershell, powershell_word};
+        let folder = facade_base::test_support::TestFolder::new("version-output");
+        let file = folder.join("child");
+        let named = powershell_word(file.to_str().unwrap());
+        // The child waits up to 30 seconds for the test to delete its PID file.
+        let script = encoded_powershell(&format!(
+            "[IO.File]::WriteAllText({named}, $PID)
+             for ($i = 0; $i -lt 300 -and [IO.File]::Exists({named}); $i++) {{
+                 [Threading.Thread]::Sleep(100)
+             }}"
+        ));
+        std::fs::write(folder.join("opencode.cmd"), format!("@{script}\r\n")).unwrap();
+        let preparation = preparation(&folder);
+        let root = std::env::var("SystemRoot").unwrap();
+        let path = format!(
+            r"{};{root}\System32\WindowsPowerShell\v1.0",
+            folder.display()
+        );
+        let env = [("PATH", path.as_str()), ("SystemRoot", root.as_str())];
+        let mut child = None;
+        // On a busy machine, the version check can time out before the child writes its PID.
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            let resolve = |request: ProgramRequest<'_>| {
+                let command = request.command().unwrap();
+                preparation.resolve(request, command, None).err()
+            };
+            let refused = resolving(catalog::catalog(), "{}", "opencode", &folder, &env, resolve);
+            assert!(refused.is_none(), "{refused:?}");
+            let took = started.elapsed();
+            assert!(took < Duration::from_secs(15), "{took:?}");
+            child = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|pid| pid.parse::<u32>().ok());
+            if child.is_some() {
+                break;
+            }
+        }
+        let pid = child.expect("the version command started its child");
+        let birth = birth(pid).unwrap().expect("the child runs on");
+        let Observed::Watching(child) =
+            ProcessObservation::open(&ProcessIdentity { pid, birth }).unwrap()
+        else {
+            panic!("the child ended before the test let it");
+        };
+        std::fs::remove_file(&file).unwrap();
+        assert!(child.wait(Duration::from_secs(10)).unwrap());
     }
 
     /// A run whose project entry file is a symbolic link starts without Facade's tools, and its

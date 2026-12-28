@@ -491,10 +491,9 @@
 							"to": ["kernel/runtime/runs"],
 							"for": "Plan the launch command, files and project entries for a run. Track the session the CLI reports and identify what needs cleanup when the run ends.",
 							"names": [
-								"interface::direct_command", "interface::entries::Entry",
-								"interface::entries::LaunchOptions", "interface::environment",
-								"interface::hooks::HookHost", "interface::launch", "interface::mcp::Relay",
-								"interface::session", "interface::tools"
+								"interface::entries::Entry", "interface::entries::LaunchOptions",
+								"interface::environment", "interface::hooks::HookHost", "interface::launch",
+								"interface::mcp::Relay", "interface::session", "interface::tools"
 							],
 							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `end_run`, `retire_placed` and `write_session_file` can change files.",
 							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
@@ -621,14 +620,14 @@
 						"base64::decode", "build::version", "files::directory_entries", "files::file_url",
 						"files::folder_key", "files::if_present", "files::metadata", "files::open_database",
 						"files::read_small", "files::ReadError", "files::real_path", "files::same_path", "jsonc",
-						"jsonl", "launch::LaunchCommand", "model", "process::environment", "process::executable",
-						"process::own_identity", "process::parent_identity", "process::ProcessIdentity",
-						"process::started_at", "programs::encoded_powershell",
-						"programs::has_native_executable_header", "programs::on_path",
+						"jsonl", "model", "process::environment", "process::executable", "process::own_identity",
+						"process::parent_identity", "process::ProcessIdentity", "process::started_at",
+						"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
 						"programs::powershell_word", "programs::program_name", "programs::program_of",
-						"programs::quoted_command", "programs::shell_word", "system::env_var",
-						"system::home_folder_in", "system::remove_env_var", "system::same_variable",
-						"system::set_env_var", "system::SYSTEM", "system::System", "texts", "time"
+						"programs::quoted_command", "programs::runnable", "programs::shell_word",
+						"system::env_var", "system::home_folder_in", "system::remove_env_var",
+						"system::same_variable", "system::set_env_var", "system::SYSTEM", "system::System",
+						"texts", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
 					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report. The file readers in `files` and `jsonl` return `None` for a missing file. `files::directory_entries` returns an empty list for a missing folder. `files::read_small` also returns `None` if the file exceeds the size limit. For other read errors, these functions return a `files::ReadError` that identifies the affected path. `jsonc::read` returns `None` if it cannot read or parse the file. `jsonl` skips lines that are not JSON objects."

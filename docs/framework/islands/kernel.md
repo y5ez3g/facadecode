@@ -167,16 +167,16 @@ delegates CLI-specific operations to methods on `Driver`.
   option listed in `launch.arguments.standalone`. `Cli::replayable` returns the arguments to replay on resume,
   omitting the CLI's session selection and the initial prompt (START-64). `Cli::replay_choices` supplies
   arguments for the saved model and effort unless the replayed arguments already specify them (SET-12).
-- `entries` reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
-  A `program`/`command` conflict names the entry's `program` field and asks to remove `command`,
-  keeping `program`. Its existing source location precedes the field path when available.
-  `Entry::resolve_program` uses its effective environment and working folder.
-  `Entry::resolve_program_from_login_shell` takes what the login shell reads when that
-  environment came from it, so a program not on its PATH says so and then that hint. Either one
-  names the missing program in the error's `program_not_on_path`. `Entry::launch_options`
-  returns the literal arguments to save and replay, with their model and effort when known. Those
-  values are separate from what a run adds for YOLO, session reporting and MCP.
-  `Entry::choice_refusal` names every unsupported choice in MCP or command-line wording.
+- `entries` reads `clis` in `facade.json`. `entries::select` checks the exact entry key. A `program`/`command` conflict
+  names the entry's `program` field and asks to remove `command`, keeping `program`. Its existing source location
+  precedes the field path when available. `Entry::find_program` uses the entry's effective environment and working
+  folder to find the program. `Entry::command` returns the command to start it. If the environment came from a login
+  shell, both methods accept a hint naming the file that shell reads. They include the hint in the error if the program
+  is missing from `PATH`. Both methods put the missing program's name in the `program_not_on_path` field of that error.
+  If the driver rejects the CLI's version, `Entry::check_version` returns an error with the driver's reason.
+  `Entry::launch_options` returns the literal arguments to save and replay, with their model and effort when known.
+  Those values are separate from what a run adds for YOLO, session reporting and MCP. `Entry::choice_refusal` names
+  every unsupported choice in MCP or command-line wording.
 - `Catalog::project_host(guest)` and `Cli::guest_warning(project, home)`: the managed CLI whose project relay can join
   as a Guest beside its run (Oh My Pi), and the warning the daemon logs for such a Guest.
 - `Cli::instructs_by_hook()` identifies the CLIs whose managed runs get their instructions from a hook, extension or
@@ -207,9 +207,8 @@ delegates CLI-specific operations to methods on `Driver`.
   `Run::program` holds the resolved program. The driver can check it and refuse the launch before `runtime` writes any
   launch files or asks the keeper to start the program. Muse Code's driver does this when a batch wrapper cannot pass
   the run's arguments (START-21, START-30).
-- `interface::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
-  the file a start's command resolved to. On Windows, Pi's and Muse Code's installers' wrappers
-  start the CLI's own program; everything else is as base's `programs::direct_command` has it.
+- `Cli::command(file, env, folder) -> Vec<String>` returns the command the driver chooses to run the program at `file`.
+  The default implementation calls `programs::direct_command` in base.
 - `tools::recover(cli, run, program, host) -> RecoveredProject` identifies the shared entries a running agent uses
   after a daemon restart. It also reports whether the run still uses shared project files installed by an earlier
   version.
@@ -316,10 +315,11 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `launch_options(model, effort, args)`;
     - `environment(env)`, which fills each `${env:NAME}` from the start's environment;
     - `problems_with(env)`;
-    - `resolve_program(folder, env)` and `resolve_program_from_login_shell(folder, env, login_shell)`.
+    - `find_program(folder, env, login_shell)`.
 
-    Before every start and resume, `runtime` finds the entry's program with the last two methods and checks the
-    CLI's version with `launch_version_probe(command, launch_args)` and `check_launch_version(output)` (START-68).
+    Before each start or resume, `runtime` calls `command(folder, env, login_shell)` to get the command that starts the
+    CLI. It then calls `check_version(command, words, ask)`. The CLI's driver rejects unsupported versions (START-68).
+    The driver can use the `ask` callback to run a command, for example to get the CLI's version.
 
     For a custom program, the `type` field has the value `"custom"`, defined by `interface::PROGRAM_TYPE`.
   - To `runtime/agent/readiness.rs`: the `TrustQuestion`, through `reading::startup`. It is the screen question that a

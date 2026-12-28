@@ -36,11 +36,10 @@ mod rule_text;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Component, Path};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use facade_base::programs;
-use facade_base::system::{SYSTEM, System};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -222,30 +221,19 @@ impl CatalogRule {
 pub struct ProgramRule {
     /// The program's file name, found on the `PATH` the CLI starts with.
     pub name: String,
-    /// Where else to look, relative to the person's home folder, in order.
-    #[serde(default)]
-    home_paths: Vec<String>,
 }
 
 impl ProgramRule {
+    /// Rejects empty names, `.` and `..` on every platform. Also rejects names containing a null
+    /// character, `/`, `\` or `:`.
     fn check(&self) -> Result<(), Wrong> {
-        if !is_inside(&self.name) || self.name.contains('/') {
-            let problem = format!(
-                "program.name {:?} must be a program file name without a path",
-                self.name
-            );
+        let name = self.name.as_str();
+        if matches!(name, "" | "." | "..") || name.contains(['\0', '/', '\\', ':']) {
+            let problem =
+                format!("program.name {name:?} must be a program file name without a path");
             return Err(Wrong::value("program.name", problem));
         }
-        match self.home_paths.iter().position(|path| !is_inside(path)) {
-            Some(index) => Err(Wrong::value(
-                format!("program.home_paths[{index}]"),
-                format!(
-                    "program.home_paths contains {:?}. Use a relative path within the home folder",
-                    self.home_paths[index]
-                ),
-            )),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -279,26 +267,29 @@ impl<T> Driver for T where
 
 /// What a CLI's driver knows of its program.
 pub trait Program {
-    /// Returns the native command that the wrapper `file` runs if the CLI can start without the
-    /// wrapper.
-    fn native_command(&self, _file: &Path, _env: &Env, _cwd: &Path) -> Option<Vec<String>> {
+    /// Returns the path to the program in the CLI's own installation folder, or `None` if the
+    /// program is missing. The kernel calls this method only if it cannot find the default program
+    /// on `PATH`.
+    fn installed(&self, _env: &Env) -> Option<PathBuf> {
         None
     }
 
-    /// The command that tells the version, where a launch of `command` with `args` needs to know it.
-    /// `command` starts the program itself, never a wrapper ([`direct_command`]). An error refuses the
-    /// launch.
-    fn version_probe(
-        &self,
-        _profile: &Profile,
-        _command: &[String],
-        _args: &[String],
-    ) -> Result<Option<Vec<String>>, String> {
-        Ok(None)
+    /// Returns the command to start the program at `file`, bypassing a wrapper when possible.
+    /// `folder` is the CLI's working folder.
+    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+        programs::direct_command(file, env, folder)
     }
 
-    /// Checks what the command of `version_probe` wrote. An error refuses the launch.
-    fn check_version(&self, _output: &str) -> Result<(), String> {
+    /// Checks whether the driver supports the CLI version selected by `command` and the launch
+    /// arguments `words`. If the driver rejects the launch, `Err` gives the reason. `ask` runs a
+    /// command for up to two seconds and returns up to 4 KiB of standard output, or `None` if the
+    /// command fails, times out or produces invalid UTF-8.
+    fn check_version(
+        &self,
+        _command: &[String],
+        _words: &[String],
+        _ask: &dyn Fn(&[String]) -> Option<String>,
+    ) -> Result<(), String> {
         Ok(())
     }
 }
@@ -447,6 +438,11 @@ impl Cli {
         &self.profile
     }
 
+    /// See [`Program::command`].
+    pub fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+        self.driver().command(file, env, folder)
+    }
+
     fn driver(&self) -> &dyn Driver {
         &*self.driver
     }
@@ -531,39 +527,6 @@ impl fmt::Display for CatalogError {
 
 impl std::error::Error for CatalogError {}
 
-/// The command that starts `file` without passing its arguments through cmd.exe: on Windows, what
-/// the driver of `cli` finds in a `.cmd` file ([`Program::native_command`]), and otherwise what
-/// any program starts with.
-pub fn direct_command(cli: Option<&Cli>, file: &Path, env: &Env, cwd: &Path) -> Vec<String> {
-    cli.filter(|_| SYSTEM == System::Windows && is_cmd_file(file))
-        .and_then(|cli| cli.driver().native_command(file, env, cwd))
-        .unwrap_or_else(|| programs::direct_command(file, env, cwd))
-}
-
-/// See [`Program::version_probe`]. The caller runs the command.
-fn version_probe(
-    cli: &Cli,
-    command: &[String],
-    args: &[String],
-) -> Result<Option<Vec<String>>, String> {
-    cli.driver().version_probe(cli.profile(), command, args)
-}
-
-/// See [`Program::check_version`].
-fn check_version(cli: &Cli, output: &str) -> Result<(), String> {
-    cli.driver().check_version(output)
-}
-
-/// Checks that the path stays within its starting folder on every platform. Rejects backslashes and
-/// drive prefixes even on Unix.
-fn is_inside(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\0', '\\', ':'])
-        && Path::new(path)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-}
-
 /// Reads the driver from the text of the JSON's `own` section, not from a parsed value, so that a
 /// field written twice is refused.
 fn driver_of<D: Driver + DeserializeOwned>(
@@ -606,12 +569,6 @@ fn unread(section: &'static str) -> impl Fn(serde_json::Error) -> Wrong {
     move |error| Wrong::Json { section, error }
 }
 
-/// Whether `file` is a `.cmd` file, by its name.
-fn is_cmd_file(file: &Path) -> bool {
-    file.extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("cmd"))
-}
-
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -633,6 +590,20 @@ mod tests {
 
     fn problem(clis: &[(&'static str, Value)]) -> String {
         catalog(clis).broken()[0].problem.clone()
+    }
+
+    /// By default, `installed` returns `None`, `command` uses the program it receives and
+    /// `check_version` accepts every version without running a command.
+    #[test]
+    fn a_driver_that_names_no_command_starts_the_program_found() {
+        let catalog = catalog(&[("one", json!({}))]);
+        let one = catalog.get("one").unwrap().unwrap();
+        let env = Env::new();
+        assert_eq!(one.driver().installed(&env), None);
+        let command = one.command(Path::new("bin/one"), &env, Path::new("."));
+        assert_eq!(command, ["bin/one"]);
+        let ask = |_: &[String]| -> Option<String> { panic!("no command runs") };
+        assert_eq!(one.driver().check_version(&command, &[], &ask), Ok(()));
     }
 
     #[test]
@@ -659,7 +630,6 @@ mod tests {
             );
         }
         for more in [
-            json!({ "program": { "home_paths": null } }),
             json!({ "session": { "resume": null } }),
             json!({ "reading": { "composer": null } }),
             json!({ "launch": { "yolo": { "work": { "args": null } } } }),
@@ -682,14 +652,6 @@ mod tests {
             (name(r"C:\bin\sample.exe"), "file name"),
             (name("C:sample.exe"), "file name"),
             (name(".."), "file name"),
-            (
-                json!({ "program": { "home_paths": ["C:/bin/sample.exe"] } }),
-                "within the home folder",
-            ),
-            (
-                json!({ "program": { "home_paths": ["../sample"] } }),
-                "within the home folder",
-            ),
             (
                 json!({ "launch": { "args": ["${folder}"] } }),
                 "literal text",
@@ -865,8 +827,8 @@ mod tests {
             mark: String,
         }
         impl Program for Marked {
-            fn check_version(&self, output: &str) -> Result<(), String> {
-                Err(format!("{}{output}", self.mark))
+            fn command(&self, _: &Path, _: &Env, _: &Path) -> Vec<String> {
+                vec![self.mark.clone()]
             }
         }
         impl launch::Launch for Marked {
@@ -893,11 +855,13 @@ mod tests {
             let json = profile_json("one", &more).to_string().leak();
             let catalog = Catalog::new(vec![Registration::new::<D>("one", json)].leak());
             let cli = catalog.get("one").map_err(|error| error.problem)?.unwrap();
-            Ok(cli.driver().check_version("1").unwrap_err())
+            Ok(cli
+                .command(Path::new(""), &Env::new(), Path::new(""))
+                .concat())
         }
         assert_eq!(
             read::<Marked>(json!({ "own": { "mark": ">" } })).unwrap(),
-            ">1"
+            ">"
         );
         for (more, problem) in [
             (json!({}), ": own: missing field `mark`"),

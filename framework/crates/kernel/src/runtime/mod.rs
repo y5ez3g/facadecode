@@ -80,8 +80,8 @@ pub use recovery::{
     Recovery, SavedRun,
 };
 pub use runs::{
-    CheckedProgram, EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential, RunIdentity,
-    RunRequest, SessionUpdate,
+    EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential, RunIdentity, RunRequest,
+    SessionUpdate,
 };
 
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
@@ -213,15 +213,17 @@ impl Runtime {
         self.0.runs.restore_environment(env);
     }
 
-    /// START-68: refuses a version of the CLI in `found` that its driver does not support. A
-    /// [`RunRequest`] takes only what passed. A CLI that does not say its version within two
-    /// seconds, or `left` where that is less, may start.
-    pub async fn check_version(
+    /// Resolves `request` to a [`ResolvedProgram`] for use in a [`RunRequest`].
+    /// [`ProgramRequest::command`] supplies `command`. Rejects arguments that managed runs cannot
+    /// use and CLI versions that the driver does not support (START-68). The CLI may still start if
+    /// the version check times out. The limit is two seconds, or `left` if it is shorter.
+    pub fn resolve(
         &self,
-        found: ResolvedProgram,
+        request: ProgramRequest<'_>,
+        command: Vec<String>,
         left: Option<Duration>,
-    ) -> Result<CheckedProgram, ErrorBody> {
-        self.0.runs.check_version(found, left).await
+    ) -> Result<ResolvedProgram, ErrorBody> {
+        blocking_in_place(|| self.0.runs.resolve(request, command, left))
     }
 
     /// Counts a start from now until its run is started or it fails: the runtime is busy meanwhile.

@@ -418,10 +418,6 @@ const SHARED: &[(&str, &str)] = &[
         "launch.notes.tools_settings",
         "launch notes say what the tools' settings added",
     ),
-    (
-        "program.home_paths",
-        "the program is looked for in the home folder too",
-    ),
     ("reading.glyph", "the terminal's title shows the state"),
     (
         "reading.startup.tools",

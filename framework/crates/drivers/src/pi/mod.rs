@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::on_path;
-use facade_base::system::env_var;
+use facade_base::programs::{direct_command, on_path};
+use facade_base::system::{SYSTEM, System, env_var};
 use facade_kernel::interface::reading::{Frame, Page, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Profile, Program};
@@ -22,8 +22,12 @@ pub(super) struct Driver {}
 impl Program for Driver {
     /// On Windows, Pi's installer puts the `pi.cmd` wrapper on `PATH`. The driver returns the
     /// wrapper's Node command when Facade Framework can run it directly.
-    fn native_command(&self, file: &Path, env: &Env, cwd: &Path) -> Option<Vec<String>> {
-        command(file, env, cwd)
+    fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
+        let is_cmd = (file.extension()).is_some_and(|it| it.eq_ignore_ascii_case("cmd"));
+        (SYSTEM == System::Windows && is_cmd)
+            .then(|| command(file, env, folder))
+            .flatten()
+            .unwrap_or_else(|| direct_command(file, env, folder))
     }
 }
 
@@ -161,9 +165,7 @@ fn node_on_path(env: &Env, cwd: &Path) -> Option<PathBuf> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use facade_base::system::{SYSTEM, System};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::direct_command;
     use facade_kernel::interface::reading::still_starting;
     use facade_screen::Screen;
 
@@ -274,7 +276,7 @@ mod tests {
         .into();
         std::fs::write(nodes.join("node.exe"), "").unwrap();
         assert_eq!(
-            direct_command(crate::catalog().get("pi").unwrap(), &wrapper, &env, &temp),
+            built_in("pi").command(&wrapper, &env, &temp),
             [word(&nodes.join("node.exe")), word(&launcher)]
         );
         std::fs::remove_file(nodes.join("node.exe")).unwrap();

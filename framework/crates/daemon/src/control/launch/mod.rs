@@ -3,7 +3,7 @@
 //!
 //! `facade_kernel::interface::entries` reads the entry and prepares arguments to save and replay.
 //! `facade_kernel::interface::arguments` parses the command line. `facade_kernel::runtime` finds
-//! the program ([`ProgramRequest::resolve`]), adds the variables and arguments of the run itself,
+//! the program ([`ProgramRequest::command`]), adds the variables and arguments of the run itself,
 //! such as those of its tools, and assembles the final command line.
 
 #[cfg(unix)]
@@ -22,7 +22,7 @@ use facade_base::settings::Settings;
 use facade_base::task::blocking_in_place;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
-use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
+use facade_kernel::runtime::ProgramRequest;
 
 use crate::control::Control;
 use crate::records::catalog;
@@ -120,7 +120,7 @@ fn available_clis(entries: &[Entry], env: &BTreeMap<String, String>, folder: &Pa
             .filter(|entry| entry.enabled && entry.problems_with(env).is_empty())
             .filter(|entry| {
                 entry
-                    .resolve_program(folder, &entry.environment(env))
+                    .find_program(folder, &entry.environment(env), None)
                     .is_ok()
             })
             .map(|entry| entry.name.clone())
@@ -151,23 +151,31 @@ impl Configured {
         options
     }
 
-    /// Finds what the start `args` runs in `cwd`, once that folder is made (a worktree it asks for:
-    /// SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry or its type
-    /// names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45), with the CLIs that can.
-    pub(super) fn resolve(
-        &self,
-        cwd: &str,
-        settings: &Settings,
-        args: &StartRequest,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        let want = ProgramRequest {
+    /// Builds a program request for the start described by `args` in the working folder `cwd`.
+    pub(super) fn request<'a>(
+        &'a self,
+        cwd: &'a str,
+        args: &'a StartRequest,
+    ) -> ProgramRequest<'a> {
+        ProgramRequest {
             entry: &self.entry,
             options: self.options.clone(),
             env: &args.env,
             from_login_shell: args.from_login_shell,
             folder: cwd,
-        };
-        blocking_in_place(|| want.resolve()).map_err(|error| {
+        }
+    }
+
+    /// Finds what the start `args` runs in `cwd`, once that folder is made (a worktree it asks for:
+    /// SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry or its type
+    /// names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45), with the CLIs that can.
+    pub(super) fn command(
+        &self,
+        cwd: &str,
+        settings: &Settings,
+        args: &StartRequest,
+    ) -> Result<Vec<String>, ErrorBody> {
+        blocking_in_place(|| self.request(cwd, args).command()).map_err(|error| {
             let entries = entries::read(catalog(), settings);
             with_available_clis(error, &available_clis(&entries, &args.env, Path::new(cwd)))
         })
@@ -354,8 +362,8 @@ fn cli_problem(
     if !entry.enabled {
         return None;
     }
-    let program =
-        blocking_in_place(|| entry.resolve_program(Path::new(folder), &entry.environment(env)));
+    let env = entry.environment(env);
+    let program = blocking_in_place(|| entry.find_program(Path::new(folder), &env, None));
     Some(program.map(|_| ()))
 }
 

@@ -1050,7 +1050,7 @@ impl Control {
                 let effective = entry.environment(&env);
                 if !entry.enabled
                     || !entry.problems_with(&env).is_empty()
-                    || (runnable_only && entry.resolve_program(folder, &effective).is_err())
+                    || (runnable_only && entry.find_program(folder, &effective, None).is_err())
                 {
                     continue;
                 }
@@ -1159,9 +1159,9 @@ impl Control {
             from_login_shell: args.from_login_shell,
             folder: &info.cwd,
         };
-        let resolved = blocking_in_place(|| want.resolve())?;
+        let command = blocking_in_place(|| want.command())?;
         // START-68: the CLI may be another version than the one the agent ran.
-        let program = self.runtime.check_version(resolved, None).await?;
+        let program = self.runtime.resolve(want, command, None)?;
         let slot = self
             .startup_slots
             .acquire(false, args.wait, self.records.lifecycle())

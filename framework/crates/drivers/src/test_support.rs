@@ -1119,7 +1119,7 @@ pub fn program_on_path(cli: &str, settings: &str, folder: &Path) -> Result<PathB
     let entries = entries(settings);
     let selected = select(&entries, cli, folder, &env).map_err(|error| error.data.reason)?;
     assert_eq!(selected.name, cli);
-    (selected.resolve_program(folder, &env)).map_err(|error| error.data.reason)
+    (selected.find_program(folder, &env, None)).map_err(|error| error.data.reason)
 }
 
 /// The driver of `known`, for other JSON under the name `cli`.

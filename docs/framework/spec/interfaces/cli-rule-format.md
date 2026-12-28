@@ -27,7 +27,6 @@ Which program the CLI is.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `program.name` | string | required | The program's file name, found on the `PATH` the CLI starts with. |
-| `program.home_paths` | list of strings | `[]` | Where else to look, relative to the person's home folder, in order. |
 
 ## `launch`
 

@@ -3,15 +3,18 @@
 mod launch;
 mod session;
 
-use std::path::Path;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
-use facade_base::programs::has_native_executable_header;
+use facade_base::programs::runnable;
+use facade_base::system::home_folder_in;
 use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Profile, Program};
+use facade_kernel::interface::{Env, Program};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -34,17 +37,20 @@ pub(super) struct Driver {
 // OpenCode's 1.x line is not supported. A launch is refused on it when its version is known,
 // from the installation's package metadata or the program's version command.
 impl Program for Driver {
-    fn version_probe(
-        &self,
-        _: &Profile,
-        command: &[String],
-        args: &[String],
-    ) -> Result<Option<Vec<String>>, String> {
-        probe(command, args)
+    /// Looks for OpenCode in `~/.opencode/bin` because the installer can put it there without
+    /// adding the folder to `PATH`.
+    fn installed(&self, env: &Env) -> Option<PathBuf> {
+        let file = home_folder_in(env)?.join(".opencode/bin/opencode");
+        runnable(&file).then_some(file)
     }
 
-    fn check_version(&self, output: &str) -> Result<(), String> {
-        check(output)
+    fn check_version(
+        &self,
+        command: &[String],
+        words: &[String],
+        ask: &dyn Fn(&[String]) -> Option<String>,
+    ) -> Result<(), String> {
+        version(command, words, ask).map_or(Ok(()), |version| check(&version))
     }
 }
 
@@ -91,14 +97,20 @@ static VERSION: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the version pattern is valid")
 });
 
-/// Checks the package metadata of the OpenCode that `command` starts, or returns its version command.
-fn probe(command: &[String], launch_args: &[String]) -> Result<Option<Vec<String>>, String> {
+/// Returns the OpenCode version from the package metadata for `command` if available. Otherwise,
+/// requests the output of `--version` unless a script could use the launch arguments to select a
+/// different version. Returns `None` if the command is skipped or fails.
+fn version(
+    command: &[String],
+    launch_args: &[String],
+    ask: &dyn Fn(&[String]) -> Option<String>,
+) -> Option<String> {
     // The last word is the program, also where Node runs it.
     let executable = Path::new(command.last().map_or("", String::as_str));
     let real = executable
         .canonicalize()
         .unwrap_or_else(|_| executable.into());
-    let version = real.ancestors().skip(1).take(2).find_map(|folder| {
+    let installed = real.ancestors().skip(1).take(2).find_map(|folder| {
         let file = folder.join("package.json");
         if !file.is_file() {
             return None;
@@ -110,19 +122,42 @@ fn probe(command: &[String], launch_args: &[String]) -> Result<Option<Vec<String
         (matches!(name, "opencode-ai" | "@opencode/cli") && VERSION.is_match(version))
             .then(|| version.to_string())
     });
-    if let Some(version) = version {
-        check(&version)?;
-        return Ok(None);
+    if installed.is_some() {
+        return installed;
     }
     // A script can use these arguments to select which OpenCode it launches. Its own
     // version would not establish the version of that selection.
     if !launch_args.is_empty() && !has_native_executable_header(&real) {
-        return Ok(None);
+        return None;
     }
     let mut words = command.to_vec();
     words.push("--version".into());
     words.extend_from_slice(launch_args);
-    Ok(Some(words))
+    ask(&words)
+}
+
+/// Whether the resolved file has a native executable header, including a universal Mach-O.
+fn has_native_executable_header(path: &Path) -> bool {
+    let mut header = [0; 4];
+    if File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_err()
+    {
+        return false;
+    }
+    if cfg!(windows) {
+        return header.starts_with(b"MZ");
+    }
+    matches!(
+        &header,
+        b"\x7fELF"
+            | b"\xcf\xfa\xed\xfe"
+            | b"\xfe\xed\xfa\xcf"
+            | b"\xca\xfe\xba\xbe"
+            | b"\xbe\xba\xfe\xca"
+            | b"\xca\xfe\xba\xbf"
+            | b"\xbf\xba\xfe\xca"
+    )
 }
 
 /// Refuses the unsupported OpenCode 1.x line when its launch version is known.
@@ -177,6 +212,8 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::input_box::{
@@ -184,9 +221,12 @@ mod tests {
     };
     use facade_kernel::interface::reading::{self, Frame};
     use facade_screen::Screen;
+    use serde_json::json;
 
     use super::*;
-    use crate::test_support::{built_in, entry, reach, read_over, read_state, recorded, wait_on};
+    use crate::test_support::{
+        built_in, entry, reach, read_over, read_state, recorded, wait_on, words,
+    };
 
     /// MSG-59. The shell mode is known by its name in the box, however many spaces stand before it, or
     /// by the footer right under the box. A draft that goes on after the word, an agent named after
@@ -414,62 +454,58 @@ mod tests {
         std::fs::write(&program, b"#!/bin/sh\n").unwrap();
         let manifest = folder.join("package.json");
         let entry = entry("oc", r#"{"oc":{"type":"opencode"}}"#);
-        let started = [program.to_str().unwrap().to_owned()];
+        let started = words(&[program.to_str().unwrap()]);
+        // Simulate a launch with arguments `given` and use `answer` as the version command's
+        // output. Return the command the driver requested, if any, and the result of the launch
+        // check.
+        let start = |given: &[&str], answer: &str| {
+            let asked = RefCell::new(None);
+            let checked = entry.check_version(&started, &words(given), &|command| {
+                asked.replace(Some(command.to_vec()));
+                Some(answer.to_owned())
+            });
+            (asked.take(), checked)
+        };
+        let described = |name: &str, version: &str| {
+            let package = json!({ "name": name, "version": version });
+            std::fs::write(&manifest, package.to_string()).unwrap();
+        };
         for (name, version) in [("another-package", "1.19.6"), ("opencode-ai", "unknown")] {
-            std::fs::write(
-                &manifest,
-                serde_json::json!({ "name": name, "version": version }).to_string(),
-            )
-            .unwrap();
-            let command = entry.launch_version_probe(&started, &[]).unwrap().unwrap();
-            assert_eq!(command.last().map(String::as_str), Some("--version"));
+            described(name, version);
+            let (asked, checked) = start(&[], "2.1.4");
+            assert_eq!(asked.unwrap().last().unwrap(), "--version");
+            assert_eq!(checked, Ok(()));
         }
-        let options = entry
-            .launch_options(None, None, &["--channel=current".into()])
-            .unwrap();
-        assert!(
-            entry
-                .launch_version_probe(&started, &options.args)
-                .unwrap()
-                .is_none()
-        );
+        assert_eq!(start(&["--channel=current"], "1.19.6"), (None, Ok(())));
         let native_header = if cfg!(windows) { b"MZ\0\0" } else { b"\x7fELF" };
         std::fs::write(&program, native_header).unwrap();
-        let options = entry
-            .launch_options(
-                None,
-                None,
-                &["--model".into(), "provider/qa-control".into()],
-            )
-            .unwrap();
-        let command = entry
-            .launch_version_probe(&started, &options.args)
-            .unwrap()
-            .unwrap();
-        assert!(command.ends_with(&[
-            "--version".into(),
-            "--model".into(),
-            "provider/qa-control".into(),
-        ]));
-        std::fs::write(&manifest, br#"{"name":"@opencode/cli","version":"2.1.4"}"#).unwrap();
-        assert!(entry.launch_version_probe(&started, &[]).unwrap().is_none());
-        std::fs::write(&manifest, br#"{"name":"opencode-ai","version":"1.19.6"}"#).unwrap();
-        let refusal = entry
-            .launch_version_probe(&started, &options.args)
-            .unwrap_err();
-        assert_eq!(refusal.data.reason, Reason::Unsupported);
-        assert_eq!(refusal.data.entry.as_deref(), Some("oc"));
-        assert!(refusal.message.contains("OpenCode 2.x or later"));
-        assert!(entry.check_launch_version("1.19.6\n").is_err());
-        assert!(entry.check_launch_version("opencode v1.19.6\r\n").is_err());
-        for report in [
+        let given = ["--model", "provider/qa-control"];
+        let (asked, _) = start(&given, "2.1.4");
+        assert!(
+            asked
+                .unwrap()
+                .ends_with(&words(&["--version", given[0], given[1]]))
+        );
+        for refused in ["1.19.6\n", "opencode v1.19.6\r\n"] {
+            assert!(start(&[], refused).1.is_err(), "{refused:?}");
+        }
+        for answer in [
             "opencode v2.1.4",
             "version 1.19.6",
             "1.19.6\nextra output",
             "",
         ] {
-            assert!(entry.check_launch_version(report).is_ok(), "{report:?}");
+            assert_eq!(start(&[], answer).1, Ok(()), "{answer:?}");
         }
+        described("@opencode/cli", "2.1.4");
+        assert_eq!(start(&[], "1.19.6"), (None, Ok(())));
+        described("opencode-ai", "1.19.6");
+        let (asked, checked) = start(&given, "2.1.4");
+        assert_eq!(asked, None);
+        let refusal = checked.unwrap_err();
+        assert_eq!(refusal.data.reason, Reason::Unsupported);
+        assert_eq!(refusal.data.entry.as_deref(), Some("oc"));
+        assert!(refusal.message.contains("OpenCode 2.x or later"));
     }
 
     /// OpenCode's installer leaves it in `~/.opencode/bin`, which a login shell without a terminal
@@ -493,7 +529,7 @@ mod tests {
         ]);
         let defaults = entries("{}");
         let opencode = select(&defaults, "opencode", &home, &env).unwrap();
-        let missing = opencode.resolve_program(&home, &env).unwrap_err();
+        let missing = opencode.find_program(&home, &env, None).unwrap_err();
         assert_eq!(missing.data.reason, Reason::NotFound);
         assert!(
             missing
@@ -511,16 +547,16 @@ mod tests {
             std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
         }
         assert_eq!(
-            opencode.resolve_program(&home, &env).unwrap(),
+            opencode.find_program(&home, &env, None).unwrap(),
             bin.join("opencode")
         );
         let codex = select(&defaults, "codex", &home, &env).unwrap();
-        let other = codex.resolve_program(&home, &env).unwrap_err();
+        let other = codex.find_program(&home, &env, None).unwrap_err();
         assert_eq!(other.data.reason, Reason::NotFound);
 
         let on_path = empty.join("opencode");
         std::fs::write(&on_path, b"#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&on_path, PermissionsExt::from_mode(0o755)).unwrap();
-        assert_eq!(opencode.resolve_program(&home, &env).unwrap(), on_path);
+        assert_eq!(opencode.find_program(&home, &env, None).unwrap(), on_path);
     }
 }

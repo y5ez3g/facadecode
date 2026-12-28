@@ -42,8 +42,8 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 | Type | What the daemon does with it |
 | --- | --- |
 | `Connected`, `Recovery`, `KeeperReports` | The steps of a daemon's start. Each gives the next, so none can be left out or come too early |
-| `Runtime` | All that runs in one Facade home. Starts runs (`check_version`, `reserve_start`), learns whose run a relay's credential is of (`verify_credential`), hands over to a newer build (`pause_pastes`, `quiesce`) and ends (`busy`, `close`) |
-| `ProgramRequest`, `ResolvedProgram`, `CheckedProgram` | What a start or resume asks to run; what `ProgramRequest::resolve()` found for it, once: the command that starts the program, its words, environment and folder; and the same once its version was checked. `resolve()` refuses a program that cannot run there and words that a managed run cannot have |
+| `Runtime` | All that runs in one Facade home. Starts runs (`resolve`, `reserve_start`), learns whose run a relay's credential is of (`verify_credential`), hands over to a newer build (`pause_pastes`, `quiesce`) and ends (`busy`, `close`) |
+| `ProgramRequest`, `ResolvedProgram` | `ProgramRequest` describes what a start or resume asks to run. `ProgramRequest::command()` finds the program and returns the command to start it. It returns an error if the working folder is unavailable or the program is missing or cannot run. `Runtime::resolve()` takes that command and returns a `ResolvedProgram` containing the command, arguments, environment and working folder. It rejects arguments that managed runs cannot use and CLI versions that the driver does not support |
 | `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save, and `install` gives the `Installed`. A `Started` that is dropped is undone: the keeper stops the run |
 | `Installed` | An installed run that nobody can find yet. Gives its `Agent`, holds the place of its start prompt and, once it is listed, gives its `Events` |
 | `Agent` | One installed agent. Gives its `status()`; stops it; delivers messages, types and reads its screen; admits viewers and tools connections |
@@ -124,8 +124,9 @@ A run reports five events:
     and files. `environment_for_child()` gives a launch by the agent its CLI's environment without what the agent's own
     launch added. `Runtime::restore_environment(env)` takes that out of an environment that comes from a shell inside a
     run.
-  - `Runtime::check_version(ResolvedProgram, left) -> CheckedProgram` refuses a CLI version that its driver does not
-    support (START-68). `RunRequest` takes only a `CheckedProgram`, so no start or resume goes unchecked.
+  - `Runtime::resolve(ProgramRequest, command, left)` returns a `ResolvedProgram` containing the command, arguments,
+    environment and working folder, or an error. The driver rejects unsupported CLI versions (START-68). `RunRequest`
+    requires a `ResolvedProgram`, so every start and resume goes through this check.
   - `busy()` reports whether the runtime prevents an idle exit. `unreadable_record()` returns the ID of an agent
     whose run has ended but whose record this build cannot read. `writing_screens()` reports whether a screen write
     is in progress. `close()` waits for all screen writes to finish and all ended runs to be released.
@@ -148,7 +149,7 @@ A run reports five events:
     exit, `RunExit { run, exit, stopped, stopped_by }`.
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
-  - Before a start: `restore_environment(env)`, `environment_for_child(id)`, `check_version(..)`.
+  - Before a start: `restore_environment(env)`, `environment_for_child(id)`, `resolve(..)`.
   - A launch, in this order: `reserve_start() -> Reservation`; for a resume,
     `session_to_resume(id, &RunRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
     run is let go; `prepare(id, &RunRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;
@@ -217,16 +218,16 @@ The keeper connection, the run registry, and starts not yet registered.
 A run's command line, environment, folder, plugin, workspace configuration and session following.
 `runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `program.rs`, `session.rs`).
 
-- **Owns:** composing a run's command line from its profile (`facade_kernel::interface::launch::plan`) with a fresh credential for
-  the private relay and the managed instructions. `program.rs` finds the entry's program once for a launch, with what a
-  wrapper runs in its place (`facade_kernel::interface::direct_command`), and checks the CLI's version. Preparation starts
-  exactly that command. `session.rs` decides which session a resume continues, from the agent's record, the last run's
-  session file and the CLI's history (LIFE-24). Preparation builds the run's environment from the client's by the rule
-  of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders
-  `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity project plugins Facade
-  Framework 0.0.1 placed, their ownership records under `framework/plugin-claims/`, which its driver reads, and the
-  recovered runs using those plugins; the project entries shared by Devin, Grok Build and Kiro runs, and the runs using
-  each. It gives `runtime` the `Follower` that reads a run's session file.
+- **Owns:** composing a run's command line from its profile (`facade_kernel::interface::launch::plan`) with a fresh
+  credential for the private relay and the managed instructions. `program.rs` resolves the command for the CLI entry
+  once per launch. At the driver's request, `program.rs` can run a separate command to check the CLI's version. The
+  launch uses the command already chosen for the CLI. `session.rs` decides which session a resume continues, from the
+  agent's record, the last run's session file and the CLI's history (LIFE-24). Preparation builds the run's environment
+  from the client's by the rule of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns
+  private run folders `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity project
+  plugins Facade Framework 0.0.1 placed, their ownership records under `framework/plugin-claims/`, which its driver
+  reads, and the recovered runs using those plugins; the project entries shared by Devin, Grok Build and Kiro runs, and
+  the runs using each. It gives `runtime` the `Follower` that reads a run's session file.
 - **Keeps:** composing a run writes nothing. An agent has at most one run folder, and a folder name is never used again;
   a resume removes the earlier folders before it creates its own. Preparation places each Antigravity run's plugin in
   the run's private folder and passes its dedicated root to Antigravity, never writing the workspace; where the
@@ -270,8 +271,8 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
-- **Interface** (runs only): `ProgramRequest::resolve`, `Preparation::new(home, Arc<HeldPrograms>)`,
-  `restore_environment`, `creator_environment`, `check_version`, `session_to_resume`,
+- **Interface** (runs only): `ProgramRequest::command`, `Preparation::new(home, Arc<HeldPrograms>)`,
+  `restore_environment`, `creator_environment`, `resolve`, `session_to_resume`,
   `prepare(id, &RunRequest) -> Result<PreparedRun, ErrorBody>`,
   `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
   `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
