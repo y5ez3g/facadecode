@@ -123,6 +123,24 @@ pub fn make_private(path: &Path) -> io::Result<()> {
     std::fs::metadata(path).map(drop)
 }
 
+/// Rejects `path` unless `metadata` identifies a folder owned by the current user. The caller must
+/// read `metadata` without following a symbolic link at `path`.
+#[cfg(unix)]
+pub(crate) fn check_owned_folder(path: &Path, metadata: &Metadata) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let user = unsafe { libc::getuid() };
+    anyhow::ensure!(
+        metadata.is_dir() && metadata.uid() == user,
+        "Could not use {}. The path must point to a folder that belongs to your current user account.\n  \
+         Tip: Please check that this is a folder, not a file or symbolic link. If it belongs to another \
+         account, change its owner to the account running Facade Framework.",
+        path.display()
+    );
+    Ok(())
+}
+
 /// Whether two paths lead to one file or folder.
 pub fn same_path(first: &Path, second: &Path) -> bool {
     first == second
@@ -392,5 +410,27 @@ mod tests {
 
         assert!(write(&folder.join("missing/record"), "").is_err());
         assert!(!folder.join("missing").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_folder_this_user_owns_passes_the_owner_check() {
+        let folder = TestFolder::new("owned-folder");
+        let (link, file) = (folder.join("link"), folder.join("file"));
+        std::os::unix::fs::symlink(&*folder, &link).unwrap();
+        std::fs::write(&file, "").unwrap();
+        let check = |path: &Path| {
+            check_owned_folder(path, &std::fs::symlink_metadata(path).unwrap())
+                .map_err(|error| error.to_string())
+        };
+        check(&folder).unwrap();
+        for path in [&link, &file] {
+            let refusal = check(path).unwrap_err();
+            let start = format!("Could not use {}. The path must point", path.display());
+            assert!(refusal.starts_with(&start), "{refusal}");
+        }
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let root = unsafe { libc::getuid() } == 0;
+        assert_eq!(check(Path::new("/")).is_ok(), root, "root owns /");
     }
 }

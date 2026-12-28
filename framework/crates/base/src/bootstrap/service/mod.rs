@@ -43,8 +43,10 @@ use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg};
 
 use crate::model::process::{ProcessExit, ProcessIdentity};
+#[cfg(unix)]
+use crate::platform::files::check_owned_folder;
 use crate::platform::files::same_path;
-use crate::platform::process::{Presence, presence};
+use crate::platform::process::{Presence, exit_of, presence};
 #[cfg(unix)]
 use crate::platform::process::{birth, fork_lock, own_identity};
 use crate::platform::sockets::ClientSocket;
@@ -118,7 +120,8 @@ pub fn create_private_home() -> anyhow::Result<PathBuf> {
 #[cfg(unix)]
 fn make_private_home(home: &Path) -> anyhow::Result<PathBuf> {
     DirBuilder::new().recursive(true).mode(0o700).create(home)?;
-    refuse_unless_ours(&home.canonicalize()?)?;
+    let resolved = home.canonicalize()?;
+    check_owned_folder(&resolved, &std::fs::symlink_metadata(&resolved)?)?;
     let framework = home.join("framework");
     make_private_dir(&framework)?;
     make_private_dir(&framework.join("logs"))?;
@@ -133,23 +136,8 @@ fn make_private_dir(dir: &Path) -> anyhow::Result<()> {
     {
         return Err(err.into());
     }
-    refuse_unless_ours(dir)?;
+    check_owned_folder(dir, &std::fs::symlink_metadata(dir)?)?;
     std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
-    Ok(())
-}
-
-/// Refuses `dir` unless it is a folder of this user's.
-#[cfg(unix)]
-fn refuse_unless_ours(dir: &Path) -> anyhow::Result<()> {
-    let meta = std::fs::symlink_metadata(dir)?;
-    if !meta.is_dir() || meta.uid() != this_user() {
-        anyhow::bail!(
-            "Could not use {}. The path must point to a folder that belongs to your current user \
-             account.\n  Tip: Please check that this is a folder, not a file or symbolic link. If it \
-             belongs to another account, change its owner to the account running Facade Framework.",
-            dir.display()
-        );
-    }
     Ok(())
 }
 
@@ -756,28 +744,6 @@ impl ServiceProcess {
 impl std::os::windows::io::AsHandle for ServiceProcess {
     fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
         self.0.as_handle()
-    }
-}
-
-/// The exit `status` tells, at this moment: by its code, or on Unix by its signal.
-fn exit_of(status: std::process::ExitStatus) -> ProcessExit {
-    #[cfg(unix)]
-    let signal = {
-        use std::os::unix::process::ExitStatusExt;
-        status.signal().map(|number| {
-            nix::sys::signal::Signal::try_from(number).map_or_else(
-                |_| format!("signal {number}"),
-                |signal| signal.as_str().to_string(),
-            )
-        })
-    };
-    #[cfg(windows)]
-    let signal = None;
-    ProcessExit {
-        code: status.code(),
-        signal,
-        reason: None,
-        at: crate::model::time::iso_now(),
     }
 }
 

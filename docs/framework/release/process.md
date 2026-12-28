@@ -230,6 +230,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
 | `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
 | `framework/crates/base/src/platform/paths/mod.rs` | Errors locating the Facade home |
+| `framework/crates/base/src/platform/files/mod.rs` | Error if a path is not a folder the current user owns |
 | `framework/crates/base/src/bootstrap/install/` | Installation, version, upgrade and launcher errors |
 | `framework/crates/base/src/bootstrap/installer/` | Installation, version, upgrade and launcher errors |
 | `framework/crates/base/src/bootstrap/start/mod.rs` | Startup stage names and errors for the keeper and daemon |

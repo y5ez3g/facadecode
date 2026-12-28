@@ -85,15 +85,28 @@ pub fn peek_child_exit(pid: i32) -> Option<ProcessExit> {
     let status = unsafe { info.si_status() };
     match info.si_code {
         libc::CLD_EXITED => Some(exit_now(Some(status), None)),
-        libc::CLD_KILLED | libc::CLD_DUMPED => {
-            let name = match Signal::try_from(status) {
-                Ok(signal) => signal.as_str().to_string(),
-                Err(_) => format!("signal {status}"),
-            };
-            Some(exit_now(None, Some(name)))
-        }
+        libc::CLD_KILLED | libc::CLD_DUMPED => Some(exit_now(None, Some(signal_name(status)))),
         _ => None,
     }
+}
+
+/// Returns the standard Unix name for signal `number`, or `signal {number}` if the number is
+/// unknown.
+#[cfg(unix)]
+fn signal_name(number: i32) -> String {
+    Signal::try_from(number).map_or_else(
+        |_| format!("signal {number}"),
+        |signal| signal.as_str().to_string(),
+    )
+}
+
+/// The exit `status` tells, at this moment: by its code, or on Unix by its signal.
+pub(crate) fn exit_of(status: std::process::ExitStatus) -> ProcessExit {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(signal_name);
+    #[cfg(windows)]
+    let signal = None;
+    exit_now(status.code(), signal)
 }
 
 /// What `waitid` reports of child `pid` without waiting or reaping it; None where it reports
@@ -111,7 +124,6 @@ fn waited_unreaped(pid: i32) -> Option<libc::siginfo_t> {
 }
 
 /// An exit that happened now.
-#[cfg(unix)]
 fn exit_now(code: Option<i32>, signal: Option<String>) -> ProcessExit {
     let at = crate::model::time::iso_now();
     ProcessExit {

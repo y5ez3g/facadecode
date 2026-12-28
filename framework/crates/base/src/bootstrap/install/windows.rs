@@ -3,17 +3,14 @@
 //! place.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
+use std::io;
 use std::os::windows::fs::FileExt;
 use std::path::{Path, PathBuf};
 
-use super::{Bin, CONPTY_FOLDER, PROGRAMS};
+use super::{Bin, CHUNK_BYTES, CONPTY_FOLDER, PROGRAMS, same_contents, same_open_contents};
 
 /// The file in the programs' folder that names the build the launchers are copies of, alone.
 const CURRENT_BUILD: &str = "current-build";
-
-/// How much of a program is compared at a time.
-const CHUNK_BYTES: usize = 1 << 20;
 
 pub(super) fn check_conpty(source: &Path) -> anyhow::Result<()> {
     for name in ["conpty.dll", "OpenConsole.exe"] {
@@ -188,35 +185,6 @@ fn place_folder(source: &Path, target: &Path) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Whether `a` and `b` hold the same bytes; false where either cannot be read. Compares a chunk at
-/// a time and stops at the first difference, so a program is never read whole.
-fn same_contents(a: &Path, b: &Path) -> bool {
-    let (Ok(a), Ok(b)) = (File::open(a), File::open(b)) else {
-        return false;
-    };
-    same_open_contents(&a, &b)
-}
-
-fn same_open_contents(mut a: &File, mut b: &File) -> bool {
-    let size = |file: &File| file.metadata().map(|meta| meta.len()).ok();
-    match (size(a), size(b)) {
-        (Some(a), Some(b)) if a == b => {}
-        _ => return false,
-    }
-    let (mut ours, mut theirs) = (vec![0; CHUNK_BYTES], vec![0; CHUNK_BYTES]);
-    loop {
-        let read = match a.read(&mut ours) {
-            Ok(0) => return true,
-            Ok(read) => read,
-            Err(_) => return false,
-        };
-        let theirs = &mut theirs[..read];
-        if b.read_exact(theirs).is_err() || ours[..read] != *theirs {
-            return false;
-        }
-    }
 }
 
 /// Copies all of the open `file`, from its start whatever its position, into `to`, a new file.

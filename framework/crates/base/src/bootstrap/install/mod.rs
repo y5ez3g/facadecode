@@ -16,9 +16,7 @@ mod windows;
 
 use std::cmp::Ordering;
 use std::fs::File;
-use std::io;
-#[cfg(unix)]
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -30,6 +28,8 @@ use std::fs::{OpenOptions, Permissions};
 #[cfg(unix)]
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
+#[cfg(unix)]
+use crate::platform::files::check_owned_folder;
 use crate::platform::sockets::ClientSocket;
 
 #[cfg(windows)]
@@ -57,8 +57,7 @@ const CONPTY_FOLDER: &str = "conpty";
 /// to become the next one is not removed before it does.
 const NEW_BUILD_GRACE: Duration = Duration::from_secs(600);
 
-/// How much of a program is compared at a time.
-#[cfg(unix)]
+/// The maximum number of bytes to compare or copy at a time.
 const CHUNK_BYTES: usize = 1 << 20;
 
 /// Returns the path to this build's ConPTY package folder on Windows.
@@ -655,19 +654,9 @@ impl HeldPrograms {
 
 #[cfg(unix)]
 fn check_owned_directory(path: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
     let metadata = std::fs::symlink_metadata(path)
         .with_context(|| format!("could not inspect {}", path.display()))?;
-    // SAFETY: getuid reads this process's user ID.
-    ensure!(
-        metadata.is_dir() && metadata.uid() == unsafe { libc::getuid() },
-        "Could not use {}. The path must point to a folder that belongs to your current user account.\n  \
-         Tip: Please check that this is a folder, not a file or symbolic link. If it belongs to another \
-         account, change its owner to the account running Facade Framework.",
-        path.display()
-    );
-    Ok(())
+    check_owned_folder(path, &metadata)
 }
 
 /// Whether a test of a debug build asks for links in place of copies: copies of each test's
@@ -760,29 +749,32 @@ fn make_in_place(target: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> i
 
 /// Whether `a` and `b` hold the same bytes; false where either cannot be read. Compares a chunk at
 /// a time and stops at the first difference, so a program is never read whole.
-#[cfg(unix)]
 fn same_contents(a: &Path, b: &Path) -> bool {
     let (Ok(a), Ok(b)) = (File::open(a), File::open(b)) else {
         return false;
     };
+    same_open_contents(&a, &b)
+}
+
+/// Whether the two open files match. Checks their lengths, then compares bytes starting at each
+/// file's current position.
+fn same_open_contents(mut a: &File, mut b: &File) -> bool {
     let size = |file: &File| file.metadata().map(|meta| meta.len()).ok();
-    match (size(&a), size(&b)) {
+    match (size(a), size(b)) {
         (Some(a), Some(b)) if a == b => {}
         _ => return false,
     }
     let (mut ours, mut theirs) = (vec![0; CHUNK_BYTES], vec![0; CHUNK_BYTES]);
-    let mut offset = 0;
     loop {
-        let read = match a.read_at(&mut ours, offset) {
+        let read = match a.read(&mut ours) {
             Ok(0) => return true,
             Ok(read) => read,
             Err(_) => return false,
         };
         let theirs = &mut theirs[..read];
-        if b.read_exact_at(theirs, offset).is_err() || ours[..read] != *theirs {
+        if b.read_exact(theirs).is_err() || ours[..read] != *theirs {
             return false;
         }
-        offset += read as u64;
     }
 }
 

@@ -849,8 +849,8 @@
 						},
 						{
 							"to": ["base/bootstrap"],
-							"for": "Identify processes, explain why a service did not start in the user's desktop session and format timestamps.",
-							"names": ["model::machine", "model::process", "model::time"],
+							"for": "Identify processes and explain why a service did not start in the user's desktop session.",
+							"names": ["model::machine", "model::process"],
 							"promises": "The types represent shared data. Using them never starts a program or opens a file.",
 							"on_error": "These operations cannot fail."
 						},
