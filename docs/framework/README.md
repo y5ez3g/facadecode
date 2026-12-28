@@ -167,14 +167,24 @@ Use its prefix to find the document that defines it. Never reuse a released ID.
 
 ## Writing these documents
 
-Each document has two halves under fixed headings, so a reader can jump to either:
+[Who reads what](../README.md#who-reads-what) says which pages are for people and which are for agents. The pages for
+agents share one form.
 
-- **Guide**, for people: a summary, a diagram, the rules in plain words with their IDs, tables, scenarios, the
-  reasons that are not obvious, and what is deliberately not done.
-- **Reference**, for AI agents: each rule in EARS form with RFC 2119 words, its implementation as a file and symbol
-  (never a line number), its test and its status; then invariants, a change guide, pitfalls and open questions.
+State each fact once. Use the sections below in this order, and leave out those that a page does not need.
 
-Island pages put what the island owns, its boundaries and who it talks to in the Guide, and its interfaces,
-invariants, change guide and pitfalls in the Reference. Quality pages put strategy and standards in the Guide, and
-commands, where tests live and how to add one in the Reference. A document stays under 800 lines; a longer one is
-split by topic, as the daemon pages are.
+| Section | What it holds |
+| --- | --- |
+| Opening | State what the page covers, then say when to read it. Begin the second paragraph with “Read this page before you …”. |
+| Rules | One table with the columns ID, Rule, Implementation, Test and Status. A rule is one row in EARS form, with MUST, MUST NOT or MAY. Implementation and Test name a file and a symbol, never a line number. Use `none` in the Test column if no test checks the rule. |
+| Details | List additional facts by rule ID, such as limits and exceptions. Give the reason for a decision in one sentence. |
+| Examples | For each rule that needs judgment, give one row with the columns Passes, Fails and Ask the owner. Name a file and a function in each example. |
+| Tables and formats | What the rules refer to: states, fields, file formats and generated parts. |
+| Not done | Deliberate omissions and known limitations. |
+| Invariants | Conditions that must remain true and that no rule states. |
+| Change guide | What has to change together, and which tests to run. |
+
+A page about an island has What it owns, Boundaries, Interface and How it works in place of the rules. A page under
+`quality/` says what is checked or measured, how to run it and how to add to it.
+
+Keep the ID of a retired rule, because code and commits may still cite it. Start its list item or table row with the ID,
+followed by “Retired”.
