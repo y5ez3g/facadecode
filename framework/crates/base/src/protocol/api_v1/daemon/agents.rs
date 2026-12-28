@@ -11,10 +11,10 @@ use super::super::frame::{
 };
 use super::{
     AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
-    Delivery, InputInfo, MachineQuery, OutsideDesktop, ProcessState, PromptOutcome, Said,
-    StateDetail, ToolsReason, ToolsState,
+    Delivery, InputInfo, MachineQuery, OutsideDesktop, PromptOutcome, Said, StateDetail,
+    ToolsReason, ToolsState,
 };
-use crate::model::process::ProcessExit;
+use crate::model::process::{ProcessExit, ProcessState};
 use crate::protocol::key_input::{Key, paste_bytes};
 
 pub type Environment = BTreeMap<String, String>;

@@ -19,17 +19,17 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::daemon::{
     AgentInfo, AgentInspect, AgentRef, AgentTarget, AgentTargetArgs, AttachArgs, AttachResizeArgs,
-    AttachShellTopic, MachineQuery, ProcessState, ScreenChange, ScreenSnapshot, attach_resize_line,
+    AttachShellTopic, MachineQuery, ScreenChange, ScreenSnapshot, attach_resize_line,
     raw_input_line,
 };
 use facade_base::api_v1::daemon_client::{
-    Cut, DaemonClient, takeover_timeout, transient_transport,
+    CutOffError, DaemonClient, takeover_timeout, transient_transport,
 };
 use facade_base::api_v1::{ErrorBody, Size};
 use facade_base::console::{
     ConsoleRead, ConsoleReader, ConsoleSignal, ConsoleSignals, PointerAction, VtModes,
 };
-use facade_base::process::{ProcessExit, signal_number};
+use facade_base::process::{ProcessExit, ProcessState, signal_number};
 use facade_base::sockets::{ClientSocket, allow_timeout_on_hangup, clear_client_timeouts};
 use facade_base::{base64, clipboard, console, system, test_points};
 use facade_screen::{ParsedOutput, Screen, SelectionView};
@@ -360,7 +360,7 @@ fn opening_error(address: &str, error: anyhow::Error) -> anyhow::Error {
             .and_then(|details| details.get("unanswered"))
             .and_then(serde_json::Value::as_array)
             .is_none_or(Vec::is_empty);
-    if unavailable_address || error.is::<Cut>() {
+    if unavailable_address || error.is::<CutOffError>() {
         let address = single_line(address);
         return anyhow::anyhow!(lost_connection(
             &address,
@@ -704,14 +704,14 @@ fn reconnect_screen(
     }
     let why = last_failure
         .as_ref()
-        .filter(|error| !error.is::<Cut>())
+        .filter(|error| !error.is::<CutOffError>())
         .map_or_else(|| RECONNECT_TIMED_OUT.into(), connection_reason);
     Err(AttachEnd::Unreachable(why))
 }
 
 /// A local transport failure must not replace the current diagnostic from the remote machine.
 fn keep_reconnect_failure(last: &mut Option<anyhow::Error>, failure: anyhow::Error) {
-    if !failure.is::<Cut>()
+    if !failure.is::<CutOffError>()
         && (last.as_ref().and_then(machine_connection_reason).is_none()
             || machine_connection_reason(&failure).is_some())
     {
@@ -757,7 +757,7 @@ fn retryable_watch(error: &anyhow::Error) -> bool {
     matches!(
         watch_reason(error),
         Some("unavailable" | "upgrading" | "ssh_interaction_required")
-    ) || error.is::<Cut>()
+    ) || error.is::<CutOffError>()
         || error
             .downcast_ref::<std::io::Error>()
             .is_some_and(transient_transport)

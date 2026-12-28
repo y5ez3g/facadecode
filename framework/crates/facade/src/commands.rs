@@ -10,12 +10,12 @@ use facade_base::api_v1::daemon::{
     AgentInfo, AgentInspect, AgentList, AgentListArgs, AgentListEntry, AgentRename, AgentResume,
     AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentTarget, AgentTargetArgs, AgentType,
     AgentTypeArgs, BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep,
-    InspectResult, MachineList, MachineQuery, MachineState, ProcessState, QueryStatus, RenameArgs,
-    ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs,
-    SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance,
-    StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
+    InspectResult, MachineList, MachineQuery, MachineState, QueryStatus, RenameArgs, ResumeArgs,
+    ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs, SendWait,
+    SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance, StopAcceptedItem,
+    StopArgs, StopSelection, TerminalInput,
 };
-use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
+use facade_base::api_v1::daemon_client::{CutOffError, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
 use facade_base::model::terminal::{InputState, display_line, plain};
@@ -23,6 +23,7 @@ use facade_base::model::{
     agent::{AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentKind},
     machine::{MachineIdentity, OutsideDesktop},
 };
+use facade_base::process::ProcessState;
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
@@ -522,7 +523,7 @@ pub(crate) fn send(
         let time_left_ms = until.saturating_duration_since(Instant::now()).as_millis() as u64;
         if time_left_ms == 0 {
             if replaying {
-                break Err(Cut.into());
+                break Err(CutOffError.into());
             }
             anyhow::bail!("The delivery deadline passed before the message was sent.");
         }
@@ -539,7 +540,7 @@ pub(crate) fn send(
             Err(error)
                 if !replaying
                     && matches!(wait_for, SendWait::Inbox | SendWait::Delivery)
-                    && error.is::<Cut>()
+                    && error.is::<CutOffError>()
                     && client.closing.is_some() =>
             {
                 replaying = true;
@@ -548,7 +549,7 @@ pub(crate) fn send(
         }
         if let Err(error) = client.reconnect_until(until) {
             if replaying {
-                break Err(Cut.into());
+                break Err(CutOffError.into());
             }
             return Err(error.context(
                 "Could not reconnect after Facade Framework refused the send request during an \

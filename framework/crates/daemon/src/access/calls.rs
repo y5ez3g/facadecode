@@ -1038,7 +1038,7 @@ async fn read_screen_of(
         reference: api::wire_ref(&info.reference()),
         address,
         name: Some(info.name),
-        process: info.process.into(),
+        process: info.process,
         observed_at,
         buffer: if screen.alternate {
             ScreenBuffer::Alternate

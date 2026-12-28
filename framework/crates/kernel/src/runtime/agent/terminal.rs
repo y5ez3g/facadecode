@@ -6,7 +6,7 @@ use std::io;
 use std::sync::OnceLock;
 use std::task::Poll;
 
-use facade_base::terminal::{PtyIo, PtyMaster, WriteCheck};
+use facade_base::terminal::{PtyIo, PtyMaster, WriteCheck, WriteObservation};
 use tokio::time::Instant;
 
 /// The most bytes one read takes from the terminal.
@@ -325,7 +325,8 @@ impl Terminal {
             issued: &issued,
         };
         let write = async {
-            let mut write = std::pin::pin!(master.write_checked(head, check));
+            let observation = Some(WriteObservation::Checked(check));
+            let mut write = std::pin::pin!(master.write(head, observation));
             poll_fn(|cx| match write.as_mut().poll(cx) {
                 Poll::Ready(result) => Poll::Ready(DeliveryEvent::Written(result)),
                 Poll::Pending if issued.get().is_some() => Poll::Ready(DeliveryEvent::Issued),
@@ -502,21 +503,23 @@ impl Terminal {
                 .output_boundaries()
                 .any(|boundary| boundary.in_write(self.sent, end));
             let started = OnceLock::new();
+            let observation = if part {
+                Some(WriteObservation::Checked(WriteCheck {
+                    // MSG-38. Later output alone must not delay this part of the paste.
+                    defer_for_output: self
+                        .tail_read_through
+                        .is_none_or(|through| through > self.output_read),
+                    deadline: self.permit.map(Instant::into_std),
+                    issued: &started,
+                }))
+            } else {
+                watch.then_some(WriteObservation::Prefix(&started))
+            };
             let write = async {
                 let mut writing = std::pin::pin!(async {
-                    if !part {
-                        return master.write(head, watch.then_some(&started)).await;
-                    }
-                    let check = WriteCheck {
-                        // MSG-38. Later output alone must not delay this part of the paste.
-                        defer_for_output: self
-                            .tail_read_through
-                            .is_none_or(|through| through > self.output_read),
-                        deadline: self.permit.map(Instant::into_std),
-                        issued: &started,
-                    };
-                    match master.write_checked(head, check).await? {
+                    match master.write(head, observation).await? {
                         Some(n) => Ok(n),
+                        // The check deferred this part of the paste. Wait for more CLI output.
                         None => pending().await,
                     }
                 });

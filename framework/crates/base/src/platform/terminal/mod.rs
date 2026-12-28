@@ -114,9 +114,14 @@ pub struct WriteCheck<'a> {
     pub deadline: Option<std::time::Instant>,
 }
 
+/// How a write records the amount of unread output and whether a check can defer the write.
 #[derive(Clone, Copy)]
-enum WriteObservation<'a> {
+pub enum WriteObservation<'a> {
+    /// Records the number of unread output bytes when the write starts, or `None` if the count is
+    /// unknown. Never defers the write.
     Prefix(&'a OnceLock<Option<usize>>),
+    /// Defers the write unless the check passes. When the write starts, records the same count as
+    /// `Prefix`.
     Checked(WriteCheck<'a>),
 }
 
@@ -176,28 +181,16 @@ impl PtyIo {
     /// Writes `bytes`, and returns how many the terminal took, counted once they are in it.
     /// Cancel-safe: a write under way stays under way; the next `write` returns its count and
     /// writes nothing else, so the caller passes the same bytes again until a write returns.
-    /// Fills `before` at the issue of a new write with the readable output prefix, if it can
-    /// be sampled. Collecting the result of a write under way does not fill it again.
+    /// `observation` applies only when issuing a new write. Collecting the result of a write in
+    /// progress does not repeat the check or record the count again. Only
+    /// [`WriteObservation::Checked`] can defer a write. In that case, `write` returns `Ok(None)`
+    /// without writing any bytes.
     pub async fn write(
         &self,
         bytes: &[u8],
-        before: Option<&OnceLock<Option<usize>>>,
-    ) -> io::Result<usize> {
-        self.io
-            .write(bytes, before.map(WriteObservation::Prefix))
-            .await
-            .map(|result| result.expect("an unchecked write is never deferred"))
-    }
-
-    /// Checks just before issuing a new write. None means no write was attempted.
-    pub async fn write_checked(
-        &self,
-        bytes: &[u8],
-        check: WriteCheck<'_>,
+        observation: Option<WriteObservation<'_>>,
     ) -> io::Result<Option<usize>> {
-        self.io
-            .write(bytes, Some(WriteObservation::Checked(check)))
-            .await
+        self.io.write(bytes, observation).await
     }
 
     /// Sets the terminal's size at once: Unix `TIOCSWINSZ`; Windows the resize packet on its copy

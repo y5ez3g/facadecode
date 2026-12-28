@@ -10,27 +10,8 @@ use super::{
     AgentRef, AgentTarget, AgentType, AgentTypeArgs, AttachResize, CallParams, ScreenBuffer,
     TerminalInput, methods,
 };
-use crate::model::process::ProcessExit;
+use crate::model::process::{ProcessExit, ProcessState};
 use crate::protocol::api_v1::Operation;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ProcessState {
-    Running,
-    Ended,
-    #[serde(other)]
-    Unknown,
-}
-
-impl From<crate::model::process::ProcessState> for ProcessState {
-    fn from(state: crate::model::process::ProcessState) -> Self {
-        match state {
-            crate::model::process::ProcessState::Running => Self::Running,
-            crate::model::process::ProcessState::Ended => Self::Ended,
-            crate::model::process::ProcessState::Unknown => Self::Unknown,
-        }
-    }
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

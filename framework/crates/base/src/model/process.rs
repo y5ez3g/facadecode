@@ -4,15 +4,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The reported process state of an agent.
+// The reported state of an agent's process. `Unknown` covers states this build does not recognize.
+// Doc comments here would change the published protocol files.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProcessState {
     Running,
     Ended,
-    /// A process state this build does not recognize. The daemon never sends it.
     #[serde(other)]
-    #[schemars(skip)]
     Unknown,
 }
 

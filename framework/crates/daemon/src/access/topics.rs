@@ -341,9 +341,9 @@ impl Access {
             exit_status: drawn.exit.as_ref().and_then(shell_exit_status),
             exit: drawn.exit,
             process: Some(if ended {
-                wire::ProcessState::Ended
+                ProcessState::Ended
             } else {
-                drawn.process.into()
+                drawn.process
             }),
             working: drawn.working,
             narrow_selector: drawn.narrow_selector,
@@ -456,7 +456,7 @@ impl Access {
         }
         snapshot.address = address;
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
-        let ended = snapshot.process == Some(wire::ProcessState::Ended) || snapshot.exit.is_some();
+        let ended = snapshot.process == Some(ProcessState::Ended) || snapshot.exit.is_some();
         let watch = Watch {
             snapshot: api::value_of(snapshot),
             changes: sent,

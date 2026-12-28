@@ -12,6 +12,7 @@ use facade_base::api_v1::{
     },
 };
 use facade_base::model::error::Reason;
+use facade_base::process::ProcessState;
 use tokio::task::AbortHandle;
 
 use crate::network::Network;
@@ -62,7 +63,7 @@ impl Network {
             .0
             .values()
             .flat_map(|source| source.agents.values())
-            .filter(|agent| agent.process == wire::ProcessState::Running)
+            .filter(|agent| agent.process == ProcessState::Running)
             .map(|agent| agent.name.clone())
             .collect()
     }

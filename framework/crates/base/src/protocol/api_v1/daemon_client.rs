@@ -35,9 +35,9 @@ pub fn takeover_timeout() -> Duration {
 
 /// A call the daemon's end cut off before its answer: what it did is not known.
 #[derive(Debug)]
-pub struct Cut;
+pub struct CutOffError;
 
-impl std::fmt::Display for Cut {
+impl std::fmt::Display for CutOffError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
             "The service disconnected before responding. The result is unknown.\n  \
@@ -47,7 +47,7 @@ impl std::fmt::Display for Cut {
     }
 }
 
-impl std::error::Error for Cut {}
+impl std::error::Error for CutOffError {}
 
 /// A local connection that completed the daemon API v1 hello.
 pub struct DaemonClient {
@@ -236,7 +236,7 @@ impl DaemonClient {
                 .is_some_and(|id| !id.is_empty())
             && self.origin.is_some()
             && self.closing.is_some();
-        if !(repeats && matches!(&result, Err(error) if error.is::<Cut>())) {
+        if !(repeats && matches!(&result, Err(error) if error.is::<CutOffError>())) {
             return result;
         }
         self.connect_again()?;
@@ -445,7 +445,7 @@ impl DaemonClient {
                 Err(error) if until.is_some() && error.kind() == ErrorKind::TimedOut => {
                     return Err(error.into());
                 }
-                Ok(None) | Err(_) => return Err(Cut.into()),
+                Ok(None) | Err(_) => return Err(CutOffError.into()),
             }
         }
     }

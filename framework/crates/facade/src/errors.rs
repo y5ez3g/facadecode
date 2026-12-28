@@ -16,7 +16,7 @@ use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
     AgentLabel, MachineQuery, MachineState, MessageRef, QueryStatus, SendResult, SendWait,
 };
-use facade_base::api_v1::daemon_client::Cut;
+use facade_base::api_v1::daemon_client::CutOffError;
 use facade_base::model::error::ProgramNotOnPath;
 use facade_base::model::machine::{ExecutionOutcome, Unreached};
 use facade_base::model::message::{
@@ -944,7 +944,7 @@ pub(crate) fn send_failed(
                     && detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
                     && detail::<MessageRef>(body, "message_ref").is_none()
             }
-            None => error.is::<Cut>() || local_timeout,
+            None => error.is::<CutOffError>() || local_timeout,
         };
         if receipt_unknown {
             let target = single_line(input);

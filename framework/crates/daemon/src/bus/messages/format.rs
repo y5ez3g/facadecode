@@ -84,11 +84,7 @@ pub(in crate::bus) fn stored_message(message: wire::Message) -> Message {
                 cwd: agent.cwd,
                 machine_id: agent.reference.machine_id.clone(),
                 pid: agent.pid,
-                process: match agent.process {
-                    wire::ProcessState::Running => ProcessState::Running,
-                    wire::ProcessState::Ended => ProcessState::Ended,
-                    wire::ProcessState::Unknown => ProcessState::Unknown,
-                },
+                process: agent.process,
                 cols: agent.size.map(|size| size.cols),
                 rows: agent.size.map(|size| size.rows),
                 created_at: agent.created_at,

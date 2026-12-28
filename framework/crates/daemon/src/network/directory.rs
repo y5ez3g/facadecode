@@ -792,7 +792,7 @@ impl Network {
             cli: info.cli,
             cwd: info.cwd,
             pid: info.pid,
-            process: info.process.into(),
+            process: info.process,
             size: info
                 .cols
                 .zip(info.rows)

@@ -18,6 +18,7 @@ use facade_base::model::agent::AgentRef;
 use facade_base::model::agent::AgentState;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::process::ProcessState;
 
 use crate::records::trimmed;
 
@@ -123,7 +124,7 @@ impl LookupCandidate {
     /// DAPI-11: among a name's matches, a running agent wins. A run whose stop was accepted counts
     /// as ended, so the answer stays the same once it ends (LIFE-4).
     fn running(&self) -> bool {
-        self.info.process == wire::ProcessState::Running && !self.stop_pending
+        self.info.process == ProcessState::Running && !self.stop_pending
     }
 
     pub(crate) fn label(&self) -> AgentLabel {
@@ -172,7 +173,7 @@ impl OperationTarget {
                 allow_ended: false, ..
             }
             | Stop
-                if info.process == wire::ProcessState::Ended =>
+                if info.process == ProcessState::Ended =>
             {
                 Some((Reason::Ended, "has ended"))
             }
@@ -185,7 +186,7 @@ impl OperationTarget {
                 "is a custom program and cannot be resumed",
             )),
             Resume
-                if info.process == wire::ProcessState::Ended
+                if info.process == ProcessState::Ended
                     && info.session.is_none()
                     && !candidate.renews =>
             {
