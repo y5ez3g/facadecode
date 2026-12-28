@@ -56,9 +56,8 @@ fn says_nothing(reason: &Option<EndReason>) -> bool {
 /// exit code zero.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProcessExit {
-    /// The exit code, if the CLI exited normally and its status is known. On Windows every exit
-    /// has one: the process's 32-bit exit code carried as an `i32`, so that 0xC000013A is
-    /// -1073741510.
+    /// The exit code, if the CLI exited normally and its status is known. On Windows, it is the
+    /// process's 32-bit exit code carried as an `i32`, so that 0xC000013A is -1073741510.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<i32>,
     /// The terminating signal name, such as `SIGKILL`. Signal numbers vary by system. Never on
