@@ -29,9 +29,8 @@ use super::{
 };
 
 use crate::arguments::SshTarget;
+use crate::daemon_client::{connect_or_start, connect_or_start_for_ssh};
 use crate::output::{println_or_end, single_line};
-
-type Connect<'a> = dyn Fn() -> anyhow::Result<DaemonClient> + 'a;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Greeting {
@@ -288,8 +287,8 @@ fn different_machine(id: &str, local: &Greeting) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn serve(connect: &Connect<'_>) -> anyhow::Result<()> {
-    let mut daemon = connect()?;
+pub(super) fn serve() -> anyhow::Result<()> {
+    let mut daemon = connect_or_start_for_ssh()?;
     let greeting = Greeting::local(&mut daemon)?;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -307,7 +306,7 @@ pub(super) fn serve(connect: &Connect<'_>) -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         while let Some(request) = read_frame::<Request>(&mut input)? {
             let reply = state
-                .handle(request, &mut daemon, connect)
+                .handle(request, &mut daemon)
                 .unwrap_or_else(|error| Reply::Error {
                     detail: format!("{error:#}"),
                 });
@@ -339,12 +338,7 @@ struct AdminState {
 }
 
 impl AdminState {
-    fn handle(
-        &mut self,
-        request: Request,
-        daemon: &mut DaemonClient,
-        connect: &Connect<'_>,
-    ) -> anyhow::Result<Reply> {
+    fn handle(&mut self, request: Request, daemon: &mut DaemonClient) -> anyhow::Result<Reply> {
         ensure!(
             request.expected_machine_id == self.local.machine_id,
             "Unexpected Facade Framework machine ID"
@@ -382,7 +376,7 @@ impl AdminState {
                     "A return connection is already pending"
                 );
                 let (reply, pending) =
-                    prepare_return(&self.local, connect, machine_id, &account, home, &host_keys);
+                    prepare_return(&self.local, machine_id, &account, home, &host_keys);
                 self.return_attempt = pending;
                 Ok(reply)
             }
@@ -391,7 +385,7 @@ impl AdminState {
                     .return_attempt
                     .take()
                     .context("No return connection is pending")?;
-                Ok(attempt.save(connect))
+                Ok(attempt.save())
             }
             Operation::AbortReturn => Ok(Reply::ReturnAborted {
                 trust: rollback_trust(self.return_attempt.take().and_then(|attempt| attempt.trust)),
@@ -441,7 +435,6 @@ struct ReturnAttempt {
 
 fn prepare_return(
     local: &Greeting,
-    connect: &Connect<'_>,
     machine_id: String,
     account: &str,
     home: String,
@@ -471,7 +464,7 @@ fn prepare_return(
         Ok(result) => result,
         Err(error) => return (return_failure(error, None), None),
     };
-    match attempt.try_batch(connect, address, host_keys) {
+    match attempt.try_batch(address, host_keys) {
         Ok(Some(public_key)) => (
             Reply::ReturnKey {
                 destination: attempt.destination.clone(),
@@ -492,11 +485,10 @@ fn prepare_return(
 impl ReturnAttempt {
     fn try_batch(
         &mut self,
-        connect: &Connect<'_>,
         address: IpAddr,
         host_keys: &[String],
     ) -> anyhow::Result<Option<String>> {
-        let daemon = connect()?;
+        let daemon = connect_or_start_for_ssh()?;
         let return_args = std::mem::take(&mut self.target.ssh_args);
         self.target.ssh_args = ssh::trusted_login_args(&return_args, None)?;
         let words = ssh::ssh_login_args(
@@ -546,9 +538,9 @@ impl ReturnAttempt {
         }
     }
 
-    fn save(self, connect: &Connect<'_>) -> Reply {
+    fn save(self) -> Reply {
         let result = (|| {
-            let daemon = connect()?;
+            let daemon = connect_or_start_for_ssh()?;
             let identity = self
                 .identity
                 .as_ref()
@@ -671,21 +663,17 @@ struct Forward {
     admin: Option<AdminClient>,
 }
 
-pub(super) fn link(
-    mut target: SshTarget,
-    bidirectional: bool,
-    connect: &Connect<'_>,
-) -> anyhow::Result<i32> {
+pub(super) fn link(mut target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
     target.identify_login();
     let destination = ssh_destination(&target)?;
     let forward =
-        save_forward(&target, connect).map_err(|error| target.explain_unidentified_login(error))?;
+        save_forward(&target).map_err(|error| target.explain_unidentified_login(error))?;
     let remote_name = display_name(&forward.connected.machine.name);
     let returned = bidirectional.then(|| {
         if forward.authorization_failure.is_some() {
             return ReturnReceipt::Failed(format!("Could not set up the return connection from {remote_name} because forward authorization is unconfirmed."));
         }
-        match enroll_return(&target, &forward.connected.machine.machine_id, forward.admin, connect) {
+        match enroll_return(&target, &forward.connected.machine.machine_id, forward.admin) {
             Ok(receipt) => receipt,
             Err(error) => ReturnReceipt::Failed(format!(
                 "Could not set up the return connection from {remote_name}: {error:#}"
@@ -706,8 +694,8 @@ pub(super) fn link(
     Ok(0)
 }
 
-fn save_forward(target: &SshTarget, connect: &Connect<'_>) -> anyhow::Result<Forward> {
-    let mut daemon = connect()?;
+fn save_forward(target: &SshTarget) -> anyhow::Result<Forward> {
+    let mut daemon = connect_or_start()?;
     let challenge = match batch_serve(target) {
         Ok(session) => return ordinary_forward(target, daemon, session),
         Err(error) => match error.downcast_ref::<LoginChallenge>() {
@@ -819,7 +807,6 @@ fn enroll_return(
     target: &SshTarget,
     expected_id: &str,
     admin: Option<AdminClient>,
-    connect: &Connect<'_>,
 ) -> anyhow::Result<ReturnReceipt> {
     let mut admin = match admin {
         Some(admin) => admin,
@@ -831,7 +818,7 @@ fn enroll_return(
         )?,
     };
     admin.confirm(expected_id)?;
-    let local = Greeting::local(&mut connect()?)?;
+    let local = Greeting::local(&mut connect_or_start()?)?;
     let remote_name = display_name(&admin.machine.name);
     let local_name = display_name(&local.name);
     let source = admin

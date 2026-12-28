@@ -43,9 +43,19 @@
 						{
 							"to": ["facade/attach"],
 							"for": "Reconnect an attached terminal to the daemon after the connection closes.",
-							"names": ["daemon_client::ConnectFailure", "daemon_client::Reconnect"],
-							"promises": "A function of type `Reconnect` makes one attempt per call. The attempt ends by the caller's deadline. The function checks for cancellation only between operations. If the caller cancels during an operation, the attempt can continue until the deadline.",
+							"names": ["daemon_client::ConnectFailure", "daemon_client::reconnect"],
+							"promises": "`reconnect` makes one attempt per call. The attempt ends by the caller's deadline. The function checks for cancellation only between operations. If the caller cancels during an operation, the attempt can continue until the deadline.",
 							"on_error": "`ConnectFailure` distinguishes timeouts from permanent failures and cancellations. The caller can retry after a timeout."
+						},
+						{
+							"to": ["facade/machine"],
+							"for": "Connect to the local daemon and select the Facade home specified by the SSH connection.",
+							"names": [
+								"daemon_client::connect_or_start", "daemon_client::connect_or_start_for_ssh",
+								"daemon_client::machine_socket", "daemon_client::select_home"
+							],
+							"promises": "`connect_or_start` and `connect_or_start_for_ssh` start Facade Framework if it is not running. `machine_socket` starts it only at the caller's request. `connect_or_start` writes warnings to standard error. `connect_or_start_for_ssh` does not, because the remote machine reads that stream. `select_home` changes the Facade home for the rest of the process. Call it before starting any threads.",
+							"on_error": "If Facade Framework is not running and the caller did not ask to start it, `machine_socket` returns `None`. In all other cases, a failed connection attempt returns an error."
 						}
 					]
 				},
@@ -76,7 +86,7 @@
 				"machine": {
 					"does": "Runs `facade machine` commands and connects machines over SSH.",
 					"never": "Stores the machine list or decides how to reach the local daemon.",
-					"uses": ["base"]
+					"uses": ["facade/daemon_client", "base"]
 				},
 				"upgrade": {
 					"does": "Runs the installer for a newer release and reports the result.",

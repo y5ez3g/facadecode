@@ -56,17 +56,18 @@ impl From<ConnectFailure> for anyhow::Error {
     }
 }
 
-/// One attempt to reach the daemon again, as [`reconnect`] makes it: the attachment's overall
-/// deadline, whether the caller has cancelled, and a look at each connection before hello.
-pub(crate) type Reconnect = dyn Fn(
-    Instant,
-    &dyn Fn() -> bool,
-    &mut dyn FnMut(&ClientSocket) -> bool,
-) -> Result<DaemonClient, ConnectFailure>;
-
 /// Wraps an error that another attempt would only repeat.
 fn permanent(error: impl Into<anyhow::Error>) -> ConnectFailure {
     ConnectFailure::Permanent(error.into())
+}
+
+/// Works in `home`, where given, for the rest of the process.
+pub(super) fn select_home(home: Option<PathBuf>) {
+    if let Some(home) = home {
+        // SAFETY: startup and the hidden SSH commands select the home before starting threads.
+        // The services they start inherit the selected home.
+        unsafe { std::env::set_var("FACADE_HOME", home) };
+    }
 }
 
 /// Connects to the daemon within one attempt, starting Facade Framework where nothing answers.
@@ -185,7 +186,9 @@ impl std::fmt::Display for Unstarted {
 
 impl std::error::Error for Unstarted {}
 
-/// Reconnects an attached terminal. Detaching can close any socket that has not finished hello.
+/// Makes one attempt, by `deadline`, to reconnect an attached terminal. Detaching can close any
+/// socket that has not finished hello: `cancelled` says whether the caller has cancelled, and
+/// `opening` sees each connection before its hello.
 pub(super) fn reconnect(
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,

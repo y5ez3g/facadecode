@@ -26,7 +26,7 @@ use facade_base::api_v1::daemon_client::DaemonClient;
 
 use arguments::{Command, MachineAction, ParseError, StartOptions, Target};
 use attach::{LaunchConsole, Opening, Shown};
-use daemon_client::{connect_or_start, reconnect};
+use daemon_client::{connect_or_start, select_home};
 use output::{print_or_end, println_or_end};
 
 /// Measurement builds count allocations; see `facade_base::perf`.
@@ -232,7 +232,7 @@ fn show(
     terminal: LaunchConsole,
 ) -> anyhow::Result<i32> {
     match shown {
-        Some(shown) => attach::attach(client, shown, Some(terminal), &reconnect),
+        Some(shown) => attach::run(client, shown, Some(terminal)),
         None => Ok(0),
     }
 }
@@ -264,14 +264,6 @@ fn scope(local: bool, machine: Option<String>) -> Scope {
         Some(machine) => Scope::Machine { machine },
         None if local => Scope::Local,
         None => Scope::Reachable,
-    }
-}
-
-fn select_home(home: Option<PathBuf>) {
-    if let Some(home) = home {
-        // SAFETY: startup and the hidden SSH commands select the home before starting threads.
-        // The services they start inherit the selected home.
-        unsafe { std::env::set_var("FACADE_HOME", home) };
     }
 }
 
@@ -323,18 +315,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
             facade_base::install::check_this_build()?;
             facade_daemon::serve(machine::remove_over_ssh).map(|()| 0)
         }
-        Command::Machine { action } => {
-            let connect: fn() -> anyhow::Result<DaemonClient> = match &action {
-                MachineAction::SshAdmin { .. } => daemon_client::connect_or_start_for_ssh,
-                _ => connect_or_start,
-            };
-            machine::run(
-                action,
-                &connect,
-                &daemon_client::machine_socket,
-                &select_home,
-            )
-        }
+        Command::Machine { action } => machine::run(action),
         Command::Start { options, .. } if options.cli_and_args.is_empty() => {
             Ok(missing_cli(options))
         }
@@ -375,7 +356,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
                 target: AgentTarget::Selector(agent),
                 opening: Opening::Attached,
             };
-            attach::attach(connect_or_start()?, shown, None, &reconnect)
+            attach::run(connect_or_start()?, shown, None)
         }
         Command::List { local, machine } => {
             commands::list(&mut connect_or_start()?, scope(local, machine)).map(done)

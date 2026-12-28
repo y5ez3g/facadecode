@@ -32,6 +32,7 @@ use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, Ss
 use serde::Deserialize;
 
 use crate::arguments::{MachineAction, ServeArgs, SshTarget};
+use crate::daemon_client::{connect_or_start, machine_socket, select_home};
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
 use crate::output::{println_or_end, single_line};
 
@@ -86,13 +87,8 @@ fn decode_home(hex: Option<String>, home: Option<PathBuf>) -> anyhow::Result<Opt
     Ok(home)
 }
 
-/// Runs the machine command with the local connection it needs.
-pub(crate) fn run(
-    action: MachineAction,
-    connect: &dyn Fn() -> anyhow::Result<DaemonClient>,
-    serve_socket: &dyn Fn(bool) -> anyhow::Result<Option<ClientSocket>>,
-    select_home: &dyn Fn(Option<PathBuf>),
-) -> anyhow::Result<i32> {
+/// Runs the machine command. It connects to the daemon only in the branches that need it.
+pub(crate) fn run(action: MachineAction) -> anyhow::Result<i32> {
     match action {
         MachineAction::Add {
             target,
@@ -101,10 +97,8 @@ pub(crate) fn run(
         MachineAction::Link {
             target,
             bidirectional,
-        } => return admin::link(target, bidirectional, connect).or_else(interrupted_exit),
-        MachineAction::Connect(target) => {
-            return foreground(target, connect).or_else(interrupted_exit);
-        }
+        } => return admin::link(target, bidirectional).or_else(interrupted_exit),
+        MachineAction::Connect(target) => return foreground(target).or_else(interrupted_exit),
         // SEC-47: this one edit and nothing else, with no daemon.
         MachineAction::AuthorizedKeys { edit, ask } => {
             let edit = ssh::KeyEdit::parse(&edit)?;
@@ -121,19 +115,21 @@ pub(crate) fn run(
             };
             return Ok(if changed { 0 } else { ssh::KEY_EDIT_UNCHANGED });
         }
-        MachineAction::List => roster::list(&mut connect()?)?,
+        MachineAction::List => roster::list(&mut connect_or_start()?)?,
         MachineAction::Remove {
             machine,
             bidirectional,
         } => {
-            let mut daemon = connect()?;
+            let mut daemon = connect_or_start()?;
             return if bidirectional {
                 roster::remove_both(&mut daemon, machine)
             } else {
                 roster::remove(&mut daemon, machine)
             };
         }
-        MachineAction::Rename { machine, name } => roster::rename(&mut connect()?, machine, name)?,
+        MachineAction::Rename { machine, name } => {
+            roster::rename(&mut connect_or_start()?, machine, name)?;
+        }
         MachineAction::Serve(ServeArgs {
             home,
             home_hex,
@@ -148,7 +144,7 @@ pub(crate) fn run(
                 io::stdout().lock(),
                 !no_start,
                 expected_machine_id.as_deref(),
-                serve_socket,
+                &machine_socket,
             );
         }
         MachineAction::SshAdmin { home_hex, probe } => {
@@ -157,7 +153,7 @@ pub(crate) fn run(
                 println_or_end!("facade-ssh-admin");
                 return Ok(0);
             }
-            admin::serve(connect)?;
+            admin::serve()?;
         }
     }
     Ok(0)
@@ -1011,10 +1007,7 @@ fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
     Ok(status.code().unwrap_or(1))
 }
 
-fn foreground(
-    mut target: SshTarget,
-    connect: &dyn Fn() -> anyhow::Result<DaemonClient>,
-) -> anyhow::Result<i32> {
+fn foreground(mut target: SshTarget) -> anyhow::Result<i32> {
     target.identify_login();
     let words = ssh::ssh_login_args(
         &target.ssh_args,
@@ -1023,7 +1016,7 @@ fn foreground(
         target.remote_system(),
     )
     .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
-    let daemon = connect()?;
+    let daemon = connect_or_start()?;
     let session = bootstrap_ssh(&target, &words, Bootstrap::Connect, true, Caller::Shell)
         .map_err(|error| target.explain_unidentified_login(error))?;
     let mut machine = String::new();

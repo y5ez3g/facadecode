@@ -35,7 +35,7 @@ use facade_base::{base64, clipboard, console, system, test_points};
 use facade_screen::{ParsedOutput, Screen, SelectionView};
 use unicode_width::UnicodeWidthChar;
 
-use crate::daemon_client::{ConnectFailure, Reconnect};
+use crate::daemon_client::{ConnectFailure, reconnect};
 use crate::errors::{AgentCommand, agent_failed, agent_label, cause, machine_query_detail};
 use crate::output::{ExitText, agent_address, console_size, single_line};
 
@@ -87,22 +87,21 @@ pub(crate) fn write_console_warning(args: std::fmt::Arguments<'_>) {
 }
 
 /// Shows the agent's terminal until the person detaches or the agent exits or is removed. Whenever
-/// the connection closes, `reconnect` reaches the daemon again and the watch resumes at the
-/// agent's stored reference. `console` holds the terminal settings read during a foreground start or resume. It is
+/// the connection closes, it reaches the daemon again and the watch resumes at the agent's stored
+/// reference. `console` holds the terminal settings read during a foreground start or resume. It is
 /// `None` for `facade attach`.
 /// Returns the command's exit code.
-pub(crate) fn attach(
+pub(crate) fn run(
     mut client: DaemonClient,
     Shown { target, opening }: Shown,
     console: Option<LaunchConsole>,
-    reconnect: &Reconnect,
 ) -> anyhow::Result<i32> {
     let mut probe = console.and_then(|console| console.view).unwrap_or_default();
     let mut lease = probe.take_lease();
     // A foreground start or resume already used its connection for a call.
     if !matches!(opening, Opening::Attached) {
         drop(client);
-        client = connect_before_input(reconnect)?;
+        client = connect_before_input()?;
     }
     let hostname = system::hostname().unwrap_or_else(|_| client.hello_result.machine_id.clone());
     let viewer = format!("Terminal on {hostname}");
@@ -112,7 +111,7 @@ pub(crate) fn attach(
     };
     let allow_ended =
         !matches!(opening, Opening::Attached) && matches!(target, AgentTarget::Reference(_));
-    let watched = match watch_first(&mut client, &target, &viewer, allow_ended, reconnect) {
+    let watched = match watch_first(&mut client, &target, &viewer, allow_ended) {
         Ok(watched) => watched,
         Err(error) if allow_ended && watch_reason(&error) == Some("ended") => {
             drop(lease);
@@ -155,7 +154,7 @@ pub(crate) fn attach(
     };
     write_console_warning(format_args!("{}", opening_line(&opening, &shown)));
     let end = if lease.promote(&input, probe.take_host_colors(), probe.host_grapheme_mode()) {
-        follow_agent(screen, &input, &viewer, probe, reconnect)
+        follow_agent(screen, &input, &viewer, probe)
     } else {
         Ok(AttachEnd::Detached)
     };
@@ -439,23 +438,21 @@ fn watch_first(
     target: &AgentTarget,
     viewer: &str,
     allow_ended: bool,
-    reconnect: &Reconnect,
 ) -> anyhow::Result<WatchedScreen> {
     let watched = watch_screen(client, target.clone(), viewer, allow_ended);
     if watched
         .as_ref()
         .is_err_and(|error| watch_reason(error) == Some("upgrading"))
     {
-        *client = connect_before_input(reconnect)?;
+        *client = connect_before_input()?;
         return watch_screen(client, target.clone(), viewer, allow_ended);
     }
     watched
 }
 
-fn connect_before_input(reconnect: &Reconnect) -> Result<DaemonClient, ConnectFailure> {
-    reconnect(Instant::now() + takeover_timeout(), &|| false, &mut |_| {
-        true
-    })
+fn connect_before_input() -> Result<DaemonClient, ConnectFailure> {
+    let deadline = Instant::now() + takeover_timeout();
+    reconnect(deadline, &|| false, &mut |_| true)
 }
 
 /// Watches the agent's visible screen.
@@ -493,7 +490,6 @@ fn follow_agent(
     input: &Arc<AgentInput>,
     viewer: &str,
     probe: Probe,
-    reconnect: &Reconnect,
 ) -> anyhow::Result<AttachEnd> {
     if let Some(end) = show_snapshot(&mut screen, input)? {
         return Ok(end);
@@ -528,7 +524,7 @@ fn follow_agent(
             input.wait_for_write();
             screen.client.respond_to_closing();
         }
-        screen = match reconnect_screen(input, viewer, reconnect, failure) {
+        screen = match reconnect_screen(input, viewer, failure) {
             Ok(again) => again,
             Err(end) => return Ok(end),
         };
@@ -654,7 +650,6 @@ fn show_until_closed(
 fn reconnect_screen(
     input: &AgentInput,
     viewer: &str,
-    reconnect: &Reconnect,
     mut last_failure: Option<anyhow::Error>,
 ) -> Result<ScreenWatch, AttachEnd> {
     let deadline = Instant::now() + takeover_timeout();
