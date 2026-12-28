@@ -43,7 +43,7 @@ below.
 | Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/interface/<module>.rs` |
 | The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/tests/` for the behavior under test (`startup.rs`, `typing.rs`, `receipt.rs`, `dialogs.rs`, `drafts.rs`, `escape.rs`, `runs.rs` or `said.rs`) |
 | A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
-| The schema of the rule files | `crates/kernel/src/interface/catalog.rs` |
+| The schema of the rule files | `crates/kernel/src/interface/mod.rs` |
 | One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
 | One CLI's launch | `crates/drivers/src/<cli>/launch.rs` |
 | Session handling and resume behavior for one CLI | `crates/drivers/src/<cli>/session.rs` |

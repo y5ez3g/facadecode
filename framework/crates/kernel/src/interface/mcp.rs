@@ -13,10 +13,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::interface::catalog::{Catalog, Cli, Env, given, is_uuid};
 use crate::interface::config::{encoded_powershell, powershell_word};
 use crate::interface::environment::{EnvironmentRule, Role};
-use crate::interface::rule_text::Wrong;
+use crate::interface::history::is_uuid;
+use crate::interface::rule_text::{Wrong, given};
+use crate::interface::{Catalog, Cli, Env};
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
 pub const SERVER: &str = "facade";

@@ -2,7 +2,7 @@
 
 mod launch;
 
-use facade_kernel::interface::catalog::Program;
+use facade_kernel::interface::Program;
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::session::Session;

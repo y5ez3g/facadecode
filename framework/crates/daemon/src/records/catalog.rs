@@ -1,6 +1,6 @@
 //! The CLIs this build knows, as the program that runs this daemon registered them.
 
-use facade_kernel::interface::catalog::{Catalog, Cli};
+use facade_kernel::interface::{Catalog, Cli};
 
 /// Every CLI. A test that comes first installs them.
 pub(crate) fn catalog() -> &'static Catalog {

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::interface::catalog::{Catalog, FORMAT, Registration};
+use crate::interface::{Catalog, FORMAT, Registration};
 
 /// The least JSON a CLI can have, with `more` merged into it.
 pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {

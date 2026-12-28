@@ -10,7 +10,6 @@ use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::arguments::{Refused, check_managed_options};
-use facade_kernel::interface::catalog::{Catalog, Cli, Env, Registration};
 use facade_kernel::interface::config::merge_settings;
 use facade_kernel::interface::entries::{Entry, find, read, select};
 use facade_kernel::interface::environment::remove_run_environment;
@@ -24,6 +23,7 @@ use facade_kernel::interface::reading::{
 };
 use facade_kernel::interface::session::resume_args;
 use facade_kernel::interface::typing::{self, LineBreakKey};
+use facade_kernel::interface::{Catalog, Cli, Env, Registration};
 use facade_screen::Screen;
 use serde_json::{Value, json};
 

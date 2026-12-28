@@ -7,12 +7,12 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use facade_base::programs::has_native_executable_header;
-use facade_kernel::interface::catalog::{Profile, Program};
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
     StateSource,
 };
+use facade_kernel::interface::{Profile, Program};
 use regex::Regex;
 use serde::Deserialize;
 

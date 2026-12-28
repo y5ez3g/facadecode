@@ -22,7 +22,7 @@ use facade_base::texts::is_space;
 use regex::{Captures, Regex};
 
 use crate::interface::arguments::{check_managed_options, untold_session};
-use crate::interface::catalog::{self, Catalog, Cli, Env, PROGRAM_TYPE};
+use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE, check_version, version_probe};
 
 /// Every field an entry may have. Problems with an entry come in this order
 /// (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).
@@ -336,7 +336,7 @@ impl Entry {
         let Some(cli) = self.cli() else {
             return Ok(None);
         };
-        catalog::version_probe(cli, command, launch_args)
+        version_probe(cli, command, launch_args)
             .map_err(|reason| self.error(Reason::Unsupported, reason))
     }
 
@@ -345,8 +345,7 @@ impl Entry {
         let Some(cli) = self.cli() else {
             return Ok(());
         };
-        catalog::check_version(cli, output)
-            .map_err(|reason| self.error(Reason::Unsupported, reason))
+        check_version(cli, output).map_err(|reason| self.error(Reason::Unsupported, reason))
     }
 
     /// Whether its type accepts a model from Facade Framework (SET-12).

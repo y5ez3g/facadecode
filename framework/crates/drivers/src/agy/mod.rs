@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use facade_base::files::real_path;
-use facade_kernel::interface::catalog::{Profile, Program};
 use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::project::{Project, RecoveredProject};
 use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 

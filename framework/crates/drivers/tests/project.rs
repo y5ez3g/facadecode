@@ -9,7 +9,7 @@ use facade_kernel::interface::project::{EntryFormat, ProjectEntry};
 /// The entry that gives the tools to the runs of `cli` in one project.
 #[cfg(windows)]
 fn tools_entry(
-    cli: &facade_kernel::interface::catalog::Cli,
+    cli: &facade_kernel::interface::Cli,
     program: &str,
     facade: &str,
 ) -> Option<ProjectEntry> {

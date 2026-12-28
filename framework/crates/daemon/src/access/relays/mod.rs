@@ -16,7 +16,7 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{self, ProcessIdentity, ProcessState};
 use facade_base::task::blocking_in_place;
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::mcp::NativeRelayHost;
 use serde_json::{Value, json};
 use tokio::sync::watch;

@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
+use facade_kernel::interface::Profile;
 use facade_kernel::interface::arguments::{path_argument, spans, values, without_spans};
-use facade_kernel::interface::catalog::Profile;
 use facade_kernel::interface::config::{
     merge_settings, parse_jsonc, parse_jsonc_strict, project_files,
 };

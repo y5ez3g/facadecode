@@ -21,8 +21,8 @@ use rusqlite::{Connection, OpenFlags, Row};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::interface::catalog::{Env, Profile, is_uuid};
 use crate::interface::config::data_folder;
+use crate::interface::{Env, Profile};
 
 /// Size in bytes of the window at the start of a transcript. It covers the instructions and
 /// settings before the first prompt.
@@ -404,6 +404,15 @@ pub fn unix_time(value: Option<i64>, duration: fn(u64) -> Duration) -> Option<Sy
 /// Returns a valid UUID in lowercase.
 pub fn uuid(id: &str) -> Option<String> {
     is_uuid(id).then(|| id.to_ascii_lowercase())
+}
+
+/// 32 hex digits in groups of 8, 4, 4, 4 and 12, joined by hyphens.
+pub(crate) fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 
 /// Decodes a `file:` URL into a workspace or history folder path.

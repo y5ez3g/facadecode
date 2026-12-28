@@ -16,13 +16,13 @@ mod session;
 
 use std::path::Path;
 
-use facade_kernel::interface::catalog::{Profile, Program};
 use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::interface::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
 use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 use serde_json::json;
 

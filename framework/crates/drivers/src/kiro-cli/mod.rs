@@ -13,7 +13,6 @@ use std::path::{Component, Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::catalog::{Env, Profile, Program};
 use facade_kernel::interface::history::{Folder, directory_entries, read_metadata};
 use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::interface::mcp::SERVER;
@@ -22,6 +21,7 @@ use facade_kernel::interface::project::{
 };
 use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::session::SessionRule;
+use facade_kernel::interface::{Env, Profile, Program};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

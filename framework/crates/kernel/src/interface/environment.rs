@@ -13,8 +13,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::interface::catalog::{Catalog, Cli, Env, given};
-use crate::interface::rule_text::Wrong;
+use crate::interface::rule_text::{Wrong, given};
+use crate::interface::{Catalog, Cli, Env};
 
 /// Travels with a run's environment so a Shell command inside the run can restore its inputs.
 pub const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
@@ -582,11 +582,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::catalog::{Profile, Program, Registration};
     use crate::interface::launch::{Launch, LaunchPlan, Run};
     use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::interface::{Profile, Program, Registration};
     use crate::test_support::{catalog, profile_json};
 
     fn built(inherited: Env, id: &str) -> (Env, Vec<String>) {

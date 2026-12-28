@@ -778,7 +778,7 @@ fn environment() -> BTreeMap<String, String> {
         }
     }
     facade_kernel::interface::environment::leave_runs(
-        facade_kernel::interface::catalog::Catalog::installed(),
+        facade_kernel::interface::Catalog::installed(),
         &mut variables,
     );
     if !left_out.is_empty() {

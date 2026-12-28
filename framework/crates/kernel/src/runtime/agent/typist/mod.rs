@@ -25,7 +25,7 @@ use facade_base::{
     model::message::{DeliveryFailure, Sender, TextWritten, failure_warning},
     model::terminal::first_control,
 };
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::Shape;
 use facade_kernel::interface::reading::Frame;
 use facade_kernel::interface::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};

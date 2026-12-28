@@ -17,14 +17,13 @@ use facade_base::install::HeldPrograms;
 use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::display_command;
-use facade_kernel::interface::catalog::Cli;
 use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::project::{
     self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal,
 };
-use facade_kernel::interface::session as cli_session;
+use facade_kernel::interface::{Cli, session as cli_session};
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
 use crate::runtime::catalog;
@@ -442,7 +441,7 @@ fn new_credential() -> String {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::interface::catalog::{Catalog, Registration};
+    use facade_kernel::interface::{Catalog, Registration};
 
     use super::*;
 

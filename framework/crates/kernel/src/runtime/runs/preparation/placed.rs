@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use facade_base::files::real_path;
-use facade_kernel::interface::catalog::{Catalog, Cli};
-use facade_kernel::interface::project;
+use facade_kernel::interface::{Catalog, Cli, project};
 
 /// Maps each run ID to its CLI and the resolved project path.
 type Usage = HashMap<String, (&'static Cli, PathBuf)>;
@@ -78,10 +77,7 @@ mod tests {
     use std::cell::Cell;
 
     use facade_base::model::error::ErrorBody;
-    use facade_kernel::interface::catalog::{self, Registration};
-    use facade_kernel::interface::launch;
-    use facade_kernel::interface::reading;
-    use facade_kernel::interface::session;
+    use facade_kernel::interface::{Program, Registration, launch, reading, session};
     use serde::{Deserialize, Deserializer};
     use serde_json::json;
 
@@ -107,7 +103,7 @@ mod tests {
         String::deserialize(name)
     }
 
-    impl catalog::Program for Placing {}
+    impl Program for Placing {}
     impl launch::Launch for Placing {
         fn prepare(&self, _: &launch::Run, _: &mut launch::LaunchPlan) -> Result<(), ErrorBody> {
             Ok(())

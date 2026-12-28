@@ -219,7 +219,7 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 
 - **Owns:** composing a run's command line from its profile (`facade_kernel::interface::launch::plan`) with a fresh credential for
   the private relay and the managed instructions. `program.rs` finds the entry's program once for a launch, with what a
-  wrapper runs in its place (`facade_kernel::interface::catalog::direct_command`), and checks the CLI's version. Preparation starts
+  wrapper runs in its place (`facade_kernel::interface::direct_command`), and checks the CLI's version. Preparation starts
   exactly that command. `session.rs` decides which session a resume continues, from the agent's record, the last run's
   session file and the CLI's history (LIFE-24). Preparation builds the run's environment from the client's by the rule
   of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders

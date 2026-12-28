@@ -1,7 +1,9 @@
-//! Where each key of a rule file is in its text, so that an error can name the key and its place
-//! (SET-9).
+//! Locates keys in CLI rule files so error messages can identify the key, line and column (SET-9).
+//! Provides shared helpers for reading optional fields and checking that literal strings contain
+//! neither a NUL character nor `${`.
 
 use facade_base::settings::location_in;
+use serde::{Deserialize, Deserializer};
 
 /// What is wrong with a rule file.
 #[derive(Debug)]
@@ -59,6 +61,19 @@ impl Wrong {
             }
         }
     }
+}
+
+/// Reads an optional field that is there. Its value cannot be `null`: a field without a value is
+/// left out.
+pub(crate) fn given<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+/// Text used as it is: no NUL, and nothing to fill in.
+pub(crate) fn is_literal(text: &str) -> bool {
+    !text.contains('\0') && !text.contains("${")
 }
 
 /// The byte of `text` that `error` is about: the last one its reader took, or the start of the

@@ -6,9 +6,9 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::catalog::{Env, Profile, Program};
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::{Env, Profile, Program};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

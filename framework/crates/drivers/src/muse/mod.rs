@@ -9,12 +9,12 @@ use std::sync::LazyLock;
 
 use facade_base::system::env_var;
 use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::catalog::{Env, Profile, Program};
 use facade_kernel::interface::config::config_home;
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{
     BaseState, Frame, FrameReading, Page, Pattern, Reading, ScreenState, StateSource,
 };
+use facade_kernel::interface::{Env, Profile, Program};
 use facade_screen::BlockKind;
 use regex::Regex;
 use serde::Deserialize;

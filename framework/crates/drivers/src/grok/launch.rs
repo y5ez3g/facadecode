@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::catalog::Profile;
+use facade_kernel::interface::Profile;
 use facade_kernel::interface::config::{folder_named, home, project_folders, read_config};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};

@@ -9,7 +9,7 @@ use facade_base::process::ProcessState;
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::gate_for_test;
 use facade_base::{process, system};
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 
 use crate::control::guests::{GuestJoin, RelayProcess};
 use crate::control::{Control, launch};

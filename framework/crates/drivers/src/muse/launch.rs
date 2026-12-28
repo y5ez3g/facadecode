@@ -19,10 +19,10 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::programs::{on_path, program_name, program_of};
 use facade_base::system::{env_var, same_variable};
 use facade_base::texts::instructions::qualify_managed_tools;
-use facade_kernel::interface::arguments::{ArgsGrammar, key_parts, spans, without_spans};
 #[cfg(windows)]
-use facade_kernel::interface::catalog::Env;
-use facade_kernel::interface::catalog::Profile;
+use facade_kernel::interface::Env;
+use facade_kernel::interface::Profile;
+use facade_kernel::interface::arguments::{ArgsGrammar, key_parts, spans, without_spans};
 use facade_kernel::interface::config::{parse_jsonc, project_files, read_config};
 use facade_kernel::interface::environment::Role;
 use facade_kernel::interface::hooks::{HookArg, hook_command, hook_command_words};

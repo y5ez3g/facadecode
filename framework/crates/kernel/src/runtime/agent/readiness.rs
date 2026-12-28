@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::visible;
 use facade_kernel::interface::reading::{self, Frame, Pattern, ToolsPanel, TrustQuestion};
 use facade_screen::Screen;

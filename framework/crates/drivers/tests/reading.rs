@@ -6,7 +6,7 @@ use facade_base::test_support::TestFolder;
 use facade_drivers::catalog;
 use facade_drivers::test_support::recorded::{self, waits};
 use facade_drivers::test_support::{read_state, wait_on, written};
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::reading::{Frame, control_row, read_wait};
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use serde::Deserialize;

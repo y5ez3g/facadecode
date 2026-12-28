@@ -34,7 +34,7 @@ use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::interface::project::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use facade_base::system::env_var;
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::environment::{
     self, RunVariables, WIRING_INPUT, remove_run_environment, take_back_entry,
 };

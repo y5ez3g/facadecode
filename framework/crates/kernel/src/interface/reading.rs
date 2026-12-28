@@ -28,8 +28,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_width::UnicodeWidthStr;
 
-use crate::interface::catalog::{Cli, Profile, given};
-use crate::interface::rule_text::Wrong;
+use crate::interface::rule_text::{Wrong, given};
+use crate::interface::{Cli, Profile};
 
 /// Number of rows to search, counting up from the last row with text. For the row below a stored
 /// input box, count all rows (MSG-33). For key hints in dialogs and hints about searching or
@@ -1102,7 +1102,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::catalog::Catalog;
+    use crate::interface::Catalog;
     use crate::test_support::catalog;
 
     #[test]

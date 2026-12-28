@@ -98,7 +98,7 @@ the methods on `Driver`. These methods can use the kernel's argument and file he
   `Driver` struct from the optional `own` section. The struct defines which fields `own` accepts. If validation
   fails, the error identifies the first problem by file, line, column and full path to the key. If the JSON reader
   can identify only the containing object, the error gives the path to that object (SET-9).
-- The kernel's `catalog::direct_command` delegates wrapper detection to the CLI's driver. Pi's `pi.cmd`, whole as Pi's
+- The kernel's `interface::direct_command` delegates wrapper detection to the CLI's driver. Pi's `pi.cmd`, whole as Pi's
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
   on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
   channel its installer chose. A file that is not exactly that is base's to start.
@@ -274,7 +274,7 @@ enabled.
 
 | Trait | Operations | Why the driver supplies them |
 | --- | --- | --- |
-| [`Program`](../../../framework/crates/kernel/src/interface/catalog.rs) | `native_command`, `version_probe`, `check_version` | A wrapper can specify the path to an installed executable. A probe reads metadata or requests a command, and the matching check reads its output. |
+| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `native_command`, `version_probe`, `check_version` | A wrapper can specify the path to an installed executable. A probe reads metadata or requests a command, and the matching check reads its output. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `check_windows_command` | On Windows, a wrapper may be unable to pass the arguments to the CLI. |
 | | `leave_run`, `owns_wiring_value` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
@@ -320,7 +320,7 @@ another CLI's folder.
 
 Read the code in this order:
 
-1. `lib.rs`: `catalog`, and the kernel's `catalog.rs`: `Catalog`, `Cli`, and the checks.
+1. `lib.rs`: `catalog`, and the kernel's `interface/mod.rs`: `Catalog`, `Cli`, and the checks.
 2. The kernel's `launch.rs` puts the whole command line in order in `plan`.
 3. `<cli>/mod.rs` defines the CLI's `Driver`. `launch.rs` configures each run. If the CLI overrides any `Session`
    methods, `session.rs` contains those overrides.

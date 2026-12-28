@@ -8,15 +8,16 @@ use facade_base::programs::program_name;
 use facade_base::system::{SYSTEM, System};
 use serde_json::Value;
 
-use crate::interface::catalog::{Catalog, Cli, Env, Profile, is_uuid};
 use crate::interface::config::{
     decoded_powershell, encoded_powershell, powershell_word, shell_word,
 };
 use crate::interface::environment::{Role, background_job_variables, own_session_variable};
+use crate::interface::history::is_uuid;
 use crate::interface::session::{
     HookEvent, HookShell, Reported, RunStart, SESSION_FILE, SessionChange, is_one_absolute_path,
     write_session_file,
 };
+use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// The characters outside quotes that make a command more than plain words to a POSIX shell.
 const POSIX_SYNTAX: &str = "\"$`;&|<>()*?[#~{";
@@ -422,11 +423,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::catalog::{Program, Registration};
     use crate::interface::launch::Launch;
     use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::{HookOutcome, Session};
+    use crate::interface::{Program, Registration};
     use crate::test_support::profile_json;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";

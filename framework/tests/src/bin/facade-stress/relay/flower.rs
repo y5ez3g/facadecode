@@ -1975,9 +1975,7 @@ mod tests {
                 .expect(cli);
             assert!(entry.problems.is_empty(), "{cli}: {:?}", entry.problems);
             assert_eq!(
-                entry
-                    .cli()
-                    .map(facade_kernel::interface::catalog::Cli::name),
+                entry.cli().map(facade_kernel::interface::Cli::name),
                 Some(cli)
             );
             let options = entry.launch_options(None, None, &[]).expect(cli);

@@ -15,12 +15,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::interface::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::interface::config::toml_string;
 use crate::interface::environment::{RUN_FOLDER, own_session_variable};
 use crate::interface::hooks::HookHost;
 use crate::interface::mcp::{RUN_TOKEN, SERVER, launcher};
-use crate::interface::rule_text::Wrong;
+use crate::interface::rule_text::{Wrong, given, is_literal};
+use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// What the runs in one project share.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -741,10 +741,10 @@ fn foreign() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::catalog::{Program, Registration};
     use crate::interface::launch::Launch;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::interface::{Program, Registration};
     use crate::test_support::profile_json;
 
     /// The table of the tests' TOML entries, where Grok Build places its own.

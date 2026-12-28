@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::interface::catalog::{Env, Profile};
 use facade_kernel::interface::config::{config_home, parse_jsonc};
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{
     CALL_SECONDS, RUN_CREDENTIAL_ARG, SERVER, ServerEntry, env_object, runs_facade_mcp,
 };
+use facade_kernel::interface::{Env, Profile};
 use serde_json::{Map, Value, json};
 
 use super::Driver;

@@ -3,9 +3,9 @@
 mod launch;
 mod session;
 
-use facade_kernel::interface::catalog::{Profile, Program};
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{Pattern, Reading};
+use facade_kernel::interface::{Profile, Program};
 use facade_screen::ReportedState;
 use serde::Deserialize;
 

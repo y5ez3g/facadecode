@@ -40,11 +40,11 @@ use std::time::Duration;
 use facade_base::process::ProcessIdentity;
 use facade_base::system::{SYSTEM, System};
 use facade_base::{files::same_path, log, paths, process};
-use facade_kernel::interface::catalog::{Catalog, Cli};
 use facade_kernel::interface::environment::RUN_FOLDER;
 use facade_kernel::interface::hooks::HookRules;
 use facade_kernel::interface::launch::INSTRUCTIONS_FILE;
 use facade_kernel::interface::session::{SESSION_FILE, SessionChange};
+use facade_kernel::interface::{Catalog, Cli};
 use serde_json::Value;
 
 use crate::output::{print_or_end, println_or_end};

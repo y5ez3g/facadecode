@@ -9,8 +9,8 @@ use facade_base::terminal::{KeyRecord, key_down_records, key_down_records_len};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::interface::catalog::{Cli, given};
-use crate::interface::rule_text::Wrong;
+use crate::interface::Cli;
+use crate::interface::rule_text::{Wrong, given};
 
 /// [`PASTE_START`] as text.
 const OPENER: &str = "\x1b[200~";

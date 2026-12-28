@@ -3,7 +3,7 @@
 
 #![warn(missing_docs, unreachable_pub)]
 
-use facade_kernel::interface::catalog::{Catalog, Registration};
+use facade_kernel::interface::{Catalog, Registration};
 
 // SET-6. Each CLI's module, and REGISTRATIONS in display order.
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));

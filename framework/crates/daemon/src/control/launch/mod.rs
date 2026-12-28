@@ -20,7 +20,7 @@ use facade_base::model::machine::CliListResult;
 use facade_base::model::terminal::TerminalColors;
 use facade_base::settings::Settings;
 use facade_base::task::blocking_in_place;
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
 use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
 

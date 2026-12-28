@@ -560,7 +560,7 @@ mod tests {
     /// Where Grok Build's project file holds the shared server.
     const GROK_TABLE: &[&str] = &["mcp_servers", "facade"];
 
-    fn known(cli: &str) -> &'static facade_kernel::interface::catalog::Cli {
+    fn known(cli: &str) -> &'static facade_kernel::interface::Cli {
         crate::runtime::catalog::cli_if_valid(Some(cli)).unwrap()
     }
 

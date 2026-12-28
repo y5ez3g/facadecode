@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{env_var, home_folder_in};
+use facade_kernel::interface::Program;
 use facade_kernel::interface::arguments::ArgsGrammar;
-use facade_kernel::interface::catalog::Program;
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::Reading;
 use serde::Deserialize;

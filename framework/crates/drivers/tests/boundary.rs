@@ -123,7 +123,7 @@ fn arch_6_no_driver_uses_another_cli_s_module() {
     for source in [
         "super::run()",
         r#"include_str!("./hook.js")"#,
-        "use facade_kernel::interface::catalog::Program;",
+        "use facade_kernel::interface::Program;",
     ] {
         assert_eq!(violation(source, outside), None, "{source}");
     }

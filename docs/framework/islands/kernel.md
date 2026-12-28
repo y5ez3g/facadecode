@@ -27,15 +27,15 @@ flowchart LR
 
 ### What it owns
 
-- The kernel's [driver interface](../../../framework/crates/kernel/src/interface/catalog.rs) combines five traits in
-  `catalog::Driver`. Each CLI's [private `Driver` struct](drivers.md#a-clis-driver) implements `Program`, `Launch`,
+- The kernel's [driver interface](../../../framework/crates/kernel/src/interface/mod.rs) combines five traits in
+  `interface::Driver`. Each CLI's [private `Driver` struct](drivers.md#a-clis-driver) implements `Program`, `Launch`,
   `Project`, `Session` and `Reading`. Every method has a default implementation. `Registration::rule_only` registers a
   CLI that uses all the defaults.
 - `CliFile` represents the entire JSON file. `Profile` contains the eight required sections (`catalog`, `program`,
   `launch`, `project`, `mcp`, `session`, `typing` and `reading`). The optional ninth section, `own`, holds data
   that only the driver's code reads. The schema test generates `crates/kernel/schema.json` from `CliFile` and the
   [CLI rule format](../spec/interfaces/cli-rule-format.md) from that schema.
-- The rule file format version (`FORMAT` in `catalog.rs`). Increment `FORMAT` and update `format` in every
+- The rule file format version (`FORMAT` in `interface/mod.rs`). Increment `FORMAT` and update `format` in every
   rule file whenever a change would cause an earlier build to reject or misinterpret a file. This includes
   adding, removing or redefining a key (SET-19).
 - The private `rule_text` module, which locates keys in a rule file. The kernel uses it to report the file
@@ -86,16 +86,18 @@ It never does these:
 
 ### Children
 
-The kernel has two child islands, `interface` and `runtime`. In `interface`, `catalog` and each module in layers 1 to 6
-have their own files at `framework/crates/kernel/src/interface/<child>.rs`. Other crates access public items through
-`facade_kernel::interface::<child>::<name>`. The two child islands of `runtime`, `agent` and `runs`, are private to
-`runtime`. Each has its own folder under `framework/crates/kernel/src/runtime/`. A module in a numbered layer may depend
-on `catalog` and on modules in lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct
-dependencies in production code, excluding `catalog`.
+The kernel has two child islands, `interface` and `runtime`. `interface/mod.rs` defines the CLI catalog and the driver
+interface. Each module in layers 1 to 6 has its own file at `framework/crates/kernel/src/interface/<child>.rs`. Other
+crates use `facade_kernel::interface::<name>` for public items defined in `interface/mod.rs` and
+`facade_kernel::interface::<child>::<name>` for those defined in a child module. The two child islands of `runtime`,
+`agent` and `runs`, are private to `runtime`. Each has its own folder under `framework/crates/kernel/src/runtime/`. A
+module in a numbered layer may use definitions from `interface/mod.rs` and depend on modules in lower-numbered layers.
+For each such module, **Uses** lists the modules in lower-numbered layers that its production code references directly.
+It omits dependencies on `interface/mod.rs` and the private `rule_text` module.
 
 | Layer | Child | Uses | Page |
 | --- | --- | --- | --- |
-| Shared | `catalog` | Rule types and driver traits only | [Interface](#interface), [drivers](drivers.md#a-clis-driver) |
+| Shared | `interface` | Rule types and driver traits only | [Interface](#interface), [drivers](drivers.md#a-clis-driver) |
 | 1 | `config` | — | [wiring](#wiring) |
 | 1 | `environment` | — | [sessions](#sessions), [wiring](#wiring) |
 | 1 | `reading` | — | [dialogs](#dialogs), [state](#state) |
@@ -104,8 +106,8 @@ dependencies in production code, excluding `catalog`.
 | 2 | `input_box` | `reading` | [input_box](#input_box) |
 | 3 | `session` | `history` | [sessions](#sessions) |
 | 4 | `arguments` | `config`, `session` | [command_line](#command_line) |
-| 4 | `hooks` | `config`, `environment`, `session` | [sessions](#sessions), [wiring](#wiring) |
-| 4 | `mcp` | `config`, `environment` | [wiring](#wiring) |
+| 4 | `hooks` | `config`, `environment`, `history`, `session` | [sessions](#sessions), [wiring](#wiring) |
+| 4 | `mcp` | `config`, `environment`, `history` | [wiring](#wiring) |
 | 5 | `entries` | `arguments` | [command_line](#command_line) |
 | 5 | `project` | `config`, `environment`, `hooks`, `mcp` | [wiring](#wiring) |
 | 6 | `launch` | `arguments`, `config`, `environment`, `hooks`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
@@ -116,15 +118,16 @@ dependencies in production code, excluding `catalog`.
 Each `Cli` pairs a validated `Profile` with the CLI's `Driver`. Two rules govern how the modules share these
 definitions.
 
-- `catalog` uses only rule types and driver traits from the other modules. It parses the CLI's JSON file, calls the
-  validation methods on the rule types and builds the `Driver` from the optional `own` section. When a check spans
-  sections, the module that needs the extra data performs the check. For example, `catalog` passes `launch.env` to
-  `McpRule::check_evidence`, which checks for a variable with the `relay_session` role when the MCP rule requires one.
+- `interface/mod.rs` uses only rule types and driver traits from the modules in layers 1 to 6. It parses the CLI's JSON
+  file, calls the validation methods on the rule types and builds the `Driver` from the optional `own` section. When a
+  check spans sections, the module that needs the extra data performs the check. For example, `interface/mod.rs` passes
+  `launch.env` to `McpRule::check_evidence`, which checks for a variable with the `relay_session` role when the MCP rule
+  requires one.
 - Each module in a numbered layer may read only the parts of `Profile` that it owns or that its dependencies own.
-  The shared `catalog` module owns both `catalog` and `program`. Three parts of the `launch` section belong to other
-  modules. The `environment` module owns `launch.env`, and `arguments` owns `launch.arguments` and `launch.choices`.
-  Callers read these fields through `Profile::variables`, `Profile::arguments` and `Profile::choices`, respectively.
-  Only these methods and the checks in `LaunchRule` access the fields directly.
+  `interface/mod.rs` owns the `catalog` and `program` sections of `Profile`. Three parts of the `launch` section belong
+  to other modules. The `environment` module owns `launch.env`, and `arguments` owns `launch.arguments` and
+  `launch.choices`. Callers read these fields through `Profile::variables`, `Profile::arguments` and `Profile::choices`,
+  respectively. Only these methods and the checks in `LaunchRule` access the fields directly.
 
 The table omits calls through `Cli::driver`. Two methods come from a later layer. `environment` calls
 `Launch::leave_run` and `Launch::owns_wiring_value` even though `launch` is in layer 6. Only the driver knows which
@@ -148,13 +151,13 @@ delegates CLI-specific operations to methods on `Driver`.
 
 ### Interface
 
-- [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/interface/catalog.rs):
+- [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/interface/mod.rs):
   `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back. `cli_if_valid(rule)` finds
   one CLI in it: none for an unknown name or an invalid rule. `get(name)` returns `Ok(None)` for an unknown name and an
   error for a registered CLI with an invalid rule. `clis()` returns the CLIs with valid rules in display order.
   `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
   with an invalid rule and explains why validation failed.
-- [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/interface/catalog.rs),
+- [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/interface/mod.rs),
   [`Frame`](../../../framework/crates/kernel/src/interface/reading.rs), and `Pattern`, `PatternSet` and `CapturePattern`, the
   regular expressions of a CLI's data.
 - `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs for icons.
@@ -203,7 +206,7 @@ delegates CLI-specific operations to methods on `Driver`.
   `runtime` passes the resolved command to `launch::check` before writing the launch files or asking the keeper to start
   the program. On Windows, this calls the driver's `check_windows_command` method. On Unix, it returns success without
   calling the driver (ARCH-6, START-21, START-30).
-- `catalog::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
+- `interface::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
   the file a start's command resolved to. On Windows, Pi's and Muse Code's installers' wrappers
   start the CLI's own program; everything else is as base's `programs::direct_command` has it.
 - `project::recover(cli, run, program, facade) -> RecoveredProject` identifies the shared entries a running agent uses
@@ -251,7 +254,7 @@ delegates CLI-specific operations to methods on `Driver`.
   session ID. The `instructions` and `approve` hooks each read one rule. The `build.rs` script in `drivers` checks that
   `program.name` and `catalog.order` are each unique.
 - `schema.json` and the CLI rule format page match the Rust types: [`-p facade-kernel --lib
-  the_schema`](../../../framework/crates/kernel/src/interface/catalog.rs) compares them.
+  the_schema`](../../../framework/crates/kernel/src/interface/mod.rs) compares them.
 - An error that answers a person's or an agent's request is an `ErrorBody`, which has the code and the words they get.
   Any other reason in words is a `String`, and its caller puts it in a launch note, a log or an `ErrorBody`.
 - No `cfg` by system. What differs by system is data, chosen by `facade_base::system::SYSTEM` at run time.
@@ -325,7 +328,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     Before every start and resume, `runtime` finds the entry's program with the last two methods and checks the
     CLI's version with `launch_version_probe(command, launch_args)` and `check_launch_version(output)` (START-68).
 
-    For a custom program, the `type` field has the value `"custom"`, defined by `catalog::PROGRAM_TYPE`.
+    For a custom program, the `type` field has the value `"custom"`, defined by `interface::PROGRAM_TYPE`.
   - To `runtime/agent/readiness.rs`: the `TrustQuestion`, through `reading::startup`. It is the screen question that a
     CLI with no other way to trust the folder shows, and Facade Framework answers it.
 
@@ -766,7 +769,7 @@ session-start hook. Each driver handles its CLI's settings, plugins, server conf
 
 Read the code in this order:
 
-1. In `catalog.rs`, start with `Profile` and the `Driver` trait. Follow `Catalog::get` through `Catalog::read` to
+1. In `interface/mod.rs`, start with `Profile` and the `Driver` trait. Follow `Catalog::get` through `Catalog::read` to
    `Registration::read`. The catalog validates the rule file and constructs a `Cli` that pairs the resulting
    `Profile` with an instance of the CLI's `Driver` struct.
 2. In `launch.rs`, follow `plan` to `compose` and `arguments` to see how the kernel assembles the command line for a

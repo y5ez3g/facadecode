@@ -419,7 +419,7 @@
 							"to": ["daemon"],
 							"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
 							"names": [
-								"interface::catalog::Catalog", "interface::catalog::Cli", "interface::entries",
+								"interface::Catalog", "interface::Cli", "interface::entries",
 								"interface::history::SavedSession", "interface::launch::LaunchOrigin",
 								"interface::mcp::NativeRelayHost", "interface::mcp::RUN_CREDENTIAL_ARG"
 							],
@@ -430,17 +430,16 @@
 							"to": ["drivers"],
 							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type.",
 							"names": [
-								"interface::catalog::Catalog", "interface::catalog::Env",
-								"interface::catalog::Profile", "interface::catalog::Program",
-								"interface::catalog::Registration", "interface::environment::Role",
+								"interface::Catalog", "interface::Env", "interface::environment::Role",
 								"interface::environment::RUN_FOLDER", "interface::launch::FilePart",
 								"interface::launch::GivenTools", "interface::launch::INSTRUCTIONS_FILE",
 								"interface::launch::Launch", "interface::launch::LaunchOrigin",
 								"interface::launch::LaunchPlan", "interface::launch::NoteAt",
-								"interface::launch::Run", "interface::launch::RunServer",
-								"interface::project::Project", "interface::project::ProjectEntries",
-								"interface::project::ProjectEntry", "interface::project::RecoveredProject",
-								"interface::reading", "interface::session::HookEvent",
+								"interface::launch::Run", "interface::launch::RunServer", "interface::Profile",
+								"interface::Program", "interface::project::Project",
+								"interface::project::ProjectEntries", "interface::project::ProjectEntry",
+								"interface::project::RecoveredProject", "interface::reading",
+								"interface::Registration", "interface::session::HookEvent",
 								"interface::session::HookOutcome", "interface::session::Reported",
 								"interface::session::RunStart", "interface::session::Session",
 								"interface::session::SessionChange", "interface::session::SessionRule"
@@ -465,11 +464,11 @@
 							"to": ["facade"],
 							"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
 							"names": [
-								"interface::catalog::Catalog", "interface::catalog::Cli",
-								"interface::environment::leave_runs", "interface::environment::RUN_FOLDER",
-								"interface::hooks::HookRules", "interface::hooks::save_session",
-								"interface::launch::INSTRUCTIONS_FILE", "interface::session::run_folder",
-								"interface::session::SESSION_FILE", "interface::session::SessionChange"
+								"interface::Catalog", "interface::Cli", "interface::environment::leave_runs",
+								"interface::environment::RUN_FOLDER", "interface::hooks::HookRules",
+								"interface::hooks::save_session", "interface::launch::INSTRUCTIONS_FILE",
+								"interface::session::run_folder", "interface::session::SESSION_FILE",
+								"interface::session::SessionChange"
 							],
 							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. Only `save_session` changes a file. It updates the session file in the run's folder.",
 							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
@@ -477,12 +476,9 @@
 						{
 							"to": ["kernel/runtime"],
 							"for": "Look up an agent's CLI and its saved sessions.",
-							"names": [
-								"interface::catalog::Catalog", "interface::catalog::Cli",
-								"interface::history::SavedSession"
-							],
+							"names": ["interface::Catalog", "interface::Cli", "interface::history::SavedSession"],
 							"promises": "These lookups are read-only.",
-							"on_error": "`Catalog::cli` returns `None` if the program has no rule, the build lacks the rule or the rule cannot be read. `Cli::saved_session` returns `Ok(None)` if the ID is not canonical or no session matches. It returns an `ErrorBody` if the lookup fails."
+							"on_error": "`Catalog::cli_if_valid` returns `None` if the program has no rule, the build lacks the rule or the rule cannot be read. `Cli::saved_session` returns `Ok(None)` if the ID is not canonical or no session matches. It returns an `ErrorBody` if the lookup fails."
 						},
 						{
 							"to": ["kernel/runtime/agent"],
@@ -496,7 +492,7 @@
 							"for": "Plan the launch command, files and project entries for a run. Track the session the CLI reports and identify what needs cleanup when the run ends.",
 							"names": [
 								"interface::arguments::check_managed_options",
-								"interface::arguments::replay_choices", "interface::catalog::direct_command",
+								"interface::arguments::replay_choices", "interface::direct_command",
 								"interface::entries::Entry", "interface::entries::LaunchOptions",
 								"interface::environment", "interface::hooks::HookHost", "interface::launch",
 								"interface::mcp::Relay", "interface::project", "interface::session"
@@ -506,9 +502,6 @@
 						}
 					],
 					"islands": {
-						"catalog": {
-							"does": "Defines `Cli`, `Profile` and `Driver`, loads registered CLIs and handles wrappers and version checks."
-						},
 						"entries": {
 							"does": "Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch."
 						},
@@ -549,7 +542,7 @@
 							"does": "Locates and reads CLI settings files, merges settings and quotes shell arguments."
 						},
 						"rule_text": {
-							"does": "Locates keys in a rule file for error messages."
+							"does": "Locates keys in CLI rule files for error messages, reads optional fields and checks literal strings."
 						}
 					}
 				}

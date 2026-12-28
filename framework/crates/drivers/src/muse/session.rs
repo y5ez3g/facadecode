@@ -9,7 +9,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use facade_base::model::error::ErrorBody;
 use facade_base::texts::tools;
 use facade_base::time::iso_time;
-use facade_kernel::interface::catalog::{Env, Profile};
 use facade_kernel::interface::environment::Role;
 use facade_kernel::interface::history::{
     self, Folder, History, SavedSession, columns, integer, read_index, saved_file, text, title,
@@ -17,6 +16,7 @@ use facade_kernel::interface::history::{
 };
 use facade_kernel::interface::mcp::SERVER;
 use facade_kernel::interface::session::{HookEvent, HookOutcome, RunStart, Session};
+use facade_kernel::interface::{Env, Profile};
 use serde_json::{Value, json};
 
 use super::{Driver, MANAGED_ALIAS};

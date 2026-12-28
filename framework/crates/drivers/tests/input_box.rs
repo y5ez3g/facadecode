@@ -3,7 +3,7 @@
 
 use facade_drivers::test_support::recorded;
 use facade_drivers::test_support::recorded::view_of;
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::{
     Landing, MESSAGE_RUN_LENGTH, Shape, new_symbol, plain_landing, visible,
 };

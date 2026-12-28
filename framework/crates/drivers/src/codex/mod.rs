@@ -3,12 +3,12 @@
 mod launch;
 mod session;
 
-use facade_kernel::interface::catalog::{Profile, Program};
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
     StateSource,
 };
+use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 
 /// What shows that a turn has finished while its commands still run in the background.

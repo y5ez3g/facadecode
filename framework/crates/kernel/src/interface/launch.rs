@@ -19,14 +19,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::interface::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session};
-use crate::interface::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::interface::config::{merge_settings, toml_string};
 use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::interface::hooks::{HookArg, HookHost, hook_command};
 use crate::interface::mcp::{Relay, SERVER};
 use crate::interface::project::ProjectEntries;
-use crate::interface::rule_text::Wrong;
+use crate::interface::rule_text::{Wrong, given, is_literal};
 use crate::interface::session::{self, Capture};
+use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
@@ -1145,10 +1145,10 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::interface::catalog::{Program, Registration};
     use crate::interface::project::Project;
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
+    use crate::interface::{Program, Registration};
     use crate::test_support::profile_json;
 
     /// Gives the tools and reports its session, or cannot, as its fields say.

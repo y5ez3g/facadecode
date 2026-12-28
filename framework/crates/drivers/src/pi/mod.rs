@@ -9,9 +9,9 @@ use std::sync::LazyLock;
 use facade_base::programs::on_path;
 use facade_base::system::env_var;
 use facade_kernel::interface::arguments::path_argument;
-use facade_kernel::interface::catalog::{Env, Profile, Program};
 use facade_kernel::interface::project::Project;
 use facade_kernel::interface::reading::{Frame, Page, Reading};
+use facade_kernel::interface::{Env, Profile, Program};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -150,7 +150,7 @@ mod tests {
 
     use facade_base::system::{SYSTEM, System};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::catalog::direct_command;
+    use facade_kernel::interface::direct_command;
     use facade_kernel::interface::reading::still_starting;
     use facade_screen::Screen;
 

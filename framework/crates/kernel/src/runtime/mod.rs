@@ -53,7 +53,7 @@ use facade_base::startup::DaemonProgress;
 use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
 use facade_base::test_points::{gate_for_test, mark_for_test};
-use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::history::SavedSession;
 use facade_screen::LastLines;
 use tokio::sync::{mpsc, oneshot, watch};

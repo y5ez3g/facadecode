@@ -24,9 +24,7 @@ use facade_base::{
     model::agent::{ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind},
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputState, TerminalColors},
 };
-use facade_kernel::interface::catalog::Cli;
-use facade_kernel::interface::reading;
-use facade_kernel::interface::typing;
+use facade_kernel::interface::{Cli, reading, typing};
 use facade_screen::{CursorRowWrites, FeedEvent, ParsedOutput, StatusEvent};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
