@@ -14,7 +14,7 @@ use facade_base::api_v1::keeper::{
     self, HelloResult, KeeperCall, StartArgs, StopArgs, methods, project_error,
 };
 use facade_base::api_v1::{ApiVersion, ErrorBody, Request};
-use facade_base::launch::LaunchCommand;
+use facade_base::model::agent::LaunchCommand;
 use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
 use facade_base::process::ProcessIdentity;
 use facade_base::test_points::gate_for_test;

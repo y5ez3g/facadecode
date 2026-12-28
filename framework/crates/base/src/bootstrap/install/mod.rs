@@ -10,7 +10,6 @@
 //! A build's folder is removed when the launchers move to another build, unless it is the build
 //! they moved from, a service still runs from it, or it changed in the last ten minutes.
 
-pub(crate) mod installer;
 mod legacy;
 #[cfg(windows)]
 mod windows;
@@ -31,7 +30,7 @@ use std::fs::{OpenOptions, Permissions};
 #[cfg(unix)]
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
-use super::sockets::ClientSocket;
+use crate::platform::sockets::ClientSocket;
 
 #[cfg(windows)]
 use windows::{copy_from_start, place};
@@ -65,7 +64,10 @@ const CHUNK_BYTES: usize = 1 << 20;
 /// Returns the path to this build's ConPTY package folder on Windows.
 #[cfg(windows)]
 pub fn conpty_folder() -> anyhow::Result<PathBuf> {
-    Ok(Bin::here()?.0.join(crate::build::id()).join(CONPTY_FOLDER))
+    Ok(Bin::here()?
+        .0
+        .join(crate::platform::build::id())
+        .join(CONPTY_FOLDER))
 }
 
 /// The launcher of `program`, `facade` or `facade-mcp`: the path a run is given, with the system's
@@ -85,14 +87,14 @@ pub fn launcher(program: &str) -> anyhow::Result<PathBuf> {
 /// that none is running.
 pub fn install_this_build() -> anyhow::Result<HeldPrograms> {
     let program = install_running()?;
-    Ok(HeldPrograms::open(&program, &crate::build::id())?)
+    Ok(HeldPrograms::open(&program, &crate::platform::build::id())?)
 }
 
 /// Installs the running `facade` and the `facade-mcp` beside it. Returns the path to the installed
 /// `facade`.
 fn install_running() -> anyhow::Result<PathBuf> {
-    let program = crate::build::this_program()?;
-    let build = crate::build::id();
+    let program = crate::platform::build::this_program()?;
+    let build = crate::platform::build::id();
     let bin = Bin::here()?;
     let installed = bin.facade(&build)?;
     if bin.current().as_deref() == Some(&build) && installed.is_file() {
@@ -125,10 +127,10 @@ pub fn selected_build() -> Option<String> {
 /// Fails where `build` is a development build that would have to replace the release `installed` in
 /// this home (LIFE-43), and says to use another home.
 pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
-    if crate::build::needs_own_home(build, installed) {
+    if crate::platform::build::needs_own_home(build, installed) {
         bail!(
             "Development build {build} cannot replace release {installed} in {}.\n  Tip: Set FACADE_HOME to the absolute path of a temporary folder, then try again.",
-            super::paths::facade_home()?.display()
+            crate::platform::paths::facade_home()?.display()
         );
     }
     Ok(())
@@ -136,7 +138,7 @@ pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
 
 /// Checks the invoked build before a daemon command can take service locks.
 pub fn check_this_build() -> anyhow::Result<()> {
-    Bin::here()?.validate_build(&crate::build::id())
+    Bin::here()?.validate_build(&crate::platform::build::id())
 }
 
 /// The location and repair status of the old launchers in `core/bin`. These predate the change of
@@ -176,11 +178,11 @@ pub fn select_if_idle() -> anyhow::Result<bool> {
     use super::service::{self, Service, startup::Attempt};
 
     let bin = Bin::here()?;
-    let build = crate::build::id();
+    let build = crate::platform::build::id();
     if !bin.should_select(&build)? {
         return Ok(true);
     }
-    let framework = super::paths::framework_folder()?;
+    let framework = crate::platform::paths::framework_folder()?;
     let live = || -> io::Result<bool> {
         Ok(service::live_holder(&framework, Service::Daemon)?.is_some()
             || service::live_holder(&framework, Service::Keeper)?.is_some()
@@ -195,7 +197,7 @@ pub fn select_if_idle() -> anyhow::Result<bool> {
         if live()? {
             return Ok(false);
         }
-        bin.install_set(&crate::build::this_program()?, &build)?;
+        bin.install_set(&crate::platform::build::this_program()?, &build)?;
         bin.point_at(&build, &[])?;
     }
     Ok(true)
@@ -257,14 +259,15 @@ pub fn point_launchers_at(build: &str, running: &[String]) -> anyhow::Result<()>
 /// Runs an ordinary Shell command through the target launcher if the invoked program belongs to
 /// another home that supplied this shell's PATH.
 pub fn run_in_selected_home() -> anyhow::Result<Option<i32>> {
-    let program = crate::build::this_program()?;
-    let Some(installed_bin) = super::paths::installed_bin(&program) else {
+    let program = crate::platform::build::this_program()?;
+    let Some(installed_bin) = crate::platform::paths::installed_bin(&program) else {
         return Ok(None);
     };
     let bin = Bin::here()?;
     let launcher = bin.launcher();
     if !launcher.is_file()
-        || super::files::real_path(installed_bin)? == super::files::real_path(&bin.0)?
+        || crate::platform::files::real_path(installed_bin)?
+            == crate::platform::files::real_path(&bin.0)?
     {
         return Ok(None);
     }
@@ -290,7 +293,7 @@ pub(super) struct Bin(PathBuf);
 impl Bin {
     /// The programs' folder of the home that this process's `FACADE_HOME` names.
     pub(super) fn here() -> anyhow::Result<Bin> {
-        Ok(Bin::of(&super::paths::facade_home()?))
+        Ok(Bin::of(&crate::platform::paths::facade_home()?))
     }
 
     /// The programs' folder of the Facade home `home`.
@@ -328,16 +331,16 @@ impl Bin {
         #[cfg(unix)]
         if !framework.is_dir() {
             let home = framework.parent().expect("framework is inside the home");
-            super::files::create_private_folder_all(home)?;
+            crate::platform::files::create_private_folder_all(home)?;
             check_owned_directory(&home.canonicalize()?)?;
         }
-        super::files::create_private_folder_all(framework)?;
+        crate::platform::files::create_private_folder_all(framework)?;
         #[cfg(unix)]
         check_owned_directory(framework)?;
         #[cfg(windows)]
         windows::check_managed_directory(framework)?;
         let path = framework.join("programs.lock");
-        let file = super::files::private_options()
+        let file = crate::platform::files::private_options()
             .read(true)
             .write(true)
             .create(true)
@@ -353,7 +356,7 @@ impl Bin {
             return Ok(true);
         };
         refuse_over_release(candidate, &current)?;
-        match crate::build::compare(candidate, &current) {
+        match crate::platform::build::compare(candidate, &current) {
             Some(order) => Ok(order == Ordering::Greater),
             None => bail!(
                 "Could not compare Facade Framework {candidate} with selected version {current} at {}.\n  Tip: Please use stable versions for both.",
@@ -364,7 +367,7 @@ impl Bin {
 
     fn validate_build(&self, build: &str) -> anyhow::Result<()> {
         ensure!(
-            crate::build::compare(build, build).is_some(),
+            crate::platform::build::compare(build, build).is_some(),
             "Facade Framework version {build} at {} is invalid or a prerelease.\n  Tip: Please use a stable version.",
             self.launcher().display()
         );
@@ -373,7 +376,7 @@ impl Bin {
 
     /// Build `build`'s folder. A build's name must be one path component.
     fn build(&self, build: &str) -> anyhow::Result<PathBuf> {
-        if build.starts_with('.') || !super::files::valid_folder_name(build) {
+        if build.starts_with('.') || !crate::platform::files::valid_folder_name(build) {
             anyhow::bail!("{build:?} is not a build's name");
         }
         Ok(self.0.join(build))
@@ -417,7 +420,7 @@ impl Bin {
     #[cfg(unix)]
     fn make_private(&self, build: &Path) -> anyhow::Result<()> {
         for folder in [&self.0, build] {
-            super::files::create_private_folder_all(folder)?;
+            crate::platform::files::create_private_folder_all(folder)?;
             check_owned_directory(folder)?;
             std::fs::set_permissions(folder, Permissions::from_mode(0o700))?;
         }
@@ -642,7 +645,7 @@ impl HeldPrograms {
     fn launcher(&self, program: &str) -> PathBuf {
         if let Err(err) = self.restore() {
             let message = format!("Could not restore the Facade Framework programs: {err:#}");
-            super::log::write("daemon", "warn", &message);
+            crate::platform::log::write("daemon", "warn", &message);
         }
         self.bin.0.join(program)
     }
@@ -716,12 +719,12 @@ fn mark_changed(folder: &Path) -> io::Result<()> {
 }
 
 /// In a test of a debug build: puts the file that names the build `source` plays
-/// ([`crate::build::TEST_BUILD_SUFFIX`]) beside `target` as well, or removes one there where
-/// `source` has none, so that `target` plays the same build.
+/// ([`crate::platform::build::TEST_BUILD_SUFFIX`]) beside `target` as well, or removes one there
+/// where `source` has none, so that `target` plays the same build.
 fn carry_test_build(source: &Path, target: &Path) -> io::Result<()> {
     let beside = |program: &Path| {
         let mut name = program.file_name().unwrap_or_default().to_os_string();
-        name.push(crate::build::TEST_BUILD_SUFFIX);
+        name.push(crate::platform::build::TEST_BUILD_SUFFIX);
         program.with_file_name(name)
     };
     let (from, to) = (beside(source), beside(target));

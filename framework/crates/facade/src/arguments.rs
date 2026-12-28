@@ -10,8 +10,8 @@ use facade_base::address::{is_machine_name, parse_machine_selector};
 use facade_base::api_v1::daemon::{InputStep, SendWait, TerminalInput};
 use facade_base::key_input::{KeyProblem, MAX_INPUT_BYTES, MAX_KEYS, NAMED_KEYS, key_problems};
 use facade_base::model::message::{MAX_MESSAGE_CHARS, MAX_MESSAGE_LINES, check_message_text};
+use facade_base::model::space::is_space;
 use facade_base::ssh::{SshArgumentError, parse_ssh_destination};
-use facade_base::texts::is_space;
 
 use crate::help::{self, Page};
 use crate::hooks::HookEvent;

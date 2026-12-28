@@ -139,7 +139,7 @@ pub(super) fn lock_record(
 /// detached, without a window, out of its starter's job where that job lets it leave, its output
 /// appended to its log in that home, with a startup channel, inheriting those two handles alone. Its
 /// `FACADE_HOME` is `home` as written, which its sockets are named after.
-pub(in crate::platform) fn launch(
+pub(in crate::bootstrap) fn launch(
     service: Service,
     home: &Path,
     program: &Path,

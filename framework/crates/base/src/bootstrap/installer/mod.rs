@@ -11,11 +11,11 @@ const RELEASES: &str = "https://github.com/y5ez3g/facadecode/releases";
 const WEBSITE: &str = "https://facadecode.com";
 
 #[derive(Clone, Copy, Default)]
-pub(in crate::platform) struct InstallerOptions<'a> {
-    pub(in crate::platform) version: Option<&'a str>,
-    pub(in crate::platform) expected_build: Option<&'a str>,
-    pub(in crate::platform) use_facade_home: bool,
-    pub(in crate::platform) no_path: bool,
+pub(in crate::bootstrap) struct InstallerOptions<'a> {
+    pub(in crate::bootstrap) version: Option<&'a str>,
+    pub(in crate::bootstrap) expected_build: Option<&'a str>,
+    pub(in crate::bootstrap) use_facade_home: bool,
+    pub(in crate::bootstrap) no_path: bool,
 }
 
 /// Runs the published installer for this home, with the numeric version for release routing and
@@ -93,7 +93,7 @@ pub fn upgrade_command(
     }
 }
 
-pub(in crate::platform) fn script_urls(
+pub(in crate::bootstrap) fn script_urls(
     pinned: Option<(&str, &str)>,
     extension: &str,
 ) -> [String; 2] {
@@ -101,7 +101,7 @@ pub(in crate::platform) fn script_urls(
         Some((version, build)) => tagged_asset_urls(
             version,
             &format!("install.{extension}"),
-            crate::build::is_framework(build),
+            crate::platform::build::is_framework(build),
         ),
         None => [
             format!("{RELEASES}/latest/download/install.{extension}"),
@@ -122,7 +122,7 @@ fn tagged_asset_urls(version: &str, asset: &str, framework: bool) -> [String; 2]
     ]
 }
 
-pub(in crate::platform) const UNIX_DOWNLOAD: &str = r#"
+pub(in crate::bootstrap) const UNIX_DOWNLOAD: &str = r#"
 fetch_installer() {
     observed_http=-
     for url in "$@"; do
@@ -171,11 +171,11 @@ const WINDOWS_DOWNLOAD_ERROR: &str = r#"
     exit 1
 "#;
 
-pub(in crate::platform) const POWERSHELL_OPTIONS: [&str; 3] =
+pub(in crate::bootstrap) const POWERSHELL_OPTIONS: [&str; 3] =
     ["-NoLogo", "-NoProfile", "-NonInteractive"];
 const POWERSHELL_SYSTEM_CURL: &str = r"Join-Path $env:SystemRoot 'System32\curl.exe'";
 
-pub(in crate::platform) fn powershell_install_with_options(
+pub(in crate::bootstrap) fn powershell_install_with_options(
     options: InstallerOptions<'_>,
     prefix: &str,
     download_error: &str,

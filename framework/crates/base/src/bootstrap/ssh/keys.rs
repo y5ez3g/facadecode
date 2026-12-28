@@ -525,7 +525,7 @@ fn new_host_records(
     keys: &[PublicKey<'_>],
     hashed: bool,
 ) -> anyhow::Result<Vec<u8>> {
-    let lookup = super::super::programs::command("ssh-keygen")
+    let lookup = crate::platform::programs::command("ssh-keygen")
         .args(["-F", host, "-f"])
         .arg(path)
         .output()
@@ -566,7 +566,7 @@ fn new_host_records(
     let scratch = Scratch::new(path.parent().expect("a native known_hosts parent"))?;
     let input = scratch.path().join("known_hosts");
     os::create_file(&input, Access::Account)?.write_all(&bytes)?;
-    let status = super::super::programs::command("ssh-keygen")
+    let status = crate::platform::programs::command("ssh-keygen")
         .args(["-q", "-H", "-f"])
         .arg(&input)
         .stdin(Stdio::null())
@@ -611,7 +611,7 @@ fn native_known_hosts(
     let diagnostic =
         "Could not find a safe user known_hosts file configured for the exact SSH return address";
     let args = protected_login_options(ssh_args, "E")?;
-    let output = super::super::programs::command("ssh")
+    let output = crate::platform::programs::command("ssh")
         .arg("-G")
         .args(super::ssh_args(&args, SshMode::Saved, None, None)?)
         .stdin(Stdio::null())

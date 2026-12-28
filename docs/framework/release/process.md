@@ -230,8 +230,9 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
 | `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
 | `framework/crates/base/src/platform/paths/mod.rs` | Errors locating the Facade home |
-| `framework/crates/base/src/platform/install/` | Installation, version, upgrade and launcher errors |
-| `framework/crates/base/src/platform/start/mod.rs` | Startup stage names and errors for the keeper and daemon |
+| `framework/crates/base/src/bootstrap/install/` | Installation, version, upgrade and launcher errors |
+| `framework/crates/base/src/bootstrap/installer/` | Installation, version, upgrade and launcher errors |
+| `framework/crates/base/src/bootstrap/start/mod.rs` | Startup stage names and errors for the keeper and daemon |
 | `framework/crates/base/src/platform/system/mod.rs` | Errors locating the Windows system folder |
 | `framework/crates/facade/src/help.rs` | Shell help |
 | `framework/crates/facade/src/arguments.rs` | Shell arguments and usage |
@@ -248,8 +249,8 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/daemon/src/control/launch/mod.rs` | CLI, folder and terminal size errors when starting or resuming an agent |
 | `framework/crates/daemon/src/network/machines.rs` | Machine errors |
 | `framework/crates/daemon/src/network/directory.rs` | Agent lookup errors and errors from calls to other machines |
-| `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |
-| `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
+| `framework/crates/base/src/bootstrap/ssh/authorization.rs` | SSH key edit errors |
+| `framework/crates/base/src/bootstrap/ssh/windows.rs` | SSH key edit errors on Windows |
 | `framework/crates/daemon/src/bus/delivery/mod.rs` | Errors of a send, and how a message is shown to its reader |
 | `framework/crates/daemon/src/bus/messages/format.rs` | Agent start results |
 | `framework/crates/daemon/src/bus/notices.rs` | Notices when an agent is waiting, is in Error or has ended, or when message delivery fails |

@@ -6,7 +6,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
-use facade_base::ssh::{RemoteSystem, SshMode, decode_home_hex, ssh_login_args};
+use facade_base::paths::decode_home_hex;
+use facade_base::ssh::{RemoteSystem, SshMode, ssh_login_args};
 use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 

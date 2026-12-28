@@ -611,7 +611,7 @@ impl Control {
         let given = args
             .name
             .as_deref()
-            .map(|name| name.trim_matches(facade_base::texts::is_space))
+            .map(|name| name.trim_matches(facade_base::model::space::is_space))
             .filter(|name| !name.is_empty());
         let name = match given {
             Some(name) => name.to_string(),

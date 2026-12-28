@@ -6,8 +6,6 @@ pub mod tools;
 
 use crate::model::machine::OutsideDesktop;
 
-pub use crate::space::is_space;
-
 /// A machine that a lookup by name or number alone did not search, as its query left it.
 pub struct Unsearched<'a> {
     /// The machine's name.

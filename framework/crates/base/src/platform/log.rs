@@ -32,7 +32,7 @@ pub fn append(path: &Path, program: &str, level: &str, message: &str) {
 fn line(program: &str, level: &str, message: &str) -> String {
     format!(
         "{} {program}[{}] {level}: {message}\n",
-        crate::time::iso_now(),
+        crate::model::time::iso_now(),
         std::process::id()
     )
 }
@@ -46,7 +46,8 @@ pub fn prune(path: &Path, now: SystemTime) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    let since = crate::time::iso_time(now.checked_sub(KEPT_FOR).unwrap_or(SystemTime::UNIX_EPOCH));
+    let since =
+        crate::model::time::iso_time(now.checked_sub(KEPT_FOR).unwrap_or(SystemTime::UNIX_EPOCH));
     let kept = kept_lines(&text, &since);
     if kept.len() == text.lines().count() {
         return Ok(());

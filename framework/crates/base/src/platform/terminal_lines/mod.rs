@@ -30,6 +30,9 @@ pub use descriptors::{DescriptorLines, send_line};
 #[cfg(windows)]
 pub use windows::{PeerProcess, PreparedTerminal, add_terminal, take_terminal};
 
+/// The most bytes one protocol line may hold, its newline included. A longer line is an error.
+pub const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Writes lines, each with the terminal it carries, to the process `receiver` at the other end.
 pub struct LineSender(imp::Sender);
 

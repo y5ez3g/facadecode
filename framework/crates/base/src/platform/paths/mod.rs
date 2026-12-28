@@ -4,14 +4,14 @@
 mod installation;
 
 use std::ffi::OsString;
-use std::fmt::Write;
+use std::fmt::{self, Write};
 #[cfg(unix)]
 use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-pub(super) use installation::{home as installation_home, installed_bin};
+pub(crate) use installation::{home as installation_home, installed_bin};
 
 /// The Facade home. `FACADE_HOME` names it as an absolute path. The installed Shell supplies
 /// its own home there when unset. Otherwise the default is `.facade` in `HOME` or `USERPROFILE`.
@@ -20,7 +20,7 @@ pub fn facade_home() -> anyhow::Result<PathBuf> {
     home_from(|name| std::env::var_os(name))
 }
 
-pub(super) fn home_from(
+pub(crate) fn home_from(
     mut variable: impl FnMut(&str) -> Option<OsString>,
 ) -> anyhow::Result<PathBuf> {
     match variable("FACADE_HOME").map(PathBuf::from) {
@@ -82,7 +82,7 @@ pub fn daemon_socket_for(home: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// The endpoint used by the daemon from before the Core-to-Framework rename.
-pub(super) fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
+pub(crate) fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
     let key = home_key(home);
     #[cfg(unix)]
     return PathBuf::from(format!("/tmp/facade-core-{}/daemon-{key}.sock", uid()));
@@ -118,7 +118,7 @@ fn uid() -> u32 {
 /// The folder is what keeps other users' processes from the daemon's socket: the daemon checks no
 /// peer's user itself (DAPI-3, SEC-14).
 #[cfg(unix)]
-pub(super) fn socket_dir() -> anyhow::Result<PathBuf> {
+pub(crate) fn socket_dir() -> anyhow::Result<PathBuf> {
     user_socket_dir(Path::new("/tmp"), uid())
 }
 
@@ -142,6 +142,51 @@ fn user_socket_dir(root: &Path, user: u32) -> anyhow::Result<PathBuf> {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(dir)
+}
+
+/// The path of a Facade home cannot go on a command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HomePathError;
+
+impl fmt::Display for HomePathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the remote data folder path must be absolute and use UTF-8 encoding")
+    }
+}
+
+impl std::error::Error for HomePathError {}
+
+/// Refuses an empty path and one that contains a NUL character.
+pub(crate) fn check_home(home: &str) -> Result<(), HomePathError> {
+    if home.is_empty() || home.contains('\0') {
+        return Err(HomePathError);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn home_hex(home: &str) -> Result<String, HomePathError> {
+    check_home(home)?;
+    Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Decodes a Facade home path from a hexadecimal string representing its UTF-8 bytes.
+pub fn decode_home_hex(hex: &str) -> Result<String, HomePathError> {
+    if hex.is_empty()
+        || !hex.len().is_multiple_of(2)
+        || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(HomePathError);
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).map_err(|_| HomePathError))
+        .collect::<Result<Vec<_>, _>>()?;
+    let home = String::from_utf8(bytes).map_err(|_| HomePathError)?;
+    if home.contains('\0') {
+        return Err(HomePathError);
+    }
+    Ok(home)
 }
 
 #[cfg(all(test, unix))]

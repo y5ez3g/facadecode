@@ -67,12 +67,12 @@ It never does these:
 - **`facade-base`:**
   - protocol uses `api_v1` for JSON-RPC and errors and `api_v1::keeper` for version negotiation and typed
     operations;
+  - bootstrap provides `service` for locks, peer proof, `StartupChannel`, inherited descriptors, the
+    private home and `start_daemon`;
   - platform:
-    - `service` (locks, peer proof, `StartupChannel`, inherited descriptors, private
-      home);
     - `terminal_lines` (lines with descriptors);
     - `process` (birth, group signals, process observation, child exits);
-    - `system::raise_open_files`, `paths`, `service::start_daemon`;
+    - `system::raise_open_files`, `paths`;
   - `log` (writes a line and prunes the service's own log), `time`.
 - **On Windows:** `sockets::server_pipe`, `service::authenticate_client`,
   `terminal_lines::{PeerProcess, add_terminal, take_terminal, PreparedTerminal}`,

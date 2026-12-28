@@ -599,6 +599,37 @@ pub struct AttachmentInfo {
     pub machine_id: String,
 }
 
+/// The program, arguments and working folder for a CLI run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchCommand {
+    /// The program to start.
+    pub program: String,
+    /// The arguments to pass to the program.
+    pub args: Vec<String>,
+    /// The working folder.
+    pub folder: String,
+}
+
+impl LaunchCommand {
+    /// Splits a legacy command vector. An empty vector leaves an empty program for the
+    /// receiving operation to refuse.
+    pub fn from_words(command: Vec<String>, folder: String) -> Self {
+        let mut words = command.into_iter();
+        let program = words.next().unwrap_or_default();
+        Self {
+            program,
+            args: words.collect(),
+            folder,
+        }
+    }
+
+    /// The old wire formats put the program before the CLI's arguments.
+    pub fn into_words(self) -> (Vec<String>, String) {
+        let command = std::iter::once(self.program).chain(self.args).collect();
+        (command, self.folder)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::message::TextWritten;

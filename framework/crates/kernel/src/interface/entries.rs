@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::model::error::{ErrorBody, ProgramNotOnPath, Reason};
+use facade_base::model::space::is_space;
 use facade_base::programs::{direct_command, on_path, program_of, runnable};
 use facade_base::settings::{Json, Member, Node, Settings};
 use facade_base::system::{env_var, same_variable};
-use facade_base::texts::is_space;
 use regex::{Captures, Regex};
 
 use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE};

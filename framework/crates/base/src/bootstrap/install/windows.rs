@@ -52,13 +52,13 @@ impl Bin {
     }
 
     /// The build the `facade.exe` launcher is a copy of, as the record beside it names it.
-    pub(in crate::platform) fn current(&self) -> Option<String> {
+    pub(in crate::bootstrap) fn current(&self) -> Option<String> {
         let build = std::fs::read_to_string(self.0.join(CURRENT_BUILD)).ok()?;
         (!build.is_empty()).then_some(build)
     }
 
     /// Returns the path to `OpenConsole.exe` in the ConPTY package for `build`.
-    pub(in crate::platform) fn console_host(&self, build: &str) -> anyhow::Result<PathBuf> {
+    pub(in crate::bootstrap) fn console_host(&self, build: &str) -> anyhow::Result<PathBuf> {
         Ok(self
             .build(build)?
             .join(CONPTY_FOLDER)
@@ -66,7 +66,7 @@ impl Bin {
     }
 
     /// Pins the published launcher while checking that it is a copy of the selected image.
-    pub(in crate::platform) fn matching_daemon_launcher(
+    pub(in crate::bootstrap) fn matching_daemon_launcher(
         &self,
         build: &str,
         image: &File,

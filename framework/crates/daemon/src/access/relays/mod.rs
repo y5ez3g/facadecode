@@ -61,7 +61,7 @@ impl RelayEvidence {
         GuestJoin {
             process: self.process.clone(),
             app: app
-                .map(|name| name.trim_matches(facade_base::texts::is_space))
+                .map(|name| name.trim_matches(facade_base::model::space::is_space))
                 .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
                 .map(str::to_owned),
             cwd: self.cwd.clone(),

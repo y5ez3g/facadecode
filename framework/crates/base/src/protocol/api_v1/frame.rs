@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use super::daemon::AgentLabel;
 use super::versions::ApiVersions;
 
-pub use crate::line::MAX_LINE_BYTES;
+pub use crate::platform::terminal_lines::MAX_LINE_BYTES;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 enum JsonRpc {

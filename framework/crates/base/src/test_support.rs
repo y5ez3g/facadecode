@@ -129,16 +129,16 @@ impl Drop for TestFolder {
 
 /// The file names of `facade` and `facade-mcp`, in that order, including the `.exe` suffix on
 /// Windows.
-pub const PROGRAMS: [&str; 2] = crate::platform::install::PROGRAMS;
+pub const PROGRAMS: [&str; 2] = crate::bootstrap::install::PROGRAMS;
 
 /// Append this suffix to the program's file name to find the file that specifies which build to
 /// simulate.
-pub const TEST_BUILD_SUFFIX: &str = crate::build::TEST_BUILD_SUFFIX;
+pub const TEST_BUILD_SUFFIX: &str = crate::platform::build::TEST_BUILD_SUFFIX;
 
 /// Installs `program`, a `facade` of build `build`, with the `facade-mcp` beside it, and returns
 /// the installed `facade`.
 pub fn install_program(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
-    crate::platform::install::install(program, build)
+    crate::bootstrap::install::install(program, build)
 }
 
 /// Keeps `program` (the installed `facade` for `build`) open along with the `facade-mcp` beside it,
@@ -146,8 +146,8 @@ pub fn install_program(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
 pub fn hold_programs(
     program: &Path,
     build: &str,
-) -> io::Result<crate::platform::install::HeldPrograms> {
-    crate::platform::install::HeldPrograms::open(program, build)
+) -> io::Result<crate::bootstrap::install::HeldPrograms> {
+    crate::bootstrap::install::HeldPrograms::open(program, build)
 }
 
 /// On Unix, checks that `path` grants no permissions to the group or others. On Windows, returns
@@ -164,7 +164,7 @@ pub fn parent_process(pid: u32) -> io::Result<Option<u32>> {
 /// Returns the PID of the process macOS holds responsible for `pid`, if known.
 #[cfg(target_os = "macos")]
 pub fn responsible_for(pid: u32) -> Option<u32> {
-    crate::platform::service::responsible_for(pid)
+    crate::bootstrap::service::responsible_for(pid)
 }
 
 /// Tries to acquire the keeper's lock without changing its ownership record. Returns `None` if
@@ -173,7 +173,7 @@ pub fn responsible_for(pid: u32) -> Option<u32> {
 pub fn lock_keeper_if_unowned(
     framework: &Path,
 ) -> anyhow::Result<Option<nix::fcntl::Flock<std::fs::File>>> {
-    crate::platform::service::lock_keeper_if_unowned(framework)
+    crate::bootstrap::service::lock_keeper_if_unowned(framework)
 }
 
 #[cfg(test)]

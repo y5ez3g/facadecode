@@ -3052,7 +3052,7 @@
       "assertion": "Reject a mismatched machine identity and disambiguate equal agent names on different machines.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_add.rs:573"
+        "framework/tests/tests/machines_add.rs:574"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3612,7 +3612,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines_agents.rs:107",
-        "framework/tests/tests/machines_add.rs:873",
+        "framework/tests/tests/machines_add.rs:874",
         "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs"
       ],

@@ -609,7 +609,7 @@ impl Control {
         let input = args
             .target
             .reference
-            .trim_matches(facade_base::texts::is_space);
+            .trim_matches(facade_base::model::space::is_space);
         let syntax = exact_session
             .is_none()
             .then(|| parse_agent_address(input))
@@ -855,7 +855,7 @@ impl Control {
     ) -> Result<wire::ResumeTarget, ErrorBody> {
         let input = selector
             .reference
-            .trim_matches(facade_base::texts::is_space);
+            .trim_matches(facade_base::model::space::is_space);
         let syntax = parse_agent_address(input)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let agent = match self.resume_key(syntax, id)? {

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::space::is_space;
+use crate::model::space::is_space;
 
 use crate::model::machine::MachineIdentity;
 

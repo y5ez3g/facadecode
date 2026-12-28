@@ -117,7 +117,7 @@ impl DaemonClient {
             methods::HELLO,
             HelloParams {
                 api_versions: offered.clone(),
-                build: crate::build::id(),
+                build: crate::platform::build::id(),
                 kind,
                 machine: None,
                 foreground: false,
@@ -594,7 +594,7 @@ pub(crate) fn core_active_agents(
     let hello = exchange(
         HELLO_ID,
         methods::HELLO,
-        serde_json::json!({ "protocol": [1, 1], "build": crate::build::id(), "kind": "terminal" }),
+        serde_json::json!({ "protocol": [1, 1], "build": crate::platform::build::id(), "kind": "terminal" }),
     )?;
     anyhow::ensure!(
         hello["pid"] == pid && hello["protocol"] == 1,

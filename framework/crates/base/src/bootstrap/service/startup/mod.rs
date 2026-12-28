@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::model::process::ProcessIdentity;
 
 use super::Service;
+use crate::bootstrap::service;
 use crate::platform::files;
 use crate::platform::process::{Presence, own_identity, presence};
-use crate::platform::service;
 
 pub use wait::StartupWait;
 
@@ -46,13 +46,13 @@ pub struct Attempt {
     origin: Origin,
 }
 
-pub(in crate::platform) struct Reservation {
-    pub(in crate::platform) attempt: Attempt,
-    pub(in crate::platform) lease: File,
+pub(in crate::bootstrap) struct Reservation {
+    pub(in crate::bootstrap) attempt: Attempt,
+    pub(in crate::bootstrap) lease: File,
 }
 
 /// The answer to a caller that wants to start the services.
-pub(in crate::platform) enum Claim {
+pub(in crate::bootstrap) enum Claim {
     /// The caller starts them.
     Start(Reservation),
     /// They are running, or another caller is starting them.
@@ -365,7 +365,7 @@ impl Attempt {
     /// Claims the next start, or says why the caller gets none. A failure of the last attempt at or
     /// after `failed_since`, a time on the clock of [`now`], is the caller's answer. After an earlier
     /// failure the caller starts again.
-    pub(in crate::platform) fn reserve(
+    pub(in crate::bootstrap) fn reserve(
         framework: &Path,
         failed_since: u64,
     ) -> anyhow::Result<Claim> {
@@ -449,7 +449,7 @@ impl Attempt {
     }
 
     /// Records the actual published image before asking the system to create it.
-    pub(in crate::platform) fn image(
+    pub(in crate::bootstrap) fn image(
         &self,
         service: Service,
         build: &str,
@@ -458,7 +458,9 @@ impl Attempt {
         let image = LaunchImage {
             build: build.to_owned(),
             path: image.to_string_lossy().into_owned(),
-            may_drop_lease: cfg!(unix) && service == Service::Keeper && build != crate::build::id(),
+            may_drop_lease: cfg!(unix)
+                && service == Service::Keeper
+                && build != crate::platform::build::id(),
         };
         save(
             &self.directory.join(format!("image-{}", service.command())),
@@ -568,7 +570,7 @@ impl Attempt {
     /// Records why the desktop session could not start the services (NET-56), which the daemon
     /// this attempt starts reports with each start and resume (START-65).
     #[cfg(windows)]
-    pub(in crate::platform) fn note_desktop_failure(&self, why: &str) -> io::Result<()> {
+    pub(in crate::bootstrap) fn note_desktop_failure(&self, why: &str) -> io::Result<()> {
         save(&self.directory.join("desktop-failure"), &why)
     }
 
@@ -577,7 +579,7 @@ impl Attempt {
         load(&self.directory.join("desktop-failure"))
     }
 
-    pub(in crate::platform) fn candidate(&self, pid: u32) -> io::Result<()> {
+    pub(in crate::bootstrap) fn candidate(&self, pid: u32) -> io::Result<()> {
         if let Some(birth) = crate::platform::process::birth(pid)? {
             self.record_candidate(ProcessIdentity { pid, birth })?;
         }
@@ -1048,7 +1050,7 @@ fn delete_old_attempts_at(framework: &Path, at: u64) -> io::Result<()> {
     first_error
 }
 
-pub(in crate::platform) fn live(framework: &Path) -> io::Result<bool> {
+pub(in crate::bootstrap) fn live(framework: &Path) -> io::Result<bool> {
     Ok(service::live_holder(framework, Service::Keeper)?.is_some()
         || service::live_holder(framework, Service::Daemon)?.is_some())
 }

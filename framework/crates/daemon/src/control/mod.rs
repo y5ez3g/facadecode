@@ -117,7 +117,7 @@ impl Control {
         name: &str,
     ) -> Result<(ManagedAgent, String), ErrorBody> {
         let id = agent.id().to_string();
-        let name = name.trim_matches(facade_base::texts::is_space);
+        let name = name.trim_matches(facade_base::model::space::is_space);
         let reserved = name.is_empty();
         let name = match name {
             "" => {

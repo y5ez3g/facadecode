@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, ensure};
 
 use super::{Bin, LegacyStatus, LegacyUpgrade, PROGRAMS};
+use crate::bootstrap::service::{self, Service};
 use crate::model::process::ProcessIdentity;
 use crate::platform::paths::legacy_daemon_socket_for;
-use crate::platform::service::{self, Service};
 use crate::platform::sockets::{ClientSocket, connect_client_until};
 
 const CORE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -170,8 +170,8 @@ fn select_framework(previous: &Bin, bin: &Bin, build: &str) -> anyhow::Result<()
     let old = previous.current();
     let selection = old
         .as_deref()
-        .and_then(|old| crate::build::legacy_takeover_build(build, old))
-        .or_else(|| crate::build::legacy_takeover_build(build, "0.1.6"))
+        .and_then(|old| crate::platform::build::legacy_takeover_build(build, old))
+        .or_else(|| crate::platform::build::legacy_takeover_build(build, "0.1.6"))
         .unwrap_or_else(|| {
             // An unstamped pre-split build can share the original Core's version.
             if build.contains('+') {

@@ -42,12 +42,12 @@ use nix::errno::Errno;
 #[cfg(unix)]
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg};
 
-use super::files::same_path;
-use super::process::{Presence, presence};
-#[cfg(unix)]
-use super::process::{birth, fork_lock, own_identity};
-use super::sockets::ClientSocket;
 use crate::model::process::{ProcessExit, ProcessIdentity};
+use crate::platform::files::same_path;
+use crate::platform::process::{Presence, presence};
+#[cfg(unix)]
+use crate::platform::process::{birth, fork_lock, own_identity};
+use crate::platform::sockets::ClientSocket;
 
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 pub(crate) use responsibility::responsible_for;
@@ -111,7 +111,7 @@ impl Service {
 /// symbolic link: what it leads to is checked.
 #[cfg(unix)]
 pub fn create_private_home() -> anyhow::Result<PathBuf> {
-    make_private_home(&super::paths::facade_home()?)
+    make_private_home(&crate::platform::paths::facade_home()?)
 }
 
 /// See [`create_private_home`]; for `home`, whatever this process's `FACADE_HOME` is.
@@ -289,7 +289,7 @@ pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, P
         return Ok(None);
     };
     if running_home.as_os_str() != home.as_os_str() && same_path(&running_home, home) {
-        let socket = super::paths::daemon_socket_for(&running_home)?;
+        let socket = crate::platform::paths::daemon_socket_for(&running_home)?;
         Ok(Some((socket, holder)))
     } else {
         Ok(None)
@@ -298,7 +298,9 @@ pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, P
 
 /// The Facade home that contains the running executable, for an installed Shell or service.
 pub fn installed_facade_home() -> Option<PathBuf> {
-    let home = super::paths::installation_home(super::paths::facade_home().ok().as_deref())?;
+    let home = crate::platform::paths::installation_home(
+        crate::platform::paths::facade_home().ok().as_deref(),
+    )?;
     Some(active_installation_home(&home).unwrap_or(home))
 }
 
@@ -319,8 +321,13 @@ fn running_daemon_home(home: &Path) -> io::Result<Option<(PathBuf, ProcessIdenti
 }
 
 pub(super) fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
-    let environment = super::process::environment(daemon).ok().flatten()?;
-    super::paths::home_from(|name| super::system::env_var(&environment, name).map(Into::into)).ok()
+    let environment = crate::platform::process::environment(daemon)
+        .ok()
+        .flatten()?;
+    crate::platform::paths::home_from(|name| {
+        crate::platform::system::env_var(&environment, name).map(Into::into)
+    })
+    .ok()
 }
 
 /// At the daemon's start, while the keeper's lock file names no keeper: the keeper's lock, where no
@@ -428,7 +435,7 @@ pub(super) fn launch(
     // access unnoticed (START-66).
     #[cfg(target_os = "macos")]
     if service == Service::Keeper
-        && let Err(error) = crate::platform::service::responsibility::check_own(child.id())
+        && let Err(error) = crate::bootstrap::service::responsibility::check_own(child.id())
     {
         let _ = child.kill();
         let _ = child.wait();
@@ -480,7 +487,7 @@ fn service_command(
     // On macOS the keeper is started as its own responsible process (START-66).
     #[cfg(target_os = "macos")]
     let own = match service {
-        Service::Keeper => Some(crate::platform::service::responsibility::OwnStart::new(
+        Service::Keeper => Some(crate::bootstrap::service::responsibility::OwnStart::new(
             program, &args, &env,
         )?),
         Service::Daemon => None,
@@ -676,7 +683,7 @@ impl StartupChannel {
 #[cfg(unix)]
 fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
     #[cfg(debug_assertions)]
-    if super::test_points::failing_for_test("fail-fd-enumeration") {
+    if crate::platform::test_points::failing_for_test("fail-fd-enumeration") {
         return Err(io::Error::other(
             "could not enumerate inherited descriptors",
         ));
@@ -770,7 +777,7 @@ fn exit_of(status: std::process::ExitStatus) -> ProcessExit {
         code: status.code(),
         signal,
         reason: None,
-        at: crate::time::iso_now(),
+        at: crate::model::time::iso_now(),
     }
 }
 
@@ -929,7 +936,7 @@ mod tests {
         ));
         assert_eq!(
             lock_record(&framework, Service::Daemon).unwrap(),
-            Some(super::super::process::own_identity().unwrap())
+            Some(crate::platform::process::own_identity().unwrap())
         );
         assert_eq!(
             live_holder(&framework, Service::Daemon).unwrap(),
@@ -970,7 +977,7 @@ mod tests {
             lock_home(&framework, Service::Keeper).unwrap(),
             Locked::Held
         ));
-        let me = super::super::process::own_identity().unwrap();
+        let me = crate::platform::process::own_identity().unwrap();
         assert_eq!(
             authenticate_client(&ours, &framework, Service::Keeper),
             Ok(me.clone())

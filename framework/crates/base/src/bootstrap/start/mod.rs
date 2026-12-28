@@ -12,7 +12,7 @@ use anyhow::Context;
 use super::install::Bin;
 use super::service::startup::{self, Attempt, Claim, Failure};
 use super::service::{self, Candidate, Service};
-use super::{paths, test_points};
+use crate::platform::{paths, test_points};
 
 pub use desktop::outside_desktop;
 
@@ -51,9 +51,9 @@ pub fn start_keeper(failed_since: u64) -> anyhow::Result<KeeperStart> {
 
     let selected = (|| -> anyhow::Result<()> {
         test_points::gate_for_test("startup-selecting-programs");
-        let build = crate::build::id();
+        let build = crate::platform::build::id();
         if bin.should_select(&build)? {
-            bin.install_set(&crate::build::this_program()?, &build)?;
+            bin.install_set(&crate::platform::build::this_program()?, &build)?;
             if startup::live(&framework)? {
                 return Ok(());
             }
@@ -181,7 +181,7 @@ const CLEAN_END: &str = "clean-end";
 
 /// Records that this build drained its terminal output before the takeover.
 pub fn mark_clean_end(framework: &Path) -> io::Result<()> {
-    std::fs::write(framework.join(CLEAN_END), crate::build::id())
+    std::fs::write(framework.join(CLEAN_END), crate::platform::build::id())
 }
 
 /// Takes the previous daemon's note before recovering its terminals.
@@ -197,7 +197,7 @@ pub fn clean_end_left_newer_build(framework: &Path) -> bool {
     };
     Bin::in_framework(framework)
         .current()
-        .is_some_and(|current| crate::build::takes_over(&current, &previous))
+        .is_some_and(|current| crate::platform::build::takes_over(&current, &previous))
 }
 
 #[cfg(test)]

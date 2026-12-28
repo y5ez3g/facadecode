@@ -18,11 +18,11 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use crate::line::MAX_LINE_BYTES;
 use crate::model::process::ProcessIdentity;
 use crate::platform::process::birth;
 use crate::platform::sockets::{ClientSocket, is_connection_lost};
 use crate::platform::terminal::PtyMaster;
+use crate::platform::terminal_lines::MAX_LINE_BYTES;
 
 /// How many bytes one read of the link takes.
 const CHUNK_BYTES: usize = 64 * 1024;

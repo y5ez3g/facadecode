@@ -26,6 +26,7 @@ use facade_base::api_v1::{
     decode_arguments, encode_line, read_machine_message, read_request,
 };
 use facade_base::model::terminal::display_name;
+use facade_base::paths::decode_home_hex;
 use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
 use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
 use serde::Deserialize;
@@ -70,10 +71,11 @@ impl std::error::Error for ConsoleInterrupted {}
 
 fn decode_home(hex: Option<String>, home: Option<PathBuf>) -> anyhow::Result<Option<PathBuf>> {
     let home = match hex {
-        Some(hex) => Some(PathBuf::from(
-            ssh::decode_home_hex(&hex)
-                .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?,
-        )),
+        Some(hex) => {
+            Some(PathBuf::from(decode_home_hex(&hex).map_err(|error| {
+                ErrorBody::invalid_argument(error.to_string())
+            })?))
+        }
         None => home,
     };
     if let Some(path) = &home

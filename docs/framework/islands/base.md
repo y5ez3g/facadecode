@@ -2,10 +2,10 @@
 
 ## Guide
 
-Base is what Facade Framework's programs share: both protocols, everything that differs between operating
-systems, the settings file, and the texts a model reads. It is a library with no state of its own
-to speak of, so every other crate can depend on it and it depends on none of them. Crate
-`facade-base`, folder `framework/crates/base/`.
+Base provides the code that Facade Framework's programs share. It implements both protocols, installs the
+programs, starts the services, handles operating system differences, reads settings and supplies the texts a
+model reads. This library keeps almost no state of its own. Every other Facade Framework crate can depend on
+it, and it depends on none of them. The `facade-base` crate is in `framework/crates/base/`.
 
 ### What it owns
 
@@ -67,22 +67,27 @@ text.
 
 ### How it works
 
-The base crate has five main modules. Each arrow points from a module to one it uses, as declared in
+The base crate has six main modules. Each arrow points from a module to one it uses, as declared in
 `framework/islands.json`.
 
 ```mermaid
 graph TD
-  protocol --> model
   protocol --> platform
+  protocol --> model
+  bootstrap --> platform
+  bootstrap --> model
   settings --> platform
-  platform --> model
+  settings --> model
   texts --> model
+  platform --> model
 ```
 
-The crate root also contains small modules that all five can use. For example, `build.rs` identifies the
-current build, `time.rs` handles timestamps and `line.rs` sets the maximum length of a protocol line. The
-crate keeps `platform` and `protocol` private and re-exports their public interfaces at the root. Callers use
-`facade_base::<module>`, with one public path for each item. Inside the crate, code refers to items through
+`protocol`, `bootstrap`, `settings` and `texts` do not use one another. `model` uses none of the other five modules.
+
+The crate keeps `protocol`, `bootstrap` and `platform` private and re-exports their public interfaces at the
+crate root. The public `install` and `service` modules each combine functions from two parts of `bootstrap`.
+Other crates use `facade_base::<module>`. Each item has one public path. Code inside the crate refers to
+items through
 the modules that define them.
 
 There are no handles or events: each part is plain functions and types, and a part reaches
@@ -107,7 +112,7 @@ Windows.
   For a startup report, Unix waits for readiness on the report pipe. Windows checks its inherited anonymous
   pipe for data or EOF at 10 ms intervals, capped by the caller's deadline. A background reaper waits for a
   Unix service child to exit. Windows releases the process handle.
-  [Client sockets](../../../framework/crates/base/src/platform/sockets/client/mod.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service/mod.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
+  [Client sockets](../../../framework/crates/base/src/platform/sockets/client/mod.rs) · [Startup report and child reaping](../../../framework/crates/base/src/bootstrap/service/mod.rs) · [Windows report pipe](../../../framework/crates/base/src/bootstrap/service/windows.rs)
 - Keeper link lines use 64 KiB read chunks on all three platforms. The Unix ancillary receive buffer holds
   up to 253 descriptors on Linux and 512 on macOS, sized by the respective kernel's rights limits. This
   gives Base room to close excess descriptors. Windows transfers duplicates of the terminal's native handles.
@@ -120,7 +125,7 @@ Windows.
   `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
   Darwin clock gives startup records the editor's time base. Performance records use `CLOCK_UPTIME_RAW`
   on macOS to match Rust's `Instant` and keep the same Linux and Windows clocks.
-  [Startup clock](../../../framework/crates/base/src/platform/service/startup/mod.rs) · [Performance clock](../../../framework/crates/base/src/platform/perf.rs)
+  [Startup clock](../../../framework/crates/base/src/bootstrap/service/startup/mod.rs) · [Performance clock](../../../framework/crates/base/src/platform/perf.rs)
 
 ## Reference
 
@@ -265,7 +270,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   bytes before the newline, and leaves the following frames to the program that owns them. CMD's line limit
   is 8,191 characters including the exit suffix. CMD receives a longer bootstrap in 4,000-byte Base64
   parts, which PowerShell joins and clears from its environment.
-  [Windows bootstrap reader](../../../framework/crates/base/src/platform/ssh/windows-bootstrap-input.ps1) · [CMD bootstrap assembly](../../../framework/crates/base/src/platform/ssh/mod.rs) · [CMD line limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation)
+  [Windows bootstrap reader](../../../framework/crates/base/src/bootstrap/ssh/windows-bootstrap-input.ps1) · [CMD bootstrap assembly](../../../framework/crates/base/src/bootstrap/ssh/mod.rs) · [CMD line limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation)
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.
@@ -366,7 +371,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 **The kernel**
 - `settings::{Settings, Member, Json}`: the kernel reads the CLI entries of `clis`.
-- `texts::is_space`: what separates words in a name or a text.
+- `model::space::is_space` identifies whitespace that separates words in names and text.
 - The shared input types in `model::terminal` and `model::agent::is_session_id` for session
   identifiers.
 
@@ -377,11 +382,11 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 
 ### Invariants
 
-- The five main modules have no circular dependencies. `ci/check_islands.py` checks explicit Rust paths
+- The six main modules have no circular dependencies. `ci/check_islands.py` checks explicit Rust paths
   between these modules against the dependencies and contracts in `framework/islands.json`.
-- The base crate keeps platform-specific code in `platform/`. Other crates can use `system::SYSTEM` to
-  distinguish Unix from Windows. Each public module of platform has the same items with the same signatures on
-  every system, unless its documentation says an item is Unix's or Windows' alone.
+- The base crate keeps platform-specific code in `platform/` and `bootstrap/`. Other crates can use
+  `system::SYSTEM` to distinguish Unix from Windows. The public interfaces of both modules expose the same
+  items with the same signatures on every system, except where documented as Unix-only or Windows-only.
 - One limit for a protocol line, `MAX_LINE_BYTES` (64 MiB, newline included), for both protocols
   and for lines that carry descriptors.
 - A build takes over from a running one only when both versions are three numbers and its own are
@@ -414,7 +419,9 @@ The daemon and keeper types and framing, and a blocking daemon client.
 `framework/crates/base/src/protocol/` and the tests in `framework/crates/base/tests/`.
 - **Owns** the wire types, supported API versions for each endpoint, operation traits, registered operations
   and topics, message framing and blocking daemon client in `api_v1/`. It also owns the encoding of terminal
-  bytes in `base64.rs`, public addresses in `address/` and the source for the generated guides.
+  bytes in `base64.rs`, public addresses in `address/`, key names and their input bytes in `key_input.rs`,
+  the launch context (including terminal colors) in `launch.rs`, the keeper's stop receipts in
+  `stop_receipt.rs` and the source for the generated guides.
 - **Keeps:** each convention is defined once; one message per line, never longer than
   `MAX_LINE_BYTES`; `framework/protocol/` matches the types byte for byte. A client keeps its socket
   and identity, so it can reach the daemon that takes over; a call whose request ID makes it safe
@@ -424,37 +431,19 @@ The daemon and keeper types and framing, and a blocking daemon client.
   schemas and guide examples. Run `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files`
   to refresh the checked-in output.
 
-#### platform
+#### bootstrap
 
-What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
-- **Owns** operating system detection, the login shell and the files it reads (`system/`), the limit on open files and
-  Linux inotify capacity (`system/limits/`), and random bytes (`system/random.rs`). It locates the Facade home, derives
-  its key and determines the socket paths (`paths/`). It provides client sockets (`sockets/client/`) and the daemon's
-  listener (`sockets/`). It manages service locks, log files and startup attempts (`service/`, `service/startup/`),
-  writes service logs (`log.rs`) and records performance measurements (`perf.rs`). On macOS, it starts the keeper as its
-  own responsible process and checks that macOS assigned it that role (`service/responsibility.rs`). It manages
-  `framework/bin/` (`install/`), builds commands to run the published installer (`install/installer/`) and starts the
-  installed keeper and daemon (`start/`). It locates executables and quotes command arguments (`programs/`). It handles
-  process monitoring, process groups, environments and `FORK_LOCK` (`process/`), terminals (`terminal/`) and the
-  person's console (`console/`). On Windows, it manages the terminal I/O thread, its completion port and wait completion
-  packets (`io_thread.rs`). It handles keeper protocol lines that carry a terminal (`terminal_lines/`) and passes file
-  descriptors over Unix sockets (`terminal_lines/descriptors.rs`). It also manages private files and folder keys and
-  reads small files and SQLite databases (`files/`). It reads JSON with comments (`jsonc.rs`) and files with one JSON
-  object per line (`jsonl.rs`). It handles SSH arguments and subprocess I/O (`ssh/`).
-- **Keeps:** every branch by system in the crate is here: Linux, macOS and Windows. Each module's
-  file is its face, the same on every system; each system's code is beside it, in
-  `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
-  there before Windows. On Windows the terminal I/O thread, one thread shared by every terminal, around one
-  completion port, takes terminal reads and writes.
-  Both `terminal` and `process` use the private `io_thread` module, which uses neither;
-  `process` re-exports its `WaitPacket` for the keeper. Received descriptors are close-on-exec
-  before any child can start: atomically on Linux, under
-  `FORK_LOCK` elsewhere. A process is known by its ID and birth, never its ID alone, and a group
-  is signalled only while a member shows it is the same group. The socket folder is this user's
-  alone (0700). On Windows the pipe's owner and sole access entry are the server's account SID, and a client
-  checks the server's account SID (SEC-15). If Windows denies process query access, the client compares
-  its account SID with the connected pipe's owner SID. On Unix the home, `framework/` and
-  `framework/logs/` must be this user's, or a service refuses to
+Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH.
+`framework/crates/base/src/bootstrap/`.
+- **Owns** `framework/bin/` (`install/`) and the commands that run the published installer (`installer/`). It
+  manages service locks, service processes and startup attempts (`service/`, `service/startup/`). It starts
+  the keeper and the daemon from the installed programs (`start/`). On macOS, it starts the keeper as its own
+  responsible process and verifies that macOS assigned it that role (`service/responsibility.rs`). On
+  Windows, it can start both services in the person's desktop session (`start/desktop.rs`). It also manages
+  SSH arguments, keys and subprocess I/O (`ssh/`).
+- **Order:** `start` uses `install` and `service`. `install` uses `service`. `ssh` uses `installer`. These
+  are the only dependencies among the five parts of `bootstrap`.
+- **Keeps:** on Unix the home, `framework/` and `framework/logs/` must be this user's, or a service refuses to
   start in them; `framework/` and `framework/logs/` are made this user's alone, and the home keeps the mode
   the person gave it; on Windows they inherit their folders' access. A run is only ever given a
   launcher's path, never a build's program, so its next hook or MCP server is the current build's.
@@ -463,9 +452,38 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   `HeldPrograms` puts back what the person deleted in the `framework/bin/` it opened the build from, never in
   another home's.
 - **Never** uses protocol framing for lock records. It writes them directly with `serde_json`.
-- **Interface:** the `system`, `service`, `process`, `terminal`, `terminal_lines`, `sockets`,
-  `programs`, `files`, `jsonc`, `jsonl`, `ssh`, `install` and `console` modules above, and the socket paths through
-  `paths`.
+- **Interface:** the public `install`, `service`, `startup` and `ssh` modules.
+
+#### platform
+
+What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
+- **Owns** operating system detection, the login shell and the files it reads (`system/`), the limit on open
+  files and Linux inotify capacity (`system/limits/`), and random bytes (`system/random.rs`). It locates the
+  Facade home, derives its key, determines the socket paths and encodes the home path for use on the command
+  line (`paths/`). It provides client sockets (`sockets/client/`) and the daemon's listener (`sockets/`). It
+  writes service logs (`log.rs`), records performance measurements (`perf.rs`) and identifies this build
+  (`build.rs`). It locates executables and quotes command arguments (`programs/`). It handles process
+  monitoring, process groups, environments and `FORK_LOCK` (`process/`). It manages terminals (`terminal/`),
+  the person's console (`console/`) and the clipboard (`clipboard.rs`). On Windows, it manages the terminal
+  I/O thread, its completion port and wait completion packets (`io_thread.rs`). It sets the maximum protocol
+  line length and handles keeper protocol lines that carry a terminal (`terminal_lines/`). It passes file
+  descriptors over Unix sockets (`terminal_lines/descriptors.rs`). It manages private files and folder keys
+  and reads small files and SQLite databases (`files/`). It reads JSON with comments (`jsonc.rs`) and files
+  with one JSON object per line (`jsonl.rs`).
+- **Keeps:** each module's main file is its face on every system. System-specific code lives alongside it in
+  `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
+  there before Windows. `bootstrap` follows the same layout. On Windows, a single I/O thread handles reads
+  and writes for all terminals through one completion port.
+  Both `terminal` and `process` use the private `io_thread` module, which uses neither;
+  `process` re-exports its `WaitPacket` for the keeper. Received descriptors are close-on-exec
+  before any child can start: atomically on Linux, under
+  `FORK_LOCK` elsewhere. A process is known by its ID and birth, never its ID alone, and a group
+  is signalled only while a member shows it is the same group. The socket folder is this user's
+  alone (0700). On Windows the pipe's owner and sole access entry are the server's account SID, and a client
+  checks the server's account SID (SEC-15). If Windows denies process query access, the client compares
+  its account SID with the SID of the connected pipe's owner.
+- **Interface:** the `build`, `clipboard`, `console`, `files`, `jsonc`, `jsonl`, `log`, `paths`, `perf`,
+  `process`, `programs`, `sockets`, `system`, `task`, `terminal`, `terminal_lines` and `test_points` modules.
 
 #### settings
 
@@ -514,15 +532,16 @@ messages the daemon and the Shell share.
 #### model
 
 Shared data types for agents, machines, messages, processes, terminals and errors in
-`framework/crates/base/src/model/`.
+`framework/crates/base/src/model/`. The module also formats and parses timestamps (`time.rs`) and uses the
+same definition of whitespace as the editor (`space.rs`).
 - **Appears in** the generated protocol files. The schema generator uses documentation comments on these types as
   descriptions in `framework/protocol/`. Editing those comments can change the generated files.
 
 ### Change guide
 
-- **Files.** `framework/crates/base/src/` includes the crate root, `model/`, `protocol/`, `platform/` (with
-  `<module>/unix.rs` and `<module>/windows.rs`), `settings.rs`, the `facade.json` template
-  (`settings.jsonc`) and `texts/`.
+- **Files.** `framework/crates/base/src/` contains the crate root, `model/`, `protocol/`, `bootstrap/`,
+  `platform/`, `settings.rs`, the `facade.json` template (`settings.jsonc`) and `texts/`. Both `bootstrap/`
+  and `platform/` use `<module>/unix.rs` and `<module>/windows.rs` for system-specific code.
 - **Protocol changes.** Change the Rust definitions in `protocol/api_v1/`, then regenerate `framework/protocol/` with
   `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files` and rerun without it. Published wire changes
   follow the [compatibility review](engineering.md#compatibility-contracts) and update the
@@ -531,8 +550,8 @@ Shared data types for agents, machines, messages, processes, terminals and error
   change to the instructions or tool definitions updates the [MCP interface](../spec/interfaces/mcp.md) and its
   snapshots.
 - **Tests.** `cargo test --locked -p facade-base` from `framework/`, including
-  `--test protocol_files --test guide_examples`; platform changes run on macOS, Linux and Windows in CI. See
-  [testing](../quality/testing.md).
+  `--test protocol_files --test guide_examples`. CI tests changes to `platform/` and `bootstrap/` on macOS,
+  Linux and Windows. See [testing](../quality/testing.md).
 
 Read the code in this order:
 
@@ -545,7 +564,7 @@ Read the code in this order:
    checks the selected version before admitting the connection. The
    [out-of-offer test](../../../framework/crates/base/tests/daemon_client.rs) (`api_v1_client_refuses_a_selected_version_outside_its_offer`) verifies the refusal.
    `src/protocol/api_v1/frame.rs` defines the shared error envelope and bounded framing.
-4. `src/platform/service/mod.rs`: `lock_home`, `launch`, `StartupChannel`; then `install/mod.rs`:
+4. In `src/bootstrap/`, read `service/mod.rs` (`lock_home`, `launch`, `StartupChannel`), then `install/mod.rs`:
    `point_launchers_at`, `HeldPrograms`; then `start/mod.rs`: `start_keeper`.
 5. `src/platform/process/mod.rs`: `ProcessObservation`, `signal_group`.
 6. `src/texts/instructions.rs`: `for_connection`; `tests/protocol_files.rs` for how `framework/protocol/`

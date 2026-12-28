@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use facade_base::launch::LaunchCommand;
+use facade_base::model::agent::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::set_env_var;
 use facade_kernel::interface::Cli;

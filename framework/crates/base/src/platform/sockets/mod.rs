@@ -26,7 +26,7 @@ pub use client::{
     is_connection_lost, shutdown_write_if_supported,
 };
 #[cfg(windows)]
-pub(super) use windows::owner_only_pipe;
+pub(crate) use windows::owner_only_pipe;
 #[cfg(windows)]
 pub use windows::server_pipe;
 

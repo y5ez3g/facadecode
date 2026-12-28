@@ -21,7 +21,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tokio::process as async_process;
 
-use super::install::installer;
+use super::installer;
+use crate::platform::paths::{HomePathError, check_home, decode_home_hex};
 
 pub use authorization::{
     AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, KEY_EDIT_UNCHANGED,
@@ -92,7 +93,7 @@ impl fmt::Display for SshArgumentError {
                 "SSH options must include their required values and keep standard input open without requesting a terminal"
             }
             Self::RemoteCommand => "a remote command cannot be included in the SSH arguments",
-            Self::Home => "the remote data folder path must be absolute and use UTF-8 encoding",
+            Self::Home => return fmt::Display::fmt(&HomePathError, f),
             Self::Version => "expected a stable Facade Framework build ID",
             Self::Probe => "expected a home and build report from the remote Facade Framework probe",
         })
@@ -100,6 +101,12 @@ impl fmt::Display for SshArgumentError {
 }
 
 impl std::error::Error for SshArgumentError {}
+
+impl From<HomePathError> for SshArgumentError {
+    fn from(_: HomePathError) -> Self {
+        Self::Home
+    }
+}
 
 /// Native Windows OpenSSH does not support ControlMaster.
 const fn ssh_supports_control_master() -> bool {
@@ -109,7 +116,8 @@ const fn ssh_supports_control_master() -> bool {
 /// Returns the path to this Facade home's SSH control folder.
 #[cfg(unix)]
 fn control_path(home: &Path) -> anyhow::Result<PathBuf> {
-    Ok(super::paths::socket_dir()?.join(format!("ssh-{}", super::paths::home_key(home))))
+    Ok(crate::platform::paths::socket_dir()?
+        .join(format!("ssh-{}", crate::platform::paths::home_key(home))))
 }
 
 /// Creates the private SSH control folder if necessary and checks its ownership and permissions
@@ -700,10 +708,10 @@ pub fn remote_install_command(
 }
 
 fn release_version(build: &str) -> Result<&str, SshArgumentError> {
-    if crate::build::compare(build, build).is_none() {
+    if crate::platform::build::compare(build, build).is_none() {
         return Err(SshArgumentError::Version);
     }
-    Ok(crate::build::version_text(build))
+    Ok(crate::platform::build::version_text(build))
 }
 
 fn unix_pinned_command(
@@ -846,7 +854,7 @@ pub fn bootstrap_action(
     may_install: bool,
 ) -> Result<BootstrapAction, SshArgumentError> {
     match probe {
-        RemoteProbe::Installed(remote) => match crate::build::compare(remote, local) {
+        RemoteProbe::Installed(remote) => match crate::platform::build::compare(remote, local) {
             Some(Ordering::Greater) => Ok(BootstrapAction::UpgradeLocal),
             Some(Ordering::Less) if may_install => Ok(BootstrapAction::Install),
             Some(_) => Ok(BootstrapAction::Serve),
@@ -1163,38 +1171,6 @@ fn cmd_powershell_command(script: &str) -> String {
     command
 }
 
-fn check_home(home: &str) -> Result<(), SshArgumentError> {
-    if home.is_empty() || home.contains('\0') {
-        return Err(SshArgumentError::Home);
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-pub(super) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
-    check_home(home)?;
-    Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
-}
-
-/// Decodes a Facade home path from a hexadecimal string representing its UTF-8 bytes.
-pub fn decode_home_hex(hex: &str) -> Result<String, SshArgumentError> {
-    if hex.is_empty()
-        || !hex.len().is_multiple_of(2)
-        || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(SshArgumentError::Home);
-    }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).map_err(|_| SshArgumentError::Home))
-        .collect::<Result<Vec<_>, _>>()?;
-    let home = String::from_utf8(bytes).map_err(|_| SshArgumentError::Home)?;
-    if home.contains('\0') {
-        return Err(SshArgumentError::Home);
-    }
-    Ok(home)
-}
-
 /// Keeps a long-lived SSH link from inheriting the caller's output capture pipes.
 /// Call this before starting the link. Its explicitly configured streams still work normally.
 pub fn keep_redirected_output_private() -> io::Result<()> {
@@ -1323,9 +1299,9 @@ fn ssh_pipe(access: u32) -> std::io::Result<(std::os::windows::io::OwnedHandle, 
     let name = format!(
         r"\\.\pipe\facade-ssh-{}-{:016x}",
         std::process::id(),
-        super::system::random_u64()
+        crate::platform::system::random_u64()
     );
-    let ours = super::sockets::owner_only_pipe(
+    let ours = crate::platform::sockets::owner_only_pipe(
         std::ffi::OsStr::new(&name),
         access | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,

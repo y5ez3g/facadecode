@@ -158,8 +158,8 @@ mod imp {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
     use super::{OutsideDesktop, Session, SessionState, chosen, task_definition, task_name};
-    use crate::platform::install::Bin;
-    use crate::platform::service::startup::{Attempt, Claim, Reservation};
+    use crate::bootstrap::install::Bin;
+    use crate::bootstrap::service::startup::{Attempt, Claim, Reservation};
     use crate::platform::windows_token::TokenUserSid;
 
     /// How long the desktop session has to take a start before the command starts the services
@@ -183,7 +183,7 @@ mod imp {
     /// without one (NET-56). None when the desktop took the start, or someone else did meanwhile.
     /// Otherwise the reservation back, to start the keeper here, with why the desktop could not
     /// start it, also recorded in the attempt for the daemon (START-65).
-    pub(in crate::platform::start) fn start_in_desktop(
+    pub(in crate::bootstrap::start) fn start_in_desktop(
         bin: &Bin,
         framework: &Path,
         reservation: Reservation,
@@ -235,7 +235,7 @@ mod imp {
     fn taken_over(framework: &Path, generation: &str) -> io::Result<bool> {
         let until = Instant::now() + TAKE_OVER_LIMIT;
         loop {
-            if crate::platform::service::startup::live(framework)? {
+            if crate::bootstrap::service::startup::live(framework)? {
                 return Ok(true);
             }
             if let Some(current) = Attempt::current(framework)
@@ -391,7 +391,7 @@ mod imp {
             let home = home
                 .to_str()
                 .context("the Facade Framework home's path is not valid Unicode")?;
-            let home_hex = crate::platform::ssh::home_hex(home)?;
+            let home_hex = crate::platform::paths::home_hex(home)?;
             let account = TokenUserSid::current()
                 .and_then(|sid| sid.to_sid_string())
                 .context("this account's SID could not be read")?;

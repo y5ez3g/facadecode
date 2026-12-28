@@ -29,7 +29,7 @@ use facade_base::api_v1::{
     keeper::{HeldAgent, StartArgs},
 };
 use facade_base::install::HeldPrograms;
-use facade_base::launch::LaunchCommand;
+use facade_base::model::agent::LaunchCommand;
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};

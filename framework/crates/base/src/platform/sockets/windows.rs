@@ -58,7 +58,7 @@ pub fn server_pipe(path: &Path) -> io::Result<OwnedHandle> {
 
 /// An instance of the named pipe `name` with `open_mode`, `pipe_mode` and up to `instances`
 /// instances, and the access list that lets in its owner alone.
-pub(in crate::platform) fn owner_only_pipe(
+pub(crate) fn owner_only_pipe(
     name: &OsStr,
     open_mode: u32,
     pipe_mode: u32,

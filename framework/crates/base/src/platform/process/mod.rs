@@ -48,7 +48,7 @@ use macos as os;
 #[cfg(windows)]
 use windows as os;
 #[cfg(windows)]
-pub(super) use windows::terminate;
+pub(crate) use windows::terminate;
 #[cfg(windows)]
 pub use windows::{birth, monotonic_now, presence};
 
@@ -113,7 +113,7 @@ fn waited_unreaped(pid: i32) -> Option<libc::siginfo_t> {
 /// An exit that happened now.
 #[cfg(unix)]
 fn exit_now(code: Option<i32>, signal: Option<String>) -> ProcessExit {
-    let at = crate::time::iso_now();
+    let at = crate::model::time::iso_now();
     ProcessExit {
         code,
         signal,
@@ -717,7 +717,7 @@ pub(super) fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
 pub(super) static FORK_LOCK: Mutex<()> = Mutex::new(());
 
 /// Takes [`FORK_LOCK`], also after a thread panicked holding it.
-pub(super) fn fork_lock() -> MutexGuard<'static, ()> {
+pub(crate) fn fork_lock() -> MutexGuard<'static, ()> {
     FORK_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -453,7 +453,7 @@ impl Bus {
                     Cow::Owned(api::agent_ref(reference.clone()).exact_address())
                 }
             };
-            let target = target.trim_matches(facade_base::texts::is_space);
+            let target = target.trim_matches(facade_base::model::space::is_space);
             let table = self.records.store().message_table();
             let retained = if let Some(request) = request {
                 let _store = self.send_store_turn(control.relay.as_deref()).await;

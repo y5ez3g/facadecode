@@ -69,7 +69,7 @@ pub fn presence(identity: &ProcessIdentity) -> io::Result<Presence> {
     Ok(Presence::Running)
 }
 
-pub(in crate::platform) fn terminate(identity: &ProcessIdentity) -> io::Result<()> {
+pub(crate) fn terminate(identity: &ProcessIdentity) -> io::Result<()> {
     let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE;
     let Some(process) = open(identity.pid, access)? else {
         return Ok(());

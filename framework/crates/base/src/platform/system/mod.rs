@@ -312,7 +312,7 @@ pub fn home_folder_in(
 
 /// The system's own folder, where its cmd.exe is.
 #[cfg(windows)]
-pub(super) fn system_folder() -> Result<std::path::PathBuf, String> {
+pub(crate) fn system_folder() -> Result<std::path::PathBuf, String> {
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
     let mut buffer = [0u16; 260];

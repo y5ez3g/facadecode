@@ -14,8 +14,8 @@ use super::{
     Delivery, InputInfo, MachineQuery, OutsideDesktop, ProcessState, PromptOutcome, Said,
     StateDetail, ToolsReason, ToolsState,
 };
-use crate::key_input::{Key, paste_bytes};
 use crate::model::process::ProcessExit;
+use crate::protocol::key_input::{Key, paste_bytes};
 
 pub type Environment = BTreeMap<String, String>;
 

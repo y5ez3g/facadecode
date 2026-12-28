@@ -302,7 +302,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
             ..
         } => {
             if let Some(hex) = home_hex {
-                let home = facade_base::ssh::decode_home_hex(&hex)?;
+                let home = facade_base::paths::decode_home_hex(&hex)?;
                 select_home(Some(PathBuf::from(home)));
             }
             let installed_relay =

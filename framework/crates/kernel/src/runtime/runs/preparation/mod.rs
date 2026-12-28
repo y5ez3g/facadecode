@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use facade_base::install::HeldPrograms;
-use facade_base::launch::LaunchCommand;
+use facade_base::model::agent::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::display_command;
 use facade_kernel::interface::hooks::HookHost;

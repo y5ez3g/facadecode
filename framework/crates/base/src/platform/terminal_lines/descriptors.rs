@@ -21,7 +21,7 @@ use std::{
 use nix::errno::Errno;
 use nix::sys::socket::{ControlMessage, MsgFlags, UnixAddr, sendmsg};
 
-use crate::line::MAX_LINE_BYTES;
+use crate::platform::terminal_lines::MAX_LINE_BYTES;
 
 /// The most descriptors one read can bring: Linux's `SCM_MAX_FD` (include/net/scm.h).
 #[cfg(target_os = "linux")]

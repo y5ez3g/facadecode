@@ -627,7 +627,7 @@ fn default_name<'a>(taken: impl Iterator<Item = &'a str>, names: Option<&[String
 
 /// `name` without the spaces the editor trims.
 pub(crate) fn trimmed(name: &str) -> &str {
-    name.trim_matches(facade_base::texts::is_space)
+    name.trim_matches(facade_base::model::space::is_space)
 }
 
 /// The names agents get when they are started without one: short ASCII machine terms with distinct
