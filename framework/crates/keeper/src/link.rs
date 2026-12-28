@@ -14,7 +14,7 @@ use facade_base::service::{self, Service};
 use facade_base::terminal_lines::{DescriptorLines, send_line};
 use serde::Serialize;
 
-use crate::log;
+use crate::log::log;
 
 /// How long one outgoing message may wait for the daemon to make room. A daemon that has not read
 /// for this long is treated as gone: the link is dropped and the ping watchdog takes it from there.

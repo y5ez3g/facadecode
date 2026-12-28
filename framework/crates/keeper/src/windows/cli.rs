@@ -17,8 +17,8 @@ use windows_sys::Win32::System::Threading::{GetExitCodeProcess, TerminateProcess
 
 use super::console::ConPty;
 use super::port::Port;
-use crate::log;
-use crate::runtime::{KeeperStartArgs, STOP_TIMEOUT};
+use crate::log::log;
+use crate::requests::{KeeperStartArgs, STOP_TIMEOUT};
 
 /// Pause before a failed kill is tried again.
 const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);

@@ -27,7 +27,8 @@ use windows_sys::Win32::System::Pipes::ConnectNamedPipe;
 use windows_sys::Win32::System::Threading::CreateEventW;
 
 use super::port::{Port, overlapped};
-use crate::log;
+
+use crate::log::log;
 
 /// How long one outgoing message may wait for the daemon to make room. A daemon that has not read
 /// for this long is treated as gone: the write is cancelled, the link is dropped, and the ping

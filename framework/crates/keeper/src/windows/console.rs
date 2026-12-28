@@ -44,8 +44,8 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute,
 };
 
-use crate::log;
-use crate::runtime::KeeperStartArgs;
+use crate::log::log;
+use crate::requests::KeeperStartArgs;
 
 /// What each pipe of a console holds while nobody reads it, as node-pty makes them.
 const PIPE_BYTES: u32 = 128 * 1024;

@@ -125,7 +125,7 @@ before pruning. A prune failure is logged and the keeper continues.
 
 #### What it holds
 
-`Keeper` (`keeper.rs`) holds the listener, the link, the supervisor, and the CLIs by agent ID.
+`Keeper` (`keeper/mod.rs`) holds the listener, the link, the supervisor, and the CLIs by agent ID.
 
 A `Cli` (`cli.rs`) holds the leader's PID and start time, recorded group members, the PTY master, its
 `Tie` and, during a stop, the SIGKILL deadline. The `Tie` says how the keeper learns of the CLI's end:
@@ -142,7 +142,7 @@ and retains a blind tie. Windows returns the corresponding error instead.
 #### Requests
 
 The link reads complete lines and takes ownership of their resources. Both platform handlers use
-`runtime::admit` for hello order, API selection and operation decoding. It also checks which operations
+`requests::admit` for hello order, API selection and operation decoding. It also checks which operations
 can carry a terminal. Each platform handler owns the native effects, writes the response and attaches
 its terminal copy when the operation calls for one. When an input line exceeds
 64 MiB including its newline, the keeper sends `capacity_exceeded` with a null ID and closes the link.
@@ -338,7 +338,7 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 ### Change guide
 
 - **Files.** The crate is `framework/crates/keeper/`; the Windows keeper is `src/windows/`. The wire types are
-  `facade_base::api_v1::keeper` in [base](base.md); request admission is `src/runtime.rs` `admit`, shared by both
+  `facade_base::api_v1::keeper` in [base](base.md); request admission is `src/requests.rs` `admit`, shared by both
   platforms.
 - **Tests.** `cargo test --locked -p facade-keeper` and the scenarios
   `cargo test --locked -p facade-scenarios --test keeper` from `framework/`, through `scripts/test-all.sh` as
@@ -350,13 +350,15 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 Read the code in this order:
 
 1. `src/lib.rs`: `serve`, from startup to `Keeper::run`.
-2. `src/keeper.rs`: `Keeper::turn`, the loop, then `collect_children`, `cli_ended` and
+2. `src/keeper/mod.rs`: `Keeper::turn`, the loop, then `collect_children`, `cli_ended` and
    `on_deadlines`.
-3. `src/runtime.rs` owns admission, resolved launch arguments and supervision timeouts.
-   On Unix, `src/keeper/requests.rs` reads lines and handles start, stop and sync.
+3. `src/requests.rs` checks requests from the daemon and defines the resolved launch arguments, the
+   stop and ping timeouts and the delays before daemon restarts. On Unix, `src/keeper/requests.rs`
+   reads lines and handles start, stop and sync.
 4. `src/cli.rs`: `Cli::spawn`, `own_terminal`, `begin_stop` and `kill_group`.
 5. `src/supervisor.rs`: `Supervisor::due`, `launch`, `kill` and `ended`.
-6. `src/link.rs` and `src/wake.rs`: the connection and the `poll`.
+6. On Unix, `src/link.rs` handles the connection to the daemon and `src/wake.rs` waits for events
+   with `poll`. On both platforms, `src/log.rs` writes and prunes the keeper's log.
 7. On Windows, `src/windows/`: `mod.rs` (`Keeper::turn`, `completed`), `requests.rs`,
    `console.rs` (`ConPty::start`), `cli.rs`, `supervisor.rs`, `link.rs` and `port.rs`.
 

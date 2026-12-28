@@ -1,4 +1,5 @@
-//! Request checks, launch arguments and timing shared by the Unix and Windows keepers.
+//! Checks requests from the daemon on Unix and Windows. Defines the launch arguments, the stop
+//! and ping timeouts and the delays before daemon restarts.
 
 #![allow(
     clippy::result_large_err,
@@ -16,6 +17,8 @@ use facade_base::api_v1::{ApiVersion, ErrorBody, Request};
 use facade_base::launch::LaunchCommand;
 use facade_base::process::ProcessIdentity;
 use facade_base::startup::Attempt;
+
+use crate::log::log;
 
 /// From a stop's hang-up to its kill, unless the CLI ends first.
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -47,7 +50,7 @@ pub(crate) fn admit_first_ping(startup: Option<&Attempt>, daemon: &ProcessIdenti
     match startup.accept_keeper_ping(daemon) {
         Ok(accepted) => accepted,
         Err(error) => {
-            crate::log(
+            log(
                 "warn",
                 &format!(
                     "could not record the first ping from daemon {}: {error}",

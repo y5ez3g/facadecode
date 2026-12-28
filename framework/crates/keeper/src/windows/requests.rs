@@ -21,8 +21,8 @@ use super::Keeper;
 use super::cli::{Adoption, Cli};
 use super::console::ConPty;
 use super::link::Link;
-use crate::log;
-use crate::runtime::{self, AdmittedRequest, KeeperStartArgs};
+use crate::log::log;
+use crate::requests::{self, AdmittedRequest, KeeperStartArgs};
 
 impl Keeper {
     /// Serves one line from the daemon. Id-less messages have no effects, and only a sync
@@ -50,7 +50,7 @@ impl Keeper {
         terminal: Option<PtyMaster>,
     ) -> Result<(), ErrorBody> {
         let greeted = self.link.as_ref().is_some_and(Link::is_greeted);
-        match runtime::admit(request, greeted, terminal.is_some())? {
+        match requests::admit(request, greeted, terminal.is_some())? {
             AdmittedRequest::Hello(api_version) => {
                 facade_base::test_points::gate_for_test("before-keeper-hello");
                 let link = self.link.as_mut().expect("serving the daemon's request");
@@ -131,7 +131,7 @@ impl Keeper {
             .clis
             .get_mut(&args.agent_id)
             .ok_or_else(|| not_held(&args.agent_id))?;
-        runtime::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
+        requests::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
         cli.begin_stop(Instant::now());
         facade_base::test_points::gate_for_test("keeper-stop-accepted");
         Ok(())

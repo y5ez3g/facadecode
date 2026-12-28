@@ -21,8 +21,8 @@ use serde_json::Value;
 use super::Keeper;
 use crate::cli::{Cli, exit_unknown};
 use crate::link::Link;
-use crate::log;
-use crate::runtime::{self, AdmittedRequest};
+use crate::log::log;
+use crate::requests::{self, AdmittedRequest};
 
 /// A successful request: the `result`, the master the response carries if any, and a CLI end
 /// to report right after the response.
@@ -91,7 +91,7 @@ impl Keeper {
             ))
         })?;
         let has_terminal = attached.is_some();
-        match runtime::admit(request, greeted, has_terminal)? {
+        match requests::admit(request, greeted, has_terminal)? {
             AdmittedRequest::Hello(api_version) => {
                 facade_base::test_points::gate_for_test("before-keeper-hello");
                 Ok(self.hello(api_version))
@@ -105,7 +105,7 @@ impl Keeper {
                     Ok(Handled::nothing())
                 }
             },
-            AdmittedRequest::Unknown(_) if has_terminal => Err(runtime::unexpected_terminal()),
+            AdmittedRequest::Unknown(_) if has_terminal => Err(requests::unexpected_terminal()),
             AdmittedRequest::Unknown(method) => Err(ErrorBody::method_not_found(format!(
                 "Unknown method {method}; keeper protocol methods: hello, call"
             ))),
@@ -142,7 +142,7 @@ impl Keeper {
             .clis
             .get_mut(&args.agent_id)
             .ok_or_else(|| not_held(&args.agent_id))?;
-        runtime::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
+        requests::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
         cli.begin_stop(Instant::now());
         facade_base::test_points::gate_for_test("keeper-stop-accepted");
         Ok(Handled::nothing())

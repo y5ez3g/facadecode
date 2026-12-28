@@ -17,8 +17,9 @@ use nix::sys::signal::Signal;
 use nix::sys::wait::waitpid;
 use nix::unistd::Pid;
 
-use crate::runtime::{KeeperStartArgs, STOP_TIMEOUT};
-use crate::{log, terminal};
+use crate::log::log;
+use crate::requests::{KeeperStartArgs, STOP_TIMEOUT};
+use crate::terminal;
 
 /// Pause before a failed SIGKILL is tried again.
 const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);

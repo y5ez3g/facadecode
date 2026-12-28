@@ -30,7 +30,7 @@ use self::port::Port;
 use self::supervisor::{Due, Supervisor};
 use facade_base::startup::Attempt;
 
-use crate::{log, prune_log_if_due};
+use crate::log::{log, prune_log_if_due};
 
 /// Back-off after the wait itself fails, so a lasting failure cannot spin the CPU.
 const WAIT_ERROR_DELAY: Duration = Duration::from_millis(100);

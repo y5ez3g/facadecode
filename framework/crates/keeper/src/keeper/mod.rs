@@ -19,11 +19,10 @@ use serde::Serialize;
 
 use crate::cli::{Cli, exit_unknown};
 use crate::link::{Inbound, Link};
+use crate::log::{log, prune_log_if_due};
 use crate::supervisor::{Due, Supervisor};
 use crate::wake::Wake;
 use facade_base::startup::Attempt;
-
-use crate::{log, prune_log_if_due};
 
 /// Back-off after `poll` itself fails, so a lasting failure cannot spin the CPU.
 const WAIT_ERROR_DELAY: Duration = Duration::from_millis(100);

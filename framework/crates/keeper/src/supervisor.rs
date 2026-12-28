@@ -11,10 +11,10 @@ use facade_base::service::{self, Service};
 use nix::sys::signal::Signal;
 use nix::unistd::Pid;
 
-use crate::log;
 use facade_base::startup::Attempt;
 
-use crate::runtime::{
+use crate::log::log;
+use crate::requests::{
     self, MAX_RESTART_DELAY, MIN_RESTART_DELAY, PING_TIMEOUT, RESTART_DELAY_RESET,
 };
 
@@ -78,7 +78,7 @@ impl Supervisor {
         let startup = startup.or_else(|| Attempt::current(framework));
         if let Phase::Up(watched) = &mut phase {
             (watched.startup, watched.last_ping) =
-                runtime::watched_startup(startup.clone(), &watched.process, now);
+                requests::watched_startup(startup.clone(), &watched.process, now);
         }
         Supervisor {
             phase,
@@ -128,7 +128,7 @@ impl Supervisor {
         self.phase = observe(process.clone(), now);
         if let Phase::Up(watched) = &mut self.phase {
             (watched.startup, watched.last_ping) =
-                runtime::watched_startup(Attempt::current(&self.framework), process, now);
+                requests::watched_startup(Attempt::current(&self.framework), process, now);
         }
     }
 
@@ -173,7 +173,7 @@ impl Supervisor {
     pub(super) fn ping(&mut self, now: Instant) {
         if let Phase::Up(watched) = &mut self.phase {
             if watched.last_ping.is_none() {
-                if !runtime::admit_first_ping(watched.startup.as_ref(), &watched.process) {
+                if !requests::admit_first_ping(watched.startup.as_ref(), &watched.process) {
                     return;
                 }
                 log(
