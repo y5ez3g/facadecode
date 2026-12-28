@@ -67,6 +67,16 @@ pub struct MachineIdentity {
     pub name: String,
 }
 
+/// Whether `id` has the format of a full machine ID. It must contain 32 hexadecimal digits in
+/// groups of 8, 4, 4, 4 and 12 separated by hyphens. Letters may be in either case.
+pub fn is_full_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MachineQueryStatus {
@@ -173,4 +183,26 @@ pub enum OutsideDesktop {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_full_id;
+
+    #[test]
+    fn a_full_machine_id_is_a_uuid_with_its_hyphens_in_either_case() {
+        assert!(is_full_id("3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f6"));
+        assert!(is_full_id("3F9A2C1D-0B1E-4C2D-8E3F-A1B2C3D4E5F6"));
+        for other in [
+            "",
+            "3f9a2c1d",
+            "3f9a2c1d0b1e4c2d8e3fa1b2c3d4e5f6",
+            "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f",
+            "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f67",
+            "3f9a2c1d0-b1e-4c2d-8e3f-a1b2c3d4e5f6",
+            "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5fg",
+        ] {
+            assert!(!is_full_id(other), "{other:?}");
+        }
+    }
 }

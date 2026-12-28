@@ -9,6 +9,7 @@ use anyhow::{Context, ensure};
 
 use super::files::{self, Access, AppendedLines, TextFile};
 use super::{keys::PublicKey, os};
+use crate::model::machine::is_full_id;
 
 /// The file listing the SSH public keys authorized for this account.
 pub struct AuthorizationFile {
@@ -278,17 +279,7 @@ impl AuthorizationChange {
 }
 
 fn full_id(id: &str) -> anyhow::Result<String> {
-    ensure!(
-        id.len() == 36
-            && id.bytes().enumerate().all(|(at, byte)| {
-                if matches!(at, 8 | 13 | 18 | 23) {
-                    byte == b'-'
-                } else {
-                    byte.is_ascii_hexdigit()
-                }
-            }),
-        "expected a full Facade machine ID"
-    );
+    ensure!(is_full_id(id), "expected a full Facade machine ID");
     Ok(id.to_ascii_lowercase())
 }
 
@@ -370,4 +361,17 @@ fn belongs_to(line: &[u8], id: &str) -> bool {
         && marked_id.eq_ignore_ascii_case(id)
         && PublicKey::parse(key)
             .is_ok_and(|parsed| parsed.kind == "ssh-ed25519" && parsed.line() == key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::full_id;
+
+    #[test]
+    fn authorized_keys_names_a_machine_by_its_full_id_in_lowercase() {
+        let id = full_id("3F9A2C1D-0B1E-4C2D-8E3F-A1B2C3D4E5F6").unwrap();
+        assert_eq!(id, "3f9a2c1d-0b1e-4c2d-8e3f-a1b2c3d4e5f6");
+        let error = full_id("3f9a2c1d").unwrap_err();
+        assert_eq!(error.to_string(), "expected a full Facade machine ID");
+    }
 }

@@ -17,6 +17,7 @@ use facade_base::api_v1::{
     ApiVersions, ErrorBody, MachineMessage, RequestRead, Response, ResponseBody, decode_arguments,
     encode_line, read_machine_message, read_request,
 };
+use facade_base::model::machine::is_full_id;
 use facade_base::model::terminal::display_name;
 use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
 
@@ -176,17 +177,6 @@ fn copy_to_daemon(
         let _ = to_daemon.shutdown(Shutdown::Both);
     });
     input_result
-}
-
-pub(super) fn is_full_id(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(at, byte)| {
-            if matches!(at, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
 }
 
 pub(super) fn save_ssh(

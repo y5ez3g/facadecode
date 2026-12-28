@@ -3,6 +3,8 @@
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+use facade_base::test_points::time_for_test;
+
 /// How long a request ID answers again.
 const REQUEST_HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -42,16 +44,7 @@ pub(crate) const MAX_TERMINAL_SEND: Duration = Duration::from_secs(300);
 /// `FACADE_TEST_DELIVERY_MS`, once.
 pub(crate) fn delivery_limit() -> Duration {
     static LIMIT: OnceLock<Duration> = OnceLock::new();
-    *LIMIT.get_or_init(|| {
-        #[cfg(debug_assertions)]
-        if let Some(ms) = std::env::var("FACADE_TEST_DELIVERY_MS")
-            .ok()
-            .and_then(|ms| ms.parse::<u64>().ok())
-        {
-            return Duration::from_millis(ms);
-        }
-        DELIVERY_TIME
-    })
+    *LIMIT.get_or_init(|| time_for_test("FACADE_TEST_DELIVERY_MS").unwrap_or(DELIVERY_TIME))
 }
 
 /// The largest persisted delivery window this daemon can admit.

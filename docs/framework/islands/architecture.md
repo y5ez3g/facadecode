@@ -365,12 +365,12 @@ The [base](base.md) crate has these child islands:
   - `base/platform/build`: Identifies this build and determines whether one build takes over from another.
   - `base/platform/perf`: Records performance measurements in builds that enable them.
   - `base/platform/task`: Runs blocking work on the current thread.
-  - `base/platform/test_points`: Lets scenario tests pause a debug build, record when it reaches a given point or simulate a failure.
+  - `base/platform/test_points`: Lets scenario tests pause the program, record when it reaches a given point, simulate a failure or change a time limit. These controls require debug assertions.
   - `base/platform/io_thread`: Handles terminal reads and writes on Windows and reports when a process exits.
   - `base/platform/windows_token`: Identifies the Windows accounts at both ends of a connection.
 - `base/model`: Defines the shared data types for agents, machines, messages, processes and terminals. Formats and parses timestamps.
   - `base/model/agent`: Defines an agent's identity, state, tools, session and launch command. Provides short descriptions of the agent's state and how its run ended.
-  - `base/model/machine`: Defines a machine's identity, state and working locations. For queries across machines, it also defines how to represent each machine's result or the reason it did not respond.
+  - `base/model/machine`: Defines a machine's identity, state and working locations. Recognizes full machine IDs. For queries across machines, it also defines how to represent each machine's result or the reason it did not respond.
   - `base/model/message`: Defines messages, delivery status and agent start results. Checks message text against the limits and describes delivery failures.
   - `base/model/error`: Defines the errors that the APIs return and the reason codes they contain.
   - `base/model/process`: Defines the identity, state and exit details of a process.

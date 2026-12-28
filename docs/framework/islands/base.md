@@ -197,7 +197,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and `termination_requested()`.
 - `task::blocking_in_place` runs blocking work inside a task.
 - `test_points::{gate_for_test, mark_for_test, pause_for_test, failing_for_test}` hold, mark or fail a
-  step of a debug build for a scenario test.
+  step of a debug build for a scenario test. `test_points::time_for_test(name)` reads a test time limit in milliseconds
+  from the environment variable specified by `name` and returns it as a `Duration`. With debug assertions disabled, it
+  returns `None` without reading the variable.
 - `process`: identities and births, `presence`, `ProcessObservation`,
   `environment(identity)`, `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups
   (`signal_group`), `reap_child`; Windows only: `WaitPacket`,
@@ -278,6 +280,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   file zsh or bash reads for its PATH as a login shell without a terminal and which it skips.
 - `model` groups shared runtime and stored data for agents, machines, messages, terminals and
   errors. `model::agent` provides shared agent identity and session validation.
+  `model::machine::is_full_id(id)` checks whether `id` is a full machine ID.
   `model::message` validates message text and formats delivery receipts. A command-line reply
   marker follows the original message through the daemon's store and display projections.
   `DeliveredVia::ReturnedToRequest` records a confirmed handoff to the waiting command.

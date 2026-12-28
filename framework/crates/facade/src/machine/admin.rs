@@ -15,6 +15,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
+use facade_base::model::machine::is_full_id;
 use facade_base::model::terminal::display_name;
 use facade_base::paths;
 use facade_base::ssh::{
@@ -23,7 +24,7 @@ use facade_base::ssh::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::connection::{is_full_id, print_logout_cleanup, print_trust, save_ssh};
+use super::connection::{print_logout_cleanup, print_trust, save_ssh};
 use super::login::{
     Bootstrap, Caller, HelperUnavailable, LoginChallenge, SshSession, batch_serve, bootstrap_ssh,
     protected_login, proved_serve, read_bootstrap_line, reconnect_tip, saved_login,

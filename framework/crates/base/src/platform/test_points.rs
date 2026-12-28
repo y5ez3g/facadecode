@@ -1,5 +1,5 @@
-//! Lets scenario tests pause a debug build, record when it reaches a given point or simulate a
-//! failure.
+//! Lets scenario tests pause the program, record when it reaches a given point, simulate a failure
+//! or change a time limit. These controls require debug assertions.
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -72,6 +72,17 @@ pub fn gate_for_test(point: &str) {
 #[cfg(debug_assertions)]
 pub fn failing_for_test(name: &str) -> bool {
     test_file(name).is_some_and(|file| file.exists())
+}
+
+/// Reads a test time limit from the environment variable specified by `name` and converts
+/// milliseconds to a `Duration`. Returns `None` if the value is missing or invalid. With debug
+/// assertions disabled, returns `None` without reading the variable.
+pub fn time_for_test(name: &str) -> Option<Duration> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let ms = std::env::var(name).ok()?.parse().ok()?;
+    Some(Duration::from_millis(ms))
 }
 
 /// Stops this process, as a debugger or SIGSTOP would, until a test lets it go on.

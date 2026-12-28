@@ -17,13 +17,13 @@ mod viewers;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use facade_base::api_v1::Size;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::system::{SYSTEM, System};
-use facade_base::test_points::gate_for_test;
+use facade_base::test_points::{gate_for_test, time_for_test};
 use facade_base::{
     model::agent::Stopper,
     model::terminal::{DEFAULT_TERMINAL_SIZE, TerminalColors},
@@ -70,19 +70,9 @@ const SCREEN_STATUS_DELAY: Duration = Duration::from_millis(200);
 
 /// The batching delay, which a debug build lets a test set through `FACADE_TEST_PUBLISH_AFTER_MS`.
 fn publish_delay() -> Duration {
-    #[cfg(debug_assertions)]
-    {
-        static SET: std::sync::LazyLock<Option<Duration>> = std::sync::LazyLock::new(|| {
-            std::env::var("FACADE_TEST_PUBLISH_AFTER_MS")
-                .ok()
-                .and_then(|ms| ms.parse().ok())
-                .map(Duration::from_millis)
-        });
-        if let Some(set) = *SET {
-            return set;
-        }
-    }
-    PUBLISH_DELAY
+    static DELAY: LazyLock<Duration> =
+        LazyLock::new(|| time_for_test("FACADE_TEST_PUBLISH_AFTER_MS").unwrap_or(PUBLISH_DELAY));
+    *DELAY
 }
 
 fn log(level: &str, message: &str) {

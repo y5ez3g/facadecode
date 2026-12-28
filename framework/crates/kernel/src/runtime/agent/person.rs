@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
+use facade_base::test_points::time_for_test;
 use tokio::time::Instant;
 
 use super::{ESCAPE_DELAY, MAX_INPUT_BYTES, PASTE_END, PASTE_START, SLOWEST_DRAW};
@@ -23,14 +24,7 @@ const MAX_SEQUENCE_BYTES: usize = 64;
 
 fn max_enter_held() -> Duration {
     // Scenario tests slow the hold down to see what it holds.
-    if cfg!(debug_assertions)
-        && let Some(ms) = std::env::var("FACADE_TEST_ENTER_HELD_MS")
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-    {
-        return Duration::from_millis(ms);
-    }
-    MAX_ENTER_HELD
+    time_for_test("FACADE_TEST_ENTER_HELD_MS").unwrap_or(MAX_ENTER_HELD)
 }
 
 /// What some of the person's keys hold, up to their first Enter.

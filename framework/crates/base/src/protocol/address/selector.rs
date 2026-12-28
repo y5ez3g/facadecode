@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::model::space::is_space;
 
-use crate::model::machine::MachineIdentity;
+use crate::model::machine::{MachineIdentity, is_full_id};
 
 use super::is_number;
 use super::{is_machine_name, short_machine_id};
@@ -121,14 +121,7 @@ pub fn parse_machine_selector(input: &str) -> Result<MachineSelector<'_>, Addres
     let name = is_machine_name(input).then_some(input);
     let id = match input.len() {
         8 | 32 => input.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        36 => input.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        }),
-        _ => false,
+        _ => is_full_id(input),
     }
     .then_some(input);
     if name.is_none() && id.is_none() {
