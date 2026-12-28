@@ -9,7 +9,7 @@
 //!   names in the run's session file. Without a file it uses the run's folder in `FACADE_RUN`, or
 //!   that of `FACADE_AGENT` for a CLI whose process it checks (LIFE-48) and for hooks of earlier
 //!   versions. The run's environment can restrict this to its own session. With `--instructions` it then prints the
-//!   managed instructions as `instructions` does. The old `--skill` flag is accepted and ignored.
+//!   managed instructions as `instructions` does.
 //! - `session-prompt <session-file> <cli>` saves the session the CLI names when a prompt is
 //!   submitted, using the same run folder and session checks.
 //! - `title <session-file> [<command>] [--cli <cli>]` saves the session the title input names in the same way,
@@ -61,9 +61,6 @@ pub(crate) enum HookEvent {
     SessionStart {
         /// The run's session file. Defaults to the run of FACADE_RUN or FACADE_AGENT.
         file: Option<PathBuf>,
-        /// Accepted and ignored for older run hooks.
-        #[arg(long)]
-        skill: bool,
         /// The CLI whose hook runs it. Older run hooks leave it out.
         #[arg(long, hide = true)]
         cli: Option<String>,

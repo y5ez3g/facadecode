@@ -197,14 +197,12 @@ the facts the daemon supplies when the result cannot be confirmed.
 
 #### attach
 
-`attach/mod.rs` owns the console until the attachment ends. It reports itself as a Shell client on its machine.
-On every connection, the console chooses `watch attach.shell` if the Terminal hello advertises it, and
-`watch attach` otherwise. A foreground start or resume opens a fresh Terminal connection for the
-dedicated watch and keeps the launch connection when using ordinary Attach. The console sends capacity
-with the watch and sends `attach.resize` on the connection that owns it. Facade Framework authorizes
-the managed agent and supplies its name, public reference and stable identity. Foreground start and
-resume, or a reconnect, can read the final snapshot of the exact run. Each reconnect watches that same
-stable identity and begins with a fresh redraw. Each watch requests the visible screen and up to
+`attach/mod.rs` manages the console until the attachment ends. The console identifies itself as a Shell client on
+its machine and sends `watch attach.shell` on each connection. A foreground start or resume opens a new Terminal
+connection for the watch. The console sends its size with the watch request and sends `attach.resize` on the same
+connection. Facade Framework authorizes the managed agent and supplies its name, public reference and stable identity.
+A foreground start, a foreground resume or a reconnect can retrieve the final snapshot of that specific run. Each
+reconnect uses the same stable identity and starts with a redraw. Each watch requests the visible screen and up to
 1,000 rows of scrollback, the limit set by `Screen::for_viewer`.
 
 After connecting to the local daemon for a start or resume, Shell enters raw mode and asks the terminal app for its
@@ -311,7 +309,7 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>] [--instructions]`, `session-prompt <file> <cli>`
+`hooks.rs` handles managed hooks. `session-start [<file>] [--cli <cli>] [--instructions]`, `session-prompt <file> <cli>`
 and `title <file> [command] [--cli <cli>]` write the session report only to the current run's private session file.
 With `--instructions`, `session-start` also prints the run's managed instructions for Muse Code (START-5).
 Kiro's shared hook calls `session-start` without a session file. It uses `FACADE_RUN` to locate the run folder
@@ -326,8 +324,7 @@ For Grok Build, the shared hook's `--cli grok` without a session file additional
 `facade_daemon::saved::run_process`. The nearest CLI ancestor must match that exact identity before the
 hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
-It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
-configured title command.
+`title` also passes the same input to the configured title command.
 Antigravity and Muse Code agents still running from earlier versions continue to use `instructions <cli> [<file>]`. If
 the command specifies an `instructions.md` file, the Shell verifies the run folder before reading the file (START-27).
 If the command omits the file, Shell uses `FACADE_AGENT` to locate the run folder. `approve <cli>` uses the rule for approval of

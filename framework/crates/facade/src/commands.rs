@@ -970,8 +970,6 @@ fn inspect_text(inspected: &InspectResult, machine_names: &HashMap<String, Strin
     };
     let viewers = if !running {
         String::new()
-    } else if inspected.attachments.is_empty() {
-        inspected.viewers.join(", ")
     } else {
         inspected
             .attachments
@@ -1212,7 +1210,6 @@ mod tests {
     fn inspection(
         agent: &AgentInfo,
         rule: Option<&str>,
-        viewers: &[&str],
         started_by: Option<Value>,
     ) -> InspectResult {
         serde_json::from_value(json!({
@@ -1220,7 +1217,7 @@ mod tests {
             "rule": rule,
             "input": { "state": "usable", "evidence": "the input frame" },
             "session_tracking": rule.is_some(),
-            "viewers": viewers,
+            "viewers": [],
             "started_by": started_by,
         }))
         .expect("a valid inspection")
@@ -1421,7 +1418,6 @@ mod tests {
         let mut inspected = inspection(
             &pixel,
             Some("claude"),
-            &["temporary workspace", "Terminal on original hostname"],
             Some(json!({ "kind": "command_line" })),
         );
         inspected.attachments = vec![
@@ -1473,23 +1469,18 @@ mod tests {
             Some("waiting for a complete screen")
         );
         inspected.input = original;
-        inspected.attachments.clear();
         inspected.session_name = None;
-        let legacy = inspect_text(&inspected, &machine_names);
+        let unnamed = inspect_text(&inspected, &machine_names);
+        assert_eq!(field(&unnamed, "Session").as_deref(), Some("-"));
         assert_eq!(
-            field(&legacy, "Attached in").as_deref(),
-            Some("temporary workspace, Terminal on original hostname")
-        );
-        assert_eq!(field(&legacy, "Session").as_deref(), Some("-"));
-        assert_eq!(
-            field(&legacy, "Session ID").as_deref(),
+            field(&unnamed, "Session ID").as_deref(),
             pixel.session.as_deref()
         );
     }
 
     #[test]
     fn inspect_lists_launch_notes_separately_from_the_agent_state() {
-        let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), &[], None);
+        let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), None);
         view.launch_notes = vec![
             "Set one launch option.".into(),
             "Skipped an imported configuration.".into(),
@@ -1505,7 +1496,7 @@ mod tests {
     fn inspect_describes_custom_programs_guests_and_ended_agents() {
         let shown = |changes: Value, rule: Option<&str>, started_by: Option<Value>| {
             inspect_text(
-                &inspection(&agent(changes), rule, &[], started_by),
+                &inspection(&agent(changes), rule, started_by),
                 &HashMap::new(),
             )
         };
@@ -1582,8 +1573,7 @@ mod tests {
             (Value::Null, "Ended (stopped)"),
         ] {
             let mut inspected =
-                serde_json::to_value(inspection(&stopped_agent, Some("claude"), &[], None))
-                    .unwrap();
+                serde_json::to_value(inspection(&stopped_agent, Some("claude"), None)).unwrap();
             inspected["stopped_by"] = stopped_by.clone();
             let text = inspect_text(&serde_json::from_value(inspected).unwrap(), &HashMap::new());
             assert_eq!(

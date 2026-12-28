@@ -1128,18 +1128,7 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
             body
         })
     } else {
-        error.downcast_ref::<ErrorBody>().cloned().map(|mut body| {
-            // A daemon from before API v1 rejects the new hello arguments.
-            if body.code == -32602 && body.data.reason == "invalid_argument" {
-                body.data.reason = "protocol_incompatible".into();
-                body.message = format!(
-                    "The running version of Facade Framework does not support daemon API v1.\n  \
-                     Tip: Please use compatible versions of Facade Framework in the editor, CLI, and connected SSH machines. {}",
-                    body.message
-                );
-            }
-            body
-        })
+        error.downcast_ref::<ErrorBody>().cloned()
     };
     if let Some(body) = body
         && matches!(

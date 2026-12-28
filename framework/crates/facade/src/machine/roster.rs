@@ -330,21 +330,13 @@ pub(super) fn rename(
     machine: String,
     name: String,
 ) -> anyhow::Result<()> {
-    // The local view supplies a copyable ID and the last known name for older peers.
+    // Use the local machine list to display an ID the person can copy.
     let listed = daemon.call::<MachineList>(NoArgs {}).ok();
     let result = daemon.call::<MachineRename>(MachineRenameArgs {
         machine: machine.clone(),
         name: name.clone(),
     });
     let renamed = result.map_err(|error| edit_error(daemon, &machine, Some(&name), error))?;
-    let previous = renamed.previous_name.as_deref().or_else(|| {
-        listed
-            .as_ref()?
-            .machines
-            .iter()
-            .find(|row| row.machine_id == renamed.machine_id)
-            .map(|row| row.name.as_str())
-    });
     let id = listed.as_ref().map_or_else(
         || renamed.machine_id.clone(),
         |listed| {
@@ -353,7 +345,7 @@ pub(super) fn rename(
         },
     );
     let name = display_name(&renamed.name);
-    if let Some(previous) = previous {
+    if let Some(previous) = &renamed.previous_name {
         println_or_end!(
             "Renamed machine \"{}\" to \"{name}\" ({id}).",
             display_name(previous)

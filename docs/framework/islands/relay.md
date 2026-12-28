@@ -122,10 +122,8 @@ After the new daemon answers hello, the relay takes complete CLI lines up to the
 replay. Windows puts a marker after the queued stdin chunks in the completion port. Unix takes the unread stdin
 byte count once. A cancellation split across chunks within that boundary still marks the original ID before its
 first replay. The normal read loop takes later input and completes any partial line left at the boundary.
-If the new daemon supports request context, the replay carries the request's original time and cancellation.
-The prior link's capability and successful closing acknowledgement distinguish a planned replay from an
-interruption. A v1 daemon without the capability receives the original request line. Any failure leaves it
-disconnected.
+Replays retain the request time and cancellation status. A successful `closing` acknowledgement on the old link
+distinguishes a planned replay from an interruption. If reconnection or replay fails, the relay stays disconnected.
 
 - It logs why once for each time it is disconnected. When it logged, it logs `Connected to Facade Framework` once it connects.
 - Where no one listens (the socket is missing, or the connection is refused) and it has not done so since it was last
@@ -169,10 +167,10 @@ in the usual `--run-credential` hello argument, and the daemon verifies its dige
 
 **The daemon.** The relay contract, version 1, is part of the daemon protocol: see "The relay" in
 [Daemon API](../spec/interfaces/daemon-api.md), which gives the hello and the response to `closing`. The relay takes
-the hello as accepted when the daemon's first line has `id` 1, no `method` and no `error`. A daemon can advertise
-`request_context:true` in that response. The relay then supplies when it first read each complete request,
-whether it is a replay, and any cancellation received while the request was pending. The daemon's side is the
-MCP server in [daemon](daemon.md).
+the hello as accepted when the daemon's first line has `id` 1, no `method` and no `error`. With each request, the
+relay sends the time it first read the complete line, the replay status and any cancellation received while the
+request was pending. The daemon advertises `request_context: true` in the hello response because relays in 0.1.0 and
+0.1.1 check for it. The [daemon](daemon.md) runs the MCP server.
 
 **The socket.** The relay works out the daemon socket from the Facade home by the rule in "Connect to the daemon" in
 [Daemon API](../spec/interfaces/daemon-api.md). [base](base.md) follows the same rule in `paths::home_key` and

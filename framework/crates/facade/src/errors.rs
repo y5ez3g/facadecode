@@ -34,9 +34,6 @@ use crate::output::single_line;
 /// The service's refusal of a machine reference that names no machine.
 const NO_MACHINE: &str = "No machine matches that address";
 
-/// How the service begins its refusal where SSH found no `facade` on the other machine.
-const NO_FACADE: &str = "SSH could not find facade on ";
-
 /// How the service begins its refusal where the other machine's startup files printed text.
 const STARTUP_PRINTS: &str = "Unexpected SSH stdout during the machine handshake";
 
@@ -64,8 +61,6 @@ pub(crate) enum Problem {
     MachineUnreachable { diagnostic: String },
     /// A machine stopped responding after a call reached it, so its result is unknown.
     MachineStoppedResponding { machine: String },
-    /// SSH reached the other machine, but no `facade` there.
-    NoFacade { destination: String },
     /// The other machine's shell startup files printed text into the connection.
     StartupPrints { destination: String },
     /// Two running machines share a machine ID: a copied Facade home.
@@ -137,12 +132,6 @@ impl Problem {
             Problem::MachineStoppedResponding { machine } => (
                 format!("Could not confirm the result because {machine} stopped responding."),
                 Some("Run 'facade machine list' to check the connection status.".into()),
-            ),
-            Problem::NoFacade { destination } => (
-                format!("Could not find Facade Framework on {destination}."),
-                Some(format!(
-                    "Please run the Facade Framework installer on {destination}, then try again."
-                )),
             ),
             Problem::StartupPrints { destination } => (
                 format!(
@@ -811,17 +800,14 @@ fn agent_refusal(
             format!("{target} is a guest and cannot be resumed by Facade Framework.")
         }
         (AgentCommand::Resume, _)
-            if diagnostic.contains("session")
-                && (diagnostic.contains("is in use by")
-                    || diagnostic.contains("is already open in")) =>
+            if diagnostic.contains("session") && diagnostic.contains("is in use by") =>
         {
             format!(
                 "This session is already open in {target}.\n  Tip: Run 'facade attach {address}' to open its terminal."
             )
         }
         (AgentCommand::Resume, "unavailable" | "refused")
-            if diagnostic.contains("is running or already resuming")
-                || diagnostic.contains("is already running") =>
+            if diagnostic.contains("is running or already resuming") =>
         {
             format!(
                 "{target} is already running.\n  Tip: Run 'facade attach {address}' to open its terminal."
@@ -831,15 +817,11 @@ fn agent_refusal(
             if !agent.resumable
                 && (diagnostic.contains("no recorded session")
                     || diagnostic.contains("no session to resume")
-                    || diagnostic.contains("No saved session")
-                    || diagnostic.contains("was not started by a CLI rule")
                     || diagnostic.contains("is a custom program")) =>
         {
             format!("{target} has no saved session to resume.")
         }
-        (AgentCommand::Stop, "unavailable")
-            if diagnostic.contains("stop wait") || diagnostic.contains("stopped responding") =>
-        {
+        (AgentCommand::Stop, "unavailable") if diagnostic.contains("stop wait") => {
             return Some(stop_unconfirmed(agent));
         }
         _ => return None,
@@ -921,13 +903,6 @@ pub(crate) fn send_failed(
     let body = service_error(&error);
     if let Some(body) = body {
         let reason = body.data.reason.as_str();
-        if reason == "invalid_argument" && body.message.contains("unknown field `wait_for`") {
-            return Problem::Operation(format!(
-                "The version of Facade Framework handling this request does not support the requested send mode. {}",
-                service_words(&body.message)
-            ))
-            .into();
-        }
         if matches!(wait_for, SendWait::Result)
             && let Some(original) = detail::<MessageRef>(body, "message_ref")
             && (reason == "reply_timeout"
@@ -1001,28 +976,19 @@ pub(crate) fn send_failed(
 }
 
 pub(crate) fn type_failed(input: &str, sequence: bool, error: anyhow::Error) -> anyhow::Error {
-    if sequence && let Some(body) = service_error(&error) {
-        match body.data.reason.as_str() {
-            "invalid_argument" if body.message.contains("unknown variant `sequence`") => {
-                return Problem::Operation(format!(
-                    "The version of Facade Framework handling this request does not support ordered terminal input. {}",
-                    service_words(&body.message)
-                ))
-                .into();
-            }
-            "partial_input" => {
-                let agent = detail::<Vec<AgentLabel>>(body, "agents")
-                    .and_then(|agents| agents.into_iter().next());
-                let target = agent.as_ref().map_or_else(|| single_line(input), label);
-                let address = single_line(agent.as_ref().map_or(input, |agent| &agent.address));
-                return Problem::Operation(format!(
-                    "Only part of the input reached {target}'s terminal.\n  \
-                     Tip: Run 'facade screen {address}' to check its terminal before typing it again."
-                ))
-                .into();
-            }
-            _ => {}
-        }
+    if sequence
+        && let Some(body) = service_error(&error)
+        && body.data.reason == "partial_input"
+    {
+        let agent =
+            detail::<Vec<AgentLabel>>(body, "agents").and_then(|agents| agents.into_iter().next());
+        let target = agent.as_ref().map_or_else(|| single_line(input), label);
+        let address = single_line(agent.as_ref().map_or(input, |agent| &agent.address));
+        return Problem::Operation(format!(
+            "Only part of the input reached {target}'s terminal.\n  \
+             Tip: Run 'facade screen {address}' to check its terminal before typing it again."
+        ))
+        .into();
     }
     agent_failed(AgentCommand::Type, input, error)
 }
@@ -1200,18 +1166,16 @@ pub(crate) fn about_machine(machine: &str, error: anyhow::Error) -> anyhow::Erro
 /// The failure of a connection to `destination` over SSH, as a catalog row where the service's
 /// facts identify one; otherwise as [`about_machine`] does.
 pub(crate) fn about_connection(destination: &str, error: anyhow::Error) -> anyhow::Error {
-    let Some(body) = service_error(&error) else {
-        return error;
-    };
-    let destination = destination.to_string();
-    let problem = match body.data.reason.as_str() {
-        "not_found" if body.message.starts_with(NO_FACADE) => Problem::NoFacade { destination },
-        "invalid_argument" if body.message.starts_with(STARTUP_PRINTS) => {
-            Problem::StartupPrints { destination }
+    let startup_prints = service_error(&error).is_some_and(|body| {
+        body.data.reason == "invalid_argument" && body.message.starts_with(STARTUP_PRINTS)
+    });
+    if startup_prints {
+        return Problem::StartupPrints {
+            destination: destination.to_owned(),
         }
-        _ => return about_machine(&destination, error),
-    };
-    problem.into()
+        .into();
+    }
+    about_machine(destination, error)
 }
 
 /// The machine `given` names after its last `@`, as `gpu` in `a17@gpu`; else `given`.
@@ -1923,13 +1887,6 @@ mod tests {
     fn machine_rows_print_their_error_and_tip() {
         let rows: Vec<(Problem, &str)> = vec![
             (
-                Problem::NoFacade {
-                    destination: given("gpu"),
-                },
-                "Error: Could not find Facade Framework on gpu.\n  Tip: Please run the Facade Framework \
-             installer on gpu, then try again.",
-            ),
-            (
                 Problem::SshLogin {
                     machine: given("gpu"),
                     repair: ["facade", "machine", "add", "gpu"].map(given).to_vec(),
@@ -1958,12 +1915,13 @@ mod tests {
         assert_eq!(exit_code(&error), 1);
     }
 
-    /// A stop of a resolved agent whose machine stopped responding reports an unconfirmed exit.
+    /// If the remote machine does not confirm a stop, the error names the resolved agent and says
+    /// its exit could not be confirmed.
     #[test]
     fn an_unconfirmed_remote_stop_names_the_resolved_agent() {
         let body = refusal(
             "unavailable",
-            "gpu stopped responding",
+            "gpu: The machine session closed. The result is unknown.",
             json!({
                 "execution": "outcome_unknown",
                 "machine": { "machine_id": "3f9a2c1d-0000-4000-8000-000000000000", "name": "gpu" },

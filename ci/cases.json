@@ -3941,17 +3941,17 @@
     },
     {
       "id": "framework/shell/process/hook.session-start",
-      "assertion": "Supply a fake session-start payload, verify the session and optional skill output for the current run, and check that a background job posts no session.",
+      "assertion": "Send a fake session-start payload and check that the hook records the session for the current run and ignores background jobs.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:258",
-        "framework/tests/tests/hooks.rs:562",
+        "framework/tests/tests/hooks.rs:259",
+        "framework/tests/tests/hooks.rs:558",
         "framework/crates/drivers/tests/launch.rs:101"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "hooks",
-        "name": "the_session_hook_accepts_the_old_skill_flag_and_records_the_session"
+        "name": "the_session_hook_records_the_session_and_skips_background_jobs"
       }
     },
     {
@@ -3959,7 +3959,7 @@
       "assertion": "Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:761"
+        "framework/tests/tests/hooks.rs:757"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3972,7 +3972,7 @@
       "assertion": "Run the title hook with fixture input; verify the saved conversation and that only the configured title command's stdout reaches the CLI after it receives the original input.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/hooks.rs:451"
+        "framework/tests/tests/hooks.rs:447"
       ],
       "test": {
         "runner": "framework-scenario",

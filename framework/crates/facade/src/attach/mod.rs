@@ -19,13 +19,13 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::daemon::{
     AgentInfo, AgentInspect, AgentRef, AgentTarget, AgentTargetArgs, AttachArgs, AttachResizeArgs,
-    AttachShellTopic, AttachTopic, MachineQuery, ProcessState, ScreenChange, ScreenSnapshot,
-    attach_resize_line, raw_input_line,
+    AttachShellTopic, MachineQuery, ProcessState, ScreenChange, ScreenSnapshot, attach_resize_line,
+    raw_input_line,
 };
 use facade_base::api_v1::daemon_client::{
     Cut, DaemonClient, takeover_timeout, transient_transport,
 };
-use facade_base::api_v1::{ErrorBody, Size, Topic};
+use facade_base::api_v1::{ErrorBody, Size};
 use facade_base::console::{
     ConsoleRead, ConsoleReader, ConsoleSignal, ConsoleSignals, PointerAction, VtModes,
 };
@@ -100,7 +100,7 @@ pub(crate) fn attach(
     let mut probe = console.and_then(|console| console.view).unwrap_or_default();
     let mut lease = probe.take_lease();
     // A foreground start or resume already used its connection for a call.
-    if !matches!(opening, Opening::Attached) && supports_dedicated_watch(&client) {
+    if !matches!(opening, Opening::Attached) {
         drop(client);
         client = connect_before_input(reconnect)?;
     }
@@ -410,7 +410,9 @@ fn reconnected_line(shown: &str, unsent: usize) -> Option<String> {
     ))
 }
 
-/// Computes the exit code using the local signal table when an older peer omitted its status.
+/// Derives the Shell exit code from the recorded process exit when the daemon supplies no exit
+/// status. The Shell can read the agent's record itself if the daemon refuses the watch while a
+/// stop is pending.
 fn exit_code(exit: &ProcessExit) -> i32 {
     match (exit.code, exit.signal.as_deref()) {
         (Some(code), _) => code,
@@ -456,14 +458,6 @@ fn connect_before_input(reconnect: &Reconnect) -> Result<DaemonClient, ConnectFa
     })
 }
 
-fn supports_dedicated_watch(client: &DaemonClient) -> bool {
-    client
-        .hello_result
-        .topics
-        .iter()
-        .any(|topic| topic == AttachShellTopic::NAME)
-}
-
 /// Watches the agent's visible screen.
 fn watch_screen(
     client: &mut DaemonClient,
@@ -485,11 +479,7 @@ fn watch_screen(
             .filter(|&(cols, _)| cols >= 2)
             .map(|(cols, rows)| Size { cols, rows }),
     };
-    let (watch, snapshot) = if supports_dedicated_watch(client) {
-        client.watch::<AttachShellTopic>(args)?
-    } else {
-        client.watch::<AttachTopic>(args)?
-    };
+    let (watch, snapshot) = client.watch::<AttachShellTopic>(args)?;
     Ok(WatchedScreen {
         watch,
         snapshot,
@@ -620,8 +610,7 @@ fn show_until_closed(
     input: &AgentInput,
 ) -> anyhow::Result<Option<AttachEnd>> {
     let watch = screen.watched.watch;
-    // Changes are keyed by watch ID, and both Attach topics decode the same ScreenChange.
-    while let Some(change) = screen.client.next_change::<AttachTopic>(watch)? {
+    while let Some(change) = screen.client.next_change::<AttachShellTopic>(watch)? {
         // Detaching shuts the connection down, whatever the read returned.
         if input.is_detached() {
             return Ok(Some(AttachEnd::Detached));

@@ -177,9 +177,6 @@ impl Pending {
     }
 
     fn write_to(&self, link: &mut DaemonLink) -> io::Result<()> {
-        if !link.request_context {
-            return link.stream.write_all(&self.line);
-        }
         let mut frame = Vec::with_capacity(self.line.len() + 128);
         write!(
             frame,
@@ -689,9 +686,8 @@ impl Relay {
     fn lose_daemon(&mut self) {
         let replay = match &self.daemon {
             Daemon::Closing {
-                link,
-                acknowledged: true,
-            } if link.request_context => Replay::Planned,
+                acknowledged: true, ..
+            } => Replay::Planned,
             _ => Replay::Interrupted,
         };
         for pending in &mut self.pending {
