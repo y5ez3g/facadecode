@@ -587,11 +587,16 @@ pub fn read_session_file(catalog: &Catalog, path: &Path) -> SessionFile {
     }
 }
 
-/// Makes the session file at `path` record `session`, or no session. Its folder must already
-/// exist. On an error the file holds what it held before.
+/// Writes `session` to the file at `path`, or writes an empty file if `session` is `None`. The
+/// folder must already exist. Readers see either the complete old file or the complete new one. The
+/// function syncs the file but does not sync the folder, so the old file may still be in place
+/// after a system crash. If the write fails, any existing file remains unchanged.
 pub fn write_session_file(path: &Path, session: Option<&Reported>) -> io::Result<()> {
     let text = session.map(file_text).unwrap_or_default();
-    replace_with(path, &text, &|from, to| fs::rename(from, to))
+    files::replace_private_file(path, |file| {
+        file.write_all(text.as_bytes())?;
+        files::sync_to_disk(file)
+    })
 }
 
 fn uuids() -> Vec<IdForm> {
@@ -685,47 +690,6 @@ fn file_text(session: &Reported) -> String {
         Some(saved_in) => format!("{}\n{}\n", session.id, saved_in.display()),
         None => format!("{}\n", session.id),
     }
-}
-
-/// Puts `text` at `path` through a synced temporary file, moved over it by `rename`. The folder is
-/// not synced: after a crash of the system the path holds the old file or the new one, whole.
-fn replace_with(
-    path: &Path,
-    text: &str,
-    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    let folder = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
-    let (temporary, file) = temporary_in(folder)?;
-    let moved = fill(file, text).and_then(|()| rename(&temporary, path));
-    if moved.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    moved
-}
-
-/// A fresh owner-only file in `folder`, named after this process and a counter so that no two
-/// writers share it.
-fn temporary_in(folder: &Path) -> io::Result<(PathBuf, File)> {
-    let pid = std::process::id();
-    let mut options = files::private_options();
-    options.write(true).create_new(true);
-    let mut attempt = 0u32;
-    loop {
-        let temporary = folder.join(format!(".{SESSION_FILE}.{pid}.{attempt}"));
-        match options.open(&temporary) {
-            Ok(file) => return Ok((temporary, file)),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => attempt += 1,
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-/// Writes `text` into `file` and syncs it.
-fn fill(mut file: File, text: &str) -> io::Result<()> {
-    file.write_all(text.as_bytes())?;
-    files::sync_to_disk(&file)
 }
 
 #[cfg(test)]
@@ -873,29 +837,6 @@ mod tests {
             matches!(read_session_file(&ONE, &path), SessionFile::Unreadable(_)),
             "a path that is not absolute names no file"
         );
-    }
-
-    #[test]
-    fn a_failed_rename_keeps_the_old_file() {
-        let dir = folder("failures");
-        let path = dir.join(SESSION_FILE);
-        write_session_file(&path, saved(ID).as_ref()).unwrap();
-        let other = "96da4482-2bae-4a45-b193-a5664c19826a";
-        let refused = replace_with(&path, &file_text(&Reported::saved(other)), &|_, _| {
-            Err(io::Error::other("rename refused"))
-        });
-        assert!(refused.is_err());
-        assert_eq!(
-            read_session_file(&ONE, &path),
-            SessionFile::Session(ID.into()),
-            "the old session stays"
-        );
-        assert_eq!(
-            fs::read_dir(&dir).unwrap().count(),
-            1,
-            "the temporary file is removed"
-        );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

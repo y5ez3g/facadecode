@@ -1074,9 +1074,7 @@ impl Kept {
 
 fn write_facts(path: &Path, facts: &Kept) -> io::Result<()> {
     let bytes = serde_json::to_vec(facts).expect("the state facts serialize");
-    let temporary = path.with_extension("tmp");
-    facade_base::files::create_private_file(&temporary)?.write_all(&bytes)?;
-    std::fs::rename(temporary, path)
+    facade_base::files::replace_private_file(path, |file| file.write_all(&bytes))
 }
 
 /// Writes initial facts and subsequent changes serially, until the watch channel closes.

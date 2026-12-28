@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Whether the current system can use `name` as one directory component.
 pub fn valid_folder_name(name: &str) -> bool {
@@ -56,6 +57,30 @@ pub fn private_options() -> OpenOptions {
     }
     #[cfg(windows)]
     OpenOptions::new()
+}
+
+/// Creates or replaces the file at `path`. Calls `write` to fill a private temporary file in the
+/// same folder, then renames it to `path`. The folder must already exist. Readers never see a
+/// partial write. If the operation fails, any existing file at `path` remains unchanged.
+pub fn replace_private_file(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = create_private_file(&temporary)?;
+    let replaced = write(&mut file).and_then(|()| {
+        drop(file);
+        std::fs::rename(&temporary, path)
+    });
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    replaced
 }
 
 /// Makes the folder `path`, private, where it is missing; its parent must exist.
@@ -192,4 +217,40 @@ pub fn folder_key(path: &Path) -> String {
     return path.to_string_lossy().into_owned();
     #[cfg(windows)]
     windows::folder_key(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use super::*;
+    use crate::test_support::{TestFolder, is_private};
+
+    #[test]
+    fn a_failed_rename_keeps_the_old_file() {
+        let folder = TestFolder::new("replaced-file");
+        let (file, taken) = (folder.join("record"), folder.join("taken"));
+        let write = |path: &Path, text: &str| {
+            replace_private_file(path, |file| file.write_all(text.as_bytes()))
+        };
+        write(&file, "first").unwrap();
+        write(&file, "second").unwrap();
+        let unfinished = replace_private_file(&file, |file| {
+            file.write_all(b"third")?;
+            Err(io::Error::other("the disk is full"))
+        });
+        assert!(unfinished.is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        assert!(is_private(&file).unwrap());
+
+        std::fs::create_dir(&taken).unwrap();
+        std::fs::write(taken.join("kept"), "").unwrap();
+        assert!(write(&taken, "a folder is in its place").is_err());
+        assert!(taken.join("kept").exists());
+        let left = std::fs::read_dir(&folder).unwrap().count();
+        assert_eq!(left, 2, "no temporary file is left");
+
+        assert!(write(&folder.join("missing/record"), "").is_err());
+        assert!(!folder.join("missing").exists());
+    }
 }

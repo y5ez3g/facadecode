@@ -52,13 +52,11 @@ pub fn prune(path: &Path, now: SystemTime) -> io::Result<()> {
         return Ok(());
     }
 
-    let pruned = path.with_extension("log.pruned");
     let mut contents = kept.join("\n");
     if !contents.is_empty() {
         contents.push('\n');
     }
-    super::files::create_private_file(&pruned)?.write_all(contents.as_bytes())?;
-    std::fs::rename(pruned, path)?;
+    super::files::replace_private_file(path, |file| file.write_all(contents.as_bytes()))?;
     redirect_stderr(path)
 }
 

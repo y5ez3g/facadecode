@@ -297,7 +297,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`,
   `make_private` (Unix modes; nothing on Windows, where files inherit their folder's
   access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
-  the running machine.
+  the running machine. `replace_private_file(path, write)` calls `write` to fill a private temporary file in the
+  destination folder, then renames it to `path`. If the contents need to be synced to disk, `write` must do so before
+  it returns.
 - `settings::{read, settings_file, shown, location_in, Settings, SourceLocation}`. The settings path
   is available before the file exists.
 - `texts::instructions::{for_connection, for_managed, ManagedRun, Creator}` and

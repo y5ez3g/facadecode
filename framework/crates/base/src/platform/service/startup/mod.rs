@@ -254,23 +254,7 @@ fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
-    let temp = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        crate::platform::system::random_u64()
-    ));
-    let written = (|| {
-        files::private_options()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?
-            .write_all(data)?;
-        fs::rename(&temp, path)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    written
+    files::replace_private_file(path, |file| file.write_all(data))
 }
 
 fn save(path: &Path, data: &impl Serialize) -> io::Result<()> {

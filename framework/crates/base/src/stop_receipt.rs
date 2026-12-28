@@ -1,7 +1,7 @@
 //! A Keeper's durable acceptance of a creator stop, tied to the exact CLI process.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::model::process::ProcessIdentity;
@@ -23,13 +23,10 @@ pub fn record(framework: &Path, agent: &str, process: &ProcessIdentity) -> io::R
     let path = receipt_path(framework, agent)?;
     let folder = path.parent().expect("the receipt is in the run folder");
     files::create_private_folder_all(folder)?;
-    let pending = path.with_extension("pending");
-    let mut file = files::create_private_file(&pending)?;
-    serde_json::to_writer(&mut file, process)?;
-    file.flush()?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(pending, &path)?;
+    files::replace_private_file(&path, |file| {
+        serde_json::to_writer(&mut *file, process)?;
+        file.sync_all()
+    })?;
     // Once published, the receipt counts as an accepted stop even if syncing the folder fails.
     if let Err(error) = files::sync_folder(folder) {
         crate::platform::log::write(
