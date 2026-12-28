@@ -12,11 +12,11 @@
 #[cfg(unix)]
 mod cli;
 #[cfg(unix)]
+mod daemon_watch;
+#[cfg(unix)]
 mod keeper;
 #[cfg(unix)]
 mod link;
-#[cfg(unix)]
-mod supervisor;
 #[cfg(unix)]
 mod terminal;
 #[cfg(unix)]
@@ -26,9 +26,13 @@ mod wake;
 #[cfg(windows)]
 mod windows;
 
-// Shared by both.
+// Shared by Unix and Windows. The shared code refers to each platform's `cli` and `daemon_watch`
+// modules by the same names.
 mod log;
 mod requests;
+mod supervisor;
+#[cfg(windows)]
+use windows::{cli, daemon_watch};
 
 use std::fs::File;
 

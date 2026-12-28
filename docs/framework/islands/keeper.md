@@ -176,7 +176,9 @@ keeper closes the PTY master, drops the `Cli` and sends `changed` if the daemon 
 #### The daemon
 
 `Supervisor` (`supervisor.rs`) is either watching a daemon or waiting to start the next one.
-`due(now)` tells the loop what is owed.
+On both Unix and Windows, `due(now)` tells the loop whether to start a daemon, act on a timeout or do nothing.
+`DaemonWatch` detects daemon exits and handles requests to kill a silent daemon. Its implementation is in
+`daemon_watch.rs` on Unix and `windows/daemon_watch.rs` on Windows.
 
 - **Watchdog:** a daemon started in a known startup attempt has its shared startup budget until
   its first authenticated ping within that budget. A daemon without a recognized startup record has the usual
@@ -204,7 +206,7 @@ keeper closes the PTY master, drops the `Cli` and sends `changed` if the daemon 
   end before the next daemon can take over its terminal pipes. It starts the selected build immediately when an exit code
   of 0 follows an authenticated first ping and the clean-end note identifies an older build. This
   check ties the immediate restart to a published takeover. Other Windows exits use the shared backoff.
-  [Unix scheduling](../../../framework/crates/keeper/src/supervisor.rs) · [Windows scheduling](../../../framework/crates/keeper/src/windows/supervisor.rs)
+  [Scheduling](../../../framework/crates/keeper/src/supervisor.rs)
 - **Another proved daemon connects.** It becomes the daemon being watched, and its connection
   replaces the old one. A daemon the keeper forked and no longer watches is still reaped when it
   exits.
@@ -252,7 +254,7 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
      pipe the services hold.
      - Closing the `HPCON` releases the package's signal pipe copy. The two services can then hang
        up the console by closing the copies they hold.
-- **Ends** (`cli.rs`, `supervisor.rs`): a wait completion packet (`WaitPacket`) for each CLI and the
+- **Ends** (`cli.rs`, `daemon_watch.rs`): a wait completion packet (`WaitPacket`) for each CLI and the
   daemon, on the process handle the keeper holds, so a CLI's exit always has its code, whether the
   keeper started it or took it over through `agent.sync`. A CLI that cannot be watched is refused
   with an error. When a CLI exits for any reason, the keeper calls `TerminateJobObject` to end the rest
@@ -352,15 +354,16 @@ Read the code in this order:
 1. `src/lib.rs`: `serve`, from startup to `Keeper::run`.
 2. `src/keeper/mod.rs`: `Keeper::turn`, the loop, then `collect_children`, `cli_ended` and
    `on_deadlines`.
-3. `src/requests.rs` checks requests from the daemon and defines the resolved launch arguments, the
-   stop and ping timeouts and the delays before daemon restarts. On Unix, `src/keeper/requests.rs`
-   reads lines and handles start, stop and sync.
+3. `src/requests.rs` checks daemon requests, handles `hello` and `agent.stop`, and defines the resolved launch
+   arguments and the stop timeout. On Unix, `src/keeper/requests.rs` reads request lines and handles `agent.start`
+   and `agent.sync`.
 4. `src/cli.rs`: `Cli::spawn`, `own_terminal`, `begin_stop` and `kill_group`.
-5. `src/supervisor.rs`: `Supervisor::due`, `launch`, `kill` and `ended`.
+5. In `src/supervisor.rs`, read `Supervisor::due`, `launch`, `kill` and `ended`. Then see `src/daemon_watch.rs`
+   for how the Unix keeper detects daemon exits and kills a silent daemon.
 6. On Unix, `src/link.rs` handles the connection to the daemon and `src/wake.rs` waits for events
    with `poll`. On both platforms, `src/log.rs` writes and prunes the keeper's log.
 7. On Windows, `src/windows/`: `mod.rs` (`Keeper::turn`, `completed`), `requests.rs`,
-   `console.rs` (`ConPty::start`), `cli.rs`, `supervisor.rs`, `link.rs` and `port.rs`.
+   `console.rs` (`ConPty::start`), `cli.rs`, `daemon_watch.rs`, `link.rs` and `port.rs`.
 
 ### Pitfalls
 

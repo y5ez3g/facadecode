@@ -9,11 +9,8 @@
 use std::os::fd::{AsFd, OwnedFd};
 use std::time::Instant;
 
-use facade_base::api_v1::keeper::{
-    HelloResult, KeeperCall, StartArgs, StartResult, StopArgs, SyncArgs, project_error,
-};
-use facade_base::api_v1::{ApiVersion, EmptyResult, ErrorBody, Request, Response, parse_request};
-use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
+use facade_base::api_v1::keeper::{KeeperCall, StartArgs, StartResult, SyncArgs, project_error};
+use facade_base::api_v1::{EmptyResult, ErrorBody, Request, Response, parse_request};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use serde::Serialize;
 use serde_json::Value;
@@ -90,44 +87,32 @@ impl Keeper {
                 "A keeper request accepts at most one descriptor; received {count} or more"
             ))
         })?;
-        let has_terminal = attached.is_some();
-        match requests::admit(request, greeted, has_terminal)? {
+        match requests::admit(request, greeted, attached.is_some())? {
             AdmittedRequest::Hello(api_version) => {
                 facade_base::test_points::gate_for_test("before-keeper-hello");
-                Ok(self.hello(api_version))
+                if let Some(link) = &mut self.link {
+                    link.set_api_version(api_version);
+                }
+                Ok(Handled::result(requests::hello(api_version, &self.clis)))
             }
             AdmittedRequest::Call(call) => match call {
                 KeeperCall::Sync(args) => self.sync(args, attached),
                 KeeperCall::Start(args) => self.start(args),
-                KeeperCall::Stop(args) => self.stop(args),
+                KeeperCall::Stop(args) => {
+                    requests::stop(&self.framework, &mut self.clis, &args)?;
+                    Ok(Handled::nothing())
+                }
                 KeeperCall::Ping(_) => {
                     self.supervisor.ping(Instant::now());
                     Ok(Handled::nothing())
                 }
             },
-            AdmittedRequest::Unknown(_) if has_terminal => Err(requests::unexpected_terminal()),
-            AdmittedRequest::Unknown(method) => Err(ErrorBody::method_not_found(format!(
-                "Unknown method {method}; keeper protocol methods: hello, call"
-            ))),
         }
-    }
-
-    fn hello(&mut self, api_version: ApiVersion) -> Handled {
-        if let Some(link) = &mut self.link {
-            link.set_api_version(api_version);
-        }
-        Handled::result(HelloResult {
-            api_version,
-            build: facade_base::build::id(),
-            agents: self.clis.values().map(Cli::as_held).collect(),
-            stop_receipts: true,
-        })
     }
 
     fn start(&mut self, args: StartArgs) -> Result<Handled, ErrorBody> {
         if self.clis.contains_key(&args.agent_id) {
-            let message = format!("{} already has a CLI", args.agent_id);
-            return Err(ErrorBody::invalid_argument(message));
+            return Err(requests::already_held(&args.agent_id));
         }
         let args = args.into();
         let (cli, for_daemon) = Cli::spawn(&args).map_err(project_error)?;
@@ -135,17 +120,6 @@ impl Keeper {
         log("info", &format!("started {}'s CLI ({pid})", args.agent));
         self.clis.insert(args.agent, cli);
         Ok(Handled::result(StartResult { pid, birth }).with_master(for_daemon))
-    }
-
-    fn stop(&mut self, args: StopArgs) -> Result<Handled, ErrorBody> {
-        let cli = self
-            .clis
-            .get_mut(&args.agent_id)
-            .ok_or_else(|| not_held(&args.agent_id))?;
-        requests::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
-        cli.begin_stop(Instant::now());
-        facade_base::test_points::gate_for_test("keeper-stop-accepted");
-        Ok(Handled::nothing())
     }
 
     /// Makes sure both sides hold the CLI's master: whichever side lacks it gets a copy.
@@ -171,7 +145,7 @@ impl Keeper {
             };
         }
         let Some(master) = given else {
-            return Err(not_held(&agent_id));
+            return Err(requests::not_held(&agent_id));
         };
         match Cli::adopt(agent_id.clone(), process, master).map_err(project_error)? {
             Some(cli) => {
@@ -189,11 +163,4 @@ impl Keeper {
             }
         }
     }
-}
-
-fn not_held(agent: &str) -> ErrorBody {
-    project_error(RuntimeError::new(
-        Reason::NotFound,
-        format!("no CLI is held for {agent}"),
-    ))
 }

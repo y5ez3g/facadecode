@@ -14,10 +14,12 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::keeper::{AgentChange, methods};
 use facade_base::api_v1::{ErrorBody, Notification, Response};
-use facade_base::process::ProcessExit;
+use facade_base::process::{self, ProcessExit};
+use nix::unistd::Pid;
 use serde::Serialize;
 
 use crate::cli::{Cli, exit_unknown};
+use crate::daemon_watch::DaemonWatch;
 use crate::link::{Inbound, Link};
 use crate::log::{log, prune_log_if_due};
 use crate::supervisor::{Due, Supervisor};
@@ -35,6 +37,9 @@ pub(super) struct Keeper {
     listener: UnixListener,
     wake: Wake,
     supervisor: Supervisor,
+    /// Daemons the keeper forked that another daemon has since replaced. They are reaped when
+    /// they exit so no zombie is left behind.
+    retired: Vec<Pid>,
     next_log_prune: Instant,
     /// The current daemon's connection; a newly proved one takes its place.
     link: Option<Link>,
@@ -81,13 +86,14 @@ impl Keeper {
         if let Some(attempt) = &startup {
             attempt.record("keeper", "keeper listener bound")?;
         }
-        let supervisor = Supervisor::new(&framework, now, startup);
+        let supervisor = Supervisor::new(&framework, now, startup, DaemonWatch::observe);
         Ok(Keeper {
             framework,
             socket,
             listener,
             wake,
             supervisor,
+            retired: Vec::new(),
             next_log_prune: now,
             link: None,
             clis: HashMap::new(),
@@ -133,7 +139,7 @@ impl Keeper {
                     sources.push(Source::Cli(agent.clone()));
                 }
             }
-            if let Some(fd) = supervisor.end_signal() {
+            if let Some(fd) = supervisor.watch().and_then(DaemonWatch::end_signal) {
                 fds.push(fd);
                 sources.push(Source::Daemon);
             }
@@ -173,7 +179,14 @@ impl Keeper {
                     if let Some(link) = Link::prove(socket, &self.framework) {
                         let daemon = link.daemon().clone();
                         log("info", &format!("daemon {} connected", daemon.pid));
-                        self.supervisor.connected(&daemon, Instant::now());
+                        let replaced = self.supervisor.connected(
+                            &daemon,
+                            Instant::now(),
+                            DaemonWatch::observe,
+                        );
+                        if let Some(DaemonWatch::Child(pid)) = replaced {
+                            self.retired.push(pid);
+                        }
                         self.link = Some(link);
                     }
                 }
@@ -228,7 +241,8 @@ impl Keeper {
         self.post(&Notification::new(methods::CHANGED, change), None);
     }
 
-    /// After SIGCHLD: every forked CLI that exited, then the forked daemon.
+    /// Reaps exited children after `SIGCHLD`, starting with CLIs, then retired daemons, then the
+    /// current daemon if the keeper forked it.
     fn collect_children(&mut self) {
         let exited: Vec<(String, ProcessExit)> = self
             .clis
@@ -238,7 +252,9 @@ impl Keeper {
         for (agent, exit) in exited {
             self.cli_ended(&agent, exit);
         }
-        if let Some(how) = self.supervisor.reap() {
+        self.retired
+            .retain(|pid| process::reap_child(pid.as_raw()).is_none());
+        if let Some(how) = self.supervisor.watch().and_then(DaemonWatch::reap) {
             self.daemon_gone(&how, Instant::now());
         }
     }
@@ -293,9 +309,12 @@ impl Keeper {
     /// Launches the daemon; a failed launch counts as a daemon that ended at once, so the backoff
     /// schedules the next try.
     fn start_daemon(&mut self, now: Instant) {
-        if let Err(err) = self.supervisor.launch(now) {
+        let started = self
+            .supervisor
+            .launch(now, |daemon| Ok(DaemonWatch::child(daemon)));
+        if let Err(err) = started {
             log("error", &format!("could not start the daemon: {err:#}"));
-            self.supervisor.ended(now);
+            self.supervisor.ended(now, false);
         }
     }
 
@@ -307,7 +326,7 @@ impl Keeper {
         if self.clis.is_empty() {
             self.exit(&format!("daemon {pid} {how} and no CLI is held"));
         }
-        self.supervisor.ended(now);
+        self.supervisor.ended(now, false);
         let held = self.clis.len();
         log(
             "warn",

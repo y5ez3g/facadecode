@@ -1,69 +1,57 @@
-//! Checks requests from the daemon on Unix and Windows. Defines the launch arguments, the stop
-//! and ping timeouts and the delays before daemon restarts.
+//! Checks daemon requests on Unix and Windows, handles `hello` and `agent.stop`, and rejects
+//! unknown methods. Defines the resolved launch arguments and the stop timeout.
 
 #![allow(
     clippy::result_large_err,
     reason = "Keeper requests return the shared API v1 error by value"
 )]
 
-use std::collections::BTreeMap;
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
-use facade_base::api_v1::keeper::{self, KeeperCall, StartArgs, StopArgs, methods};
+use facade_base::api_v1::keeper::{
+    self, HelloResult, KeeperCall, StartArgs, StopArgs, methods, project_error,
+};
 use facade_base::api_v1::{ApiVersion, ErrorBody, Request};
 use facade_base::launch::LaunchCommand;
+use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
 use facade_base::process::ProcessIdentity;
-use facade_base::startup::Attempt;
+use facade_base::test_points::gate_for_test;
 
-use crate::log::log;
+use crate::cli::Cli;
 
 /// From a stop's hang-up to its kill, unless the CLI ends first.
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long the keeper waits for a ping before it ends the daemon.
-pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(15);
-/// The first delay before the keeper starts a daemon again.
-pub(crate) const MIN_RESTART_DELAY: Duration = Duration::from_millis(500);
-/// The longest delay before the keeper starts a daemon again.
-pub(crate) const MAX_RESTART_DELAY: Duration = Duration::from_secs(30);
-/// Once a daemon runs this long, the restart delay starts over.
-pub(crate) const RESTART_DELAY_RESET: Duration = Duration::from_secs(60);
 
-/// The startup phase belongs to the daemon, even when its supervising keeper changes.
-pub(crate) fn watched_startup(
-    startup: Option<Attempt>,
-    daemon: &ProcessIdentity,
-    now: Instant,
-) -> (Option<Attempt>, Option<Instant>) {
-    let startup = startup.filter(|attempt| attempt.supervises(daemon));
-    let last_ping = startup
-        .as_ref()
-        .is_some_and(|attempt| attempt.keeper_has_first_ping(daemon))
-        .then_some(now);
-    (startup, last_ping)
-}
-
-pub(crate) fn admit_first_ping(startup: Option<&Attempt>, daemon: &ProcessIdentity) -> bool {
-    let Some(startup) = startup else { return true };
-    match startup.accept_keeper_ping(daemon) {
-        Ok(accepted) => accepted,
-        Err(error) => {
-            log(
-                "warn",
-                &format!(
-                    "could not record the first ping from daemon {}: {error}",
-                    daemon.pid
-                ),
-            );
-            false
-        }
+/// Builds the `hello` reply with the API version, the keeper's build, the list of CLIs it holds and
+/// the `stop_receipts` flag.
+pub(crate) fn hello(api_version: ApiVersion, clis: &HashMap<String, Cli>) -> HelloResult {
+    HelloResult {
+        api_version,
+        build: facade_base::build::id(),
+        agents: clis.values().map(Cli::as_held).collect(),
+        stop_receipts: true,
     }
 }
 
+/// Begins stopping the CLI in response to `agent.stop`. The keeper reports the exit separately.
+pub(crate) fn stop(
+    framework: &Path,
+    clis: &mut HashMap<String, Cli>,
+    args: &StopArgs,
+) -> Result<(), ErrorBody> {
+    let cli = clis
+        .get_mut(&args.agent_id)
+        .ok_or_else(|| not_held(&args.agent_id))?;
+    accept_creator_stop(framework, args, cli.process(), cli.is_stopping())?;
+    cli.begin_stop(Instant::now());
+    gate_for_test("keeper-stop-accepted");
+    Ok(())
+}
+
 /// Saves positive evidence of a creator stop before acting on the request.
-pub(crate) fn accept_creator_stop(
+fn accept_creator_stop(
     framework: &Path,
     args: &StopArgs,
     process: &ProcessIdentity,
@@ -77,8 +65,7 @@ pub(crate) fn accept_creator_stop(
             "The stop names another process",
         ));
     }
-    let storage_error =
-        |error| keeper::project_error(facade_base::model::error::ErrorBody::internal(error));
+    let storage_error = |error| project_error(RuntimeError::internal(error));
     if stopping {
         if facade_base::stop_receipt::exists(framework, &args.agent_id, creator)
             .map_err(storage_error)?
@@ -116,7 +103,6 @@ impl From<StartArgs> for KeeperStartArgs {
 pub(crate) enum AdmittedRequest {
     Hello(ApiVersion),
     Call(KeeperCall),
-    Unknown(String),
 }
 
 /// Classifies a request and applies the shared hello and call checks.
@@ -145,10 +131,26 @@ pub(crate) fn admit(
             }
             Ok(AdmittedRequest::Call(call))
         }
-        _ => Ok(AdmittedRequest::Unknown(method)),
+        _ if has_terminal => Err(unexpected_terminal()),
+        _ => Err(ErrorBody::method_not_found(format!(
+            "Unknown method {method}; keeper protocol methods: hello, call"
+        ))),
     }
 }
 
-pub(crate) fn unexpected_terminal() -> ErrorBody {
+fn unexpected_terminal() -> ErrorBody {
     ErrorBody::invalid_argument("Only agent.sync requests may carry a terminal")
+}
+
+/// Returns the error for a start request when the keeper already holds a CLI for `agent`.
+pub(crate) fn already_held(agent: &str) -> ErrorBody {
+    ErrorBody::invalid_argument(format!("{agent} already has a CLI"))
+}
+
+/// Returns the error for a request when the keeper holds no CLI for `agent`.
+pub(crate) fn not_held(agent: &str) -> ErrorBody {
+    project_error(RuntimeError::new(
+        Reason::NotFound,
+        format!("no CLI is held for {agent}"),
+    ))
 }

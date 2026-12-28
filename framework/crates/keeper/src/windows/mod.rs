@@ -4,12 +4,12 @@
 //! Anything that takes time is a deadline or a completion; the loop itself never waits on
 //! anything but the port, except for a write to the daemon, for a second at most.
 
-mod cli;
+pub(crate) mod cli;
 mod console;
+pub(crate) mod daemon_watch;
 mod link;
 mod port;
 mod requests;
-mod supervisor;
 
 use std::collections::HashMap;
 use std::io;
@@ -20,16 +20,18 @@ use facade_base::api_v1::keeper::{AgentChange, methods, project_error};
 use facade_base::api_v1::{ErrorBody, Notification, Response};
 use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
 use facade_base::process::ProcessExit;
+use facade_base::service;
 use serde::Serialize;
 
 use self::cli::Cli;
 use self::console::ConPty;
+use self::daemon_watch::DaemonWatch;
 use self::link::{Inbound, Link, Listener};
 use self::port::Port;
-use self::supervisor::{Due, Supervisor};
 use facade_base::startup::Attempt;
 
 use crate::log::{log, prune_log_if_due};
+use crate::supervisor::{Due, Supervisor};
 
 /// Back-off after the wait itself fails, so a lasting failure cannot spin the CPU.
 const WAIT_ERROR_DELAY: Duration = Duration::from_millis(100);
@@ -71,7 +73,9 @@ impl Keeper {
         if let Some(attempt) = &startup {
             attempt.record("keeper", "keeper listener bound")?;
         }
-        let supervisor = Supervisor::new(&framework, &mut port, now, startup);
+        let supervisor = Supervisor::new(&framework, now, startup, |daemon| {
+            DaemonWatch::observe(daemon, &mut port)
+        });
         Ok(Keeper {
             framework,
             socket,
@@ -127,8 +131,8 @@ impl Keeper {
             self.accept();
         } else if self.link.as_ref().is_some_and(|link| link.key() == key) {
             self.read_link();
-        } else if self.supervisor.is_end(key) {
-            let code = self.supervisor.exit_code();
+        } else if let Some(watch) = self.supervisor.watch().filter(|watch| watch.is_end(key)) {
+            let code = watch.exit_code();
             let how = code.map_or_else(
                 || "ended".into(),
                 |code| format!("ended with code {}", code as i32),
@@ -155,7 +159,9 @@ impl Keeper {
             let daemon = link.daemon().clone();
             log("info", &format!("daemon {} connected", daemon.pid));
             self.supervisor
-                .connected(&daemon, &mut self.port, Instant::now());
+                .connected(&daemon, Instant::now(), |daemon| {
+                    DaemonWatch::observe(daemon, &mut self.port)
+                });
             self.link = Some(link);
         }
     }
@@ -275,7 +281,10 @@ impl Keeper {
     /// Launches the daemon; a failed launch counts as a daemon that ended at once, so the backoff
     /// schedules the next try.
     fn start_daemon(&mut self, now: Instant) {
-        if let Err(err) = self.supervisor.launch(&mut self.port, now) {
+        let started = self
+            .supervisor
+            .launch(now, |daemon| DaemonWatch::started(daemon, &mut self.port));
+        if let Err(err) = started {
             log("error", &format!("could not start the daemon: {err:#}"));
             self.supervisor.ended(now, false);
         }
@@ -294,7 +303,8 @@ impl Keeper {
             "warn",
             &format!("daemon {pid} {how}; the keeper holds {held} CLIs and starts another"),
         );
-        self.supervisor.ended(now, clean_exit);
+        let took_over = clean_exit && service::clean_end_left_newer_build(&self.framework);
+        self.supervisor.ended(now, took_over);
     }
 
     fn exit(&self, why: &str) -> ! {

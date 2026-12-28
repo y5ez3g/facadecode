@@ -26,7 +26,7 @@ const KILL_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// The exit code a killed CLI's processes get.
 const KILLED_CODE: u32 = 1;
 
-pub(super) struct Cli {
+pub(crate) struct Cli {
     agent: String,
     process: ProcessIdentity,
     /// The wait for its end, which completes under `key`; let go of before the process.
@@ -133,7 +133,7 @@ impl Cli {
         }))
     }
 
-    pub(super) fn process(&self) -> &ProcessIdentity {
+    pub(crate) fn process(&self) -> &ProcessIdentity {
         &self.process
     }
 
@@ -148,7 +148,7 @@ impl Cli {
     }
 
     /// How the CLI appears in `hello`'s list.
-    pub(super) fn as_held(&self) -> HeldAgent {
+    pub(crate) fn as_held(&self) -> HeldAgent {
         HeldAgent {
             agent_id: self.agent.clone(),
             pid: self.process.pid,
@@ -157,7 +157,7 @@ impl Cli {
         }
     }
 
-    pub(super) fn is_stopping(&self) -> bool {
+    pub(crate) fn is_stopping(&self) -> bool {
         self.kill_deadline.is_some()
     }
 
@@ -168,7 +168,7 @@ impl Cli {
     /// First step of a stop: hangs up by closing the keeper's copy of the signal pipe, after the
     /// daemon closed its own, so that the console ends and closes its programs; the job is killed
     /// at [`STOP_TIMEOUT`] unless the CLI ends sooner. Asking again changes nothing.
-    pub(super) fn begin_stop(&mut self, now: Instant) {
+    pub(crate) fn begin_stop(&mut self, now: Instant) {
         if self.is_stopping() {
             return;
         }
