@@ -1,7 +1,7 @@
 //! Manages agents and serves clients in one Facade home. A client starts the daemon; the daemon
 //! starts the keeper for its first run. Each service keeps a copy of every terminal, so either can
 //! replace the other after it ends. The daemon recovers readable agent records, exits, checkpoints
-//! and screen logs before it accepts clients (`recovery.rs`), and exits after 30 idle seconds
+//! and screen logs before it accepts clients (`control/runs.rs`), and exits after 30 idle seconds
 //! (`lifecycle/`).
 //!
 //! Its parts each own their data and are joined here, never to each other:
@@ -14,48 +14,23 @@
 //! - `network`: SSH sessions, machine routes and forwarding;
 //! - `server`: client connections; `mcp`: Facade Framework's MCP tools behind each relay.
 //!
-//! The kernel's `runtime` runs the CLIs. `agents.rs` joins what it says of a run to the agent's
+//! The kernel's `runtime` runs the CLIs. `records/agents.rs` joins what it says of a run to the agent's
 //! record, and saves what the run reports.
 //!
 //! This level keeps the list of agents, the store and every write across its tables, and the
-//! order in which the parts are called (`agents.rs`, `operations.rs`, `stops.rs`, `recovery.rs`,
-//! `delivery.rs`, `notices.rs`, `presence.rs`, `topics.rs`, `relays.rs`, `service.rs`).
+//! order in which the parts are called (`records/agents.rs`, `control/start.rs`, `control/stop.rs`, `control/runs.rs`,
+//! `bus/delivery/mod.rs`, `bus/notices.rs`, `control/guests/presence.rs`, `access/topics.rs`, `access/relays/mod.rs`, `access/calls.rs`).
 
 #![expect(
     clippy::result_large_err,
     reason = "The API v1 boundaries use the shared structured wire error by value."
 )]
 
-mod guests;
-mod lifecycle;
-mod mcp;
-mod messages;
+mod access;
+mod bus;
+mod control;
 mod network;
 mod records;
-mod server;
-mod windows;
-
-mod agents;
-mod api;
-mod catalog;
-mod command_line;
-mod command_replies;
-mod delivery;
-mod machine_service;
-mod network_operations;
-mod notices;
-mod operations;
-mod presence;
-mod recovery;
-mod relays;
-mod remote_agents;
-mod result_waits;
-mod resume;
-mod service;
-mod startup_slots;
-mod stops;
-mod store;
-mod topics;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,21 +50,21 @@ use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_kernel::runtime::{BegunPastes, Busy, Connected, Recovery, Runtime};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use agents::AgentHandle;
-use guests::Guests;
-use lifecycle::{Lifecycle, LifecycleActivity, Work};
-use messages::Messages;
-use network::Network;
-use operations::{SessionKey, StartAnswer};
-use records::Records;
-use resume::SessionNameRead;
-use store::Store;
-use windows::Windows;
+use crate::bus::messages::Messages;
+use crate::control::guests::Guests;
+use crate::control::locations::Windows;
+use crate::control::resume::SessionNameRead;
+use crate::control::start::{SessionKey, StartAnswer};
+use crate::network::connections::Network;
+use crate::network::lookup::Records;
+use crate::records::agents::AgentHandle;
+use crate::records::lifecycle::{Lifecycle, LifecycleActivity, Work};
+use crate::records::store::Store;
 
-pub use store::saved;
+pub use crate::records::store::saved;
 
 #[cfg(feature = "test-support")]
-pub use store::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
+pub use crate::records::store::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
 
 /// The queued agent changes allowed before a client must get a complete list instead.
 const MAX_QUEUED_AGENT_CHANGES: usize = 1024;
@@ -266,7 +241,7 @@ pub(crate) struct Daemon {
     network: Network,
     machine_changes: tokio::sync::Mutex<()>,
     machine_views: broadcast::Sender<()>,
-    remote_agents: Mutex<remote_agents::RemoteAgents>,
+    remote_agents: Mutex<crate::network::remote_agents::RemoteAgents>,
     remote_changes: broadcast::Sender<facade_base::api_v1::daemon::AgentsChange>,
     /// Changes for clients following the `agents` topic.
     changes: broadcast::Sender<AgentsUpdate>,
@@ -274,24 +249,24 @@ pub(crate) struct Daemon {
     /// The starts under way with a request ID: a second call with the same ID waits for the
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
-    startup_slots: Arc<startup_slots::StartupSlots>,
-    stops: stops::StopQueue,
+    startup_slots: Arc<crate::control::startup_slots::StartupSlots>,
+    stops: crate::control::stop::StopQueue,
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
     messages: Arc<Messages>,
     send_store: tokio::sync::Mutex<()>,
-    command_replies: command_replies::CommandReplies,
-    result_waits: result_waits::ResultWaits,
+    command_replies: crate::bus::command_replies::CommandReplies,
+    result_waits: crate::bus::result_waits::ResultWaits,
     runtime: Runtime,
     records: Records,
     windows: Windows,
     guests: Guests,
-    relay_bindings: relays::Bindings,
+    relay_bindings: crate::access::relays::Bindings,
     #[cfg(unix)]
-    login_inventory: command_line::LoginInventory,
+    login_inventory: crate::control::launch::LoginInventory,
     /// `framework/results/`, MCP results too long to return inline.
     results: PathBuf,
     /// What each open watch lets go of when it ends, by its viewer number.
-    watch_ends: Mutex<HashMap<u64, topics::ViewerBinding>>,
+    watch_ends: Mutex<HashMap<u64, crate::access::topics::ViewerBinding>>,
     /// Why this daemon runs on Windows in a login without a desktop, read as it starts; each start
     /// and resume result carries it (START-65).
     outside_desktop: Option<OutsideDesktop>,
@@ -342,9 +317,10 @@ impl LifecycleActivity for Daemon {
                         &reference.machine_id,
                     )
                 });
-                let label = service::agent_label_of(info, address, agent.rule().is_some());
+                let label =
+                    crate::access::calls::agent_label_of(info, address, agent.rule().is_some());
                 Some(wire::AgentLabel {
-                    reference: api::wire_ref(&label.reference),
+                    reference: crate::records::api::wire_ref(&label.reference),
                     address: label.address,
                     kind: AgentKind::Managed,
                     name: label.name,
@@ -506,7 +482,7 @@ async fn start_and_serve(
     }
     facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
-    lifecycle::take_clean_end(&framework);
+    crate::records::lifecycle::take_clean_end(&framework);
     let held = Arc::new(facade_base::install::install_this_build()?);
     startup.advance("connecting to the keeper")?;
     // As written: the keeper's socket is named after the home's spelling.
@@ -521,7 +497,7 @@ async fn start_and_serve(
     facade_base::install::point_launchers_at(&facade_base::build::id(), &keeper_build)?;
     facade_base::perf_mark!("c6.daemon.keeper_found", "");
     startup.advance("opening the store")?;
-    let progress = recovery::RecoveryProgress::start();
+    let progress = crate::control::runs::RecoveryProgress::start();
     let opened = {
         let framework = framework.clone();
         tokio::task::spawn_blocking(move || Store::open(&framework, &held_runs)).await??
@@ -606,7 +582,10 @@ async fn start_and_serve(
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
     reports.serve();
     if let Some(results) = daemon.messages.take_results() {
-        tokio::spawn(notices::deliver_results(daemon.clone(), results));
+        tokio::spawn(crate::bus::notices::deliver_results(
+            daemon.clone(),
+            results,
+        ));
     }
     tokio::spawn(follow_session_names(
         daemon.clone(),
@@ -624,19 +603,19 @@ async fn start_and_serve(
         }
     });
     // Clients are accepted only after recovery, so that they see every readable agent.
-    let listener = server::bind()?;
+    let listener = crate::access::server::bind()?;
     facade_base::perf_mark!("c6.daemon.listening", "");
     let lifecycle = daemon.lifecycle.clone();
     daemon.network.set_session_work(move |work| {
         let work = match work {
-            network::SessionWork::Call => Work::Call,
-            network::SessionWork::Open
-            | network::SessionWork::Viewer
-            | network::SessionWork::Foreground => Work::MachineSession,
+            crate::network::connections::SessionWork::Call => Work::Call,
+            crate::network::connections::SessionWork::Open
+            | crate::network::connections::SessionWork::Viewer
+            | crate::network::connections::SessionWork::Foreground => Work::MachineSession,
         };
         lifecycle
             .begin(work)
-            .map(|guard| Box::new(guard) as network::SessionHold)
+            .map(|guard| Box::new(guard) as crate::network::connections::SessionHold)
     });
     let weak_daemon = Arc::downgrade(&daemon);
     daemon.network.set_target(move |request| {
@@ -654,7 +633,7 @@ async fn start_and_serve(
             .remove(machine_id)
     });
     daemon.restore_machine_connections()?;
-    tokio::spawn(machine_service::follow_network(
+    tokio::spawn(crate::network::machines::follow_network(
         daemon.clone(),
         network_events_rx,
     ));
@@ -666,7 +645,7 @@ async fn start_and_serve(
             .clone()
             .exit_when_idle(daemon.clone(), closing, observed_paused),
     );
-    server::serve(listener, daemon, closed, paused, || {
+    crate::access::server::serve(listener, daemon, closed, paused, || {
         facade_base::perf_mark!("c6.daemon.accepting", "");
         startup.ready()?;
         if let Some(channel) = channel.take() {
@@ -735,22 +714,22 @@ impl Daemon {
             changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
             lifecycle: Lifecycle::new(),
             starting: Mutex::default(),
-            startup_slots: startup_slots::StartupSlots::for_machine(),
-            stops: stops::StopQueue::new(),
+            startup_slots: crate::control::startup_slots::StartupSlots::for_machine(),
+            stops: crate::control::stop::StopQueue::new(),
             claimed_sessions: Mutex::default(),
             windows: Windows::default(),
             guests: Guests::new(store.guest_table()),
-            relay_bindings: relays::Bindings::new(store.native_relay_table()),
+            relay_bindings: crate::access::relays::Bindings::new(store.native_relay_table()),
             #[cfg(unix)]
-            login_inventory: command_line::LoginInventory::default(),
-            results: mcp::results_folder(framework),
+            login_inventory: crate::control::launch::LoginInventory::default(),
+            results: crate::access::mcp::results_folder(framework),
             watch_ends: Mutex::default(),
             outside_desktop: facade_base::service::outside_desktop(framework),
             remove_over_ssh,
             messages,
             send_store: tokio::sync::Mutex::default(),
-            command_replies: command_replies::CommandReplies::default(),
-            result_waits: result_waits::ResultWaits::default(),
+            command_replies: crate::bus::command_replies::CommandReplies::default(),
+            result_waits: crate::bus::result_waits::ResultWaits::default(),
             runtime,
             records: Records::new(store.number_table()),
             machine_id,
@@ -775,9 +754,11 @@ impl Daemon {
             ),
             Err(err) => log("warn", &format!("{err:#}")),
         }
-        mcp::clean_results(&self.results, now, &|number| self.messages.keeps(number));
+        crate::access::mcp::clean_results(&self.results, now, &|number| {
+            self.messages.keeps(number)
+        });
         self.relay_bindings.sweep();
-        if let Err(err) = lifecycle::prune(now) {
+        if let Err(err) = crate::records::lifecycle::prune(now) {
             log(
                 "warn",
                 &format!("could not prune the daemon's log: {err:#}"),
@@ -802,7 +783,7 @@ async fn sweep_every_hour(daemon: Arc<Daemon>) {
 
 fn kept_since(now: SystemTime) -> String {
     facade_base::time::iso_time(
-        now.checked_sub(messages::KEPT_FOR)
+        now.checked_sub(crate::bus::messages::KEPT_FOR)
             .unwrap_or(SystemTime::UNIX_EPOCH),
     )
 }

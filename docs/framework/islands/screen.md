@@ -65,7 +65,7 @@ It never does these:
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
 | Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/interface/reading.rs` |
-| Daemon, through the kernel | The fields of `LastLines` | `daemon/src/service.rs` |
+| Daemon, through the kernel | The fields of `LastLines` | `daemon/src/access/calls.rs` |
 | Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach/mod.rs` |
 | Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/interface/input_box.rs`, `kernel/src/interface/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |

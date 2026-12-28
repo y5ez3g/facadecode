@@ -23,8 +23,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::task::JoinHandle;
 
-use super::routes::is_uuid_v4;
-use super::wire;
+use crate::network::connections::routes::is_uuid_v4;
+use crate::network::wire;
 use crate::{SavedReader, SavedSsh};
 
 const STDERR_BYTES: usize = 32 * 1024;

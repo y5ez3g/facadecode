@@ -241,12 +241,12 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/facade/src/machine/` | Machine setup and removal messages, the notice before Windows asks for administrator permission, and errors when editing SSH keys |
 | `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
 | `framework/crates/facade/src/daemon_client.rs` | Startup and installation errors |
-| `framework/crates/daemon/src/service.rs` | Errors the daemon gives a person, such as a removal's |
-| `framework/crates/daemon/src/machine_service.rs` | Machine errors |
+| `framework/crates/daemon/src/access/calls.rs` | Errors the daemon gives a person, such as a removal's |
+| `framework/crates/daemon/src/network/machines.rs` | Machine errors |
 | `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |
 | `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
-| `framework/crates/daemon/src/delivery.rs` | Errors of a send, and how a message is shown to its reader |
-| `framework/crates/daemon/src/notices.rs` | Notices: an agent waits, is in Error or ended, a send failed, and the result of a start |
+| `framework/crates/daemon/src/bus/delivery/mod.rs` | Errors of a send, and how a message is shown to its reader |
+| `framework/crates/daemon/src/bus/notices.rs` | Notices: an agent waits, is in Error or ended, a send failed, and the result of a start |
 | `framework/crates/kernel/src/runtime/agent/state.rs` | State reasons |
 | `framework/crates/kernel/src/interface/environment.rs` | Launch notes in an agent's status |
 | `framework/crates/kernel/src/runtime/agent/typist/` | Text typed into a CLI, including the message header |

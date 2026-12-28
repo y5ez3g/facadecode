@@ -24,14 +24,14 @@ use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::service::CallProgress;
+use crate::access::calls::CallProgress;
 
-use super::activity::{Activity, SessionActivity};
-use super::ssh::project_route_failure;
-use super::wire::{self, Reader};
-use super::{
+use crate::network::activity::{Activity, SessionActivity};
+use crate::network::connections::{
     BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionHold, SessionWork, TargetReply,
 };
+use crate::network::ssh::project_route_failure;
+use crate::network::wire::{self, Reader};
 
 type Change = Result<Value, ErrorBody>;
 type Answer = Result<Reply, RequestFailure>;
@@ -2078,7 +2078,7 @@ mod tests {
         peer.run(handler, Reader::new(BufReader::new(read)), write, output)
             .await
             .unwrap();
-        assert!(opened.elapsed() >= super::super::activity::idle_delay());
+        assert!(opened.elapsed() >= crate::network::activity::idle_delay());
         assert_eq!(
             work.available_permits(),
             0,

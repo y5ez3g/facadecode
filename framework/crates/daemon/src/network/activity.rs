@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::{SessionHold, session};
+use crate::network::{connections::SessionHold, session};
 
 /// How long a machine session stays open once its last work ends, on each end: ten minutes, so a
 /// reply from the other machine still comes back over a connection only this one can open. The

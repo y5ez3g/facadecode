@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::{MachineGreeting, SessionWork};
+use crate::network::connections::{MachineGreeting, SessionWork};
 
 pub(super) const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const CLOSE_GRACE: Duration = Duration::from_millis(250);

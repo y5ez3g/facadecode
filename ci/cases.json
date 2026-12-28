@@ -548,7 +548,7 @@
       "existing_tests": [
         "framework/tests/tests/protocol.rs:592",
         "extension/vscode/src/test/integration/mcp.it.ts:447",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -557,9 +557,9 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:571",
-        "framework/crates/daemon/src/mcp/lines.rs:454",
+        "framework/crates/daemon/src/access/mcp/lines.rs:454",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -569,7 +569,7 @@
       "existing_tests": [
         "framework/tests/tests/mcp.rs:571",
         "extension/vscode/src/test/integration/mcp.it.ts:447",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -579,7 +579,7 @@
       "existing_tests": [
         "framework/tests/tests/mcp.rs:1162",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -590,7 +590,7 @@
         "framework/tests/tests/mcp.rs:1162",
         "framework/tests/tests/mcp.rs:1488",
         "extension/vscode/src/test/integration/mcp.it.ts:349",
-        "framework/crates/daemon/src/mcp/lines.rs"
+        "framework/crates/daemon/src/access/mcp/lines.rs"
       ]
     },
     {
@@ -1910,7 +1910,7 @@
       "assertion": "Acknowledge takeover with an id-less empty closing frame; verify the old stream ends and a fresh attachment reaches the same surviving CLI.",
       "stage": "pr",
       "existing_tests": [
-        "framework/crates/daemon/src/server/mod.rs:483",
+        "framework/crates/daemon/src/access/server/mod.rs:483",
         "framework/tests/tests/takeover.rs:48"
       ]
     },
@@ -2758,7 +2758,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/protocol.rs:592",
-        "framework/crates/daemon/src/mcp/lines.rs:634"
+        "framework/crates/daemon/src/access/mcp/lines.rs:634"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2773,7 +2773,7 @@
       "existing_tests": [
         "framework/tests/tests/mcp.rs:1162",
         "framework/tests/tests/mcp.rs:571",
-        "framework/crates/daemon/src/mcp/lines.rs:454",
+        "framework/crates/daemon/src/access/mcp/lines.rs:454",
         "framework/crates/base/src/texts/instructions.rs:218",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
@@ -2863,7 +2863,7 @@
       "existing_tests": [
         "framework/tests/tests/guests.rs:307",
         "framework/tests/tests/guests.rs:217",
-        "framework/crates/daemon/src/mcp/lines.rs:442",
+        "framework/crates/daemon/src/access/mcp/lines.rs:442",
         "framework/tests/tests/mcp.rs:1162"
       ],
       "test": {
@@ -3565,7 +3565,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/lifecycle.rs:1324",
-        "framework/crates/daemon/src/mcp/mod.rs:591"
+        "framework/crates/daemon/src/access/mcp/mod.rs:591"
       ]
     },
     {

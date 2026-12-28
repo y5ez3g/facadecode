@@ -172,7 +172,7 @@ ranks lower, the start or resume fails with the install's error, while the open 
 serving queries, sends and Attach; a later start tries again. A start or resume waiting behind a
 weaker attempt under way (a query's or a passive probe's), or answered by a connection the other
 side opened, is not served by the older build: `Saved::seen` keeps it waiting, and the
-install-capable attempt starts (`framework/crates/daemon/src/network/saved.rs`). Every other wake starts the installed build
+install-capable attempt starts (`framework/crates/daemon/src/network/connections/saved.rs`). Every other wake starts the installed build
 without installing; a missing or newer installation fails with the reason, a missing one as
 `not_found` with `unreached` set to `not_installed`. A machine on the way only wakes the next one,
 whatever wake the forwarded request asks for: `RouteAttempt::passing_through` keeps installation to
@@ -235,13 +235,13 @@ record and retires its inbox. Its sends use the same creation-tree and delivery 
 
 ### native relay bindings
 
-`relays.rs` checks the live ancestry and session on a native relay's calls. `store/native_relays.rs`
+`access/relays/mod.rs` checks the live ancestry and session on a native relay's calls. `records/store/native_relays.rs`
 commits its first verified actor by the relay's scoped process identity. The saved row holds the
 agent ID and CLI process identity across daemon replacements. Reconnect reads one indexed binding and
 verifies the original run. On an established connection the relay verifies the live run directly
 without looking up its binding again (SEC-25, MCP-4).
 
-During schema 8 recovery, `recovery.rs` indexes committed native runs whose process identity agrees
+During schema 8 recovery, `control/runs.rs` indexes committed native runs whose process identity agrees
 with the keeper and predates the saved migration cutoff. An unknown reconnect from before that cutoff
 checks the index by its live ancestor identities. Its rule still determines the exact parent, host
 executables and session evidence. After proof the daemon commits the same durable binding used for
@@ -250,7 +250,7 @@ binding when its managed run ends (STORE-13).
 
 ### lifecycle
 
-`lifecycle/` owns work counts and guards, idle exit, a newer build's takeover, the decision that
+`records/lifecycle/` owns work counts and guards, idle exit, a newer build's takeover, the decision that
 terminal output has drained cleanly, and `framework/logs/daemon.log`. The keeper points the
 daemon's standard error at the log. `log_file.rs` prunes lines after 30 days and returns up to 200
 lines to the person's clients. Base owns the shared `framework/clean-end` note.
@@ -405,7 +405,7 @@ deadline. The roster answers two seconds before the tool's time with the machine
 second before that, leaving awake machines time to send their records; a machine still waking is reported as not
 answering in time.
 Local managed discovery uses the verified run environment and working directory. Guest discovery and remote
-discovery use the target login context. On Unix, `command_line/login_inventory.rs` shares one in-memory
+discovery use the target login context. On Unix, `control/launch/login_inventory.rs` shares one in-memory
 login environment and home per executing daemon. The first lookup waits for a shared login read. Later lookups
 use the snapshot and start at most one background refresh, on the first lookup at least one second after a
 read completes. A failed read retains the last good snapshot and supplies the existing lookup error until a read
@@ -427,9 +427,9 @@ An answer to a command-line reply address returns `returned_to_request` after th
 
 ### Change guide
 
-- **Files.** One folder or file per child under `framework/crates/daemon/src/`: `messages/`, `records.rs`, `windows/`,
-  `network/` with `network_operations.rs` and `machine_service.rs`, `guests/`, `lifecycle/`, `server/`, `mcp/` with
-  `relays.rs`.
+- **Files.** One folder or file per child under `framework/crates/daemon/src/`: `bus/messages/`, `network/lookup.rs`, `control/locations/`,
+  `network/` with `network/directory.rs` and `network/machines.rs`, `control/guests/`, `records/lifecycle/`, `access/server/`, `access/mcp/` with
+  `access/relays/mod.rs`.
 - **Tests.** `cargo test --locked -p facade-daemon`, then the scenarios for the child: `--test reliability` (messages),
   `--test takeover` (lifecycle), `--test 'machines_*'` (network), `--test guests` and
   `--test 'mcp*'` (guests, mcp), `--test protocol` (server), from `framework/`. See [testing](../quality/testing.md).

@@ -1,0 +1,354 @@
+//! What a run's command line is made of, before the runtime prepares it: its configured CLI entry
+//! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
+//!
+//! `facade_kernel::interface::entries` reads the entry and prepares arguments to save and replay.
+//! `facade_kernel::interface::arguments` parses the command line. `facade_kernel::runtime` finds
+//! the program ([`ProgramRequest::resolve`]), adds the variables and arguments of the run itself,
+//! such as those of its tools, and assembles the final command line.
+
+#[cfg(unix)]
+mod login_inventory;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::control::start::StartRequest;
+use facade_base::model::agent::{CliInfo, Overrides};
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::machine::CliListResult;
+use facade_base::settings::Settings;
+use facade_base::task::blocking_in_place;
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
+
+use crate::records::catalog::catalog;
+
+use crate::Daemon;
+
+#[cfg(unix)]
+pub(crate) use login_inventory::LoginInventory;
+
+/// The settings file, read for a start or a resume: its problems refuse either.
+pub(crate) fn read_settings() -> Result<Settings, ErrorBody> {
+    blocking_in_place(facade_base::settings::read)
+        .map_err(|problems| ErrorBody::new(Reason::InvalidSettings, problems))
+}
+
+/// The settings file's `names`, for an agent named outside a start: a guest, or an agent renamed
+/// to a blank name (LIFE-9, LIFE-19). A file that cannot be read gives none, and the built-in names
+/// stand in.
+pub(crate) fn settings_names() -> Option<Vec<String>> {
+    blocking_in_place(facade_base::settings::read)
+        .ok()
+        .and_then(|settings| settings.names)
+}
+
+/// What a start runs (SET-6 to SET-9, SET-10 to SET-12, SET-16).
+pub(crate) struct Configured {
+    /// The CLI its agent records: the configured entry's name.
+    pub(crate) cli: String,
+    /// The built-in it runs as: its entry's type; none for a program.
+    pub(crate) built_in: Option<&'static Cli>,
+    /// The settings file entry that supplies this CLI.
+    entry: Entry,
+    options: LaunchOptions,
+}
+
+/// Selects the configured CLI for a start. Unknown entries get the choices available here.
+pub(crate) fn configure(
+    settings: &Settings,
+    args: &StartRequest,
+    folder: &str,
+    by_model: bool,
+) -> Result<Configured, ErrorBody> {
+    let entries = entries::read(catalog(), settings);
+    let folder = Path::new(folder);
+    let entry = entries::select(&entries, &args.cli, folder, &args.env).map_err(|error| {
+        let available = available_clis(&entries, &args.env, folder);
+        let mut error = with_available_clis(error, &available);
+        if error.data.reason == Reason::NotFound && error.data.entry.is_none() {
+            error.data.available_clis = available;
+        }
+        error
+    })?;
+    let (model, effort) = (args.model.as_deref(), args.effort.as_deref());
+    let wording = if by_model {
+        ChoiceWording::Mcp
+    } else {
+        ChoiceWording::CommandLine
+    };
+    if let Some(message) = entry.choice_refusal(model, effort, wording) {
+        return Err(ErrorBody::new(Reason::Unsupported, message));
+    }
+    let options = entry.launch_options(model, effort, &args.args)?;
+    Ok(Configured {
+        cli: entry.name.clone(),
+        built_in: entry.cli(),
+        entry: entry.clone(),
+        options,
+    })
+}
+
+fn available_clis(entries: &[Entry], env: &BTreeMap<String, String>, folder: &Path) -> Vec<String> {
+    blocking_in_place(|| {
+        entries
+            .iter()
+            .filter(|entry| entry.enabled && entry.problems_with(env).is_empty())
+            .filter(|entry| {
+                entry
+                    .resolve_program(folder, &entry.environment(env))
+                    .is_ok()
+            })
+            .map(|entry| entry.name.clone())
+            .collect()
+    })
+}
+
+fn with_available_clis(mut error: ErrorBody, available: &[String]) -> ErrorBody {
+    let available = if available.is_empty() {
+        "none".into()
+    } else {
+        available.join(", ")
+    };
+    error
+        .message
+        .push_str(&format!("\nAvailable CLIs: {available}."));
+    error
+}
+
+impl Configured {
+    /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
+    /// session and without its start prompt, which the CLI still gets at start (START-64).
+    pub(crate) fn saved_options(&self) -> LaunchOptions {
+        let mut options = self.options.clone();
+        if let Some(cli) = self.built_in {
+            options.args = cli.replayable(&options.args);
+        }
+        options
+    }
+
+    /// Finds what the start `args` runs in `cwd`, once that folder is made (a worktree it asks for:
+    /// SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry or its type
+    /// names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45), with the CLIs that can.
+    pub(crate) fn resolve(
+        &self,
+        cwd: &str,
+        settings: &Settings,
+        args: &StartRequest,
+    ) -> Result<ResolvedProgram, ErrorBody> {
+        let want = ProgramRequest {
+            entry: &self.entry,
+            options: self.options.clone(),
+            env: &args.env,
+            from_login_shell: args.from_login_shell,
+            folder: cwd,
+        };
+        blocking_in_place(|| want.resolve()).map_err(|error| {
+            let entries = entries::read(catalog(), settings);
+            with_available_clis(error, &available_clis(&entries, &args.env, Path::new(cwd)))
+        })
+    }
+}
+
+/// Checks session support before the configured CLI starts.
+pub(crate) fn check_session(configured: &Configured) -> Result<(), ErrorBody> {
+    match configured.built_in {
+        Some(cli) if cli.resumes() => Ok(()),
+        _ => {
+            let message = format!(
+                "{} does not support resuming sessions through Facade Framework",
+                configured.cli
+            );
+            Err(ErrorBody::new(Reason::Unsupported, message))
+        }
+    }
+}
+
+/// `error`, which `entry` caused, naming the entry, such as `claude`.
+fn by_entry(mut error: ErrorBody, entry: &Entry) -> ErrorBody {
+    error.data.entry = Some(entry.name.clone());
+    error
+}
+
+/// The entry with which an agent of `built_in` that ran entry `cli` resumes in `cwd` with `env`
+/// (SET-16, LIFE-25). Refused where `settings`, as they are now, no longer have it, its settings
+/// stop it or it runs another CLI now.
+pub(crate) fn resume_entry(
+    settings: &Settings,
+    built_in: &'static Cli,
+    cli: &str,
+    cwd: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<Entry, ErrorBody> {
+    let all = entries::read(catalog(), settings);
+    if entries::find(&all, cli).is_none() {
+        let file = facade_base::settings::settings_file()
+            .map(|file| facade_base::settings::shown(&file))
+            .unwrap_or_default();
+        let message = format!(
+            "{} is no longer listed under clis in {file}. This session cannot be resumed with \
+             that CLI entry.",
+            quoted(cli)
+        );
+        return Err(ErrorBody::new(Reason::Unavailable, message));
+    }
+    let entry = entries::select(&all, cli, Path::new(cwd), env)?;
+    let runs_now = entry.cli();
+    if runs_now.is_none_or(|now| now.name() != built_in.name()) {
+        let now = runs_now.map_or("a program", Cli::display_name);
+        let message = format!(
+            "{} now uses {now}, but this session belongs to {}. It cannot be resumed with the \
+             current CLI entry",
+            entry.setting,
+            built_in.display_name()
+        );
+        return Err(by_entry(
+            ErrorBody::new(Reason::Unsupported, message),
+            entry,
+        ));
+    }
+    Ok(entry.clone())
+}
+
+/// `text` quoted as a problem quotes it: a JSON string.
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).expect("a string is JSON")
+}
+
+impl Daemon {
+    pub(crate) async fn cli_list(
+        &self,
+        folder: Option<String>,
+        environment: BTreeMap<String, String>,
+    ) -> Result<CliListResult, ErrorBody> {
+        #[cfg(unix)]
+        if environment.is_empty() {
+            let runtime = self.runtime.clone();
+            let login = self
+                .login_inventory
+                .context(async move {
+                    let (mut environment, home) = read_login_environment().await?;
+                    blocking_in_place(|| runtime.restore_environment(&mut environment));
+                    Ok(login_inventory::LoginContext { environment, home })
+                })
+                .await?;
+            return Ok(clis_from(
+                &login.environment,
+                folder.as_deref().unwrap_or(&login.home),
+            ));
+        }
+
+        let (environment, folder) = self.launch_context(folder, environment).await?;
+        Ok(clis_from(&environment, &folder))
+    }
+
+    /// Carries the initiating environment on local starts and queries. An absent folder or
+    /// environment uses the login defaults of the machine that will run the CLI.
+    pub(crate) async fn launch_context(
+        &self,
+        folder: Option<String>,
+        environment: BTreeMap<String, String>,
+    ) -> Result<(BTreeMap<String, String>, String), ErrorBody> {
+        let (mut environment, folder) = match (folder, environment.is_empty()) {
+            (Some(folder), false) => (environment, folder),
+            (folder, empty) => {
+                let (login, home) = self.login_environment().await?;
+                let environment = if empty { login } else { environment };
+                (environment, folder.unwrap_or(home))
+            }
+        };
+        blocking_in_place(|| self.runtime.restore_environment(&mut environment));
+        Ok((environment, folder))
+    }
+
+    pub(crate) async fn login_environment(
+        &self,
+    ) -> Result<(BTreeMap<String, String>, String), ErrorBody> {
+        read_login_environment().await
+    }
+}
+
+async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), ErrorBody> {
+    let env = facade_base::system::login_environment(Duration::from_secs(3))
+        .await
+        .map_err(|error| {
+            ErrorBody::new(
+                Reason::Unavailable,
+                format!("Could not read this machine's login environment: {error:#}"),
+            )
+        })?;
+    let home = facade_base::system::home_folder_in(&env)
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .ok_or_else(|| {
+            ErrorBody::new(
+                Reason::Unavailable,
+                "This machine's login environment has no user home folder",
+            )
+        })?;
+    Ok((env, home))
+}
+
+/// The CLIs a start with `environment` can run in `folder` (SET-5, SET-9, SET-13, SET-17, SEC-45): the settings
+/// file's, built-ins then those it adds, without those turned off that are right there. Each says
+/// whether it can start there, else why not: what is wrong with its entry, or that its program
+/// cannot run there. A settings file wrong as a whole lists none, and its problems, which stand
+/// for every start, are said once.
+fn clis_from(environment: &BTreeMap<String, String>, folder: &str) -> CliListResult {
+    let settings = match blocking_in_place(facade_base::settings::read) {
+        Ok(settings) => settings,
+        Err(problems) => {
+            return CliListResult {
+                clis: Vec::new(),
+                settings_problem: Some(problems),
+            };
+        }
+    };
+    let clis = entries::read(catalog(), &settings)
+        .iter()
+        .filter_map(|entry| {
+            let checked = cli_problem(entry, environment, folder)?;
+            // A built-in CLI whose own program is not found where it would start.
+            let not_installed = entry.built_in
+                && entry.program.is_none()
+                && checked
+                    .as_ref()
+                    .is_err_and(|error| error.data.reason == Reason::NotFound);
+            Some(CliInfo {
+                cli: entry.name.clone(),
+                display_name: entry.display_name().to_string(),
+                available: checked.is_ok(),
+                problem: checked.err().map(|error| error.message),
+                not_installed,
+                overrides: Overrides {
+                    model: entry.takes_model(),
+                    effort: entry.takes_effort(),
+                },
+            })
+        })
+        .collect();
+    CliListResult {
+        clis,
+        settings_problem: None,
+    }
+}
+
+/// Whether `entry` can start in `folder` with `env`. A valid disabled entry is omitted.
+fn cli_problem(
+    entry: &Entry,
+    env: &BTreeMap<String, String>,
+    folder: &str,
+) -> Option<Result<(), ErrorBody>> {
+    let problems = entry.problems_with(env);
+    if !problems.is_empty() {
+        let message = problems.join("; ");
+        return Some(Err(ErrorBody::new(Reason::InvalidSettings, message)));
+    }
+    if !entry.enabled {
+        return None;
+    }
+    let program =
+        blocking_in_place(|| entry.resolve_program(Path::new(folder), &entry.environment(env)));
+    Some(program.map(|_| ()))
+}
