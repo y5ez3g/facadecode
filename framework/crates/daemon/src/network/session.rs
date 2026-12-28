@@ -29,7 +29,7 @@ use crate::network::activity::{Activity, BeginSessionWork, SessionActivity, Sess
 use crate::network::wire::{
     self, Deadline, Reader, SessionWork, deadline_after, expires, is_uuid_v4,
 };
-use crate::records::api::Cancel;
+use crate::request::Cancel;
 
 type Change = Result<Value, ErrorBody>;
 type Answer = Result<Reply, RequestFailure>;
@@ -196,10 +196,7 @@ impl WatchRoute {
         let forward = ForwardParams {
             route: self.route.clone(),
             caller: caller.clone(),
-            request: ForwardRequest::Call(CallParams {
-                op: InternalAttachResize::NAME.to_owned(),
-                args: json!(args),
-            }),
+            request: ForwardRequest::Call(CallParams::of::<InternalAttachResize>(args)),
             time_left_ms: None,
             from_name: None,
             start_result: None,
@@ -236,7 +233,7 @@ impl WatchRoute {
 }
 
 fn view_ended() -> ErrorBody {
-    wire::error("not_found", "The remote terminal watch ended.")
+    ErrorBody::failed("not_found", "The remote terminal watch ended.")
 }
 
 pub(super) enum Reply {
@@ -557,7 +554,7 @@ impl Peer {
     pub(super) fn begin_foreground(&self) -> Result<(), ErrorBody> {
         let activity = self
             .hold(SessionWork::Foreground)
-            .map_err(|detail| wire::error("unavailable", detail))?;
+            .map_err(|detail| ErrorBody::failed("unavailable", detail))?;
         self.state.lock().unwrap().foreground = Some(activity);
         Ok(())
     }
@@ -942,7 +939,10 @@ impl Peer {
         let arrived = Instant::now();
         let mut state = self.state.lock().unwrap();
         if !state.open {
-            return Err(wire::error("unavailable", "The machine session closed."));
+            return Err(ErrorBody::failed(
+                "unavailable",
+                "The machine session closed.",
+            ));
         }
         let Entry::Vacant(entry) = state.incoming.entry(id) else {
             return Err(ErrorBody::invalid_argument(
@@ -1498,7 +1498,7 @@ impl Incoming {
                     }
                     ended => {
                         let error = ended.and_then(Result::err).unwrap_or_else(|| {
-                            wire::error("unavailable", "The subscription ended.")
+                            ErrorBody::failed("unavailable", "The subscription ended.")
                         });
                         self.peer.notify(Notification::new(
                             methods::WATCH_ENDED,
@@ -2002,7 +2002,7 @@ mod tests {
                     .is_ok()
             );
             assert_eq!(watch_snapshot(&mut from_peer, next_id).await, snapshot);
-            let error = wire::error("unavailable", "The provider ended the watch.");
+            let error = ErrorBody::failed("unavailable", "The provider ended the watch.");
             let expected = json!({ "watch": next_id, "error": &error });
             send.send(Err(error)).await.unwrap();
             let Some(MachineMessage::Request(ended)) = from_peer.next().await.unwrap() else {
@@ -2047,7 +2047,7 @@ mod tests {
         let deadline = Some(Instant::now() + Duration::from_secs(3));
         let mut answered = peer.request(forward(), deadline, machine.clone()).unwrap();
         let mut unanswered = peer.request(forward(), deadline, machine).unwrap();
-        let error = wire::error("unavailable", "the peer refused this operation");
+        let error = ErrorBody::failed("unavailable", "the peer refused this operation");
         peer.response(Response::failed(Some(answered.id), error.clone()))
             .unwrap();
         let Ok(Reply::Call {
@@ -2250,7 +2250,7 @@ mod tests {
             watch,
             change: change.clone(),
         });
-        let error = wire::error("refused", "the peer ended the watch");
+        let error = ErrorBody::failed("refused", "the peer ended the watch");
         peer.watch_ended(WatchEndedParams {
             watch,
             error: error.clone(),
@@ -2330,7 +2330,7 @@ mod tests {
                 "The machine opening this saved connection runs an older Facade Framework build than its destination. Upgrade the dialing machine and retry.",
             ),
         ] {
-            let mut error = wire::error(reason, message);
+            let mut error = ErrorBody::failed(reason, message);
             wire::detail(&mut error, "message", json!(detail));
             wire::detail(
                 &mut error,
@@ -2338,12 +2338,12 @@ mod tests {
                 json!(["ssh", "-i", "/test/private-key-7"]),
             );
             project_route_failure(&mut error, &target);
-            assert_eq!(error, wire::error(reason, safe));
+            assert_eq!(error, ErrorBody::failed(reason, safe));
             project_route_failure(&mut error, &target);
-            assert_eq!(error, wire::error(reason, safe));
+            assert_eq!(error, ErrorBody::failed(reason, safe));
         }
 
-        let mut missing = wire::error("not_found", "A note from /test/private-config-7");
+        let mut missing = ErrorBody::failed("not_found", "A note from /test/private-config-7");
         wire::detail(&mut missing, "unreached", json!(Unreached::NotInstalled));
         project_route_failure(&mut missing, &target);
         project_route_failure(&mut missing, &target);

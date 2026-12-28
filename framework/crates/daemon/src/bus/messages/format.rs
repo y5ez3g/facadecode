@@ -18,7 +18,6 @@ use facade_base::process::ProcessState;
 
 use crate::bus::Bus;
 use crate::network::machine_address_part;
-use crate::records::api;
 
 impl Bus {
     pub(crate) fn public_message(&self, message: Message) -> Result<wire::Message, ErrorBody> {
@@ -42,7 +41,7 @@ impl Bus {
             .transpose()?;
         Ok(wire::Message {
             message_id: message.message_id,
-            message_ref: message.message_ref.map(api::wire_message_ref),
+            message_ref: message.message_ref.map(wire::MessageRef::from),
             from: message.from,
             from_name,
             from_machine_id: message.from_machine_id,
@@ -111,7 +110,7 @@ pub(in crate::bus) fn stored_message(message: wire::Message) -> Message {
     });
     Message {
         message_id: message.message_id,
-        message_ref: message.message_ref.map(api::message_ref),
+        message_ref: message.message_ref.map(MessageRef::from),
         from: message.from,
         from_name: message.from_name,
         from_machine_id: message.from_machine_id,

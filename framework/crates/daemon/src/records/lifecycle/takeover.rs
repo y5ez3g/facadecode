@@ -25,13 +25,14 @@ use facade_base::api_v1::{ApiVersions, ErrorBody, ProtocolMismatchDetails, highe
 use facade_base::model::error::Reason;
 use tokio::sync::watch;
 
+use crate::errors::project_error;
 use crate::records::lifecycle::relays::RelayFreeze;
 use crate::records::lifecycle::{Lifecycle, LifecycleActivity};
-use crate::records::{api, log};
+use crate::records::{blocking, log};
 
 /// The refusal of a call that comes while a newer Facade Framework takes over: the request was not executed.
 fn upgrading() -> ErrorBody {
-    api::error(
+    ErrorBody::failed(
         Reason::Upgrading.as_str(),
         "A newer version of Facade Framework is taking over. The request did not run. Try again \
          once the service responds.",
@@ -86,9 +87,9 @@ impl Lifecycle {
     ) -> Result<(DaemonUpgradeResult, RelayFreeze), ErrorBody> {
         let ours = facade_base::build::id();
         facade_base::install::refuse_over_release(&args.build, &ours)
-            .map_err(|error| api::error(Reason::Refused.as_str(), error.to_string()))?;
+            .map_err(|error| ErrorBody::failed(Reason::Refused.as_str(), error.to_string()))?;
         if !facade_base::build::takes_over(&args.build, &ours) {
-            return Err(api::error(
+            return Err(ErrorBody::failed(
                 Reason::Refused.as_str(),
                 format!(
                     "{} is not newer than this Facade Framework, {ours}",
@@ -117,7 +118,7 @@ impl Lifecycle {
         // The keeper stays while it holds CLIs, so the new build must speak its protocol.
         if running > 0 {
             let keeper_version = activity.keeper_api_version().ok_or_else(|| {
-                api::error(
+                ErrorBody::failed(
                     Reason::Unavailable.as_str(),
                     "The running keeper's API version is unconfirmed; retry after the keeper reconnects",
                 )
@@ -151,22 +152,19 @@ impl Lifecycle {
             .chain([ours.clone()])
             .collect();
         let (program, build) = (args.program.clone(), args.build.clone());
-        let installed = api::blocking(move || {
-            facade_base::install::stage_for_takeover(Path::new(&program), &build)
-        })
-        .await
-        .map_err(|error| install_error(args, &error))?;
+        let installed =
+            blocking(move || facade_base::install::stage_for_takeover(Path::new(&program), &build))
+                .await
+                .map_err(|error| install_error(args, &error))?;
         let relays = self
             .relays
             .prepare(&args.build)
             .await
-            .map_err(crate::records::api::project_error)?;
+            .map_err(project_error)?;
         let build = args.build.clone();
-        api::blocking(move || {
-            facade_base::install::select_for_takeover(&installed, &build, &builds)
-        })
-        .await
-        .map_err(|error| install_error(args, &error))?;
+        blocking(move || facade_base::install::select_for_takeover(&installed, &build, &builds))
+            .await
+            .map_err(|error| install_error(args, &error))?;
         log(
             "info",
             &format!(
@@ -227,7 +225,7 @@ fn install_error(
     args: &DaemonUpgradeArgs,
     error: &facade_base::model::error::ErrorBody,
 ) -> ErrorBody {
-    api::error(
+    ErrorBody::failed(
         Reason::Unavailable.as_str(),
         format!("Could not install {}: {}", args.program, error.message),
     )

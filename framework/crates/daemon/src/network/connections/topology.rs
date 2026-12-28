@@ -347,7 +347,7 @@ impl Topology {
             })
             .map_err(conflicted)?;
         if remote.machine_id == self.local.machine_id {
-            return Err(wire::error(
+            return Err(ErrorBody::failed(
                 "refused",
                 "This connection leads back to the same Facade Framework data folder.",
             ));
@@ -740,7 +740,7 @@ fn describe_path(source: &str, route: &[String], boot: &str) -> String {
 
 fn conflicted(Conflict { machine_id, paths }: Conflict) -> ErrorBody {
     let short = facade_base::address::short_machine_id(&machine_id);
-    let mut error = wire::error(
+    let mut error = ErrorBody::failed(
         "machine_id_conflict",
         format!(
             "Two running machines share the ID {short}: {} and {}. Use a new, empty Facade Framework data folder for the copied installation.",

@@ -26,8 +26,9 @@ use std::time::Instant;
 
 use crate::access::server::Outbox;
 use crate::bus::SendOrder;
-use crate::records::api::decode_value;
-use crate::records::{RelayLink, api};
+use crate::records::RelayLink;
+use crate::request::Cancel;
+use facade_base::api_v1::from_json;
 use facade_base::model::error::{ErrorBody, Reason};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -88,7 +89,7 @@ pub(super) struct RelayHelloParams {
 impl RelayHelloParams {
     /// The hello in `params`, where it is of the relay contract this daemon speaks.
     pub(super) fn decode(params: Value) -> Result<RelayHelloParams, ErrorBody> {
-        let hello: RelayHelloParams = decode_value(params)?;
+        let hello: RelayHelloParams = from_json(params)?;
         if hello.relay != RELAY_CONTRACT {
             let message = format!(
                 "Facade Framework requires relay contract {RELAY_CONTRACT}, but received {}; restart the CLI",
@@ -351,10 +352,10 @@ impl ToolCall {
         }
     }
 
-    fn cancellation(&self) -> api::Cancel {
+    fn cancellation(&self) -> Cancel {
         self.registration
             .as_ref()
-            .map_or_else(api::Cancel::default, in_flight::Registration::cancellation)
+            .map_or_else(Cancel::default, in_flight::Registration::cancellation)
     }
 }
 

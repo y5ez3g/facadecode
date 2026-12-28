@@ -451,7 +451,7 @@ impl Connections {
             let link = state
                 .links
                 .get(&source)
-                .ok_or_else(|| wire::error("cancelled", "The machine session closed."))?;
+                .ok_or_else(|| ErrorBody::failed("cancelled", "The machine session closed."))?;
             let origin = caller_machine(&forward.caller);
             if !is_uuid_v4(origin)
                 || (origin != link.remote.machine_id
@@ -460,7 +460,7 @@ impl Connections {
                         .get(origin)
                         .is_some_and(|row| row.route.is_some()))
             {
-                return Err(wire::error(
+                return Err(ErrorBody::failed(
                     "refused",
                     "The forwarding caller does not match a route from the authenticated machine.",
                 ));
@@ -627,7 +627,10 @@ impl Connections {
     fn replace_table(&self, session: SessionId, table: Value) -> Result<(), ErrorBody> {
         let mut state = self.0.state.lock().unwrap();
         let Some(link) = state.links.get(&session) else {
-            return Err(wire::error("cancelled", "The machine session closed."));
+            return Err(ErrorBody::failed(
+                "cancelled",
+                "The machine session closed.",
+            ));
         };
         let table = state.validate_table(
             Some(session),
@@ -750,7 +753,9 @@ impl Registered {
                 .saved
                 .get_mut(machine_id)
                 .filter(|saved| saved.generation == *generation)
-                .ok_or_else(|| wire::error("cancelled", "The saved connection was replaced."))?;
+                .ok_or_else(|| {
+                    ErrorBody::failed("cancelled", "The saved connection was replaced.")
+                })?;
             if let Some(reader) = reader
                 && saved.reader != Some(*reader)
             {
@@ -821,7 +826,7 @@ fn expected(remote: &ConnectedMachine, expected: Option<&str>) -> Result<(), Err
     if let Some(expected) = expected
         && remote.machine_id != expected
     {
-        let mut error = wire::error(
+        let mut error = ErrorBody::failed(
             "machine_id_mismatch",
             format!(
                 "The saved connection expects machine ID {expected}, but {} reported {}.",

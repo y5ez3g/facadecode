@@ -78,9 +78,10 @@ flowchart LR
 
 ### Children
 
-The daemon has five child islands. Each is a private module with its own folder under `framework/crates/daemon/src/`.
-The [island index](architecture.md#islands) describes each child's responsibilities. `lib.rs` initializes them in
-dependency order, starting with `records` and ending with `access`.
+Five of the daemon's child islands have boundaries. Each is a private module with its own folder under
+`framework/crates/daemon/src/`. The [island index](architecture.md#islands) describes each child's responsibilities.
+`lib.rs` initializes the five in dependency order, starting with `records` and ending with `access`. All five can use
+`request.rs` and `errors.rs`. Neither file depends on any other daemon module.
 
 | Child | Related sections |
 | --- | --- |
@@ -94,7 +95,8 @@ dependency order, starting with `records` and ending with `access`.
 
 | File | Responsibility |
 |---|---|
-| `records/api.rs` | Projects typed API v1 values around the daemon's existing records and errors. |
+| `request.rs` | Validates and formats request IDs, calculates how much time remains before a request's deadline and tracks whether the caller has asked to cancel the request. |
+| `errors.rs` | Filters the error details sent to clients and other machines. Converts errors from other machines to the daemon's internal format. |
 | `lib.rs` | Starts the daemon for this Facade home, schedules hourly cleanup and serves clients. |
 | `access/mod.rs` | Implements the server's `Service` trait. Handles `hello` requests, counts connections as work and dispatches calls, watches and relay requests. |
 | `records/agents.rs` | Maintains the list of local agents and their numbers and names. Combines each agent's record and any accepted stop request with the status of its run and publishes the result. See [the listed record](#the-listed-record). |

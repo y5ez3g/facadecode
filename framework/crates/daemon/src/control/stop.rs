@@ -18,14 +18,15 @@ use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 
 use crate::control::Control;
+use crate::errors::{project_error, received_error};
 use crate::network::{
     CallContext, CallProgress, OperationTarget, QueriedAgents, StopNotice, agent_label_of,
     require_person, sender_from,
 };
-use crate::records::api::Cancel;
 use crate::records::{
-    AgentHandle, RemovalCause, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, api, log,
+    AgentHandle, RemovalCause, StopAnswer, StopTicket, StoppedRun, Work, WorkGuard, blocking, log,
 };
+use crate::request::{Cancel, effect_time_left};
 
 /// LIFE-12: how many stops run at once. Starts and resumes have a limit of their own (START-63).
 const STOP_LIMIT: usize = 32;
@@ -33,7 +34,7 @@ const STOP_LIMIT: usize = 32;
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
     match caller {
-        Caller::Agent { agent, .. } => Stopper::agent(&api::agent_ref(agent.clone())),
+        Caller::Agent { agent, .. } => Stopper::agent(&agent.clone().into()),
         Caller::Terminal { .. } => Stopper::CommandLine,
         Caller::Ide { .. } => Stopper::VsCode,
     }
@@ -91,7 +92,7 @@ impl Control {
         deadline: Option<Instant>,
     ) -> Result<(Arc<StopTicket>, ManagedAgent), ErrorBody> {
         facade_base::test_points::gate_for_test("before-stop-run");
-        api::effect_time_left(deadline)?;
+        effect_time_left(deadline)?;
         if cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
@@ -214,7 +215,7 @@ impl StopTarget {
             .filter(|agent| agent.reference == self.reference)
             .or(self.agent.as_ref())
             .cloned()
-            .map(api::wire_label);
+            .map(wire::AgentLabel::from);
         failed_item(self.target.clone(), label, error)
     }
 }
@@ -387,7 +388,8 @@ impl Control {
                         Err(error) => {
                             let label = error_label(&error);
                             if label.is_none_or(|agent| seen.insert(agent.reference.clone())) {
-                                let label = label.map(|agent| api::wire_label(agent.clone()));
+                                let label =
+                                    label.map(|agent| wire::AgentLabel::from(agent.clone()));
                                 plan.items.push(Some(failed_item(target, label, error)));
                             }
                         }
@@ -412,11 +414,11 @@ impl Control {
                 });
                 for candidate in agents {
                     let label = candidate.label();
-                    let target = wire::AgentTarget::Reference(api::wire_ref(&label.reference));
+                    let target = wire::AgentTarget::Reference((&label.reference).into());
                     if candidate.info.kind == AgentKind::Guest {
                         plan.items.push(Some(wire::StopItem {
                             target,
-                            agent: Some(api::wire_label(label)),
+                            agent: Some(label.into()),
                             outcome: wire::StopOutcome::Skipped,
                         }));
                     } else {
@@ -424,7 +426,7 @@ impl Control {
                     }
                 }
                 plan.machines = (!machines.is_empty())
-                    .then(|| machines.into_iter().map(api::machine_query).collect());
+                    .then(|| machines.into_iter().map(wire::MachineQuery::from).collect());
             }
         }
         Ok(plan)
@@ -459,7 +461,7 @@ impl Control {
                 let item = match wait {
                     Ok((label, _)) => wire::StopAcceptedItem {
                         target: target.target.clone(),
-                        agent: Some(api::wire_label(label.clone())),
+                        agent: Some(label.clone().into()),
                         outcome: wire::StopAcceptance::Accepted,
                     },
                     Err(error) => target.failed(error.clone()).into(),
@@ -481,7 +483,7 @@ impl Control {
             let item = match stopped {
                 Ok((label, exit)) => wire::StopItem {
                     target: target.target.clone(),
-                    agent: Some(api::wire_label(label)),
+                    agent: Some(label.into()),
                     outcome: wire::StopOutcome::Stopped { exit },
                 },
                 Err(error) => target.failed(error),
@@ -576,7 +578,7 @@ impl Control {
                     "The stop was cancelled before execution",
                 ));
             }
-            api::effect_time_left(request.deadline)
+            effect_time_left(request.deadline)
         };
         check_call()?;
         let from_name = if request.explicit {
@@ -590,11 +592,11 @@ impl Control {
         let selection = wire::StopSelection::Targets {
             targets: targets
                 .iter()
-                .map(|target| wire::AgentTarget::Reference(api::wire_ref(&target.reference)))
+                .map(|target| wire::AgentTarget::Reference((&target.reference).into()))
                 .collect(),
         };
-        let call = api::call::<wire::AgentStop>(wire::StopArgs { selection });
-        let forward = api::forward(&request.caller, call, from_name);
+        let call = api_v1::CallParams::of::<wire::AgentStop>(wire::StopArgs { selection });
+        let forward = wire::ForwardParams::call(&request.caller, call, from_name);
         check_call()?;
         let result = self
             .network
@@ -605,7 +607,7 @@ impl Control {
                 Some(CallProgress::StopAccepted(notice)),
             )
             .await?;
-        api_v1::decode_arguments(result).map_err(api::received_error)
+        api_v1::decode_arguments(result).map_err(received_error)
     }
 
     fn project_remote_stop_items<T>(
@@ -619,7 +621,7 @@ impl Control {
         }
         for (target, item) in targets.iter().zip(&mut items) {
             let (reference, label) = fields(item);
-            let expected = api::wire_ref(&target.reference);
+            let expected = wire::AgentRef::from(&target.reference);
             if !matches!(reference, wire::AgentTarget::Reference(reference) if *reference == expected)
                 || label
                     .as_ref()
@@ -631,7 +633,7 @@ impl Control {
             if let Some(agent) = label {
                 agent.address = self.network.agent_address(&target.reference)?;
             } else {
-                *label = target.agent.clone().map(api::wire_label);
+                *label = target.agent.clone().map(wire::AgentLabel::from);
             }
         }
         Ok(items)
@@ -691,7 +693,7 @@ impl Control {
         let id = agent.id().to_string();
         let drained = agent.runs()?.wait_drained().await?;
         let (store, deleted) = (self.records.store().clone(), id.clone());
-        api::blocking(move || store.delete(&deleted, Some(cause))).await?;
+        blocking(move || store.delete(&deleted, Some(cause))).await?;
         pause_for_test("after-record-delete");
         if self.records.unlist(&id).is_some() {
             agent.removed();
@@ -719,7 +721,7 @@ fn failed_item(
         target,
         agent,
         outcome: wire::StopOutcome::Failed {
-            error: api::project_error(error),
+            error: project_error(error),
         },
     }
 }
@@ -810,9 +812,7 @@ mod tests {
             assert!(holds_tools_to_the_end(runs));
         }
         let _refusing_peer = if refused {
-            let error = crate::records::api::project_error(ErrorBody::refused(
-                "the keeper refused the stop",
-            ));
+            let error = project_error(ErrorBody::refused("the keeper refused the stop"));
             let reply = json!({"jsonrpc": "2.0", "id": request["id"], "error": error});
             keeper
                 .get_mut()

@@ -17,7 +17,7 @@ use crate::access::mcp::{
     AcquirePresence, InboxAnswer, InboxOutput, Relay, RelayEvent, VerifiedRun,
 };
 use crate::bus::{InboxRead, SendControl};
-use crate::records::api::Cancel;
+use crate::request::Cancel;
 
 #[derive(Clone)]
 pub(in crate::access) struct ActorIdentity {

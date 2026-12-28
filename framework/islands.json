@@ -269,7 +269,7 @@
 					"gives": [
 						{
 							"to": ["daemon/network", "daemon/bus", "daemon/control", "daemon/access"],
-							"for": "Look up this machine and its agents, read and write stored records, track work in progress, convert values for the Daemon API and write to the daemon's log.",
+							"for": "Look up this machine and its agents, read and write stored records, track work in progress and write to the daemon's log.",
 							"names": ["records"],
 							"promises": "The store commits each write before returning success. A write to several tables uses one transaction. The daemon announces changes to each agent in order. The last update for a removed managed agent is the removal itself. `Records::list` runs the caller's function while holding the lock on the agent list. The function must not read the list again, call a `Bus` method or acquire any of the calling island's locks. While the caller holds a `WorkGuard`, the daemon does not exit for inactivity.",
 							"on_error": "A failed write leaves the database unchanged and returns the database error. Looking up an unlisted agent returns `None`. Once the daemon decides to exit, it accepts no new work and the caller refuses the request."
@@ -285,9 +285,6 @@
 						"agents": {
 							"does": "Maintains the local agent list, combines each agent's record with the status of its run and assigns agent numbers and names."
 						},
-						"api": {
-							"does": "Converts between the daemon's internal records and Daemon API values."
-						},
 						"catalog": {
 							"does": "Provides the installed CLI catalog and looks up CLIs by rule name. Installs the catalog on first use in tests."
 						},
@@ -295,6 +292,12 @@
 							"does": "Defines request and delivery deadlines and how long the store keeps records."
 						}
 					}
+				},
+				"request": {
+					"does": "Validates request IDs, calculates the time left before a request's deadline and tracks cancellation requests."
+				},
+				"errors": {
+					"does": "Selects which error details the daemon sends to clients and other machines. Converts errors from other machines to the daemon's internal format."
 				}
 			}
 		},

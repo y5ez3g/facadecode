@@ -18,11 +18,12 @@ use facade_base::{
 };
 use tokio::io::BufReader;
 
+use crate::errors::{project_error, received_error};
 use crate::network::Network;
 use crate::network::connections::FrontConnection;
 use crate::network::lookup::root_of;
 use crate::network::wire::{MachineGreeting, is_uuid_v4};
-use crate::records::{SavedConnection, SavedSsh, Work, WorkGuard, api};
+use crate::records::{SavedConnection, SavedSsh, Work, WorkGuard};
 
 /// The callback for the remote part of a machine removal. See [`crate::serve`] for its arguments
 /// and behavior.
@@ -69,8 +70,8 @@ pub(crate) enum MachineStream {
 
 pub(crate) fn agent_caller(info: &ManagedAgent) -> wire::Caller {
     wire::Caller::Agent {
-        agent: api::wire_ref(&info.reference()),
-        root: api::wire_ref(&root_of(info)),
+        agent: (&info.reference()).into(),
+        root: (&root_of(info)).into(),
         yolo: info.yolo,
     }
 }
@@ -141,18 +142,18 @@ impl Network {
                 remote_home,
             } => {
                 let argv = checked_ssh_args(&ssh_destination, ssh_args.unwrap_or_default())
-                    .map_err(api::project_error)?;
+                    .map_err(project_error)?;
                 let expected = if saved {
                     let known = self
                         .saved_ssh()
-                        .map_err(api::project_error)?
+                        .map_err(project_error)?
                         .into_iter()
                         .find(|saved| saved.argv == argv && saved.config.remote_home == remote_home)
                         .map(|saved| saved.config.machine_id);
                     if let (Some(known), Some(given)) = (&known, &expected_machine_id)
                         && known != given
                     {
-                        let mut error = api::error(
+                        let mut error = api_v1::ErrorBody::failed(
                             "machine_id_mismatch",
                             format!(
                                 "The saved SSH destination expects machine ID {known}; received {given}"
@@ -206,10 +207,9 @@ impl Network {
     }
 
     fn hold_machine_handoff(&self) -> Result<WorkGuard, api_v1::ErrorBody> {
-        self.records
-            .lifecycle()
-            .begin(Work::Call)
-            .ok_or_else(|| api::error("unavailable", "Facade Framework is shutting down"))
+        self.records.lifecycle().begin(Work::Call).ok_or_else(|| {
+            api_v1::ErrorBody::failed("unavailable", "Facade Framework is shutting down")
+        })
     }
 
     pub(crate) async fn serve_machine_stream(
@@ -248,7 +248,7 @@ impl Network {
                                     };
                                     let (first, saved) = self
                                         .keep_ssh(saved, &remote.name, Some(&remote.machine_id))
-                                        .map_err(api::project_error)?;
+                                        .map_err(project_error)?;
                                     (first, Some(saved))
                                 }
                                 _ => {
@@ -257,9 +257,7 @@ impl Network {
                                             .store()
                                             .remember_machine(&remote.machine_id, &remote.name)
                                     })
-                                    .map_err(|error| {
-                                        api::project_error(ErrorBody::internal(error))
-                                    })?;
+                                    .map_err(|error| project_error(ErrorBody::internal(error)))?;
                                     (first, None)
                                 }
                             };
@@ -421,7 +419,7 @@ impl Network {
         facade_base::perf_mark!("c6.route.begin", machine_id);
         let route = self.connections.open_route(machine_id, caller, start).await;
         facade_base::perf_mark!("c6.route.ready", machine_id);
-        route.map_err(|error| self.machine_failure(machine_id, api::received_error(error)))
+        route.map_err(|error| self.machine_failure(machine_id, received_error(error)))
     }
 
     /// The network names an unreachable machine as it was last seen where it builds the error

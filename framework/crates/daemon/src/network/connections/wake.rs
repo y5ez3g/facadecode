@@ -6,7 +6,7 @@ use std::sync::Arc;
 use facade_base::api_v1::daemon::{
     Caller, ForwardParams, ForwardRequest, InternalEnsureRoute, InternalEnsureRouteArgs,
 };
-use facade_base::api_v1::{CallParams, EmptyResult, ErrorBody, Operation, decode_arguments};
+use facade_base::api_v1::{CallParams, EmptyResult, ErrorBody, decode_arguments};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
 use facade_base::ssh::RemoteStart;
 use serde_json::json;
@@ -39,12 +39,11 @@ fn ensure_route(start: RemoteStart, route: Vec<String>, caller: Caller) -> Forwa
     ForwardParams {
         route,
         caller,
-        request: ForwardRequest::Call(CallParams {
-            op: InternalEnsureRoute::NAME.to_owned(),
-            args: json!(InternalEnsureRouteArgs {
-                wake: start != RemoteStart::ConnectOnly
-            }),
-        }),
+        request: ForwardRequest::Call(CallParams::of::<InternalEnsureRoute>(
+            InternalEnsureRouteArgs {
+                wake: start != RemoteStart::ConnectOnly,
+            },
+        )),
         time_left_ms: None,
         from_name: None,
         start_result: None,
@@ -254,6 +253,8 @@ fn through_saved_hop(machine: MachineIdentity, hop: &str, mut error: ErrorBody) 
 mod tests {
     use super::*;
 
+    use crate::errors::{project_error, received_error};
+
     /// Why a machine could not be reached travels as `unreached`, through a peer's projection and
     /// back, beside the sentence a model reads.
     #[test]
@@ -269,9 +270,9 @@ mod tests {
             (unsaved, Unreached::NoSavedConnection),
             (through, Unreached::SavedHop),
         ] {
-            let received = crate::records::api::received_error(error);
+            let received = received_error(error);
             assert_eq!(received.data.unreached, Some(unreached));
-            let projected = crate::records::api::project_error(received);
+            let projected = project_error(received);
             assert_eq!(
                 projected.data.details.unwrap()["unreached"],
                 json!(unreached),
@@ -279,11 +280,11 @@ mod tests {
                 projected.message
             );
         }
-        let login = wire::error("ssh_interaction_required", "SSH authentication failed.");
+        let login = ErrorBody::failed("ssh_interaction_required", "SSH authentication failed.");
         let login = through_saved_hop(machine("provider"), "middle", login);
         assert_eq!(
-            crate::records::api::project_error(crate::records::api::received_error(login)),
-            wire::error(
+            project_error(received_error(login)),
+            ErrorBody::failed(
                 "ssh_interaction_required",
                 "Could not reach provider through middle: SSH authentication failed."
             )

@@ -48,7 +48,9 @@ use tokio::sync::{OnceCell, broadcast};
 
 use crate::control::Control;
 use crate::control::launch::{self, LoginContext};
-use crate::records::{AgentHandle, AgentRecord, Work, WorkGuard, api, catalog, cli_if_valid, log};
+use crate::records::{
+    AgentHandle, AgentRecord, Work, WorkGuard, blocking, catalog, cli_if_valid, log,
+};
 
 /// The wait before an exit that could not be saved is saved again, doubled each time up to the
 /// longest.
@@ -284,9 +286,7 @@ impl Control {
             agent.id().to_owned(),
             session.clone(),
         );
-        if let Err(error) =
-            api::blocking(move || store.record_session(&id, saving.as_deref())).await
-        {
+        if let Err(error) = blocking(move || store.record_session(&id, saving.as_deref())).await {
             log(
                 "warn",
                 &format!(
@@ -339,7 +339,7 @@ impl Control {
     async fn release_store_cache(&self) {
         if !self.runtime.busy() {
             let store = self.records.store().clone();
-            if let Err(error) = api::blocking(move || store.release_cache()).await {
+            if let Err(error) = blocking(move || store.release_cache()).await {
                 log("warn", &error.message);
             }
         }
@@ -374,7 +374,7 @@ impl Control {
             agent.id().to_owned(),
             session.to_owned(),
         );
-        match api::blocking(move || {
+        match blocking(move || {
             store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
         })
         .await

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use facade_base::api_v1::daemon::Caller;
-use facade_base::api_v1::{Size, daemon as wire};
+use facade_base::api_v1::{CallParams, Size, daemon as wire, from_json};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessState;
 use facade_base::ssh::RemoteStart;
@@ -27,11 +27,11 @@ use crate::control::launch::{self, Configured, StartRequest};
 use crate::control::startup_slots::{StartupSlot, StartupWait};
 use crate::control::{Control, locations};
 use crate::network::{CallContext, CallProgress, sender_from, session_open_in};
-use crate::records::api::decode_value;
 use crate::records::{
-    AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, StartKey, Work, api, log,
-    time_limits,
+    AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, StartKey, Work, blocking, log,
+    number_of, time_limits,
 };
+use crate::request::{check_request_id, effect_time_left, request_words};
 
 /// The launch note of a child kept at YOLO off by the agent that started it (SEC-9).
 const YOLO_OFF_FOR_CREATOR: &str = "YOLO is off for this run because the agent that started it \
@@ -175,7 +175,10 @@ impl Control {
             .as_mut()
             .and_then(facade_base::launch::take_terminal_colors)
             .filter(|_| matches!(caller, Caller::Terminal { .. } | Caller::Agent { .. }));
-        let machine = api::single_machine(args.scope.take());
+        let machine = args
+            .scope
+            .take()
+            .and_then(wire::SingleMachineScope::machine);
         let name = incoming
             .as_ref()
             .and_then(|call| call.from_name.clone())
@@ -196,14 +199,14 @@ impl Control {
             if args.folder_is_default {
                 args.folder = None;
             }
-            if api::effect_time_left(deadline).is_ok() {
+            if effect_time_left(deadline).is_ok() {
                 self.network
                     .open_route(&machine, caller, RemoteStart::WakeOrInstall)
                     .await?;
             }
             let has_key = args.request_id.is_some();
             let start_result =
-                if by_model && args.prompt.is_some() && api::effect_time_left(deadline).is_ok() {
+                if by_model && args.prompt.is_some() && effect_time_left(deadline).is_ok() {
                     Some(wire::MessageRef {
                         message_id: self.bus.reserve_result()?.message_id,
                         machine_id: self.records.machine_id().to_owned(),
@@ -211,13 +214,13 @@ impl Control {
                 } else {
                     None
                 };
-            let call = api::call::<wire::AgentStart>(args);
+            let call = CallParams::of::<wire::AgentStart>(args);
             let owed = start_result.clone();
-            let result = match api::effect_time_left(deadline) {
+            let result = match effect_time_left(deadline) {
                 Ok(_) => {
                     let request = wire::ForwardParams {
                         start_result,
-                        ..api::forward(caller, call, name)
+                        ..wire::ForwardParams::call(caller, call, name)
                     };
                     let forwarding = self.network.forward(
                         &machine,
@@ -240,7 +243,7 @@ impl Control {
                 }
                 Err(error) => return Err(error),
             };
-            let mut result: wire::StartResult = decode_value(result)?;
+            let mut result: wire::StartResult = from_json(result)?;
             // Over a one-way connection, the start result can arrive only while it stays open.
             if let Some(owed) = &owed {
                 self.bus
@@ -248,7 +251,7 @@ impl Control {
             }
             result.agent.address = self
                 .network
-                .agent_address(&api::agent_ref(result.agent.reference.clone()))?;
+                .agent_address(&result.agent.reference.clone().into())?;
             return Ok(result);
         }
         let start_result = incoming.as_ref().and_then(|call| call.start_result.clone());
@@ -283,7 +286,7 @@ impl Control {
             },
             wait,
         };
-        if api::effect_time_left(deadline).is_err() {
+        if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
             let started = self.start_local(args, origin).await?;
             self.bus.keep_for_result(owed);
@@ -363,7 +366,7 @@ impl Control {
         let Some(request_id) = args.request_id.clone() else {
             return self.start_once(args, origin, None).await;
         };
-        api::check_request_id(&request_id)?;
+        check_request_id(&request_id)?;
         let key = origin.key(request_id.clone());
         let from = origin.sender.from.clone();
         let under_way = {
@@ -383,7 +386,7 @@ impl Control {
                 );
                 return Ok(answer);
             } else {
-                api::effect_time_left(origin.deadline)?;
+                effect_time_left(origin.deadline)?;
                 let (answer, answered) = watch::channel(None);
                 starting.insert(key.clone(), answered);
                 Ok(StartUnderWay {
@@ -456,7 +459,7 @@ impl Control {
         mut origin: StartOrigin,
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
-        api::effect_time_left(origin.deadline)?;
+        effect_time_left(origin.deadline)?;
         gate_for_test("before-start-run");
         let by_model = origin.launch == LaunchOrigin::Agent;
         let reservation = if by_model {
@@ -473,7 +476,7 @@ impl Control {
             None
         };
         let (settings, configured, destination) = self.check_local_start(&args).await?;
-        api::effect_time_left(origin.deadline)?;
+        effect_time_left(origin.deadline)?;
         let slot = match reservation {
             Some(slot) => slot,
             None => {
@@ -486,7 +489,7 @@ impl Control {
                     .await?
             }
         };
-        api::effect_time_left(origin.deadline)?;
+        effect_time_left(origin.deadline)?;
         let Some(_starting) = self.records.lifecycle().begin(Work::Start) else {
             return Err(ErrorBody::new(
                 Reason::Unavailable,
@@ -576,10 +579,10 @@ impl Control {
             command,
         } = destination;
         // START-68: before the agent gets its number, and never past the start's deadline.
-        let left = api::effect_time_left(origin.deadline)?;
+        let left = effect_time_left(origin.deadline)?;
         let want = configured.request(&folder, &args);
         let program = self.runtime.resolve(want, command, left)?;
-        api::effect_time_left(origin.deadline)?;
+        effect_time_left(origin.deadline)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
         // A person's start takes the setting.
@@ -605,8 +608,8 @@ impl Control {
             .transpose()?;
         let (creator, root) = match &origin.caller {
             Caller::Agent { agent, root, .. } => (
-                Some(crate::records::api::agent_ref(agent.clone())),
-                crate::records::api::agent_ref(root.clone()),
+                Some(AgentRef::from(agent.clone())),
+                AgentRef::from(root.clone()),
             ),
             _ => (
                 None,
@@ -736,7 +739,7 @@ impl Control {
         };
         let kept = match args.prompt.clone() {
             None => {
-                api::blocking(move || {
+                blocking(move || {
                     store
                         .insert_launch(
                             &record,
@@ -760,7 +763,7 @@ impl Control {
                 };
                 let owes = creator.is_some();
                 let reserved = args.result_message.clone();
-                api::blocking(move || {
+                blocking(move || {
                     store
                         .insert_launch_with_prompt(
                             &record,
@@ -792,7 +795,7 @@ impl Control {
             Err(error) => {
                 release_name();
                 let (store, removed) = (self.records.store().clone(), id.clone());
-                let _ = api::blocking(move || store.delete(&removed, None)).await;
+                let _ = blocking(move || store.delete(&removed, None)).await;
                 return Err(error);
             }
         };
@@ -800,7 +803,7 @@ impl Control {
             installed.agent().clone(),
             info.clone(),
             built_in.map(|cli| cli.name().to_owned()),
-            kept.as_ref().map(|(prompt, _)| api::number(prompt)),
+            kept.as_ref().map(|(prompt, _)| number_of(prompt)),
         );
         // A prompt holds the run's messages from before the agent is listed, so that none goes
         // ahead of it.
@@ -841,7 +844,7 @@ impl Control {
                 "#{} started #{}{call}{}",
                 sender.from,
                 info.agent_id,
-                api::request_words(args.request_id.as_deref())
+                request_words(args.request_id.as_deref())
             ),
         );
         Ok(Started {
@@ -1026,7 +1029,7 @@ mod tests {
     use facade_base::test_support::TestFolder;
 
     use super::*;
-    use crate::records::api::Cancel;
+    use crate::request::Cancel;
     use crate::test_support::{MACHINE, add_earlier_start, control, repeated_start};
 
     /// Creates a `Control` for which request `r1` from the command line already started agent #a1.

@@ -15,7 +15,7 @@ use facade_base::api_v1::daemon::{
 };
 use facade_base::api_v1::{
     ApiVersion, CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, Notification, Response, Topic,
-    decode_arguments, encode_line, parse_request,
+    decode_arguments, encode_line, parse_request, to_json,
 };
 use facade_base::sockets::{ServerPeer, ServerReader, ServerSocket};
 use serde::Serialize;
@@ -28,7 +28,7 @@ use tokio::time::Instant;
 use crate::access::server::lanes::{LaneContext, Lanes};
 use crate::access::server::outbox::Outbox;
 use crate::access::server::{Client, Service, ShellWatch, WatchChange, WhenFull};
-use crate::records::api::{self, Cancel};
+use crate::request::Cancel;
 
 /// The most calls one connection runs at once. Further calls wait for one to be answered.
 const MAX_CALLS_IN_FLIGHT: usize = 16;
@@ -345,7 +345,7 @@ impl<S: Service> Connection<S> {
             }
         };
         if hello.kind == ClientKind::Mcp {
-            let refused = api::error(
+            let refused = ErrorBody::failed(
                 "refused",
                 "An internal MCP connection requires a verified actor",
             );
@@ -393,7 +393,7 @@ impl<S: Service> Connection<S> {
         result.api_version = client.api_version;
         self.client = Some(Arc::new(client));
         self.hold = Some(hold);
-        Ok(api::value_of(result))
+        Ok(to_json(result))
     }
 
     /// Awaits Attach resize, queues input in its agent's lane, or starts an ordinary call.
@@ -486,7 +486,7 @@ impl<S: Service> Connection<S> {
                 }
                 Ok(())
             }
-            _ => Err(api::error(
+            _ => Err(ErrorBody::failed(
                 "refused",
                 "A dedicated Shell Attach connection accepts raw input only for its target and resize only for its own watch",
             )),
@@ -621,7 +621,7 @@ impl<S: Service> Connection<S> {
         if let Some(call) = self.calls.lock().unwrap().get(&id) {
             call.signal.send_replace(true);
         }
-        Ok(api::value_of(EmptyResult {}))
+        Ok(to_json(EmptyResult {}))
     }
 
     /// Starts a watch and answers request `id` with its snapshot, before any of its changes. An
@@ -634,7 +634,7 @@ impl<S: Service> Connection<S> {
         first_operation: bool,
     ) -> Result<(), ErrorBody> {
         if self.shell_attach.is_some() {
-            return Err(api::error(
+            return Err(ErrorBody::failed(
                 "refused",
                 "A dedicated Shell Attach connection accepts only one watch",
             ));
@@ -647,7 +647,7 @@ impl<S: Service> Connection<S> {
             DaemonWatch::AttachShell(_) => AttachShellTopic::NAME,
         };
         if topic == AttachShellTopic::NAME && !first_operation {
-            return Err(api::error(
+            return Err(ErrorBody::failed(
                 "refused",
                 "Open a new Terminal connection and send attach.shell immediately after hello",
             ));
@@ -671,7 +671,7 @@ impl<S: Service> Connection<S> {
         };
         if exit.is_some() && reference.is_none() {
             self.service.unwatch(&client, topic, viewer).await;
-            return Err(api::error(
+            return Err(ErrorBody::failed(
                 "unavailable",
                 "Shell Attach returned no exact target",
             ));
@@ -703,9 +703,7 @@ impl<S: Service> Connection<S> {
             watch: number,
             snapshot: started.snapshot,
         };
-        self.outbox
-            .answer(Some(id), Ok(api::value_of(answer)))
-            .await;
+        self.outbox.answer(Some(id), Ok(to_json(answer))).await;
         live.store(!started.changes.is_closed(), Ordering::Relaxed);
         watching.forwarder = Some(tokio::spawn(forward(
             self.outbox.clone(),
@@ -727,7 +725,7 @@ impl<S: Service> Connection<S> {
         }: AttachResizeArgs,
     ) -> Result<Value, ErrorBody> {
         let not_found = || {
-            api::error(
+            ErrorBody::failed(
                 "not_found",
                 format!("No active attach watch {watch} on this connection"),
             )
@@ -748,7 +746,7 @@ impl<S: Service> Connection<S> {
             self.service
                 .resize_viewer(client, watching.viewer, size, colors)
                 .await?;
-            Ok(api::value_of(EmptyResult {}))
+            Ok(to_json(EmptyResult {}))
         };
         tokio::select! {
             biased;
@@ -761,10 +759,10 @@ impl<S: Service> Connection<S> {
         let UnwatchParams { watch } = decode_arguments(params)?;
         let Some(watching) = self.watches.remove(&watch) else {
             let message = format!("No watch {watch} on this connection");
-            return Err(api::error("not_found", message));
+            return Err(ErrorBody::failed("not_found", message));
         };
         Self::end(&self.service, client, watching).await;
-        Ok(api::value_of(EmptyResult {}))
+        Ok(to_json(EmptyResult {}))
     }
 
     async fn end(service: &Arc<S>, client: &Client, watching: Watching) {
@@ -828,7 +826,7 @@ fn is_attach(topic: &str) -> bool {
 }
 
 pub(super) fn shell_ended() -> ErrorBody {
-    api::error(
+    ErrorBody::failed(
         "ended",
         "The terminal of this Shell Attach watch has exited",
     )
@@ -863,7 +861,7 @@ fn supervise_shell_exit(
 }
 
 fn foreground_requires_machine() -> ErrorBody {
-    api::error(
+    ErrorBody::failed(
         "refused",
         "Only a machine hello can request foreground activity",
     )

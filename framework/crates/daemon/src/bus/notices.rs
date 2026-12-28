@@ -25,7 +25,7 @@ use crate::bus::messages::{
 };
 use crate::bus::result_waits::start_key;
 use crate::network::display_agent;
-use crate::records::{AgentHandle, Work, api, log};
+use crate::records::{AgentHandle, Work, blocking, log};
 use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
@@ -106,8 +106,8 @@ impl Bus {
         let Some(creator) = info.creator_ref() else {
             return;
         };
-        let recipient = api::wire_ref(&creator);
-        let agent = api::wire_ref(&info.reference());
+        let recipient = wire::AgentRef::from(&creator);
+        let agent = wire::AgentRef::from(&info.reference());
         self.route_notice(match trouble {
             Trouble::Waiting(kind) => NoticeArgs::Waiting(wire::InternalDeliverWaitNoticeArgs {
                 recipient,
@@ -150,7 +150,7 @@ impl Bus {
             .transpose()?;
         let (bus, id, exit) = (self.clone(), ending.agent_id.clone(), ending.exit.clone());
         let first_prompt = ending.first_prompt;
-        let saved = api::blocking(move || {
+        let saved = blocking(move || {
             let store = bus.records.store();
             bus.messages
                 .record_exit(store, &id, &exit, first_prompt, local, &due)
@@ -161,7 +161,7 @@ impl Bus {
             && !is_local(creator)
         {
             self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
-                recipient: api::wire_ref(creator),
+                recipient: creator.into(),
                 notice: notice.clone(),
             }));
         }
@@ -185,7 +185,7 @@ impl Bus {
         if stopped_by_creator {
             return None;
         }
-        let agent = api::wire_ref(&info.reference());
+        let agent = wire::AgentRef::from(&info.reference());
         let resumable =
             info.session.is_some() && crate::records::cli_if_valid(handle.rule()).is_some();
         let notice = wire::Notice::AgentEnded {
@@ -270,7 +270,7 @@ impl Bus {
     ) -> Result<(), ErrorBody> {
         let (recipient, text) = match notice {
             NoticeArgs::Waiting(args) => {
-                let recipient = api::agent_ref(args.recipient);
+                let recipient = AgentRef::from(args.recipient);
                 self.check_notice(caller, &recipient, &args.waiting.machine_id)?;
                 let agent = self.notice_agent(&args.waiting, &args.name)?;
                 let what = args.kind.waiting_for().unwrap_or("the person");
@@ -281,7 +281,7 @@ impl Bus {
                 (recipient, text)
             }
             NoticeArgs::Event(args) => {
-                let recipient = api::agent_ref(args.recipient);
+                let recipient = AgentRef::from(args.recipient);
                 let source = match &args.notice {
                     wire::Notice::AgentError { agent, .. }
                     | wire::Notice::AgentEnded { agent, .. } => &agent.machine_id,
@@ -346,17 +346,15 @@ impl Bus {
                 delivery,
                 withdrawn,
             } => {
-                let target = self
-                    .network
-                    .agent_address(&api::agent_ref(target.clone()))?;
-                let message = self.message_address(&api::message_ref(message.clone()))?;
+                let target = self.network.agent_address(&target.clone().into())?;
+                let message = self.message_address(&message.clone().into())?;
                 send_failure_text(&message, &target, delivery, *withdrawn)
             }
         })
     }
 
     fn notice_agent(&self, agent: &wire::AgentRef, name: &str) -> Result<String, ErrorBody> {
-        let address = self.network.agent_address(&api::agent_ref(agent.clone()))?;
+        let address = self.network.agent_address(&agent.clone().into())?;
         Ok(display_agent(name, &address))
     }
 
@@ -427,7 +425,7 @@ impl Bus {
         remaining: Option<Duration>,
     ) -> Result<(), ErrorBody> {
         let mut args = facade_base::model::message::AgentDeliverStartResultArgs {
-            recipient: api::agent_ref(forwarded.recipient),
+            recipient: forwarded.recipient.into(),
             message: stored_message(forwarded.message),
         };
         if !matches!(caller, Caller::Terminal { .. })
@@ -574,7 +572,7 @@ pub(crate) async fn deliver_results(
                             &target,
                             &caller,
                             wire::InternalDeliverStartResultArgs {
-                                recipient: api::wire_ref(&args.recipient),
+                                recipient: (&args.recipient).into(),
                                 message,
                             },
                             deadline,

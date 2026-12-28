@@ -8,9 +8,10 @@ use std::{
 use facade_base::model::error::{ErrorBody, Reason};
 use tokio::sync::Semaphore;
 
+use crate::errors::received_error;
 use crate::network::StartupNotice;
 use crate::records::Lifecycle;
-use crate::records::api::Cancel;
+use crate::request::Cancel;
 
 /// START-63: each core starts up to two CLIs at once, so that a CLI among many still finishes
 /// starting within its 30 seconds (START-44), and a machine starts at most 32.
@@ -60,7 +61,7 @@ impl StartupSlots {
     ) -> Result<StartupSlot, ErrorBody> {
         let StartupWait { mut cancel, queued } = wait;
         if let Some(error) = lifecycle.draining() {
-            return Err(crate::records::api::received_error(error));
+            return Err(received_error(error));
         }
         let cancelled =
             || ErrorBody::new(Reason::Cancelled, "Startup was cancelled before execution");
@@ -84,7 +85,7 @@ impl StartupSlots {
             tokio::select! {
                 biased;
                 () = cancel.requested() => return Err(cancelled()),
-                error = lifecycle.wait_until_draining() => return Err(crate::records::api::received_error(error)),
+                error = lifecycle.wait_until_draining() => return Err(received_error(error)),
                 permit = self.available.acquire() => permit.expect("the startup semaphore stays open"),
             }
         };

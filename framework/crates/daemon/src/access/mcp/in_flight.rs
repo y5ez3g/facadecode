@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
 
-use crate::records::api::Cancel;
+use crate::request::Cancel;
 
 type Table = HashMap<String, Arc<Request>>;
 

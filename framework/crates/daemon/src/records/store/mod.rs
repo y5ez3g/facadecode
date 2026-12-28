@@ -37,13 +37,13 @@ use facade_kernel::interface::entries::LaunchOptions;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
 
-use crate::records::{api, log, time_limits};
+use crate::records::{log, time_limits};
 
 pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use machines::{MachineObservation, SavedConnection, SavedReader, SavedSsh};
 pub(crate) use messages::{
     CommandRequest, Gone, InboxPage, Kept, KeptMessage, MessageTable, RequestId, SendRoute,
-    SendRouteBinding, Settlement, Withdrawal,
+    SendRouteBinding, Settlement, Withdrawal, number_of,
 };
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 
@@ -485,7 +485,7 @@ impl Store {
                     write_launch(transaction, &record.agent_id, launch)?;
                 }
                 let prompt = messages::insert(transaction, prompt)?;
-                let number = messages::number_of(&prompt);
+                let number = number_of(&prompt);
                 transaction.execute(
                     "UPDATE agents SET prompt = ?1 WHERE agent_id = ?2",
                     params![number as i64, record.agent_id],
@@ -1019,12 +1019,18 @@ fn write_launch(
     Ok(())
 }
 
+/// The number of agent ID `id`, such as 3 for `a3`, to sort by; the largest for anything else.
+pub(super) fn agent_number(id: &str) -> u64 {
+    let digits = id.strip_prefix('a').unwrap_or("");
+    digits.parse().unwrap_or(u64::MAX)
+}
+
 /// Creates the tables, initializes the counters and sets the schema version in one transaction
 /// (STORE-4). The first available agent number exceeds every number held by the keeper.
 fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<()> {
     let next = held
         .iter()
-        .filter_map(|id| api::agent_number(id).checked_add(1))
+        .filter_map(|id| agent_number(id).checked_add(1))
         .max()
         .unwrap_or(1);
     let transaction = connection.transaction()?;
@@ -1206,6 +1212,11 @@ impl Store {
 mod tests {
     use super::*;
     use crate::test_support::{framework, record};
+
+    #[test]
+    fn agent_numbers_sort_by_value_and_names_come_last() {
+        assert_eq!(["a3", "a12", "Coil"].map(agent_number), [3, 12, u64::MAX]);
+    }
 
     #[test]
     fn the_store_opens_with_the_shared_page_cache_target() {

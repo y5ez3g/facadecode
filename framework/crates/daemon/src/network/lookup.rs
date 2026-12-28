@@ -41,7 +41,7 @@ impl From<&Caller> for Reach {
             Caller::Agent {
                 root, yolo: false, ..
             } => Self::Tree {
-                root: crate::records::api::agent_ref(root.clone()),
+                root: root.clone().into(),
             },
         }
     }
@@ -150,7 +150,7 @@ impl LookupCandidate {
     pub(crate) fn label(&self) -> AgentLabel {
         let info = &self.info;
         AgentLabel {
-            reference: crate::records::api::agent_ref(info.reference.clone()),
+            reference: info.reference.clone().into(),
             address: info.address.clone(),
             name: info.name.clone(),
             cli: info.cli.clone(),
@@ -264,18 +264,12 @@ pub(crate) fn lookup_matches<'a>(
                     }
                 )
             {
-                unsupported.insert(
-                    crate::records::api::agent_ref(info.reference.clone()),
-                    candidate,
-                );
+                unsupported.insert(AgentRef::from(info.reference.clone()), candidate);
             } else {
                 rejected.push((candidate, reason, message));
             }
         } else {
-            usable.insert(
-                crate::records::api::agent_ref(info.reference.clone()),
-                candidate,
-            );
+            usable.insert(AgentRef::from(info.reference.clone()), candidate);
         }
     }
 
@@ -367,8 +361,8 @@ mod tests {
         });
         info.map_or(Reach::All, |info| {
             Reach::from(&Caller::Agent {
-                agent: crate::records::api::wire_ref(&info.reference()),
-                root: crate::records::api::wire_ref(&root_of(info)),
+                agent: (&info.reference()).into(),
+                root: (&root_of(info)).into(),
                 yolo: info.yolo,
             })
         })
@@ -382,8 +376,8 @@ mod tests {
     ) -> Result<String, ErrorBody> {
         let candidate = |info: &ManagedAgent| LookupCandidate {
             info: serde_json::from_value(json!({
-                "reference": crate::records::api::wire_ref(&info.reference()),
-                "root": crate::records::api::wire_ref(&root_of(info)),
+                "reference": wire::AgentRef::from(&info.reference()),
+                "root": wire::AgentRef::from(&root_of(info)),
                 "address": info.agent_id, "type": "managed", "name": info.name,
                 "cli": info.cli, "args": [], "cwd": info.cwd, "process": "running",
                 "state": "idle", "tools_state": "ready", "yolo": info.yolo,
@@ -446,8 +440,8 @@ mod tests {
             "a child on another machine is in reach"
         );
         let caller = Caller::Agent {
-            agent: crate::records::api::wire_ref(&remote.reference()),
-            root: crate::records::api::wire_ref(&root_of(&remote)),
+            agent: (&remote.reference()).into(),
+            root: (&root_of(&remote)).into(),
             yolo: remote.yolo,
         };
         assert!(

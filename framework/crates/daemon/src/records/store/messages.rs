@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use facade_base::model::agent::AgentRef;
-use facade_base::model::message::{Delivery, Message, MessageRef};
+use facade_base::model::message::{Delivery, Message, MessageRef, message_number};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -239,9 +239,9 @@ pub(crate) struct InboxPage<'a> {
     pub(crate) now: &'a str,
 }
 
-/// A message's number, from its ID `m<number>`.
-pub(super) fn number_of(message: &Message) -> u64 {
-    message.message_id[1..].parse().expect("a numbered message")
+/// The number of message `message`, which the table numbered.
+pub(crate) fn number_of(message: &Message) -> u64 {
+    message_number(&message.message_id).expect("a numbered message")
 }
 
 /// A value's protocol name, as `serde` writes it.

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use facade_base::api_v1::daemon::Caller;
-use facade_base::api_v1::{self, Operation, daemon as wire};
+use facade_base::api_v1::{self, CallParams, Operation, daemon as wire, from_json, to_json};
 use facade_base::key_input::MAX_INPUT_BYTES;
 use facade_base::model::agent::AgentCreator;
 use facade_base::model::agent::AgentLabel;
@@ -24,16 +24,17 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::access::Access;
 use crate::access::server::{self, CallStatus, Client, Watch, WatchChange, WhenFull};
+use crate::access::{Access, project_machine};
 use crate::bus::{NoticeArgs, SendControl};
+use crate::errors::project_error;
 use crate::network::{
     CallContext, CallProgress, Forwarded, LIST_DEADLINE, OperationTarget, Query, StopNotice,
     TargetReply, TargetRequest, machine_query_result, machine_selector, require_person,
     sender_from,
 };
-use crate::records::api::{Cancel, decode_value};
-use crate::records::{AgentHandle, Work, api};
+use crate::records::{AgentHandle, Work};
+use crate::request::{Cancel, effect_time_left};
 use facade_kernel::runtime::{InputWait, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -59,19 +60,19 @@ pub(super) enum CallResult {
 
 impl CallResult {
     fn serialized(result: impl Serialize) -> Self {
-        Self::Wire(api::value_of(result))
+        Self::Wire(to_json(result))
     }
 
     fn into_wire(self) -> Value {
         match self {
-            Self::Listed(result) => api::value_of(result),
-            Self::Started(result) => api::value_of(result),
-            Self::Stopped(result) => api::value_of(result),
-            Self::Inspected(result, _) => api::value_of(result),
-            Self::Screen(result) => api::value_of(result),
-            Self::Typed(result) => api::value_of(result),
-            Self::Sent(result) => api::value_of(result),
-            Self::Machines(result) => api::value_of(result),
+            Self::Listed(result) => to_json(result),
+            Self::Started(result) => to_json(result),
+            Self::Stopped(result) => to_json(result),
+            Self::Inspected(result, _) => to_json(result),
+            Self::Screen(result) => to_json(result),
+            Self::Typed(result) => to_json(result),
+            Self::Sent(result) => to_json(result),
+            Self::Machines(result) => to_json(result),
             Self::Wire(result) => result,
         }
     }
@@ -96,18 +97,20 @@ impl AgentAction {
         }
     }
 
-    fn call(self, reference: &AgentRef) -> api_v1::CallParams {
-        let target = wire::AgentTarget::Reference(api::wire_ref(reference));
+    fn call(self, reference: &AgentRef) -> CallParams {
+        let target = wire::AgentTarget::Reference(reference.into());
         match self {
-            Self::Inspect => api::call::<wire::AgentInspect>(wire::AgentTargetArgs { target }),
-            Self::Remove => api::call::<wire::AgentRemove>(wire::AgentTargetArgs { target }),
+            Self::Inspect => CallParams::of::<wire::AgentInspect>(wire::AgentTargetArgs { target }),
+            Self::Remove => CallParams::of::<wire::AgentRemove>(wire::AgentTargetArgs { target }),
             Self::Screen(lines) => {
-                api::call::<wire::AgentScreen>(wire::ScreenArgs { target, lines })
+                CallParams::of::<wire::AgentScreen>(wire::ScreenArgs { target, lines })
             }
             Self::Type(input, _) => {
-                api::call::<wire::AgentType>(wire::AgentTypeArgs { target, input })
+                CallParams::of::<wire::AgentType>(wire::AgentTypeArgs { target, input })
             }
-            Self::Rename(name) => api::call::<wire::AgentRename>(wire::RenameArgs { target, name }),
+            Self::Rename(name) => {
+                CallParams::of::<wire::AgentRename>(wire::RenameArgs { target, name })
+            }
         }
     }
 }
@@ -177,7 +180,7 @@ impl Access {
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
                 let Some(_active) = self.records.lifecycle().begin(Work::Send) else {
-                    return Err(api::error(
+                    return Err(api_v1::ErrorBody::failed(
                         "unavailable",
                         "Facade Framework is shutting down",
                     ));
@@ -186,19 +189,19 @@ impl Access {
                     .send(caller, args, incoming, cancel, send)
                     .await
                     .map(|result| CallResult::Sent(Box::new(result)))
-                    .map_err(api::project_error)
+                    .map_err(project_error)
             });
         }
         Box::pin(async move {
             let Some(_active) = self.records.lifecycle().begin(Work::Call) else {
-                return Err(api::error(
+                return Err(api_v1::ErrorBody::failed(
                     "unavailable",
                     "Facade Framework is shutting down",
                 ));
             };
             if let wire::DaemonCall::DaemonUpgrade(args) = call {
                 if incoming.is_some() || !matches!(caller, Caller::Terminal { .. }) {
-                    return Err(api::error(
+                    return Err(api_v1::ErrorBody::failed(
                         "refused",
                         "Only a local terminal can upgrade the daemon",
                     ));
@@ -211,13 +214,13 @@ impl Access {
                     .map(CallResult::serialized);
             }
             if let wire::DaemonCall::MachineRemove(args) = call {
-                require_person(caller).map_err(api::project_error)?;
+                require_person(caller).map_err(project_error)?;
                 return self
                     .network
                     .remove_machine(args)
                     .await
                     .map(CallResult::serialized)
-                    .map_err(api::project_error);
+                    .map_err(project_error);
             }
             let deadline = send.deadline.or_else(|| {
                 incoming
@@ -233,7 +236,7 @@ impl Access {
             };
             self.dispatch_api_call(caller, call, when_full, context)
                 .await
-                .map_err(api::project_error)
+                .map_err(project_error)
         })
     }
 
@@ -347,7 +350,7 @@ impl Access {
                     .network
                     .machine_roster(disclose)?
                     .into_iter()
-                    .map(|machine| api::project_machine(machine, disclose))
+                    .map(|machine| project_machine(machine, disclose))
                     .collect();
                 Ok(CallResult::Machines(wire::MachineListResult { machines }))
             }
@@ -451,7 +454,7 @@ impl Access {
                 wire::AgentTarget::Reference(reference)
                     if reference.machine_id == self.records.machine_id() =>
                 {
-                    api::agent_ref(reference)
+                    AgentRef::from(reference)
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
@@ -472,13 +475,13 @@ impl Access {
                 AgentAction::Type(_, deadline) => *deadline,
                 _ => None,
             };
-            api::effect_time_left(deadline)?;
+            effect_time_left(deadline)?;
             let name = sender_from(caller, self.records.caller_name(caller)).from_name;
             let result = self
                 .network
                 .forward(
                     &reference.machine_id,
-                    api::forward(caller, action.call(&reference), name),
+                    wire::ForwardParams::call(caller, action.call(&reference), name),
                     deadline.map(tokio::time::Instant::from_std),
                     None,
                 )
@@ -504,7 +507,7 @@ impl Access {
                 AgentAction::Remove => {
                     self.control.remove(&agent, caller).await?;
                     CallResult::serialized(wire::RemoveResult {
-                        reference: api::wire_ref(&reference),
+                        reference: (&reference).into(),
                         address,
                     })
                 }
@@ -530,7 +533,7 @@ impl Access {
                     )
                     .await?;
                     CallResult::Typed(wire::TypeResult {
-                        agent: label.map(api::wire_label),
+                        agent: label.map(wire::AgentLabel::from),
                     })
                 }
                 AgentAction::Rename(name) => {
@@ -559,47 +562,46 @@ impl Access {
         mut response: Value,
     ) -> Result<Value, ErrorBody> {
         if operation == wire::AgentScreen::NAME {
-            let mut screen: wire::ScreenText = decode_value(response)?;
-            if api::agent_ref(screen.reference.clone()) != *reference {
+            let mut screen: wire::ScreenText = from_json(response)?;
+            if AgentRef::from(screen.reference.clone()) != *reference {
                 return Err(ErrorBody::refused("The machine reported a different agent"));
             }
             screen.address = self.network.agent_address(reference)?;
-            return Ok(api::value_of(screen));
+            return Ok(to_json(screen));
         }
         if operation == wire::AgentRemove::NAME {
-            response["address"] = api::value_of(self.network.agent_address(reference)?);
+            response["address"] = to_json(self.network.agent_address(reference)?);
         }
         if matches!(
             operation,
             wire::AgentInspect::NAME | wire::AgentRename::NAME
         ) {
-            response["agent"]["address"] = api::value_of(self.network.agent_address(reference)?);
+            response["agent"]["address"] = to_json(self.network.agent_address(reference)?);
         }
         if operation == wire::AgentInspect::NAME && response["started_by"]["kind"] == "agent" {
-            let info: wire::AgentInfo = decode_value(response["agent"].clone())?;
+            let info: wire::AgentInfo = from_json(response["agent"].clone())?;
             if let Some(creator) = info.creator {
                 response["started_by"]["address"] =
-                    api::value_of(self.network.agent_address(&api::agent_ref(creator))?);
+                    to_json(self.network.agent_address(&creator.into())?);
             }
         }
         // LIFE-15: the stopping agent's address in this machine's view, as for its creator.
         if operation == wire::AgentInspect::NAME && response["stopped_by"]["kind"] == "agent" {
-            let info: wire::AgentInfo = decode_value(response["agent"].clone())?;
+            let info: wire::AgentInfo = from_json(response["agent"].clone())?;
             if let Some(stopper) = info
                 .state_detail
                 .and_then(|detail| detail.stopped_by)
                 .and_then(|stopper| stopper.agent_ref())
             {
-                response["stopped_by"]["address"] =
-                    api::value_of(self.network.agent_address(&stopper)?);
+                response["stopped_by"]["address"] = to_json(self.network.agent_address(&stopper)?);
             }
         }
         if operation == wire::AgentType::NAME
             && let Some(agent) = response.get_mut("agent").filter(|agent| !agent.is_null())
         {
-            let mut label: AgentLabel = decode_value(agent.take())?;
+            let mut label: AgentLabel = from_json(agent.take())?;
             self.project_agent_label(reference, &mut label)?;
-            *agent = api::value_of(api::wire_label(label));
+            *agent = to_json(wire::AgentLabel::from(label));
         }
         Ok(response)
     }
@@ -623,7 +625,7 @@ impl Access {
                 .as_ref()
                 .map(|creator| {
                     self.network
-                        .agent_address(&api::agent_ref(creator.clone()))
+                        .agent_address(&creator.clone().into())
                         .map(|address| AgentCreator::Agent { address })
                 })
                 .transpose()?,
@@ -732,7 +734,7 @@ impl Access {
         deadline: Option<Instant>,
     ) -> Result<(), ErrorBody> {
         facade_base::test_points::gate_for_test("before-type-input");
-        api::effect_time_left(deadline)?;
+        effect_time_left(deadline)?;
         let wait = match when_full {
             WhenFull::Refuse => InputWait::Refuse,
             WhenFull::Wait => cancel
@@ -768,7 +770,7 @@ impl Access {
         if forwarded {
             return Ok(None);
         }
-        let machine = api::single_machine(scope.take());
+        let machine = scope.take().and_then(wire::SingleMachineScope::machine);
         let id = self.network.machine_for(machine.as_deref())?;
         Ok(id.filter(|id| id != self.records.machine_id()))
     }
@@ -793,7 +795,7 @@ impl Access {
                 .call::<wire::CliList>(&id, caller, args, wait)
                 .await;
         }
-        Ok(api::value_of(
+        Ok(to_json(
             self.control
                 .list_clis(args.folder, args.env.unwrap_or_default())
                 .await?,
@@ -816,7 +818,7 @@ impl Access {
                 .await;
         }
         let locations = self.control.list_locations(args.folders).await?;
-        Ok(api::value_of(wire::LocationListResult { locations }))
+        Ok(to_json(wire::LocationListResult { locations }))
     }
 
     async fn status_request(
@@ -835,7 +837,7 @@ impl Access {
                 .call::<wire::DaemonStatus>(&id, caller, wire::StatusArgs::default(), None)
                 .await;
         }
-        Ok(api::value_of(wire::StatusResult {
+        Ok(to_json(wire::StatusResult {
             home: facade_base::paths::facade_home()
                 .map_err(ErrorBody::internal)?
                 .display()
@@ -860,7 +862,7 @@ impl Access {
                         if machine.state == facade_base::model::machine::MachineState::Online {
                             machine.status = MachineQueryStatus::Answered;
                         }
-                        api::machine_query(machine)
+                        wire::MachineQuery::from(machine)
                     })
                     .collect()
             } else {
@@ -869,7 +871,7 @@ impl Access {
                     .into_iter()
                     .filter(|machine| machine.state == wire::MachineState::Online)
                     .map(|machine| {
-                        api::machine_query(machine_query_result(
+                        wire::MachineQuery::from(machine_query_result(
                             machine,
                             MachineQueryStatus::Answered,
                         ))
@@ -907,7 +909,7 @@ impl Access {
                 } = match self.start_watch(&caller, watch, viewer, true).await {
                     Ok(watch) => watch,
                     Err(error) => {
-                        let _ = reply.send(TargetReply::Call(Err(api::project_error(error))));
+                        let _ = reply.send(TargetReply::Call(Err(project_error(error))));
                         return;
                     }
                 };
@@ -926,9 +928,10 @@ impl Access {
                             let change = match change {
                                 WatchChange::Change(value) => Ok(value),
                                 WatchChange::Ended(error) => Err(error),
-                                WatchChange::Disconnect => {
-                                    Err(api::error("unavailable", "The subscription fell behind"))
-                                }
+                                WatchChange::Disconnect => Err(api_v1::ErrorBody::failed(
+                                    "unavailable",
+                                    "The subscription fell behind",
+                                )),
                             };
                             let ended = change.is_err();
                             if send.send(change).await.is_err() || ended {
@@ -1004,7 +1007,7 @@ async fn read_screen_of(
         .as_ref()
         .map_or_else(facade_base::time::iso_now, |exit| exit.at.clone());
     Ok(wire::ScreenText {
-        reference: api::wire_ref(&info.reference()),
+        reference: (&info.reference()).into(),
         address,
         name: Some(info.name),
         process: info.process,

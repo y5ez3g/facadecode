@@ -10,14 +10,15 @@ use facade_base::api_v1::{
     daemon::{
         self as wire, AgentInfo, AgentMachineState, AgentSyncState, AgentsChange, AgentsSnapshot,
     },
+    from_json, to_json,
 };
 use facade_base::model::error::Reason;
 use facade_base::process::ProcessState;
 use tokio::task::AbortHandle;
 
+use crate::errors::{project_error, received_error};
 use crate::network::Network;
 use crate::network::machines::{identities, machine_address_part};
-use crate::records::api::{self, decode_value};
 
 #[derive(Default)]
 pub(super) struct RemoteAgents(BTreeMap<String, Source>);
@@ -149,7 +150,7 @@ impl Network {
                 let retry = match network.watch_remote_agents(&id, generation).await {
                     Ok(()) => true,
                     Err(error) => {
-                        let error = api::received_error(error);
+                        let error = received_error(error);
                         crate::records::log("warn", &error.message);
                         matches!(error.data.reason, Reason::Unavailable | Reason::Internal)
                     }
@@ -214,7 +215,7 @@ impl Network {
             },
             request: wire::ForwardRequest::Watch(wire::WatchParams {
                 topic: wire::AgentsTopic::NAME.to_string(),
-                args: api::value_of(api_v1::NoArgs {}),
+                args: to_json(api_v1::NoArgs {}),
             }),
             time_left_ms: None,
             from_name: None,
@@ -223,7 +224,7 @@ impl Network {
         let mut subscription = self.connections.watch(machine_id, watch, None).await?;
         facade_base::perf_mark!("c6.agents.snapshot", machine_id);
         let snapshot: AgentsSnapshot =
-            decode_value(std::mem::take(&mut subscription.snapshot)).map_err(api::project_error)?;
+            from_json(std::mem::take(&mut subscription.snapshot)).map_err(project_error)?;
         {
             let mut view = self.remote_agents.lock().unwrap();
             let Some(source) = view
@@ -249,7 +250,7 @@ impl Network {
             });
         }
         while let Some(change) = subscription.next().await {
-            let mut change: AgentsChange = decode_value(change?).map_err(api::project_error)?;
+            let mut change: AgentsChange = from_json(change?).map_err(project_error)?;
             let mut view = self.remote_agents.lock().unwrap();
             let Some(source) = view
                 .0

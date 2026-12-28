@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
+use facade_base::model::message::message_number;
 use facade_base::task::blocking_in_place;
 use facade_base::{
     model::agent::AgentRef,
@@ -44,7 +45,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::records::{
-    Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, Withdrawal, api, time_limits,
+    Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, Withdrawal, number_of,
+    time_limits,
 };
 
 pub(crate) use format::render_start_result;
@@ -237,7 +239,7 @@ impl Deliveries {
             owes,
             settled,
         };
-        open.insert(api::number(&delivery.message), delivery);
+        open.insert(number_of(&delivery.message), delivery);
         receiver
     }
 
@@ -282,7 +284,7 @@ impl Deliveries {
         if withdrawn {
             return Earlier::Withdrawn(message);
         }
-        match open.get(&api::number(&message)) {
+        match open.get(&number_of(&message)) {
             Some(delivery) => {
                 Earlier::Delivering(delivery.message.clone(), delivery.settled.subscribe())
             }
@@ -506,7 +508,7 @@ impl Messages {
 
     /// Message `id` as it stands, where it is kept.
     pub(super) fn message(&self, id: &str) -> Option<Message> {
-        let number = api::parse_number(id)?;
+        let number = message_number(id)?;
         let mut message = blocking_in_place(|| self.deliveries.table.message(number))
             .unwrap_or_else(|err| {
                 warn(&format!("{err:#}"));
@@ -534,6 +536,7 @@ mod tests {
 
     use super::*;
     use crate::records::{AgentRecord, Store};
+    use crate::request::Cancel;
     use crate::test_support::message;
     use facade_base::test_support::TestFolder;
     use facade_kernel::runtime::ledger::{Ledger, Outcome};
@@ -592,7 +595,7 @@ mod tests {
             .read_inbox(
                 owner,
                 selection,
-                api::Cancel::default(),
+                Cancel::default(),
                 |page, _: Option<()>| Ok(InboxSelection::ready(page.messages.len(), page.clone())),
             )
             .await
@@ -926,7 +929,7 @@ mod tests {
             .read_inbox(
                 "a2",
                 InboxRead::default(),
-                api::Cancel::default(),
+                Cancel::default(),
                 |page, _: Option<()>| {
                     assert_eq!(ids(page), ["m2", "m3"]);
                     Ok(super::InboxSelection::ready(1, page.messages[0].clone()))
@@ -1249,18 +1252,18 @@ mod tests {
             .insert_with_prompt(&record(to), &prompt, true, None)
             .unwrap();
         let owed = owed.expect("a prompt from an agent owes it a result");
-        let number_owed = api::parse_number(&owed.message_id).unwrap();
+        let number_owed = message_number(&owed.message_id).unwrap();
         let mut info = agent(to);
         info.machine_id.clone_from(&owed.machine_id);
         drop(post.deliver_prompt(
             kept.clone(),
             Some(OwedResult::new(
                 owed,
-                PromptWatch::new(api::number(&kept)),
+                PromptWatch::new(number_of(&kept)),
                 move || (info.clone(), 0),
             )),
         ));
-        (api::number(&kept), number_owed)
+        (number_of(&kept), number_owed)
     }
 
     /// A typed or read prompt uses no result number. A prompt failure settles and writes the

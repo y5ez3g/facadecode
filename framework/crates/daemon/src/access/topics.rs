@@ -8,6 +8,7 @@ use facade_base::api_v1::daemon::{AgentsChange, AgentsSnapshot};
 use facade_base::api_v1::{
     Size, Topic,
     daemon::{self as wire, Caller},
+    from_json, to_json,
 };
 use facade_base::model::agent::{AgentRef, AgentsUpdate, AttachmentInfo, AttachmentKind};
 use facade_base::model::error::{AgentRemoval, ErrorBody, Reason};
@@ -19,12 +20,12 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::access::Access;
 use crate::access::server::{ShellWatch, Watch, WatchChange};
+use crate::access::{Access, project_machine};
 use crate::control::check_size;
+use crate::errors::project_error;
 use crate::network::{AgentAddresses, OperationTarget, Reach, WatchRoute};
-use crate::records::api::decode_value;
-use crate::records::{AgentHandle, RemovalCause, api};
+use crate::records::{AgentHandle, RemovalCause};
 use facade_kernel::runtime::{ResizeError, Seat, View, Viewer, ViewerChange};
 
 const SCREEN_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -116,7 +117,7 @@ impl Access {
                 wire::AgentTarget::Reference(reference)
                     if reference.machine_id == self.records.machine_id() =>
                 {
-                    api::agent_ref(reference.clone())
+                    AgentRef::from(reference.clone())
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
@@ -213,7 +214,7 @@ impl Access {
                 {
                     self.end_viewer(viewer).await;
                     let _ = changes
-                        .send(WatchChange::Ended(api::project_error(error.clone())))
+                        .send(WatchChange::Ended(project_error(error.clone())))
                         .await;
                 }
                 result
@@ -327,7 +328,7 @@ impl Access {
             return Err((self.network).agent_refusal(agent, Reason::Ended, "has stopped."));
         }
         let snapshot = wire::ScreenSnapshot {
-            reference: api::wire_ref(&reference),
+            reference: (&reference).into(),
             address,
             name: Some(agent.info().name),
             size: Size {
@@ -345,7 +346,7 @@ impl Access {
             working: drawn.working,
             narrow_selector: drawn.narrow_selector,
         };
-        let snapshot = api::value_of(snapshot);
+        let snapshot = to_json(snapshot);
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
         let watch = Watch {
             snapshot,
@@ -367,7 +368,7 @@ impl Access {
                 while let Some(change) = feed.recv().await {
                     let update = screen_change(change);
                     let removed = update == wire::ScreenChange::Removed;
-                    if !send(&changes, api::value_of(update)).await || removed {
+                    if !send(&changes, to_json(update)).await || removed {
                         return;
                     }
                 }
@@ -399,8 +400,8 @@ impl Access {
             caller: caller.clone(),
             request: wire::ForwardRequest::Watch(wire::WatchParams {
                 topic: wire::AttachTopic::NAME.into(),
-                args: api::value_of(wire::AttachArgs {
-                    target: wire::AgentTarget::Reference(api::wire_ref(&reference)),
+                args: to_json(wire::AttachArgs {
+                    target: wire::AgentTarget::Reference((&reference).into()),
                     size: args.size,
                     viewer: args.viewer,
                     keep_scrollback: args.keep_scrollback,
@@ -443,7 +444,7 @@ impl Access {
         };
         let mut subscription = subscription?;
         let mut snapshot: wire::ScreenSnapshot =
-            decode_value(std::mem::take(&mut subscription.snapshot))?;
+            from_json(std::mem::take(&mut subscription.snapshot))?;
         if snapshot.reference.machine_id != reference.machine_id
             || snapshot.reference.agent_id != reference.agent_id
         {
@@ -455,7 +456,7 @@ impl Access {
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);
         let ended = snapshot.process == Some(ProcessState::Ended) || snapshot.exit.is_some();
         let watch = Watch {
-            snapshot: api::value_of(snapshot),
+            snapshot: to_json(snapshot),
             changes: sent,
         };
         if ended {
@@ -493,9 +494,7 @@ impl Access {
                         }
                         Err(error) => {
                             let error = access.network.remote_error(&reference.machine_id, error);
-                            let _ = changes
-                                .send(WatchChange::Ended(api::project_error(error)))
-                                .await;
+                            let _ = changes.send(WatchChange::Ended(project_error(error))).await;
                             return;
                         }
                     }
@@ -564,12 +563,12 @@ impl Access {
                             }
                             Err(RecvError::Closed) => return,
                         };
-                        if !send(&changes, api::value_of(update)).await { return; }
+                        if !send(&changes, to_json(update)).await { return; }
                     }
                     update = watch_update(&mut remote) => {
                         match update {
                             Ok(update) => {
-                                if !send(&changes, api::value_of(update)).await { return; }
+                                if !send(&changes, to_json(update)).await { return; }
                             }
                             Err(_) => {
                                 let _ = changes.send(WatchChange::Disconnect).await;
@@ -593,7 +592,7 @@ impl Access {
                         };
                         for agent in agents {
                             if listed.contains(&agent.reference.agent_id) && !send(&changes,
-                                api::value_of(AgentsChange::Updated { agent: Box::new(agent) }),
+                                to_json(AgentsChange::Updated { agent: Box::new(agent) }),
                             ).await { return; }
                         }
                     }
@@ -602,7 +601,7 @@ impl Access {
             }
         });
         Ok(Watch {
-            snapshot: api::value_of(snapshot),
+            snapshot: to_json(snapshot),
             changes: sent,
         })
     }
@@ -657,7 +656,7 @@ impl Access {
                     if known.get(id) != Some(machine)
                         && !send(
                             &changes,
-                            json!({ "kind": "updated", "machine": api::project_machine(machine.clone(), disclose_ssh) }),
+                            json!({ "kind": "updated", "machine": project_machine(machine.clone(), disclose_ssh) }),
                         )
                         .await
                     {
@@ -673,10 +672,10 @@ impl Access {
             }
         });
         Ok(Watch {
-            snapshot: api::value_of(
+            snapshot: to_json(
                 snapshot
                     .into_iter()
-                    .map(|machine| api::project_machine(machine, disclose_ssh))
+                    .map(|machine| project_machine(machine, disclose_ssh))
                     .collect::<Vec<_>>(),
             ),
             changes: sent,

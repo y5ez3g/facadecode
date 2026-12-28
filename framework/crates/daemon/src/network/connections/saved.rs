@@ -132,7 +132,7 @@ impl Connections {
         };
         ready
             .await
-            .map_err(|error| wire::error("internal", error.to_string()))??;
+            .map_err(|error| ErrorBody::failed("internal", error.to_string()))??;
         Ok(())
     }
 
@@ -205,7 +205,7 @@ impl Connections {
         };
         saved.stop.send_replace(true);
         for (_, waiter) in saved.waiters {
-            waiter.complete(Err(wire::error(
+            waiter.complete(Err(ErrorBody::failed(
                 "cancelled",
                 "The saved connection was removed.",
             )));
@@ -279,7 +279,7 @@ impl Connections {
                     Ok(()) if diagnostics.exit_code() == Some(255) => {
                         Some(FailedAttempt::from_ssh(
                             diagnostics,
-                            wire::error("unavailable", "The SSH connection failed."),
+                            ErrorBody::failed("unavailable", "The SSH connection failed."),
                             false,
                         ))
                     }
@@ -427,7 +427,7 @@ impl Saved {
     ) -> bool {
         // An install that ran and still left an older build did not upgrade it.
         let installed = (self.connecting && self.installing).then(|| {
-            FailedAttempt::from(wire::error(
+            FailedAttempt::from(ErrorBody::failed(
                 "unavailable",
                 format!(
                     "Facade Framework on {} still runs build {} after its upgrade.",

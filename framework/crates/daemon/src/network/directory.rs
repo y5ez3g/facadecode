@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::address::{AgentAddress, AgentKey, parse_agent_address};
 use facade_base::api_v1::daemon::Caller;
-use facade_base::api_v1::{self, Operation, daemon as wire};
+use facade_base::api_v1::{self, Operation, daemon as wire, from_json};
 use facade_base::model::agent::{
     AgentKind, AgentLabel, AgentState, CreatorKind, ManagedAgent, ManagedAgentState,
 };
@@ -24,6 +24,7 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+use crate::errors::received_error;
 use crate::network::Network;
 use crate::network::connections::QueryRoute;
 use crate::network::lookup::{self, LookupCandidate, OperationTarget, Reach};
@@ -34,8 +35,7 @@ use crate::network::machines::{
 use crate::network::session::{
     CallProgress, RequestFailure, START_RECEIPT_WAIT, Subscription, WatchObserver,
 };
-use crate::records::api::decode_value;
-use crate::records::{AgentHandle, CreationSource, LaunchDetails, api};
+use crate::records::{AgentHandle, CreationSource, LaunchDetails};
 
 /// How long a query waits for what an awake machine answers: its agent records and session labels,
 /// and a person's listing of its CLIs. Waking a machine has no such limit. A remote login
@@ -137,7 +137,7 @@ impl Network {
         operation: OperationTarget,
     ) -> Result<AgentRef, ErrorBody> {
         let input = match target {
-            wire::AgentTarget::Reference(reference) => return Ok(api::agent_ref(reference)),
+            wire::AgentTarget::Reference(reference) => return Ok(reference.into()),
             wire::AgentTarget::Selector(agent) => agent,
         };
         let parsed = parse_agent_address(&input)
@@ -323,7 +323,7 @@ impl Network {
             let caller = caller.clone();
             jobs.spawn(async move {
                 let result = connections.open_route(&id, &caller, start).await;
-                (id, result.map_err(api::received_error))
+                (id, result.map_err(received_error))
             });
         }
         let mut probes = BTreeMap::new();
@@ -440,8 +440,11 @@ impl Network {
                 let connections = self.connections.clone();
                 let id = result.machine_id.clone();
                 let args = wire::InternalAgentRecordsArgs { active };
-                let request =
-                    api::forward(caller, api::call::<wire::InternalAgentRecords>(args), None);
+                let request = wire::ForwardParams::call(
+                    caller,
+                    api_v1::CallParams::of::<wire::InternalAgentRecords>(args),
+                    None,
+                );
                 jobs.spawn(async move {
                     let result = connections
                         .call_with_receipt(&id, request, Some(deadline))
@@ -461,7 +464,7 @@ impl Network {
                     Err(error) => row.error = Some(error.message),
                 },
                 Err(error) if strict => {
-                    return Err(self.machine_failure(&id, api::received_error(error.into())));
+                    return Err(self.machine_failure(&id, received_error(error.into())));
                 }
                 Err(error) => {
                     row.status = match &error {
@@ -550,7 +553,7 @@ impl Network {
         args: O::Args,
         time_left: Option<Duration>,
     ) -> Result<Value, ErrorBody> {
-        let request = api::forward(caller, api::call::<O>(args), None);
+        let request = wire::ForwardParams::call(caller, api_v1::CallParams::of::<O>(args), None);
         let deadline = time_left.map(|left| Instant::now() + left);
         self.forward(target, request, deadline, None).await
     }
@@ -603,7 +606,7 @@ impl Network {
                 .await?;
             let request = wire::ForwardParams {
                 time_left_ms: Some(0),
-                ..api::forward(caller, call, None)
+                ..wire::ForwardParams::call(caller, call, None)
             };
             self.forward(target, request, Some(deadline), None).await
         };
@@ -764,7 +767,7 @@ impl Network {
                 CreationSource::VsCode => CreatorKind::VsCode,
             });
         wire::AgentInfo {
-            reference: api::wire_ref(&info.reference()),
+            reference: (&info.reference()).into(),
             address,
             kind,
             state,
@@ -844,7 +847,7 @@ impl Network {
     /// Converts addresses in `error` to their local forms. Uses `machine_id` to identify the
     /// affected machine if it was unreachable or SSH required user input.
     pub(crate) fn remote_error(&self, machine_id: &str, error: api_v1::ErrorBody) -> ErrorBody {
-        let error = self.project_remote_error(api::received_error(error));
+        let error = self.project_remote_error(received_error(error));
         if error.data.unavailable.is_some() || error.data.ssh_interaction.is_some() {
             self.machine_failure(machine_id, error)
         } else {
@@ -907,7 +910,7 @@ fn agent_list_result(queried: QueriedAgents) -> wire::AgentListResult {
     wire::AgentListResult {
         agents,
         machines: (queried.machines.into_iter())
-            .map(api::machine_query)
+            .map(wire::MachineQuery::from)
             .collect(),
     }
 }
@@ -1028,7 +1031,7 @@ fn observe_agent_reply(
     received_at: SystemTime,
 ) -> Result<Vec<wire::AgentLookupCandidate>, ErrorBody> {
     row.last_seen = Some(facade_base::time::iso_time(received_at));
-    let records = decode_value(value);
+    let records = from_json(value);
     row.status = if records.is_ok() {
         MachineQueryStatus::Answered
     } else {
@@ -1097,6 +1100,7 @@ mod tests {
 
     use serde_json::json;
 
+    use crate::errors::project_error;
     use crate::test_support::{MACHINE, control_of, holder_with_records};
     use facade_base::test_support::TestFolder;
 
@@ -1399,7 +1403,7 @@ mod tests {
             ),
         };
         let not_found = lookup::no_agent("mix-eu");
-        let wire = api::project_error(name_unsearched(not_found, "mix-eu", &[newer]));
+        let wire = project_error(name_unsearched(not_found, "mix-eu", &[newer]));
         assert_eq!(wire.data.reason, "not_found");
         let machines = &wire.data.details.as_ref().expect("details")["machines"];
         assert_eq!(machines[0]["name"], "ssh-eu");

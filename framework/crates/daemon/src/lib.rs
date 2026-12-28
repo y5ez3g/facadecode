@@ -4,9 +4,10 @@
 //! and screen logs before it accepts clients (`control/runs.rs`), and exits after 30 idle seconds
 //! (`records/lifecycle/`).
 //!
-//! Builds `records`, `network`, `bus`, `control` and `access` in that order. Each module depends
-//! only on earlier modules in the list. The daemon then recovers the Facade home, schedules hourly
-//! cleanup and starts serving clients.
+//! Builds `records`, `network`, `bus`, `control` and `access` in that order. Within this list,
+//! each module can depend only on those that precede it. All five can also use `request` and
+//! `errors`, which have no dependencies within the daemon. The daemon then recovers the Facade
+//! home, schedules hourly cleanup and starts serving clients.
 
 #![warn(missing_docs, unreachable_pub)]
 #![expect(
@@ -17,8 +18,10 @@
 mod access;
 mod bus;
 mod control;
+mod errors;
 mod network;
 mod records;
+mod request;
 #[cfg(test)]
 mod test_support;
 

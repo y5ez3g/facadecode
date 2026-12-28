@@ -61,7 +61,7 @@ impl From<ErrorBody> for FailedAttempt {
 impl FailedAttempt {
     pub(super) fn sleeping() -> Self {
         Self {
-            error: wire::error("unavailable", "The machine is sleeping."),
+            error: ErrorBody::failed("unavailable", "The machine is sleeping."),
             sleeping: true,
             cause: None,
             interaction: None,
@@ -88,7 +88,7 @@ impl FailedAttempt {
         let mut interaction = None;
         if let Some(cause) = diagnostics.interaction_cause() {
             let message = cause.message();
-            error = wire::error("ssh_interaction_required", message);
+            error = ErrorBody::failed("ssh_interaction_required", message);
             // NET-14, SEC-13. Name the repair command without copying saved option values.
             interaction = Some(SshInteraction {
                 message: message.into(),
@@ -358,7 +358,7 @@ impl Pipes {
             BootstrapAction::NeedsInstall => {
                 // Only a start or resume over a direct connection installs, so this holds for a
                 // query here, an operation, and any request a machine on the way forwards.
-                let mut error = wire::error("not_found", missing_installation(machine));
+                let mut error = ErrorBody::failed("not_found", missing_installation(machine));
                 wire::detail(
                     &mut error,
                     "unreached",
@@ -367,7 +367,7 @@ impl Pipes {
                 return Err(error.into());
             }
             BootstrapAction::UpgradeLocal => {
-                return Err(wire::error(
+                return Err(ErrorBody::failed(
                     "unavailable",
                     format!(
                         "Facade Framework on {machine} is newer than local build {build}. {UPGRADE_LOCAL}",
@@ -435,7 +435,7 @@ impl Pipes {
             } else {
                 "unavailable"
             };
-            wire::error(reason, format!("Could not start SSH: {error}"))
+            ErrorBody::failed(reason, format!("Could not start SSH: {error}"))
         })?;
         if early.is_some() {
             facade_base::perf_mark!("c6.bootstrap.sent", machine);
@@ -475,8 +475,12 @@ impl Pipes {
         })
         .await;
         let timed_out = setup.is_err();
-        let setup =
-            setup.unwrap_or_else(|_| Err(wire::error("unavailable", SshCause::Timeout.message())));
+        let setup = setup.unwrap_or_else(|_| {
+            Err(ErrorBody::failed(
+                "unavailable",
+                SshCause::Timeout.message(),
+            ))
+        });
         match setup {
             Ok(report) => Ok((pipes, report)),
             Err(error) => {
@@ -601,7 +605,7 @@ impl Pipes {
         system: RemoteSystem,
     ) -> Result<(String, RemoteProbe), ErrorBody> {
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
-            wire::error(
+            ErrorBody::failed(
                 "unavailable",
                 "SSH closed before reporting the remote Facade Framework data folder.",
             )
@@ -609,7 +613,7 @@ impl Pipes {
         let home = parse_remote_home(system, &line)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
-            wire::error(
+            ErrorBody::failed(
                 "unavailable",
                 "SSH closed before reporting the remote Facade Framework version.",
             )
@@ -639,7 +643,7 @@ impl Pipes {
             Some(_) => Err(ErrorBody::invalid_argument(
                 "The remote Facade Framework startup did not report that it was ready.",
             )),
-            None => Err(wire::error(
+            None => Err(ErrorBody::failed(
                 "unavailable",
                 "SSH closed before Facade Framework was ready on the remote machine.",
             )),
@@ -667,7 +671,7 @@ async fn find_login_line<T>(
             return Ok(value);
         }
     }
-    Err(wire::error("unavailable", closed))
+    Err(ErrorBody::failed("unavailable", closed))
 }
 
 async fn read_control(read: &mut BufReader<ChildStdout>) -> Result<Option<Vec<u8>>, ErrorBody> {
@@ -765,7 +769,7 @@ impl Diagnostics {
 mod tests {
     use std::process::ExitStatus;
 
-    use super::{Diagnostics, FailedAttempt, wire};
+    use super::{Diagnostics, ErrorBody, FailedAttempt};
 
     fn exit_255() -> ExitStatus {
         #[cfg(unix)]
@@ -790,7 +794,7 @@ mod tests {
         assert!(diagnostics.login_failed());
         let mut failure = FailedAttempt::from_ssh(
             diagnostics,
-            wire::error("unavailable", "SSH failed."),
+            ErrorBody::failed("unavailable", "SSH failed."),
             false,
         );
         failure.record_saved_login_failure(false, false);
@@ -813,12 +817,15 @@ mod tests {
     /// NET-15, SEC-13. A login timeout identifies the saved address only to the local person.
     #[test]
     fn a_saved_login_timeout_names_the_machine_and_address_for_the_person() {
-        let mut failure = FailedAttempt::from(wire::error("unavailable", "SSH failed."));
+        let mut failure = FailedAttempt::from(ErrorBody::failed("unavailable", "SSH failed."));
         failure.record_saved_login_failure(false, true);
         failure.describe_saved_login("lab-peer", "ssh://user@192.0.2.7");
 
         let cause = "The SSH connection timed out.";
-        assert_eq!(failure.for_caller(false), wire::error("unavailable", cause));
+        assert_eq!(
+            failure.for_caller(false),
+            ErrorBody::failed("unavailable", cause)
+        );
         assert_eq!(failure.ssh_error().as_deref(), Some(cause));
         let diagnostic = "Could not connect to lab-peer at user@192.0.2.7: the SSH login did not respond within 10 seconds. \
                           If its address changed, run 'facade machine add' again with the new address.";
@@ -943,7 +950,7 @@ mod tests {
             let diagnostics = Diagnostics::new(Some(exit_255()), stderr);
             let mut failure = FailedAttempt::from_ssh(
                 diagnostics,
-                wire::error("unavailable", "SSH failed."),
+                ErrorBody::failed("unavailable", "SSH failed."),
                 false,
             );
             failure.record_saved_login_failure(recognized, timed_out);
@@ -966,7 +973,7 @@ mod tests {
     #[test]
     fn a_bootstrap_format_failure_keeps_its_facade_reason() {
         let diagnostics = Diagnostics::new(Some(exit_255()), "A note from /test/private-config-7");
-        let error = wire::error(
+        let error = ErrorBody::failed(
             "invalid_argument",
             "The remote Facade Framework startup did not report that it was ready.",
         );

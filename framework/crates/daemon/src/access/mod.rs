@@ -24,9 +24,10 @@ use crate::access::server::{
 use crate::access::topics::ViewerBinding;
 use crate::bus::Bus;
 use crate::control::Control;
+use crate::errors::project_error;
 use crate::network::{MachineStream, Network};
-use crate::records::api::{self, Cancel};
 use crate::records::{Records, Work, WorkGuard};
+use crate::request::Cancel;
 
 /// The daemon's interface for local clients, MCP relays and other machines.
 pub(crate) struct Access {
@@ -96,7 +97,7 @@ impl Service for Access {
         args: wire::MachineConnectArgs,
     ) -> Result<(wire::MachineConnectResult, Self::Machine), api_v1::ErrorBody> {
         if client.kind != wire::ClientKind::Terminal {
-            return Err(api::error(
+            return Err(api_v1::ErrorBody::failed(
                 "refused",
                 "Only a terminal client can open an SSH connection",
             ));
@@ -147,7 +148,7 @@ impl Service for Access {
         cancel: Cancel,
         status: CallStatus,
     ) -> Result<Value, api_v1::ErrorBody> {
-        let caller = self.local_caller(client).map_err(api::project_error)?;
+        let caller = self.local_caller(client).map_err(project_error)?;
         self.run_api_call(&caller, call, when_full, cancel, None, status)
             .await
     }
@@ -158,10 +159,10 @@ impl Service for Access {
         watch: wire::DaemonWatch,
         viewer: u64,
     ) -> Result<Watch, api_v1::ErrorBody> {
-        let caller = self.local_caller(client).map_err(api::project_error)?;
+        let caller = self.local_caller(client).map_err(project_error)?;
         self.start_watch(&caller, watch, viewer, false)
             .await
-            .map_err(api::project_error)
+            .map_err(project_error)
     }
 
     async fn watch_shell(
@@ -170,10 +171,10 @@ impl Service for Access {
         args: wire::AttachArgs,
         viewer: u64,
     ) -> Result<ShellWatch, api_v1::ErrorBody> {
-        let caller = self.local_caller(client).map_err(api::project_error)?;
+        let caller = self.local_caller(client).map_err(project_error)?;
         self.start_shell_watch(&caller, args, viewer)
             .await
-            .map_err(api::project_error)
+            .map_err(project_error)
     }
 
     async fn unwatch(self: &Arc<Self>, _client: &Client, _topic: &str, viewer: u64) {
@@ -188,15 +189,15 @@ impl Service for Access {
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), api_v1::ErrorBody> {
         let Some(_active) = self.records.lifecycle().begin(Work::Call) else {
-            return Err(api::error(
+            return Err(api_v1::ErrorBody::failed(
                 "unavailable",
                 "Facade Framework is shutting down",
             ));
         };
-        let caller = self.local_caller(client).map_err(api::project_error)?;
+        let caller = self.local_caller(client).map_err(project_error)?;
         self.resize_active_viewer(&caller, viewer, size, colors)
             .await
-            .map_err(api::project_error)
+            .map_err(project_error)
     }
 
     async fn relay(
@@ -206,7 +207,7 @@ impl Service for Access {
     ) -> Result<RelayHandshake, api_v1::ErrorBody> {
         self.accept_relay(params, peer_pid)
             .await
-            .map_err(api::project_error)
+            .map_err(project_error)
     }
 
     fn closing(&self) -> watch::Receiver<Option<String>> {
@@ -224,4 +225,14 @@ impl Service for Access {
     fn relay_run_ended(&self, work: &mut WorkGuard) {
         work.relay_run_ended();
     }
+}
+
+fn project_machine(mut machine: wire::MachineInfo, disclose_ssh: bool) -> wire::MachineInfo {
+    if !disclose_ssh {
+        for connection in &mut machine.connections {
+            connection.transport = None;
+            connection.ssh_interaction = None;
+        }
+    }
+    machine
 }

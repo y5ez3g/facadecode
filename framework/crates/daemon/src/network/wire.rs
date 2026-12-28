@@ -8,7 +8,7 @@ use facade_base::api_v1::daemon::{
     HelloParams, MachineHelloParams, methods,
 };
 use facade_base::api_v1::{
-    ApiVersion, ApiVersions, EmptyResult, ErrorBody, ErrorData, MAX_LINE_BYTES, MachineMessage,
+    ApiVersion, ApiVersions, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage,
     MalformedRequest, Operation, Request, Response, ResponseBody, Topic, decode_arguments,
     encode_line, parse_request, read_machine_message,
 };
@@ -160,22 +160,11 @@ impl<R: AsyncBufRead + Unpin> Reader<R> {
             .await
             .map_err(|malformed| malformed.error)?
             .ok_or_else(|| {
-                error(
+                ErrorBody::failed(
                     "unavailable",
                     "The machine session closed during its handshake.",
                 )
             })
-    }
-}
-
-pub(super) fn error(reason: &str, message: impl Into<String>) -> ErrorBody {
-    ErrorBody {
-        code: -32000,
-        message: message.into(),
-        data: ErrorData {
-            reason: reason.to_owned(),
-            details: None,
-        },
     }
 }
 
@@ -188,7 +177,7 @@ pub(super) fn detail(error: &mut ErrorBody, name: &str, value: Value) {
 }
 
 pub(super) fn io_error(error: io::Error) -> ErrorBody {
-    self::error(
+    ErrorBody::failed(
         "unavailable",
         format!("Machine session I/O failed: {error}"),
     )
@@ -200,7 +189,7 @@ pub(super) fn unavailable(
     detail: &str,
 ) -> ErrorBody {
     let message = unavailable_message(&machine, execution, detail);
-    let mut error = error("unavailable", message);
+    let mut error = ErrorBody::failed("unavailable", message);
     error.data.details = Some(serde_json::Map::from_iter([
         ("execution".to_owned(), json!(execution)),
         ("machine".to_owned(), json!(machine)),
@@ -403,7 +392,12 @@ pub(super) async fn in_time<T>(
 ) -> Result<T, ErrorBody> {
     tokio::time::timeout(INTRODUCTION_TIMEOUT, work)
         .await
-        .unwrap_or_else(|_| Err(error("unavailable", "The machine handshake timed out.")))
+        .unwrap_or_else(|_| {
+            Err(ErrorBody::failed(
+                "unavailable",
+                "The machine handshake timed out.",
+            ))
+        })
 }
 
 fn unexpected_response() -> ErrorBody {

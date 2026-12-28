@@ -24,8 +24,8 @@ use serde_json::Value;
 use tokio::io::BufReader;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::records::api::{self, Cancel};
 use crate::records::{RelayLink, log};
+use crate::request::Cancel;
 
 pub(super) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 
@@ -147,7 +147,7 @@ pub(super) trait Service: Send + Sync + 'static {
         _viewer: u64,
     ) -> impl Future<Output = Result<ShellWatch, ErrorBody>> + Send {
         async {
-            Err(api::error(
+            Err(ErrorBody::failed(
                 "unsupported",
                 "This daemon does not support dedicated Shell Attach",
             ))
@@ -396,7 +396,7 @@ mod tests {
         }
 
         fn draining(&self) -> Option<ErrorBody> {
-            let refused = api::error("upgrading", "a newer Facade is taking over");
+            let refused = ErrorBody::failed("upgrading", "a newer Facade is taking over");
             self.draining.lock().unwrap().then_some(refused)
         }
 

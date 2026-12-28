@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use facade_base::api_v1::daemon as wire;
+use facade_base::api_v1::{daemon as wire, from_json};
 use facade_base::model::agent::{AgentRef, ManagedAgent};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::{agent::AgentKind, machine::CliListResult};
@@ -30,9 +30,10 @@ use crate::access::mcp::{
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
 use crate::bus::{InboxRead, InboxSelection, render_start_result};
 use crate::control::{GuestJoin, RelayProcess};
+use crate::errors::project_error;
 use crate::network::agent_caller;
-use crate::records::api::Cancel;
-use crate::records::{AgentHandle, RelayLink, api, log};
+use crate::records::{AgentHandle, RelayLink, log};
+use crate::request::Cancel;
 use facade_kernel::runtime::{RunId, RunIdentity};
 
 struct RelayEvidence {
@@ -305,11 +306,11 @@ impl Access {
                         if let Some(error) = access.records.lifecycle().draining() {
                             return Err(error);
                         }
-                        let actor = attached_actor(&evidence.actor, reference)
-                            .map_err(api::project_error)?;
+                        let actor =
+                            attached_actor(&evidence.actor, reference).map_err(project_error)?;
                         let CurrentActor { handle, info } = actor
                             .current(&access, &evidence.process)
-                            .map_err(api::project_error)?;
+                            .map_err(project_error)?;
                         let caller = agent_caller(&info);
                         drop(info);
                         let calling = access.call_with_result(
@@ -524,7 +525,7 @@ impl Access {
                                 ),
                             )
                             .await?;
-                        api::decode_value::<CliListResult>(value)
+                        from_json::<CliListResult>(value)
                     }
                 };
                 let result = match tokio::time::timeout_at(deadline, lookup).await {

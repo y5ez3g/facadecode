@@ -16,7 +16,8 @@ use facade_base::process::{ProcessExit, ProcessState};
 use facade_kernel::runtime::{Agent, Incident, Refusal, RunId, Status, ToolsConnection};
 use tokio::sync::{broadcast, watch};
 
-use crate::records::{Records, api};
+use crate::records::Records;
+use crate::records::store::agent_number;
 
 /// The queued agent changes allowed before a client must get a complete list instead.
 pub(crate) const MAX_QUEUED_AGENT_CHANGES: usize = 1024;
@@ -421,7 +422,7 @@ impl Records {
     /// The listed agents, in number order.
     pub(crate) fn agents(&self) -> Vec<AgentHandle> {
         let mut agents: Vec<AgentHandle> = self.agents.lock().unwrap().values().cloned().collect();
-        agents.sort_by_key(|agent| api::agent_number(agent.id()));
+        agents.sort_by_key(|agent| agent_number(agent.id()));
         agents
     }
 

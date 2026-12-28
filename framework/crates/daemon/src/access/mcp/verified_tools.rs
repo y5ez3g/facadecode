@@ -8,7 +8,7 @@ use facade_base::api_v1::daemon::{
     ScreenArgs, SingleMachineScope, StartArgs, StopAcceptance, StopAcceptedItem, StopArgs,
     StopSelection, TerminalInput,
 };
-use facade_base::api_v1::{NoArgs, Size};
+use facade_base::api_v1::{NoArgs, Size, from_json};
 use facade_base::model::agent::{AgentKind, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineIdentity;
@@ -29,8 +29,7 @@ use crate::access::mcp::{
 use crate::bus::{InboxRead, SendTurn, read_before_deadline};
 use crate::control::launch_environment;
 use crate::network::not_one_machine;
-use crate::records::api;
-use crate::records::api::decode_value;
+use crate::request::Cancel;
 
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -316,7 +315,7 @@ async fn stop(
     actor: &ActorIdentity,
     arguments: &Map<String, Value>,
     deadline: Instant,
-    cancel: api::Cancel,
+    cancel: Cancel,
 ) -> Value {
     let agent = text(arguments, "agent");
     let selection = StopSelection::Targets {
@@ -421,7 +420,7 @@ async fn read(
     if cancel.is_requested() {
         return ToolReply::Cancelled;
     }
-    let args: ReadMessagesArgs = match decode_value(Value::Object(arguments)) {
+    let args: ReadMessagesArgs = match from_json(Value::Object(arguments)) {
         Ok(args) => args,
         Err(error) => return envelope::refusal(&error).into(),
     };

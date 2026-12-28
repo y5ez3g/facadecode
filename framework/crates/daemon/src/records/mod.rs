@@ -1,7 +1,6 @@
 //! Manages the store and local agent list. Tracks work that keeps the daemon running.
 
 mod agents;
-pub(crate) mod api;
 mod catalog;
 mod lifecycle;
 mod store;
@@ -11,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use facade_base::model::agent::AgentsUpdate;
+use facade_base::model::error::ErrorBody;
 use tokio::sync::broadcast;
 
 pub(crate) use agents::{
@@ -28,6 +28,7 @@ pub(crate) use store::{
     InitialLaunch, Kept, KeptMessage, LaunchDetails, MachineObservation, MessageTable,
     NativeRelayBinding, NativeRelayTable, RelayRunRecord, RemovalCause, RequestId, SavedConnection,
     SavedReader, SavedSsh, SendRoute, SendRouteBinding, Settlement, StartKey, Store, Withdrawal,
+    number_of,
 };
 
 pub use store::saved;
@@ -73,4 +74,14 @@ impl Records {
     pub(crate) fn lifecycle(&self) -> &Arc<Lifecycle> {
         &self.lifecycle
     }
+}
+
+/// Runs blocking work on a blocking worker; a failure is an internal error.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, ErrorBody> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(ErrorBody::internal)?
+        .map_err(ErrorBody::internal)
 }

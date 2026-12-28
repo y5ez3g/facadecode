@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use facade_base::address::{AgentAddress, AgentKey, parse_agent_address};
 use facade_base::api_v1::{
-    NoArgs, Size,
+    CallParams, NoArgs, Size,
     daemon::{self as wire, Caller},
+    from_json,
 };
 use facade_base::files::check_folder;
 use facade_base::model::agent::{HowEnded, ManagedAgent, is_session_id};
@@ -36,8 +37,7 @@ use crate::network::{
     lookup_matches, machine_query_failure, machine_query_result, project_machine_query,
     require_person, sender_from,
 };
-use crate::records::api::decode_value;
-use crate::records::{AgentHandle, Work, api, catalog, cli_if_valid};
+use crate::records::{AgentHandle, Work, blocking, catalog, cli_if_valid};
 
 #[derive(Default)]
 struct ResumeFilter {
@@ -86,7 +86,7 @@ impl ResumeCandidate {
     /// none.
     fn received(mut listed: wire::ResumeCandidate) -> Result<Self, ErrorBody> {
         let address = match listed.target {
-            wire::ResumeTarget::Agent { reference } => api::agent_ref(reference).exact_address(),
+            wire::ResumeTarget::Agent { reference } => AgentRef::from(reference).exact_address(),
             wire::ResumeTarget::Session { cli, session, .. } => format!("{cli}:{session}"),
             wire::ResumeTarget::Selector { .. } => {
                 return Err(ErrorBody::invalid_argument(
@@ -110,7 +110,7 @@ impl ResumeCandidate {
 }
 
 fn received_candidates(value: serde_json::Value) -> Result<Vec<ResumeCandidate>, ErrorBody> {
-    decode_value::<Vec<wire::ResumeCandidate>>(value)?
+    from_json::<Vec<wire::ResumeCandidate>>(value)?
         .into_iter()
         .map(ResumeCandidate::received)
         .collect()
@@ -179,7 +179,7 @@ impl Control {
                     .collect();
                 (items, machines)
             } else {
-                let reply: ResumeListReply = decode_value(
+                let reply: ResumeListReply = from_json(
                     self.network
                         .call::<wire::AgentResumeList>(
                             id,
@@ -209,7 +209,7 @@ impl Control {
             }
             return Ok(wire::ResumeListResult {
                 items: items.into_iter().map(|item| item.listed).collect(),
-                machines: machines.into_iter().map(api::machine_query).collect(),
+                machines: machines.into_iter().map(wire::MachineQuery::from).collect(),
             });
         }
 
@@ -287,7 +287,7 @@ impl Control {
         machines.sort_by(|a, b| a.machine_id.cmp(&b.machine_id));
         Ok(wire::ResumeListResult {
             items: local.into_iter().map(|item| item.listed).collect(),
-            machines: machines.into_iter().map(api::machine_query).collect(),
+            machines: machines.into_iter().map(wire::MachineQuery::from).collect(),
         })
     }
 
@@ -518,7 +518,7 @@ impl Control {
             } => (
                 ResumeSelector {
                     reference: selector,
-                    machine: api::single_machine(scope),
+                    machine: scope.and_then(wire::SingleMachineScope::machine),
                     folder,
                 },
                 None,
@@ -760,7 +760,7 @@ impl Control {
         };
         if agent.machine_id != self.records.machine_id() {
             let target = wire::ResumeTarget::Agent {
-                reference: api::wire_ref(&agent),
+                reference: (&agent).into(),
             };
             return self
                 .forward_resume(
@@ -857,7 +857,7 @@ impl Control {
         }
         let Some((cli, session)) = session_selector(input, &agent) else {
             return agent.map(|agent| wire::ResumeTarget::Agent {
-                reference: api::wire_ref(&agent),
+                reference: (&agent).into(),
             });
         };
         if let (Some(cli), Some(folder)) = (cli, selector.folder.as_ref())
@@ -872,7 +872,7 @@ impl Control {
                 folder: folder.clone(),
             });
         }
-        let reply: ResumeListReply = decode_value(
+        let reply: ResumeListReply = from_json(
             self.network
                 .call::<wire::AgentResumeList>(
                     id,
@@ -924,7 +924,7 @@ impl Control {
         }
         agent
             .map(|agent| wire::ResumeTarget::Agent {
-                reference: api::wire_ref(&agent),
+                reference: (&agent).into(),
             })
             .map_err(|error| {
                 if error.data.reason == Reason::NotFound {
@@ -955,7 +955,8 @@ impl Control {
             _ => None,
         };
         let args = wire::ResumeArgs { target, size, env };
-        let request = api::forward(caller, api::call::<wire::AgentResume>(args), None);
+        let request =
+            wire::ForwardParams::call(caller, CallParams::of::<wire::AgentResume>(args), None);
         let forwarding = self.network.forward(
             id,
             request,
@@ -969,7 +970,7 @@ impl Control {
             }
             result = forwarding => result?,
         };
-        let mut result: wire::ResumeResult = decode_value(reply)?;
+        let mut result: wire::ResumeResult = from_json(reply)?;
         if result.agent.reference.machine_id != id
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)
         {
@@ -979,7 +980,7 @@ impl Control {
         }
         result.agent.address = self
             .network
-            .agent_address(&api::agent_ref(result.agent.reference.clone()))?;
+            .agent_address(&result.agent.reference.clone().into())?;
         result.from_saved_session = result.from_saved_session.filter(|saved| *saved);
         Ok(result)
     }
@@ -990,7 +991,7 @@ impl Control {
         remote: bool,
     ) -> Result<(), ErrorBody> {
         if let Some(agent) = &item.listed.agent {
-            let agent = api::agent_ref(agent.clone());
+            let agent = AgentRef::from(agent.clone());
             item.address = self.network.agent_address(&agent)?;
         } else if remote {
             self.network.machine_address_part(&item.listed.machine_id)?;
@@ -1184,7 +1185,7 @@ impl Control {
         let run = started.facts();
         let (process, digest) = (run.process.clone(), run.credential_digest);
         let launch_command = run.launch_command.clone();
-        api::blocking(move || {
+        blocking(move || {
             store.record_restart(
                 &committed,
                 &process,

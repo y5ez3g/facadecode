@@ -29,8 +29,8 @@ use crate::bus::delivery::TypistWork;
 use crate::bus::messages::{DeliveryHandle, Messages, Settled};
 use crate::bus::result_waits::ResultWaits;
 use crate::network::Network;
-use crate::records::api::{self, Cancel};
-use crate::records::{Gone, Records};
+use crate::records::{Gone, Records, number_of};
+use crate::request::Cancel;
 
 /// This machine's messages, their deliveries and any outstanding replies and start results.
 pub(crate) struct Bus {
@@ -73,7 +73,7 @@ impl Bus {
         let mut typists: BTreeMap<String, TypistWork> = BTreeMap::new();
         let mut first_prompts = HashMap::new();
         for kept in self.messages.pending()? {
-            let is_prompt = recovered_prompts.contains(&api::number(&kept.message));
+            let is_prompt = recovered_prompts.contains(&number_of(&kept.message));
             if let Some((id, prompt)) = self.take_up(kept, is_prompt, now, started, &mut typists) {
                 first_prompts.insert(id, prompt);
             }

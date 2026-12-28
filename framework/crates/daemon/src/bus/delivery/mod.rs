@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::address as addresses;
 use facade_base::api_v1::daemon::Caller;
-use facade_base::api_v1::{Operation, daemon as wire};
+use facade_base::api_v1::{CallParams, Operation, daemon as wire, from_json};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
@@ -45,10 +45,11 @@ use crate::bus::messages::{
 };
 use crate::bus::result_waits::reply_key;
 use crate::network::{Forwarded, OperationTarget, Reach, display_agent, sender_from};
-use crate::records::api::{Cancel, decode_value};
 use crate::records::{
-    AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, api, log, time_limits,
+    AgentHandle, KeptMessage, RelayLink, SendRoute, SendRouteBinding, Work, log, number_of,
+    time_limits,
 };
+use crate::request::{Cancel, check_request_id, request_words};
 use facade_kernel::runtime::ledger::Outcome;
 use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
 use serde_json::Value;
@@ -431,7 +432,7 @@ impl Bus {
                 wire::AgentTarget::Reference(reference)
                     if reference.machine_id == self.records.machine_id() =>
                 {
-                    api::agent_ref(reference.clone())
+                    AgentRef::from(reference.clone())
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
@@ -444,12 +445,12 @@ impl Bus {
             let sender = sender_from(caller, self.records.caller_name(caller));
             let request = args.request_id.as_deref();
             if let Some(id) = request {
-                api::check_request_id(id)?;
+                check_request_id(id)?;
             }
             let target = match &args.to {
                 wire::AgentTarget::Selector(address) => Cow::Borrowed(address.as_str()),
                 wire::AgentTarget::Reference(reference) => {
-                    Cow::Owned(api::agent_ref(reference.clone()).exact_address())
+                    Cow::Owned(AgentRef::from(reference.clone()).exact_address())
                 }
             };
             let target = target.trim_matches(facade_base::model::space::is_space);
@@ -559,7 +560,7 @@ impl Bus {
             };
             args.reply_to = route
                 .reply
-                .map(|reply| wire::ReplyTo::Reference(api::wire_message_ref(reply)));
+                .map(|reply| wire::ReplyTo::Reference(reply.into()));
             (route.recipient, sender, replay)
         };
         let until = due.instant;
@@ -614,12 +615,12 @@ impl Bus {
             drop(send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?);
             let retry = args.request_id.is_some();
             let forward = |left: Duration, from_name| {
-                let call = api::call::<wire::AgentSend>(wire::SendArgs {
-                    to: wire::AgentTarget::Reference(api::wire_ref(&recipient)),
+                let call = CallParams::of::<wire::AgentSend>(wire::SendArgs {
+                    to: wire::AgentTarget::Reference((&recipient).into()),
                     time_left_ms: forward_delivery.then_some(left.as_millis() as u64),
                     ..args.clone()
                 });
-                let request = api::forward(caller, call, from_name);
+                let request = wire::ForwardParams::call(caller, call, from_name);
                 self.network
                     .forward(target, request, Some(forward_until), None)
             };
@@ -658,11 +659,11 @@ impl Bus {
             };
             let mut result: wire::SendResult = tokio::select! {
                 biased;
-                result = delivering => decode_value(result?)?,
+                result = delivering => from_json(result?)?,
                 () = cancel.requested() => return Err(unconfirmed()),
             };
             if let Some(label) = &mut result.recipient {
-                if label.reference != api::wire_ref(&recipient) {
+                if label.reference != wire::AgentRef::from(&recipient) {
                     return Err(ErrorBody::refused("The machine reported a different agent"));
                 }
                 label.address = self.network.agent_address(&recipient)?;
@@ -719,7 +720,7 @@ impl Bus {
             let result = wire::SendResult {
                 id: self.message_address(&reference)?,
                 message: self.public_message(sent.message)?,
-                recipient: label.map(api::wire_label),
+                recipient: label.map(wire::AgentLabel::from),
                 repeated: sent.repeated,
                 withdrawn: sent.withdrawn,
                 reply: None,
@@ -765,7 +766,7 @@ impl Bus {
         }
         let request_id = args.request_id.as_deref();
         if let Some(request_id) = request_id {
-            api::check_request_id(request_id)?;
+            check_request_id(request_id)?;
         }
         facade_base::model::message::check_message_text(&args.text)
             .map_err(ErrorBody::invalid_argument)?;
@@ -812,9 +813,9 @@ impl Bus {
         let owed_reply = reply_key(&request.origin_machine, &request.request_id);
         let answer = wire::CommandReplyArgs {
             request_id: request.request_id,
-            original: api::wire_message_ref(original.clone()),
+            original: original.clone().into(),
             reply: wire::CommandReply {
-                reference: api::wire_message_ref(reference.clone()),
+                reference: reference.clone().into(),
                 text: args.text.clone(),
             },
         };
@@ -840,7 +841,7 @@ impl Bus {
                 () = cancel.requested() => Err(unconfirmed()),
             };
             self.result_waits.release(&owed_reply);
-            decode_value::<facade_base::api_v1::EmptyResult>(response?)?;
+            from_json::<facade_base::api_v1::EmptyResult>(response?)?;
         }
         let now = facade_base::time::iso_now();
         let message = Message {
@@ -891,20 +892,20 @@ impl Bus {
                 "Only the original agent can answer the command line",
             ));
         };
-        api::check_request_id(&args.request_id)?;
+        check_request_id(&args.request_id)?;
         facade_base::model::message::check_message_text(&args.reply.text)
             .map_err(ErrorBody::invalid_argument)?;
-        let original = api::message_ref(args.original);
+        let original = MessageRef::from(args.original);
         let address = self.message_address(&original).unwrap_or_else(|_| {
             addresses::format_message_address(&original.message_id, &original.machine_id)
         });
         self.command_replies.accept(
             &args.request_id,
-            &api::agent_ref(agent.clone()),
+            &agent.clone().into(),
             &address,
             Answer {
                 original,
-                reference: api::message_ref(args.reply.reference),
+                reference: args.reply.reference.into(),
                 text: args.reply.text,
             },
         )
@@ -1053,7 +1054,7 @@ impl Bus {
         let notify_failure = wait_inbox && matches!(caller, Caller::Agent { .. });
         let call_until = due.instant;
         if let Some(request_id) = args.request_id.as_deref() {
-            api::check_request_id(request_id)?;
+            check_request_id(request_id)?;
             let earlier = {
                 let _store = if binding.is_none() {
                     self.send_store_turn(relay.as_deref()).await
@@ -1103,7 +1104,7 @@ impl Bus {
             .map_err(ErrorBody::invalid_argument)?;
         let reply = match args.reply_to {
             Some(wire::ReplyTo::Reference(reference)) if reference.machine_id == machine => {
-                Some(api::message_ref(reference))
+                Some(MessageRef::from(reference))
             }
             None => None,
             _ => {
@@ -1167,7 +1168,7 @@ impl Bus {
                 facade_base::perf_mark_at!(saving, "c1.commit.inbox.start", message.message_id);
                 facade_base::perf_mark!("c1.commit.inbox.end", message.message_id);
                 if let Some(original) = &message.reply_to {
-                    facade_base::perf_mark!("c2.reply.saved", original, api::number(&message));
+                    facade_base::perf_mark!("c2.reply.saved", original, number_of(&message));
                 }
                 (message, settled)
             }
@@ -1189,7 +1190,7 @@ impl Bus {
                 "#{inbox} sent {} to #{}{}",
                 message.message_id,
                 to.id(),
-                api::request_words(args.request_id.as_deref())
+                request_words(args.request_id.as_deref())
             ),
         );
         let handoff = if to.is_guest() {
@@ -1225,7 +1226,7 @@ impl Bus {
                     };
                 if handed || settled.borrow().is_none() {
                     bus.messages
-                        .settle_by_deadline(api::number(&deliver), &mut settled, deadline)
+                        .settle_by_deadline(number_of(&deliver), &mut settled, deadline)
                         .await;
                 }
                 if notify_failure {
@@ -1245,7 +1246,7 @@ impl Bus {
             return Ok(Box::pin(async move { Ok(receipt) }));
         }
         Ok(Box::pin(async move {
-            let number = api::number(&message);
+            let number = number_of(&message);
             {
                 let delivered = async {
                     if let Some(task) = background {
@@ -1306,7 +1307,7 @@ impl Bus {
     ) {
         if agent.is_guest() || self.hand_to_typist(agent, message, deadline, false).await {
             self.messages
-                .settle_by_deadline(api::number(message), settled, deadline)
+                .settle_by_deadline(number_of(message), settled, deadline)
                 .await;
         }
     }
@@ -1355,7 +1356,7 @@ impl Bus {
                     || (wait_for != Some(wire::SendWait::Inbox)
                         && message.delivery.deadline.is_some()) =>
             {
-                let number = api::number(&message);
+                let number = number_of(&message);
                 let delivery = async {
                     let settling = async {
                         let _ = settled.wait_for(Option::is_some).await;
@@ -1442,7 +1443,7 @@ impl Bus {
         let mut watch = None;
         let owes = owed.map(|reference| {
             let agent = agent.clone();
-            let started_prompt = PromptWatch::new(api::number(&prompt));
+            let started_prompt = PromptWatch::new(number_of(&prompt));
             watch = Some(started_prompt.clone());
             OwedResult::new(reference, started_prompt, move || {
                 agent.prompt_result_facts()
@@ -1479,7 +1480,7 @@ impl Bus {
             mut settled,
             ..
         } = prompt;
-        let (id, number) = (agent.id().to_string(), api::number(&prompt));
+        let (id, number) = (agent.id().to_string(), number_of(&prompt));
         let started = tokio::select! {
             biased;
             _ = settled.wait_for(Option::is_some) => false,
@@ -1555,7 +1556,7 @@ impl Bus {
     ) -> bool {
         facade_base::perf_mark!("c1.daemon.handed", message.message_id);
         let pending = PendingMessage {
-            number: api::number(message),
+            number: number_of(message),
             text: self.message_text(message),
             said: submission_of(message),
             due,
@@ -1569,7 +1570,7 @@ impl Bus {
             return true;
         };
         self.messages
-            .settle(api::number(message), Outcome::untyped(failure));
+            .settle(number_of(message), Outcome::untyped(failure));
         false
     }
 
@@ -1601,7 +1602,7 @@ impl Bus {
         };
         let decided = messages::decide(&message, paste, whereabouts, now);
         // A start's prompt still owes its result, which describes its agent as the prompt settles.
-        let number = api::number(&message);
+        let number = number_of(&message);
         let mut first_prompt = None;
         let owes = result_owed.zip(recipient).map(|(reference, agent)| {
             let prompt = PromptWatch::new(number);
@@ -1671,7 +1672,7 @@ impl Bus {
     /// Settles a message taken up at the restart, in a task of its own, where nothing else settles
     /// it by `deadline` and the graces. Nobody waits for its response.
     fn await_settlement(self: &Arc<Self>, (message, mut settled): Delivering, deadline: Instant) {
-        let (bus, number) = (self.clone(), api::number(&message));
+        let (bus, number) = (self.clone(), number_of(&message));
         tokio::spawn(async move {
             bus.messages
                 .settle_by_deadline(number, &mut settled, deadline)
@@ -1758,7 +1759,7 @@ async fn finish_command_send(
         ));
     }
     result.reply = Some(wire::CommandReply {
-        reference: api::wire_message_ref(answer.reference),
+        reference: answer.reference.into(),
         text: answer.text,
     });
     Ok(result)

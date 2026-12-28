@@ -26,7 +26,7 @@ use facade_kernel::interface::entries::{self, Entry, LaunchOptions};
 use facade_kernel::runtime::{ProgramRequest, Runtime};
 
 use crate::control::Control;
-use crate::records::{api, catalog};
+use crate::records::catalog;
 
 #[cfg(unix)]
 pub(super) use login_inventory::LoginInventory;
@@ -397,7 +397,7 @@ pub(super) fn start_args(
         colors,
         call_id: args.call_id,
         request_id: args.request_id,
-        result_message: result.map(api::message_ref),
+        result_message: result.map(MessageRef::from),
     }
 }
 

@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
     DEFAULT_MESSAGES, Delivery, DeliveryFailure, DeliveryStatus, FACADE, MAX_MESSAGES, Message,
-    MessageRef, MessagesSnapshot, TextWritten,
+    MessageRef, MessagesSnapshot, TextWritten, message_number,
 };
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::pause_for_test;
@@ -18,8 +18,8 @@ use crate::bus::messages::outcome::read_delivery;
 #[cfg(test)]
 use crate::bus::messages::warn;
 use crate::bus::messages::{Deliveries, Due, Messages, OpenMap, Settled};
-use crate::records::api::Cancel;
-use crate::records::{CommandRequest, Gone, InboxPage, api, time_limits};
+use crate::records::{CommandRequest, Gone, InboxPage, number_of, time_limits};
+use crate::request::Cancel;
 
 /// Selection for an inbox read. Cursors name local inbox messages, replies use stable references.
 #[derive(Default)]
@@ -225,7 +225,7 @@ impl Messages {
         if reference.machine_id != self.deliveries.machine_id {
             return Ok(None);
         }
-        let Some(number) = api::parse_number(&reference.message_id) else {
+        let Some(number) = message_number(&reference.message_id) else {
             return Ok(None);
         };
         let kept = blocking_in_place(|| self.deliveries.table.inbox_message(owner, number))
@@ -300,16 +300,16 @@ impl Deliveries {
         }
         let writes: Vec<(u64, &Delivery)> = delivered
             .iter()
-            .map(|message| (api::number(message), &message.delivery))
+            .map(|message| (number_of(message), &message.delivery))
             .collect();
         let recorded = blocking_in_place(|| self.table.record_unstarted_reads(&writes))
             .map_err(ErrorBody::internal)?;
         pause_for_test("after-read-commit");
         for message in delivered {
-            if !recorded.settled.contains(&api::number(message)) {
+            if !recorded.settled.contains(&number_of(message)) {
                 continue;
             }
-            if let Some(ended) = open.remove(&api::number(message)) {
+            if let Some(ended) = open.remove(&number_of(message)) {
                 ended
                     .settled
                     .send_replace(Some(Settled::Kept(Box::new(message.clone()))));
@@ -332,7 +332,7 @@ pub(crate) fn read_before_deadline() -> ErrorBody {
 }
 
 fn stored_number(id: &str) -> Option<u64> {
-    api::parse_number(id).filter(|number| i64::try_from(*number).is_ok())
+    message_number(id).filter(|number| i64::try_from(*number).is_ok())
 }
 
 fn cursor_number(cursor: &str) -> Result<u64, ErrorBody> {

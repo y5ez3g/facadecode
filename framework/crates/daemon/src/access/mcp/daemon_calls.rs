@@ -10,7 +10,7 @@ use facade_base::api_v1::{
 use crate::access::calls::CallResult;
 use crate::access::mcp::{ActorIdentity, Relay};
 use crate::bus::SendControl;
-use crate::records::api::Cancel;
+use crate::request::Cancel;
 
 /// The maximum time used for a tool's daemon query.
 pub(super) const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,7 +46,7 @@ pub(super) async fn query(
     tokio::time::timeout_at(deadline.into(), call(relay, actor, operation, answer_by))
         .await
         .map_err(|_| {
-            crate::records::api::error(
+            api_v1::ErrorBody::failed(
                 "unavailable",
                 "Facade Framework did not respond to the query before the deadline",
             )
@@ -61,7 +61,7 @@ macro_rules! result {
             Ok(crate::access::calls::CallResult::Wire(result)) => {
                 facade_base::api_v1::decode_arguments(result)
             }
-            Ok(_) => Err(crate::records::api::error(
+            Ok(_) => Err(facade_base::api_v1::ErrorBody::failed(
                 "internal",
                 "Facade Framework returned the result of a different operation",
             )),

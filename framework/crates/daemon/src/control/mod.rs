@@ -39,7 +39,7 @@ use crate::control::start::{SessionKey, StartAnswer};
 use crate::control::startup_slots::StartupSlots;
 use crate::control::stop::StopQueue;
 use crate::network::{Network, agent_label_of};
-use crate::records::{AgentHandle, LifecycleActivity, Records, StartKey, api};
+use crate::records::{AgentHandle, LifecycleActivity, Records, StartKey, blocking};
 
 /// The state and operations for starting, running and stopping agents and managing Guests on this
 /// machine.
@@ -137,7 +137,7 @@ impl Control {
         let _changing = agent.lock_run_change().await;
         let previous = agent.info().name;
         let (store, saved, saving) = (self.records.store().clone(), id.clone(), name.clone());
-        let renamed = api::blocking(move || store.rename(&saved, &saving)).await;
+        let renamed = blocking(move || store.rename(&saved, &saving)).await;
         let renamed = renamed.map(|()| agent.rename(name.clone()));
         if reserved {
             self.records.release_name(&name);
@@ -191,7 +191,7 @@ impl LifecycleActivity for Control {
                 });
                 let label = agent_label_of(info, address, agent.rule().is_some());
                 Some(wire::AgentLabel {
-                    reference: api::wire_ref(&label.reference),
+                    reference: (&label.reference).into(),
                     address: label.address,
                     kind: AgentKind::Managed,
                     name: label.name,

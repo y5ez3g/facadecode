@@ -11,7 +11,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use crate::access::server::connection::{Peer, shell_ended};
 use crate::access::server::outbox::Outbox;
 use crate::access::server::{Client, Service, WhenFull};
-use crate::records::api::Cancel;
+use crate::request::Cancel;
 
 /// The most request bytes of typing waiting in one lane. A longer request waits until it is alone.
 const MAX_LANE_BYTES: usize = 1024 * 1024;
@@ -177,5 +177,5 @@ fn no_room() -> ErrorBody {
          earlier input was answered",
         MAX_LANE_BYTES / 1024
     );
-    crate::records::api::error("capacity_exceeded", message)
+    ErrorBody::failed("capacity_exceeded", message)
 }
