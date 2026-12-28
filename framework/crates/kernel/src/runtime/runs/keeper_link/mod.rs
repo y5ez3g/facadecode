@@ -24,8 +24,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use super::{
-    Busy, ExitSink, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, StartedRun,
-    StopAccepted,
+    ExitSink, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, StartedRun, StopAccepted,
 };
 use backoff::RestartBackoff;
 use client::{ConnectError, KeeperClient};
@@ -486,20 +485,20 @@ impl KeeperLink {
         }
     }
 
-    /// Returns lifecycle's first reason to stay, reading each lock separately.
-    pub(crate) fn busy(&self) -> Option<Busy> {
-        if self.connection.lock().unwrap().handing_over {
-            return Some(Busy::HandingOver);
-        }
-        if let Some(reason) = self.runs.busy() {
-            return Some(reason);
+    /// Whether a handover to the keeper is in progress, a run is registered, the keeper is starting
+    /// or a start is pending. Acquires each lock separately.
+    pub(crate) fn busy(&self) -> bool {
+        let handing_over = self.connection.lock().unwrap().handing_over;
+        if handing_over || !self.runs.is_empty() {
+            return true;
         }
         let state = self.connection.lock().unwrap();
-        if state.reservations > 0 || state.requested || matches!(state.phase, Phase::Connecting) {
-            Some(Busy::Starting)
-        } else {
-            None
-        }
+        state.reservations > 0 || state.requested || matches!(state.phase, Phase::Connecting)
+    }
+
+    /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
+    pub(crate) fn unreadable_record(&self) -> Option<String> {
+        self.runs.unreadable_record()
     }
 
     /// Reads the last authenticated keeper's process ID and build, retained across reconnects.

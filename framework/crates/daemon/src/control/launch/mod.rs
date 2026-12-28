@@ -174,20 +174,6 @@ impl Configured {
     }
 }
 
-/// Checks session support before the configured CLI starts.
-pub(super) fn check_session(configured: &Configured) -> Result<(), ErrorBody> {
-    match configured.built_in {
-        Some(cli) if cli.resumes() => Ok(()),
-        _ => {
-            let message = format!(
-                "{} does not support resuming sessions through Facade Framework",
-                configured.cli
-            );
-            Err(ErrorBody::new(Reason::Unsupported, message))
-        }
-    }
-}
-
 /// `error`, which `entry` caused, naming the entry, such as `claude`.
 fn by_entry(mut error: ErrorBody, entry: &Entry) -> ErrorBody {
     error.data.entry = Some(entry.name.clone());

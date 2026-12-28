@@ -373,12 +373,12 @@ impl Deliveries {
                 ended
                     .settled
                     .send_replace(Some(Settled::Withdrawn(Box::new(message.clone()))));
-                self.removed(message.to);
+                self.changed(&message.to);
             } else {
                 ended
                     .settled
                     .send_replace(Some(Settled::Kept(Box::new(message.clone()))));
-                self.updated(&message);
+                self.changed(&message.to);
             }
         }
         self.hand_on(open, results, &written.results, &due);
@@ -423,7 +423,7 @@ impl Deliveries {
 
     fn hand_local_result(&self, open: &mut OpenMap, message: Message, due: &Due) {
         let settled = Deliveries::open(open, message.clone(), false, false, None);
-        self.updated(&message);
+        self.changed(&message.to);
         let _ = self.results.send(PostedResult::Local {
             message,
             deadline: due.instant,

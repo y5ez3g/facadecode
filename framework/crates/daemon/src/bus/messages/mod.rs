@@ -62,7 +62,7 @@ pub(super) const RESPONSE_GRACE: Duration = Duration::from_millis(250);
 pub(super) const SEND_TIME: Duration =
     time_limits::DELIVERY_TIME.saturating_add(RESPONSE_GRACE.saturating_mul(2));
 
-/// How many changes a slow `messages` watcher may fall behind by before it misses some.
+/// The number of inbox changes the channel buffers before a slow watcher starts missing updates.
 const CHANGES_QUEUED: usize = 1024;
 
 /// What a waiting send learns once its message's delivery ends. A message whose inbox went closes
@@ -75,23 +75,6 @@ pub(crate) enum Settled {
     Withdrawn(Box<Message>),
     /// Withdrawn by its send's `cancel` before its paste began; not kept.
     Cancelled,
-}
-
-/// A change for `messages` watchers: a message kept or changed, or one gone.
-#[derive(Clone, Debug)]
-pub(crate) enum Change {
-    Updated(Box<Message>),
-    Removed { to: String },
-}
-
-impl Change {
-    /// Whose inbox it is in.
-    pub(crate) fn to(&self) -> &str {
-        match self {
-            Change::Updated(message) => &message.to,
-            Change::Removed { to } => to,
-        }
-    }
 }
 
 /// What a post kept: a new message being delivered, or the one its request ID kept before.
@@ -201,7 +184,8 @@ struct Deliveries {
     /// By number. Taken before any write to the table, so that a read, the beginning of a paste and
     /// a settlement never interleave.
     open: Mutex<OpenMap>,
-    changes: broadcast::Sender<Change>,
+    /// A channel that broadcasts the owner's ID whenever the contents of an inbox change.
+    changes: broadcast::Sender<String>,
     results: mpsc::UnboundedSender<PostedResult>,
 }
 
@@ -231,14 +215,9 @@ impl Deliveries {
         }
     }
 
-    fn updated(&self, message: &Message) {
-        let _ = self
-            .changes
-            .send(Change::Updated(Box::new(message.clone())));
-    }
-
-    fn removed(&self, to: String) {
-        let _ = self.changes.send(Change::Removed { to });
+    /// Notifies watchers when a message arrives in `owner`'s inbox, changes or is removed.
+    fn changed(&self, owner: &str) {
+        let _ = self.changes.send(owner.to_owned());
     }
 
     /// Opens the delivery of `message`. Returns the receiver its settlement reaches.
@@ -285,7 +264,7 @@ impl Deliveries {
             Kept::New(mut message) => {
                 self.identify(&mut message);
                 let settled = Self::open(open, message.clone(), false, false, None);
-                self.updated(&message);
+                self.changed(&message.to);
                 Posted::New(message, settled)
             }
             Kept::Earlier(kept) => Posted::Earlier(self.earlier(open, kept)),
@@ -345,8 +324,9 @@ impl Messages {
         self.results.lock().unwrap().take()
     }
 
-    /// Follows new messages, delivery changes and messages gone.
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Change> {
+    /// Subscribes to inbox changes. When a message arrives, its delivery status changes or it is
+    /// removed, the receiver gets the inbox owner's ID.
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<String> {
         self.deliveries.changes.subscribe()
     }
 
@@ -488,7 +468,7 @@ impl Messages {
             return false;
         };
         gone.settled.send_replace(Some(Settled::Cancelled));
-        deliveries.removed(gone.message.to);
+        deliveries.changed(&gone.message.to);
         true
     }
 
@@ -500,7 +480,7 @@ impl Messages {
         owes: Option<OwedResult>,
     ) -> watch::Receiver<Option<Settled>> {
         let mut open = self.deliveries.lock();
-        self.deliveries.updated(&prompt);
+        self.deliveries.changed(&prompt.to);
         Deliveries::open(&mut open, prompt, false, true, owes)
     }
 
@@ -526,7 +506,7 @@ impl Messages {
         if prompt.from_name.is_none() {
             prompt.from_name = from_name;
         }
-        self.deliveries.updated(prompt);
+        self.deliveries.changed(&prompt.to);
         Some(prompt.clone())
     }
 
@@ -548,18 +528,16 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use facade_base::model::error::Reason;
     use facade_base::model::{
         agent::ManagedAgent,
         message::{
-            DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, MAX_MESSAGES,
-            Message, MessagesSnapshot, TextWritten,
+            DEFAULT_MESSAGES, DeliveredVia, Delivery, DeliveryFailure, DeliverySeen,
+            DeliveryStatus, FACADE, MAX_MESSAGES, Message, MessagesSnapshot, TextWritten,
         },
     };
     use tokio::sync::watch;
     use tokio::time::Instant;
 
-    use super::inbox::MessagesWatchArgs;
     use super::*;
     use crate::records::{AgentRecord, Store};
     use crate::test_support::message;
@@ -596,15 +574,34 @@ mod tests {
         }
     }
 
-    /// Posts message `number`, which must be the next number the store gives.
+    /// Posts a message with the full delivery time left. Checks that its ID is `m` followed by
+    /// `number`.
     fn post(messages: &Messages, number: u64, to: &str) -> watch::Receiver<Option<Settled>> {
-        let (posted, settled) = messages.post_new(message(number, to));
+        let mut message = message(number, to);
+        message.delivery.deadline = Some(Due::now().at);
+        let (posted, settled) = messages.post_new(message);
         assert_eq!(
             posted.message_id,
             format!("m{number}"),
             "the store numbers messages in order"
         );
         settled
+    }
+
+    /// Reads the page of `owner`'s inbox requested by `selection` and takes all the messages on it.
+    async fn read(
+        messages: &Messages,
+        owner: &str,
+        selection: InboxRead,
+    ) -> Result<MessagesSnapshot, ErrorBody> {
+        messages
+            .read_inbox(
+                owner,
+                selection,
+                api::Cancel::default(),
+                |page, _: Option<()>| Ok(InboxSelection::ready(page.messages.len(), page.clone())),
+            )
+            .await
     }
 
     fn ids(snapshot: &MessagesSnapshot) -> Vec<&str> {
@@ -733,10 +730,7 @@ mod tests {
         let mut changes = post.subscribe();
         assert!(post.withdraw(1));
         assert!(matches!(*settled.borrow(), Some(Settled::Cancelled)));
-        assert!(matches!(
-            changes.try_recv(),
-            Ok(Change::Removed { to }) if to == "a2"
-        ));
+        assert_eq!(changes.try_recv().unwrap(), "a2");
         assert!(
             post.message("m1").is_none() && !post.withdraw(1),
             "not kept, and withdrawn once"
@@ -798,12 +792,11 @@ mod tests {
         assert_eq!(time_limits::DELIVERY_TIME, Duration::from_millis(29_500));
     }
 
-    /// The default read returns what was not delivered, delivers it, and never returns it again;
-    /// `all` pages everything; `ids` rereads by ID within the inbox only.
-    #[test]
-    fn reading_delivers_what_it_returns_and_only_from_the_reader_s_inbox() {
+    /// A default read delivers pending messages and returns each only once. A history read also
+    /// returns messages already delivered. Both reads are limited to the reader's inbox.
+    #[tokio::test]
+    async fn reading_delivers_what_it_returns_and_only_from_the_reader_s_inbox() {
         let (post, _store) = messages();
-        let typist = post.delivery_handle();
         let mut settled = Vec::new();
         for number in 1..=5 {
             settled.push(self::post(
@@ -815,202 +808,107 @@ mod tests {
         post.settle(&[2], Outcome::Typed);
         // A failure that is no timeout's keeps its message: a timeout withdraws it.
         post.settle(&[3], Outcome::untyped(DeliveryFailure::Unsupported));
-        let delivered_at = |id| post.message(id).unwrap().delivery.delivered_at;
+        let delivered = |id| post.message(id).unwrap().delivery;
         assert!(
-            delivered_at("m2").is_some() && delivered_at("m3").is_none(),
+            delivered("m2").delivered_at.is_some() && delivered("m3").delivered_at.is_none(),
             "a failed message was not delivered"
         );
-        let first = post
-            .read(
-                "a2",
-                &MessagesWatchArgs {
-                    limit: Some(1),
-                    ..MessagesWatchArgs::default()
-                },
-            )
-            .unwrap();
+        let waiting = read(&post, "a2", InboxRead::default()).await.unwrap();
+        assert_eq!(ids(&waiting), ["m1", "m5"]);
         assert_eq!(
-            (ids(&first), first.next_cursor.as_deref()),
-            (vec!["m1"], Some("m1")),
-            "what was not delivered, a page at a time"
-        );
-        assert_eq!(
-            typist.reserve_paste(&[1]),
-            Some(Vec::new()),
-            "a message read before its paste is never typed"
-        );
-        let next = post
-            .read(
-                "a2",
-                &MessagesWatchArgs {
-                    cursor: first.next_cursor.clone(),
-                    ..MessagesWatchArgs::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            (ids(&next), next.next_cursor.clone()),
-            (vec!["m3", "m5"], None),
-            "a failed message is not delivered yet"
-        );
-        assert!(
-            next.messages.iter().all(
-                |message| message.delivery.delivered_via == Some(DeliveredVia::ReadByRecipient)
-            )
+            delivered("m1").delivered_via,
+            Some(DeliveredVia::ReadByRecipient)
         );
         assert_eq!(
             kept(&settled[4]).delivery.delivered_via,
             Some(DeliveredVia::ReadByRecipient),
             "the sender learns the message was read"
         );
-        assert!(
-            ids(&post.read("a2", &MessagesWatchArgs::default()).unwrap()).is_empty(),
-            "nothing is returned twice"
-        );
-        let all = post
-            .read(
-                "a2",
-                &MessagesWatchArgs {
-                    all: true,
-                    ..MessagesWatchArgs::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(ids(&all), ["m1", "m2", "m3", "m5"]);
+        let again = read(&post, "a2", InboxRead::default()).await.unwrap();
+        assert!(ids(&again).is_empty(), "nothing is returned twice");
+        let history = InboxRead {
+            last: Some(MAX_MESSAGES),
+            ..InboxRead::default()
+        };
+        let history = read(&post, "a2", history).await.unwrap();
         assert_eq!(
-            all.messages[1].delivery.delivered_via,
+            ids(&history),
+            ["m1", "m2", "m5"],
+            "m3 failed, as its sender was told, and m4 is in another inbox"
+        );
+        assert_eq!(
+            history.messages[1].delivery.delivered_via,
             Some(DeliveredVia::TypedIntoInput),
             "delivered messages keep how"
         );
-        let by_id = post
-            .read(
-                "a2",
-                &MessagesWatchArgs {
-                    ids: Some(vec!["#m2".into(), "m4".into(), "m9".into()]),
-                    ..MessagesWatchArgs::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            (ids(&by_id), by_id.not_found.clone()),
-            (vec!["m2"], vec!["m4".to_string(), "m9".into()]),
-            "another inbox's message is not found"
-        );
-        let none = post
-            .read(
-                "a2",
-                &MessagesWatchArgs {
-                    ids: Some(vec!["m4".into()]),
-                    ..MessagesWatchArgs::default()
-                },
-            )
-            .unwrap_err();
-        assert_eq!(none.data.reason, Reason::NotFound);
         post.settle(&[5], Outcome::Typed);
         assert_eq!(
-            post.message("m5").unwrap().delivery.delivered_via,
+            delivered("m5").delivered_via,
             Some(DeliveredVia::ReadByRecipient),
             "the first settlement stays"
         );
-        let inbox: Vec<String> = post
-            .inbox("a2")
-            .into_iter()
-            .map(|message| message.message_id)
-            .collect();
-        assert_eq!(
-            inbox,
-            ["m1", "m2", "m3", "m5"],
-            "the whole inbox, delivering nothing"
-        );
     }
 
-    /// A message whose paste began is delivered by a read too, and its typist finishes it: what
-    /// reached the terminal is not known. A failed message keeps what was written.
-    #[test]
-    fn a_read_during_typing_delivers_the_message_with_its_effects_unknown() {
+    /// MSG-22. If the typist did not press Enter, a read delivers the notice and preserves the
+    /// record of what was typed. It skips notices that may already have been submitted.
+    #[tokio::test]
+    async fn a_read_takes_an_unsubmitted_notice_and_keeps_what_was_written() {
         let (post, _store) = messages();
         let typist = post.delivery_handle();
-        let settled = self::post(&post, 1, "a2");
-        self::post(&post, 2, "a2");
-        assert_eq!(typist.reserve_paste(&[1, 2]), Some(vec![1, 2]));
-        typist.settle(
-            &[2],
-            Outcome::Failed {
-                reason: DeliveryFailure::SubmissionUnconfirmed,
-                text_written: TextWritten::Full,
-                enter_written: Some(true),
-            },
-        );
-        let read = post.read("a2", &MessagesWatchArgs::default()).unwrap();
-        let delivery = |at: usize| &read.messages[at].delivery;
+        for (number, enter_written) in [(1, Some(false)), (2, Some(true))] {
+            post.post_new(Message {
+                from: FACADE.into(),
+                ..message(number, "a2")
+            });
+            assert_eq!(typist.reserve_paste(&[number]), Some(vec![number]));
+            typist.settle(
+                &[number],
+                Outcome::Failed {
+                    reason: DeliveryFailure::SubmissionUnconfirmed,
+                    text_written: TextWritten::Full,
+                    enter_written,
+                },
+            );
+        }
+        let page = read(&post, "a2", InboxRead::default()).await.unwrap();
+        assert_eq!(ids(&page), ["m1"]);
+        let delivery = post.message("m1").unwrap().delivery;
         assert_eq!(
             (
-                delivery(0).status,
-                delivery(0).text_written,
-                delivery(0).enter_written
+                delivery.status,
+                delivery.text_written,
+                delivery.enter_written
             ),
-            (DeliveryStatus::Success, TextWritten::Unknown, None)
-        );
-        assert!(settled.borrow().is_some(), "its sender learns it was read");
-        assert_eq!(
-            (delivery(1).text_written, delivery(1).enter_written),
-            (TextWritten::Full, Some(true))
-        );
-        typist.settle(&[1], Outcome::Typed);
-        assert_eq!(
-            post.message("m1").unwrap().delivery.delivered_via,
-            Some(DeliveredVia::ReadByRecipient)
+            (DeliveryStatus::Success, TextWritten::Full, Some(false))
         );
     }
 
-    #[test]
-    fn a_read_takes_ids_or_a_page_and_a_limit_from_1_to_200() {
+    #[tokio::test]
+    async fn a_read_refuses_a_cursor_no_inbox_gave_and_a_last_outside_1_to_200() {
         let (post, _store) = messages();
-        let refused = |args: MessagesWatchArgs| post.read("a2", &args).unwrap_err().message;
-        assert!(
-            refused(MessagesWatchArgs {
-                ids: Some(vec!["m1".into()]),
-                all: true,
-                ..MessagesWatchArgs::default()
-            })
-            .starts_with("ids selects messages itself")
-        );
-        assert!(
-            refused(MessagesWatchArgs {
-                ids: Some(Vec::new()),
-                ..MessagesWatchArgs::default()
-            })
-            .starts_with("ids takes 1 to 100")
-        );
-        assert_eq!(
-            refused(MessagesWatchArgs {
-                limit: Some(201),
-                ..MessagesWatchArgs::default()
-            }),
-            "limit must be between 1 and 200"
-        );
-        assert_eq!(
-            refused(MessagesWatchArgs {
-                cursor: Some("next".into()),
-                ..MessagesWatchArgs::default()
-            }),
-            "next is not a cursor returned by this inbox"
-        );
-        assert!(
-            refused(MessagesWatchArgs {
-                last: Some(1),
-                limit: Some(5),
-                ..MessagesWatchArgs::default()
-            })
-            .starts_with("last selects messages itself")
-        );
-        assert_eq!(
-            refused(MessagesWatchArgs {
-                last: Some(0),
-                ..MessagesWatchArgs::default()
-            }),
-            "last must be between 1 and 200"
-        );
+        let last = |last| InboxRead {
+            last: Some(last),
+            ..InboxRead::default()
+        };
+        let after = |cursor: &str| InboxRead {
+            after: Some(cursor.into()),
+            ..InboxRead::default()
+        };
+        for (selection, refused) in [
+            (after("next"), "next is not a cursor returned by this inbox"),
+            (last(0), "last must be between 1 and 200"),
+            (last(201), "last must be between 1 and 200"),
+            (
+                InboxRead {
+                    last: Some(5),
+                    ..after("m1")
+                },
+                "Cannot combine after with last; use only one",
+            ),
+        ] {
+            let error = read(&post, "a2", selection).await.unwrap_err();
+            assert_eq!(error.message, refused);
+        }
     }
 
     /// A read and a paste never both take a message. Only the projected prefix is delivered.
@@ -1018,14 +916,9 @@ mod tests {
     async fn a_typist_and_a_read_never_both_take_a_message() {
         let (post, _store) = messages();
         let typist = post.delivery_handle();
-        let post_for_read = |number| {
-            let mut message = message(number, "a2");
-            message.delivery.deadline = Some(Due::now().at);
-            post.post_new(message).1
-        };
-        let typing = post_for_read(1);
-        let read = post_for_read(2);
-        let later = post_for_read(3);
+        let typing = self::post(&post, 1, "a2");
+        let read = self::post(&post, 2, "a2");
+        let later = self::post(&post, 3, "a2");
         assert_eq!(typist.reserve_paste(&[1]), Some(vec![1]));
         assert!(
             !typist.still_to_type(1),
@@ -1052,23 +945,11 @@ mod tests {
         assert!(!typist.still_to_type(2), "once read, it is never typed");
         assert_eq!(typist.reserve_paste(&[2]), Some(Vec::new()));
         assert!(later.borrow().is_none());
-        let continued = post
-            .read_inbox(
-                "a2",
-                InboxRead {
-                    after: Some(first.message_id),
-                    ..InboxRead::default()
-                },
-                api::Cancel::default(),
-                |page, _: Option<()>| {
-                    Ok(super::InboxSelection::ready(
-                        page.messages.len(),
-                        page.clone(),
-                    ))
-                },
-            )
-            .await
-            .unwrap();
+        let rest = InboxRead {
+            after: Some(first.message_id),
+            ..InboxRead::default()
+        };
+        let continued = self::read(&post, "a2", rest).await.unwrap();
         assert_eq!(ids(&continued), ["m3"]);
         assert_eq!(
             kept(&later).delivery.delivered_via,
@@ -1078,8 +959,8 @@ mod tests {
 
     /// Each change is in the store when the call that makes it returns: the message, the beginning
     /// of its paste, its settlement, and the read that delivers it.
-    #[test]
-    fn every_change_is_in_the_store_when_its_call_returns() {
+    #[tokio::test]
+    async fn every_change_is_in_the_store_when_its_call_returns() {
         let (post, store) = messages();
         let typist = post.delivery_handle();
         for number in 1..=3 {
@@ -1115,7 +996,7 @@ mod tests {
                 Some(DeliveredVia::TypedIntoInput)
             )
         );
-        post.read("a2", &MessagesWatchArgs::default()).unwrap();
+        read(&post, "a2", InboxRead::default()).await.unwrap();
         assert_eq!(
             kept(3).delivery.delivered_via,
             Some(DeliveredVia::ReadByRecipient)
@@ -1146,10 +1027,7 @@ mod tests {
         let mut changes = post.subscribe();
         post.drop_inbox("a2", store.delete("a2").unwrap());
         assert!(post.message("m1").is_none() && post.message("m2").is_some());
-        assert!(matches!(
-            changes.try_recv(),
-            Ok(Change::Removed { to }) if to == "a2"
-        ));
+        assert_eq!(changes.try_recv().unwrap(), "a2");
         assert!(
             changes.try_recv().is_err(),
             "only the removed inbox's message"
@@ -1183,10 +1061,7 @@ mod tests {
             1,
             "only the one sent more than 30 days before"
         );
-        assert!(matches!(
-            changes.try_recv(),
-            Ok(Change::Removed { to }) if to == "a2"
-        ));
+        assert_eq!(changes.try_recv().unwrap(), "a2");
         assert!(
             changes.try_recv().is_err(),
             "watchers are told of the expired one alone"
@@ -1391,8 +1266,8 @@ mod tests {
 
     /// A typed or read prompt uses no result number. A prompt failure settles and writes the
     /// Facade Framework result in the same transaction, under the reserved number, with its call and facts.
-    #[test]
-    fn a_prompt_s_settlement_writes_the_result_it_owes_and_hands_it_on_once() {
+    #[tokio::test]
+    async fn a_prompt_s_settlement_writes_the_result_it_owes_and_hands_it_on_once() {
         let folder = TestFolder::new("messages-prompt-result");
         let (post, store) = messages_on_disk(&folder);
         let mut results = post.take_results().unwrap();
@@ -1419,11 +1294,9 @@ mod tests {
         assert_eq!(post.message(&format!("m{owed}")), None);
         assert!(results.try_recv().is_err());
 
-        let (read, owed) = prompt(&post, &store, "a3", "a4");
-        assert_eq!(
-            ids(&post.read("a4", &MessagesWatchArgs::default()).unwrap()),
-            [format!("m{read}")]
-        );
+        let (taken, owed) = prompt(&post, &store, "a3", "a4");
+        let page = read(&post, "a4", InboxRead::default()).await.unwrap();
+        assert_eq!(ids(&page), [format!("m{taken}")]);
         assert_eq!(post.message(&format!("m{owed}")), None);
         assert!(results.try_recv().is_err());
 
@@ -1452,12 +1325,8 @@ mod tests {
             Some(DeliveryFailure::Timeout)
         );
         assert!(post.message(&format!("m{failed}")).is_none());
-        assert!(
-            post.read("a6", &MessagesWatchArgs::default())
-                .unwrap()
-                .messages
-                .is_empty()
-        );
+        let page = read(&post, "a6", InboxRead::default()).await.unwrap();
+        assert!(page.messages.is_empty());
         assert!(results.try_recv().is_err(), "with no second result");
 
         let (orphaned, owed) = prompt(&post, &store, "a7", "a8");
@@ -1471,13 +1340,13 @@ mod tests {
 
     /// A prompt read before its delivery begins is no longer delivered: beginning it gives nothing
     /// to type.
-    #[test]
-    fn a_prompt_read_before_its_delivery_begins_is_not_typed() {
+    #[tokio::test]
+    async fn a_prompt_read_before_its_delivery_begins_is_not_typed() {
         let folder = TestFolder::new("messages-prompt-read");
         let (post, store) = messages_on_disk(&folder);
         store.insert(&record("a1")).unwrap();
         let (number, _) = prompt(&post, &store, "a1", "a2");
-        post.read("a2", &MessagesWatchArgs::default()).unwrap();
+        read(&post, "a2", InboxRead::default()).await.unwrap();
         assert_eq!(
             post.begin_prompt(number, "2026-11-11T00:00:29.500Z", None),
             None
@@ -1491,22 +1360,21 @@ mod tests {
         );
     }
 
-    /// A take, as a guest's prompt and turn-end hooks make, hands over every message not yet
-    /// delivered, page after page, oldest first, and delivers them: the next take finds none.
-    #[test]
-    fn a_take_hands_over_every_page_of_what_was_not_delivered() {
+    /// Successive reads return all waiting messages exactly once, one page at a time, oldest first.
+    #[tokio::test]
+    async fn reads_hand_over_every_page_of_what_waits() {
         let (post, _store) = messages();
-        let count = u64::from(MAX_MESSAGES) * 2 + 1;
+        let count = u64::from(DEFAULT_MESSAGES) * 2 + 1;
         for number in 1..=count {
             self::post(&post, number, "a2");
         }
         self::post(&post, count + 1, "a3");
-        let taken: Vec<String> = post
-            .take("a2")
-            .unwrap()
-            .into_iter()
-            .map(|message| message.message_id)
-            .collect();
+        let mut taken = Vec::new();
+        for more in [true, true, false] {
+            let page = read(&post, "a2", InboxRead::default()).await.unwrap();
+            assert_eq!(page.next_cursor.is_some(), more);
+            taken.extend(page.messages.into_iter().map(|message| message.message_id));
+        }
         assert_eq!(
             taken,
             (1..=count)
@@ -1514,11 +1382,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             "three pages, in order"
         );
-        assert!(post.take("a2").unwrap().is_empty(), "taking delivered them");
-        assert_eq!(
-            post.message("m1").unwrap().delivery.delivered_via,
-            Some(DeliveredVia::ReadByRecipient)
-        );
+        let page = read(&post, "a2", InboxRead::default()).await.unwrap();
+        assert!(page.messages.is_empty(), "the reads delivered them");
     }
 
     /// A pending message whose deadline is `deadline`.

@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use crate::runtime::events::RunId;
 use crate::runtime::runs::credential_digest;
 
-use super::{Busy, ExitSink, RecordedExit, RunCredential, RunExit, RunIdentity, StopAccepted};
+use super::{ExitSink, RecordedExit, RunCredential, RunExit, RunIdentity, StopAccepted};
 
 #[derive(PartialEq, Eq)]
 pub(super) enum RunRole {
@@ -416,21 +416,17 @@ impl RunRegistry {
             .any(|run| run.exit.is_none())
     }
 
-    pub(super) fn busy(&self) -> Option<Busy> {
+    /// Whether the registry is empty. An ended run still counts until it is released.
+    pub(super) fn is_empty(&self) -> bool {
+        self.runs.lock().unwrap().is_empty()
+    }
+
+    /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
+    pub(super) fn unreadable_record(&self) -> Option<String> {
         let runs = self.runs.lock().unwrap();
-        if let Some((id, _)) = runs
-            .iter()
+        runs.iter()
             .find(|(_, run)| run.role == RunRole::Unreadable && run.exit.is_some())
-        {
-            return Some(Busy::UnreadableRecord(id.clone()));
-        }
-        if runs.values().any(|run| run.exit.is_none()) {
-            return Some(Busy::Running);
-        }
-        if runs.values().any(|run| run.exit.is_some()) {
-            return Some(Busy::Ending);
-        }
-        None
+            .map(|(id, _)| id.clone())
     }
 
     pub(super) fn reconcile(

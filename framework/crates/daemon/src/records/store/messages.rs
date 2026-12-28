@@ -30,9 +30,6 @@ use serde::de::DeserializeOwned;
 use crate::records::store::Store;
 use crate::records::{log, time_limits};
 
-/// What a message not yet delivered satisfies. `messages_undelivered` holds the messages it
-/// selects, and a query that repeats it uses that index.
-const UNDELIVERED: &str = "status != 'success'";
 /// A timeout after writing the full text records a paste that 0.0.5 confirmed cleared.
 const UNSUBMITTED_NOTICE: &str = "\"from\" = 'facade' AND status = 'failure' \
     AND (enter_written = 0 OR (reason = 'timeout' AND text_written = 'full'))";
@@ -42,10 +39,10 @@ const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, 
                        call_id, result_owed, result, from_machine_id, reply_to_machine_id, \
                        result_owed_machine_id, withdrawn, command_line_reply, notify_failure, seen";
 
-/// Creates the table and its indexes. `messages_undelivered` lets reads scan only messages that
-/// are still waiting.
+/// Creates the messages table and its indexes. Keeps the unused `messages_undelivered` index to
+/// preserve the storage format.
 pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(&format!(
+    connection.execute_batch(
         "CREATE TABLE messages (
 			number INTEGER PRIMARY KEY,
 			\"from\" TEXT NOT NULL,
@@ -74,10 +71,10 @@ pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
 			reply_to_machine_id TEXT
 		);
 		CREATE INDEX messages_inbox ON messages (\"to\", number);
-		CREATE INDEX messages_undelivered ON messages (\"to\", number) WHERE {UNDELIVERED};
+		CREATE INDEX messages_undelivered ON messages (\"to\", number) WHERE status != 'success';
 		CREATE INDEX messages_request ON messages
-		    (\"from\", from_machine_id, \"to\", request_window_id, request_id) WHERE request_id IS NOT NULL;"
-    ))
+		    (\"from\", from_machine_id, \"to\", request_window_id, request_id) WHERE request_id IS NOT NULL;",
+    )
 }
 
 pub(super) fn migrate_withdrawals(connection: &Connection) -> rusqlite::Result<()> {
@@ -986,17 +983,6 @@ impl MessageTable {
         )
     }
 
-    /// Writes, in one transaction, the delivery of each message a read handed over, unless it was
-    /// delivered before, and the results the prompts among them owe, as `settle_messages` does.
-    #[cfg(test)]
-    pub(crate) fn record_reads(
-        &self,
-        read: &[(u64, &Delivery)],
-        results: &[(u64, Message)],
-    ) -> anyhow::Result<Settlement> {
-        self.write_deliveries(read, UNDELIVERED, results, Withdrawal::Unstarted(&[]))
-    }
-
     /// Commits unstarted deliveries and notices whose automatic submission did not occur.
     pub(crate) fn record_unstarted_reads(
         &self,
@@ -1106,55 +1092,6 @@ impl MessageTable {
         Ok(self
             .select_messages("number = ?1", None, [number as i64])?
             .pop())
-    }
-
-    /// The messages of `owner`'s inbox among `numbers`, by number.
-    #[cfg(test)]
-    pub(crate) fn inbox_messages(
-        &self,
-        owner: &str,
-        numbers: &[u64],
-    ) -> anyhow::Result<Vec<Message>> {
-        let list: Vec<String> = numbers.iter().map(u64::to_string).collect();
-        let filter = format!("\"to\" = ?1 AND number IN ({})", list.join(", "));
-        self.select_messages(&filter, None, [owner])
-    }
-
-    /// Up to `limit` messages of `owner`'s inbox after number `after`, by number: every kept one
-    /// with `all`, otherwise those not delivered yet.
-    #[cfg(test)]
-    pub(crate) fn inbox_page(
-        &self,
-        owner: &str,
-        after: u64,
-        all: bool,
-        limit: usize,
-    ) -> anyhow::Result<Vec<Message>> {
-        let filter = match all {
-            true => "\"to\" = ?1 AND number > ?2".to_string(),
-            false => format!("\"to\" = ?1 AND number > ?2 AND {UNDELIVERED}"),
-        };
-        self.select_messages(&filter, Some(limit), params![owner, after as i64])
-    }
-
-    /// The newest `last` messages of `owner`'s inbox, by number: of every message where `all`,
-    /// else of those not yet delivered.
-    #[cfg(test)]
-    pub(crate) fn inbox_last(
-        &self,
-        owner: &str,
-        all: bool,
-        last: usize,
-    ) -> anyhow::Result<Vec<Message>> {
-        let undelivered = match all {
-            true => String::new(),
-            false => format!(" AND {UNDELIVERED}"),
-        };
-        let filter = format!(
-            "number IN (SELECT number FROM messages WHERE withdrawn = 0 AND private_receipt = 0 AND \"to\" = ?1{undelivered} \
-             ORDER BY number DESC LIMIT {last})"
-        );
-        self.select_messages(&filter, None, [owner])
     }
 
     /// Selects only messages this owner can take, plus delivered history on an explicit history
@@ -1470,7 +1407,7 @@ mod tests {
         );
         assert!(table.message(1).unwrap().is_none());
         assert!(table.inbox_message("a2", 1).unwrap().is_none());
-        assert_eq!(numbers(&table.inbox_last("a2", true, 2).unwrap()), ["m2"]);
+        assert_eq!(numbers(&table.inbox("a2").unwrap()), ["m2"]);
         let repeated = store
             .find_request(
                 "a1",
@@ -1678,17 +1615,19 @@ mod tests {
         );
     }
 
-    /// A settlement changes only a message still pending, so the first one wins; a read delivers
-    /// one not delivered yet, a failed one included.
+    /// Only a pending message can be settled, so the first settlement wins. A read delivers only
+    /// waiting messages. It skips failed messages and those being pasted.
     #[test]
-    fn a_settlement_changes_only_a_pending_message_and_a_read_only_an_undelivered_one() {
+    fn a_settlement_changes_only_a_pending_message_and_a_read_only_a_waiting_one() {
         let store = Store::in_memory();
-        for to in ["a2", "a2", "a2"] {
+        for to in ["a2", "a2", "a2", "a2"] {
             store
                 .insert_message(&message(0, to), None)
                 .unwrap()
                 .into_message();
         }
+        let table = store.message_table();
+        table.begin_paste(&[4]).unwrap();
         let timeout = failure(DeliveryFailure::Timeout);
         assert_eq!(
             store
@@ -1705,25 +1644,16 @@ mod tests {
             Vec::<u64>::new(),
             "settled before"
         );
+        let read = |numbers: &[u64], at| {
+            let delivery = read_at(at);
+            let reads: Vec<_> = numbers.iter().map(|number| (*number, &delivery)).collect();
+            table.record_unstarted_reads(&reads).unwrap().settled
+        };
+        assert_eq!(read(&[1, 3, 4], "t"), [3]);
+        assert_eq!(read(&[3], "later"), Vec::<u64>::new(), "delivered before");
         assert_eq!(
             store
-                .record_reads(&[(1, &read_at("t")), (3, &read_at("t"))], &[])
-                .unwrap()
-                .settled,
-            [1, 3],
-            "a failed message and a pending one"
-        );
-        assert_eq!(
-            store
-                .record_reads(&[(1, &read_at("later"))], &[])
-                .unwrap()
-                .settled,
-            Vec::<u64>::new(),
-            "delivered before"
-        );
-        assert_eq!(
-            store
-                .message(1)
+                .message(3)
                 .unwrap()
                 .unwrap()
                 .delivery
@@ -1732,7 +1662,7 @@ mod tests {
             Some("t")
         );
         assert_eq!(
-            became(&store.message_table().message(2).unwrap().unwrap()).1,
+            became(&table.message(2).unwrap().unwrap()).1,
             Some(DeliveryFailure::Timeout)
         );
     }
@@ -1790,10 +1720,10 @@ mod tests {
             .unwrap()
     }
 
-    /// A start's prompt is kept with its agent's record, and takes the number of the result it owes
-    /// with its own. Its delivery begins once, with a deadline and its sender's name. The
-    /// transaction that settles it writes its result, under that number, once: a later read
-    /// delivers it with no second result. The result, its call and its facts survive a reopen.
+    /// The store saves the start prompt with the agent's record and reserves the next message
+    /// number for the result. Delivery starts once, with a deadline and the sender's name. The
+    /// transaction that settles the prompt writes the result once under the reserved number. The
+    /// result, its call and its facts survive reopening the store.
     #[test]
     fn a_prompt_owes_one_result_written_in_the_transaction_that_settles_it() {
         let framework = Facade::new("prompt");
@@ -1849,20 +1779,6 @@ mod tests {
             }
         );
         assert_eq!(owed(&store, 1), None, "the prompt owes nothing more");
-        let read = store
-            .record_reads(
-                &[(1, &read_at("t"))],
-                &[(1, result(&reference, &kept, &read_at("t")))],
-            )
-            .unwrap();
-        assert_eq!(
-            read,
-            Settlement {
-                settled: vec![1],
-                results: vec![],
-            },
-            "a later read delivers the prompt with no second result"
-        );
         drop(store);
         let store = framework.open();
         assert_eq!(
@@ -1996,11 +1912,10 @@ mod tests {
         );
     }
 
-    /// A result for a guest, which is not stored, is written while the guest is listed, as one for
-    /// an agent is while its record is stored: by the settlement, or by a read, of the prompt that
-    /// owes it. One for a guest no longer listed is not.
+    /// An inbox page lists messages available to its owner, oldest first. A request for replies
+    /// includes replies already delivered and skips any being pasted.
     #[test]
-    fn an_inbox_is_read_by_ids_or_a_page_at_a_time() {
+    fn an_inbox_page_holds_what_its_owner_can_take() {
         let store = Store::in_memory();
         let machine_id = local_machine(&store.connection.lock().unwrap()).unwrap();
         for (to, from_machine_id, reply) in [
@@ -2024,26 +1939,6 @@ mod tests {
         }
         store.settle_messages(&[(3, &read_at("t"))], &[]).unwrap();
         assert_eq!(
-            numbers(
-                &store
-                    .message_table()
-                    .inbox_messages("a2", &[1, 2, 3, 9])
-                    .unwrap()
-            ),
-            ["m1", "m3"],
-            "another inbox's m2 is not read"
-        );
-        assert_eq!(
-            numbers(&store.message_table().inbox_page("a2", 0, false, 2).unwrap()),
-            ["m1", "m4"],
-            "not delivered, by number"
-        );
-        assert_eq!(
-            numbers(&store.message_table().inbox_page("a2", 1, true, 2).unwrap()),
-            ["m3", "m4"],
-            "every kept one after m1"
-        );
-        assert_eq!(
             numbers(&store.message_table().inbox("a2").unwrap()),
             ["m1", "m3", "m4", "m5"]
         );
@@ -2053,9 +1948,18 @@ mod tests {
             machine_id: &machine_id,
             after: None,
             last: None,
+            limit: 3,
+            reply_to: None,
+            now: "2026-11-10T00:00:01.000Z",
+        };
+        assert_eq!(
+            numbers(&table.readable_inbox("a2", &page).unwrap()),
+            ["m1", "m5"]
+        );
+        let page = InboxPage {
             limit: 1,
             reply_to: Some((&machine_id, 9)),
-            now: "2026-11-10T00:00:01.000Z",
+            ..page
         };
         assert_eq!(numbers(&table.readable_inbox("a2", &page).unwrap()), ["m1"]);
         let page = InboxPage {
@@ -2066,30 +1970,6 @@ mod tests {
             numbers(&table.readable_inbox("a2", &page).unwrap()),
             ["m3"],
             "a delivered reply remains readable by its original message"
-        );
-    }
-
-    /// The default read uses the index of messages not yet delivered, so it takes time by what
-    /// waits.
-    #[test]
-    fn the_default_read_uses_the_index_of_messages_not_yet_delivered() {
-        let store = Store::in_memory();
-        let connection = store.connection.lock().unwrap();
-        let query = format!(
-            "SELECT {COLUMNS} FROM messages WHERE \"to\" = 'a2' AND number > 0 AND {UNDELIVERED} \
-             ORDER BY number LIMIT 101"
-        );
-        let plan: Vec<String> = connection
-            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
-            .unwrap()
-            .query_map([], |row| row.get(3))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert!(
-            plan.iter()
-                .any(|step| step.contains("messages_undelivered")),
-            "{plan:?}"
         );
     }
 

@@ -11,7 +11,7 @@ pub const MAX_MESSAGE_CHARS: usize = 8000;
 /// The most lines a message carries, whoever receives it: the most the slowest CLI to take a paste,
 /// Antigravity, takes within a delivery.
 pub const MAX_MESSAGE_LINES: usize = 540;
-/// The default and largest number of messages in a page of the `messages` topic.
+/// The default and maximum page sizes for inbox reads.
 pub const DEFAULT_MESSAGES: u16 = 100;
 pub const MAX_MESSAGES: u16 = 200;
 
@@ -408,16 +408,13 @@ pub enum DeliveredVia {
     Unknown,
 }
 
-/// The inbox at the start of a `messages` watch.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+/// One page of messages from an inbox.
+#[derive(Clone, Debug, Default)]
 pub struct MessagesSnapshot {
     /// The selected messages, oldest first.
     pub messages: Vec<Message>,
-    /// IDs in `ids` that are not in the inbox.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub not_found: Vec<String>,
-    /// Pass as `cursor` to read the next page. Omitted on the last page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The ID of the last message on this page. The next page starts after it. `None` on the last
+    /// page.
     pub next_cursor: Option<String>,
 }
 

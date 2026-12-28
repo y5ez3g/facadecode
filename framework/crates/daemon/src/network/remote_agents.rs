@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use facade_base::address::format_agent_address;
 use facade_base::api_v1::{
@@ -12,12 +12,10 @@ use facade_base::api_v1::{
     },
 };
 use facade_base::model::error::Reason;
-use facade_base::model::machine::{MachineResponseState, MachineStateRow};
 use tokio::task::AbortHandle;
 
 use crate::network::Network;
 use crate::network::machines::{identities, machine_address_part};
-use crate::network::session::RequestFailure;
 use crate::records::api::{self, decode_value};
 
 #[derive(Default)]
@@ -26,7 +24,8 @@ pub(super) struct RemoteAgents(BTreeMap<String, Source>);
 struct Source {
     route: Option<(String, Vec<String>)>,
     generation: u64,
-    row: MachineStateRow,
+    machine_id: String,
+    state: AgentSyncState,
     selector: String,
     agents: BTreeMap<String, AgentInfo>,
     task: Option<AbortHandle>,
@@ -34,23 +33,18 @@ struct Source {
 
 impl Source {
     fn view(&self) -> AgentMachineState {
-        let state = match self.row.state {
-            MachineResponseState::Responded => AgentSyncState::Synced,
-            MachineResponseState::Waiting => AgentSyncState::Pending,
-            _ => AgentSyncState::Unreachable,
-        };
         AgentMachineState {
-            state,
-            machine_id: self.row.machine_id.clone(),
-            agents: (self.row.state == MachineResponseState::Responded)
+            state: self.state,
+            machine_id: self.machine_id.clone(),
+            agents: (self.state == AgentSyncState::Synced)
                 .then(|| self.agents.values().cloned().collect()),
         }
     }
 
-    fn reset(&mut self, state: MachineResponseState, received_at: Option<SystemTime>) {
+    fn reset(&mut self, state: AgentSyncState) {
         self.route = None;
         self.generation += 1;
-        self.row.observe(state, received_at);
+        self.state = state;
         self.agents.clear();
         if let Some(task) = self.task.take() {
             task.abort();
@@ -88,12 +82,12 @@ impl Network {
         let visible = identities(machines);
         let mut view = self.remote_agents.lock().unwrap();
         for (id, source) in view.0.iter_mut() {
-            if !source.row.unreachable
+            if source.state != AgentSyncState::Unreachable
                 && !machines
                     .iter()
                     .any(|row| &row.machine_id == id && row.route.is_some())
             {
-                source.reset(MachineResponseState::Unreachable, None);
+                source.reset(AgentSyncState::Unreachable);
                 let _ = self.remote_changes.send(AgentsChange::SyncUpdated {
                     machine: source.view(),
                 });
@@ -112,20 +106,12 @@ impl Network {
             let source = view.0.entry(id.clone()).or_insert_with(|| Source {
                 route: None,
                 generation: 0,
-                row: MachineStateRow {
-                    machine_id: row.machine_id.clone(),
-                    name: row.name.clone(),
-                    build: row.build.clone(),
-                    state: MachineResponseState::Waiting,
-                    unreachable: false,
-                    responded_at: None,
-                },
+                machine_id: id.clone(),
+                state: AgentSyncState::Pending,
                 selector: selector.clone(),
                 agents: BTreeMap::new(),
                 task: None,
             });
-            source.row.name.clone_from(&row.name);
-            source.row.build.clone_from(&row.build);
             if source.route.as_ref() != Some(&route) {
                 source.selector = selector;
                 self.start_remote_agent_watch(route, source);
@@ -149,28 +135,24 @@ impl Network {
         route: (String, Vec<String>),
         source: &mut Source,
     ) {
-        source.reset(MachineResponseState::Waiting, None);
+        source.reset(AgentSyncState::Pending);
         source.route = Some(route);
         let _ = self.remote_changes.send(AgentsChange::SyncUpdated {
             machine: source.view(),
         });
         let generation = source.generation;
         let network = self.clone();
-        let id = source.row.machine_id.clone();
+        let id = source.machine_id.clone();
         source.task = Some(
             tokio::spawn(async move {
-                let (state, received_at, retry) =
-                    match network.watch_remote_agents(&id, generation).await {
-                        Ok(()) => (MachineResponseState::Unreachable, None, true),
-                        Err(failure) => {
-                            let (state, received_at) = failure.observation();
-                            let error = api::received_error(failure.into());
-                            crate::records::log("warn", &error.message);
-                            let retry =
-                                matches!(error.data.reason, Reason::Unavailable | Reason::Internal);
-                            (state, received_at, retry)
-                        }
-                    };
+                let retry = match network.watch_remote_agents(&id, generation).await {
+                    Ok(()) => true,
+                    Err(error) => {
+                        let error = api::received_error(error);
+                        crate::records::log("warn", &error.message);
+                        matches!(error.data.reason, Reason::Unavailable | Reason::Internal)
+                    }
+                };
                 let disconnected_generation = {
                     let mut view = network.remote_agents.lock().unwrap();
                     let Some(source) = view
@@ -181,7 +163,7 @@ impl Network {
                         return;
                     };
                     source.task.take();
-                    source.reset(state, received_at);
+                    source.reset(AgentSyncState::Unreachable);
                     let _ = network.remote_changes.send(AgentsChange::SyncUpdated {
                         machine: source.view(),
                     });
@@ -214,8 +196,6 @@ impl Network {
             .get_mut(id)
             .filter(|source| source.generation == disconnected_generation)
         {
-            source.row.name.clone_from(&machine.name);
-            source.row.build.clone_from(&machine.build);
             source.selector = selector;
             self.start_remote_agent_watch(route, source);
         }
@@ -225,7 +205,7 @@ impl Network {
         &self,
         machine_id: &str,
         generation: u64,
-    ) -> Result<(), RequestFailure> {
+    ) -> Result<(), api_v1::ErrorBody> {
         let watch = wire::ForwardParams {
             route: Vec::new(),
             caller: wire::Caller::Terminal {
@@ -239,16 +219,10 @@ impl Network {
             from_name: None,
             start_result: None,
         };
-        let mut subscription = self
-            .connections
-            .watch_with_receipt(machine_id, watch, None)
-            .await?;
+        let mut subscription = self.connections.watch(machine_id, watch, None).await?;
         facade_base::perf_mark!("c6.agents.snapshot", machine_id);
-        let received_at = subscription.received_at;
-        let snapshot: AgentsSnapshot = decode_value(std::mem::take(&mut subscription.snapshot))
-            .map_err(|error| {
-                RequestFailure::Failed(api::project_error(error), Some(received_at))
-            })?;
+        let snapshot: AgentsSnapshot =
+            decode_value(std::mem::take(&mut subscription.snapshot)).map_err(api::project_error)?;
         {
             let mut view = self.remote_agents.lock().unwrap();
             let Some(source) = view
@@ -268,19 +242,13 @@ impl Network {
                     (id, agent)
                 })
                 .collect();
-            source
-                .row
-                .observe(MachineResponseState::Responded, Some(received_at));
+            source.state = AgentSyncState::Synced;
             let _ = self.remote_changes.send(AgentsChange::SyncUpdated {
                 machine: source.view(),
             });
         }
-        while let Some(change) = subscription.next_with_receipt().await {
-            let change = change?;
-            let received_at = change.received_at;
-            let mut change: AgentsChange = decode_value(change.value).map_err(|error| {
-                RequestFailure::Failed(api::project_error(error), Some(received_at))
-            })?;
+        while let Some(change) = subscription.next().await {
+            let mut change: AgentsChange = decode_value(change?).map_err(api::project_error)?;
             let mut view = self.remote_agents.lock().unwrap();
             let Some(source) = view
                 .0
@@ -326,16 +294,10 @@ mod tests {
         let source = Source {
             route: None,
             generation: 1,
-            row: MachineStateRow {
-                machine_id: id.into(),
-                name: id.into(),
-                build: None,
-                state: match list {
-                    Some(_) => MachineResponseState::Responded,
-                    None => MachineResponseState::Waiting,
-                },
-                unreachable: false,
-                responded_at: None,
+            machine_id: id.into(),
+            state: match list {
+                Some(_) => AgentSyncState::Synced,
+                None => AgentSyncState::Pending,
             },
             selector: id.into(),
             agents: agents

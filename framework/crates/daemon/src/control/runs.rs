@@ -361,7 +361,7 @@ impl Control {
 
     /// Gives unused database storage back once every run is let go.
     async fn release_store_cache(&self) {
-        if self.runtime.busy().is_none() {
+        if !self.runtime.busy() {
             let store = self.records.store().clone();
             if let Err(error) = api::blocking(move || store.release_cache()).await {
                 log("warn", &error.message);
@@ -580,7 +580,6 @@ mod tests {
     use tokio::time::{Instant, timeout};
 
     use super::*;
-    use crate::bus::Change;
     use crate::test_support::{FIVE_SECONDS, control, exit_with, message, pixel, run_over};
 
     /// Whether the store holds an exit of `agent`: it takes only the first one.
@@ -672,22 +671,25 @@ mod tests {
         assert!(pasted.paste.is_some(), "the paste is recorded");
 
         // The notice to the creator is committed with the exit.
-        let mut changes = control.bus.messages().subscribe();
+        let messages = control.bus.messages();
+        let mut changes = messages.subscribe();
         report_exit(&control.runtime, "a1", exit_with(0));
-        let mut result = None;
-        let notice = timeout(FIVE_SECONDS, async {
-            loop {
-                match changes.recv().await.unwrap() {
-                    Change::Updated(message) if message.to == "a2" => break message,
-                    Change::Updated(message) => result = Some(message.delivery),
-                    Change::Removed { .. } => {}
-                }
+        let result = timeout(FIVE_SECONDS, async {
+            let mut result = None;
+            while changes.recv().await.unwrap() != "a2" {
+                result = messages.inbox("a1").pop();
             }
+            result
         })
         .await
-        .expect("the exit is saved");
+        .expect("the exit is saved")
+        .expect("the message has its result before the exit is saved")
+        .delivery;
+        let notices = messages.inbox("a2");
+        let [notice] = notices.as_slice() else {
+            panic!("the exit is saved with one notice: {notices:?}");
+        };
         assert_eq!(notice.from, FACADE);
-        let result = result.expect("the message has its result before the exit is saved");
         assert_eq!(
             (result.status, result.reason),
             (DeliveryStatus::Failure, Some(DeliveryFailure::Ended))

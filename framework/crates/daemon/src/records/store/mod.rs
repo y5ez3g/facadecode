@@ -46,8 +46,6 @@ pub(crate) use messages::{
     SendRouteBinding, Settlement,
 };
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
-#[cfg(test)]
-use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
 pub(crate) const SCHEMA_VERSION: i64 = 10;
@@ -101,38 +99,6 @@ pub(crate) fn perf_number<T: std::str::FromStr>(name: &str) -> anyhow::Result<Op
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(err) => Err(anyhow::anyhow!("could not read {name}: {err}")),
     }
-}
-
-/// The recorded description of a logical editor window.
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WindowDescription {
-    /// The editor window instance's ID. It survives reloads and changes when the window reopens.
-    pub(crate) instance_id: String,
-    /// The window's name.
-    pub(crate) name: String,
-    /// `local`, or the remote authority, such as `ssh-remote+devbox`, of a window whose user
-    /// interface is on another computer.
-    pub(crate) environment: String,
-    /// A workspace the daemon can use to bind a reopened window to an earlier logical window.
-    /// Omitted for a window with no workspace.
-    pub(crate) workspace: Option<String>,
-    /// The window's folders, as absolute paths, in the editor's order. Each is a location, and so
-    /// is every checkout of a Git repository one of them is in.
-    pub(crate) folders: Vec<String>,
-    /// The window's Git branch prefix, which a new worktree's folder name leaves out. Omitted where
-    /// none is set.
-    pub(crate) branch_prefix: Option<String>,
-    /// The environment that the editor provided for the window's agents.
-    pub(crate) env: Option<std::collections::BTreeMap<String, String>>,
-}
-
-/// A logical editor window, in allocation order, and the instance last bound to it.
-#[cfg(test)]
-pub(crate) struct WindowRow {
-    pub(crate) window_id: String,
-    pub(crate) sequence: u64,
-    pub(crate) description: WindowDescription,
 }
 
 /// An agent's lasting record. Its checkpoint and screen log keep its title and terminal size.
@@ -879,11 +845,6 @@ impl Store {
         NativeRelayTable::new(self.clone())
     }
 
-    #[cfg(test)]
-    fn window_table(self: &Arc<Self>) -> WindowTable {
-        WindowTable::new(self.clone())
-    }
-
     /// Makes every later write fail, as a store that cannot be written does, until it is turned
     /// off again. For tests.
     #[cfg(test)]
@@ -1308,13 +1269,6 @@ impl Store {
         results: &[(u64, Message)],
     ) -> anyhow::Result<Settlement> {
         self.message_table().settle_messages(settled, results)
-    }
-    pub(crate) fn record_reads(
-        self: &Arc<Self>,
-        read: &[(u64, &facade_base::model::message::Delivery)],
-        results: &[(u64, Message)],
-    ) -> anyhow::Result<Settlement> {
-        self.message_table().record_reads(read, results)
     }
     pub(crate) fn message(self: &Arc<Self>, number: u64) -> anyhow::Result<Option<Message>> {
         self.message_table().message(number)

@@ -54,19 +54,14 @@ impl Control {
         let mut locations = Vec::new();
         for folder in folders {
             preflight(Path::new(&folder), None).await?;
-            let catalog = worktrees::read(std::slice::from_ref(&folder), &Default::default()).await;
-            locations.extend(
-                catalog
-                    .locations()
-                    .iter()
-                    .map(|location| wire::LocationInfo {
-                        location_id: location.location_id.clone(),
-                        label: location.label.clone(),
-                        path: location.path.clone(),
-                        kind: location.kind,
-                        source_folder: (!recent).then(|| folder.clone()),
-                    }),
-            );
+            let places = worktrees::places(&folder).await;
+            locations.extend(places.into_iter().map(|place| wire::LocationInfo {
+                location_id: place.location_id,
+                label: place.label,
+                path: place.path,
+                kind: place.kind,
+                source_folder: (!recent).then(|| folder.clone()),
+            }));
         }
         Ok(locations)
     }

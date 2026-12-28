@@ -2,25 +2,20 @@
 
 use std::time::{Duration, SystemTime};
 
-use facade_base::model::message::{DeliveredVia, Delivery, DeliveryStatus, TextWritten};
+use facade_base::model::message::{DeliveredVia, Delivery, DeliveryStatus};
 use tokio::time::Instant;
 
 use crate::records::time_limits;
 
-/// The delivery a read gives a message at `at`. Where its typist had begun pasting it, nobody knows
-/// how much of it reached the terminal.
-pub(super) fn read_delivery(before: &Delivery, typing: bool, at: &str) -> Delivery {
-    let (text_written, enter_written) = if typing {
-        (TextWritten::Unknown, None)
-    } else {
-        (before.text_written, before.enter_written)
-    };
+/// Returns the delivery record for a message read at time `at`, preserving how much text the typist
+/// wrote and whether it pressed Enter.
+pub(super) fn read_delivery(before: &Delivery, at: &str) -> Delivery {
     Delivery {
         status: DeliveryStatus::Success,
         reason: None,
         seen: None,
-        text_written,
-        enter_written,
+        text_written: before.text_written,
+        enter_written: before.enter_written,
         deadline: None,
         delivered_via: Some(DeliveredVia::ReadByRecipient),
         delivered_at: Some(at.to_string()),

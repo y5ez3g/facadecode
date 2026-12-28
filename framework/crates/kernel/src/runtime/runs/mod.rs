@@ -188,39 +188,6 @@ impl fmt::Debug for RunCredential {
     }
 }
 
-/// Why what runs keeps the daemon from exiting.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Busy {
-    /// Runs are being handed to a keeper that was started for them.
-    HandingOver,
-    /// The run of this agent ended, and this build cannot read the agent's record.
-    UnreadableRecord(String),
-    /// A CLI is running.
-    Running,
-    /// A run ended, and its exit is being saved or its last output read.
-    Ending,
-    /// The keeper is being started, or a start is under way.
-    Starting,
-}
-
-impl fmt::Display for Busy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Busy::HandingOver => f.write_str("runs are being handed to the keeper"),
-            Busy::UnreadableRecord(id) => write!(
-                f,
-                "this build cannot read the record of {id}, so its exit cannot be saved; its run \
-                 is kept"
-            ),
-            Busy::Running => f.write_str("an agent is running"),
-            Busy::Ending => {
-                f.write_str("an exit is being saved or its terminal output is draining")
-            }
-            Busy::Starting => f.write_str("the keeper is being started or a start is waiting"),
-        }
-    }
-}
-
 /// Why the environment of an agent's CLI cannot be given to another agent.
 #[derive(Debug)]
 pub enum EnvironmentError {
@@ -586,9 +553,15 @@ impl Runs {
         }
     }
 
-    /// Why the runs keep the daemon from exiting, if they do.
-    pub(crate) fn busy(&self) -> Option<Busy> {
+    /// Whether a registered run, a pending start, keeper startup or a handover to the keeper
+    /// prevents an idle exit.
+    pub(crate) fn busy(&self) -> bool {
         self.link.busy()
+    }
+
+    /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
+    pub(crate) fn unreadable_record(&self) -> Option<String> {
+        self.link.unreadable_record()
     }
 
     /// The keeper's process ID and build.

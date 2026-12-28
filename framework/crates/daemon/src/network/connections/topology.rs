@@ -9,7 +9,7 @@ use facade_base::api_v1::daemon::{
     AdvertiseParams, ConnectedMachine, ConnectionKind, ConnectionState, MachineConnection,
     MachineInfo, MachineState, MachineTransport, SshTransport, methods,
 };
-use facade_base::api_v1::{ApiVersion, ErrorBody, Notification};
+use facade_base::api_v1::{ErrorBody, Notification};
 use facade_base::model::machine::MachineIdentity;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -54,7 +54,6 @@ pub(in crate::network) struct Saved {
 
 pub(super) struct Link {
     pub(super) remote: ConnectedMachine,
-    pub(super) api_version: ApiVersion,
     pub(super) origin: Origin,
     pub(super) peer: Arc<Peer>,
     pub(super) table: BTreeMap<String, MachineInfo>,
@@ -332,11 +331,6 @@ impl Topology {
         greeting: &MachineGreeting,
         origin: &Origin,
     ) -> Result<(), ErrorBody> {
-        if greeting.api_version != ApiVersion::MIN {
-            return Err(ErrorBody::invalid_argument(
-                "Unexpected machine API version.",
-            ));
-        }
         let remote = &greeting.machine;
         if !is_uuid_v4(&remote.machine_id)
             || !is_uuid_v4(&remote.boot_id)

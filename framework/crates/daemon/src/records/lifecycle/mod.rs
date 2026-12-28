@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use facade_base::api_v1::ApiVersion;
 use facade_base::api_v1::daemon::{AgentLabel, DaemonUpgradeResult};
-use facade_kernel::runtime::{BegunPastes, Busy};
+use facade_kernel::runtime::BegunPastes;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
@@ -29,8 +29,9 @@ pub(crate) use takeover::{handed_over_cleanly, take_clean_end};
 /// `control`.
 pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn holds_agents(&self) -> bool;
-    fn runs_busy(&self) -> Option<Busy>;
-    fn guest_listed(&self) -> bool;
+    fn runs_busy(&self) -> bool;
+    /// Returns the ID of an agent whose run has ended but whose record this build cannot read.
+    fn unreadable_record(&self) -> Option<String>;
     fn writing_screens(&self) -> bool;
     fn running_count(&self) -> usize;
     fn running_managed_agents(&self) -> Vec<AgentLabel>;
@@ -87,21 +88,6 @@ impl Work {
     fn counts_as_activity(self) -> bool {
         self != Work::EndedRunRelay
     }
-
-    /// What the daemon is doing while this work lasts, as its log says why it stays.
-    fn doing(self) -> &'static str {
-        match self {
-            Work::Connection => "a client is connected",
-            Work::EndedRunRelay => "an ended run's relay is still connected",
-            Work::MachineSession => "a machine session is open",
-            Work::Start => "an agent is starting",
-            Work::Handover => "runs are being handed to the keeper",
-            Work::Stop => "an agent is being stopped",
-            Work::Call => "a call is unfinished",
-            Work::Send => "a message is being sent",
-            Work::ExitCommit => "an exit is being saved or terminal output is draining",
-        }
-    }
 }
 
 /// The work under way, and whether the daemon decided to exit.
@@ -115,6 +101,13 @@ struct Counts {
 impl Counts {
     fn of(&self, work: Work) -> usize {
         self.under_way[work as usize]
+    }
+
+    /// Whether any work that counts as activity is under way.
+    fn active(&self) -> bool {
+        Work::ALL
+            .into_iter()
+            .any(|work| work.counts_as_activity() && self.of(work) > 0)
     }
 }
 
@@ -234,15 +227,6 @@ impl Lifecycle {
         self.changed.notify_waiters();
     }
 
-    /// The first work under way, by the order of [`Work::ALL`].
-    fn first_under_way(&self) -> Option<Work> {
-        let counts = self.counts.lock().unwrap();
-        Work::ALL
-            .into_iter()
-            .filter(|work| work.counts_as_activity())
-            .find(|work| counts.of(*work) > 0)
-    }
-
     pub(crate) fn delay_exit(&self, detail: &str) {
         self.idle_delay.delayed(detail);
     }
@@ -251,28 +235,21 @@ impl Lifecycle {
         self.idle_delay.cleared();
     }
 
-    /// Why the daemon cannot exit now, or None where it is idle. Logs an exit that cannot be saved,
-    /// once: only such an error can keep the daemon for good.
-    fn busy_with(&self, activity: &impl LifecycleActivity) -> Option<String> {
-        if let Some(work) = self.first_under_way() {
-            return Some(work.doing().to_string());
+    /// Whether work, a run or a screen write prevents an idle exit. If the daemon cannot read an
+    /// agent's record, it cannot save the exit and may keep running indefinitely. It suppresses
+    /// repeated warnings while the reason stays the same.
+    fn is_busy(&self, activity: &impl LifecycleActivity) -> bool {
+        if self.counts.lock().unwrap().active() {
+            return true;
         }
-        if let Some(busy) = activity.runs_busy() {
-            let why = busy.to_string();
-            if matches!(busy, Busy::UnreadableRecord(_)) {
-                self.delay_exit(&why);
-            }
-            return Some(why);
+        if let Some(id) = activity.unreadable_record() {
+            self.delay_exit(&format!(
+                "this build cannot read the record of {id}, so its exit cannot be saved; its run is \
+                 kept"
+            ));
+            return true;
         }
-        // A guest is an agent like any other: while one is listed, working or not, the daemon
-        // stays.
-        if activity.guest_listed() {
-            return Some("a guest is listed".to_string());
-        }
-        if activity.writing_screens() {
-            return Some("a screen checkpoint is being written".to_string());
-        }
-        None
+        activity.runs_busy() || activity.writing_screens()
     }
 
     /// Exits the daemon after 30 consecutive idle seconds. `closing` asks the server to
@@ -289,8 +266,8 @@ impl Lifecycle {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let busy = self.busy_with(activity.as_ref());
-            if busy.is_some() {
+            let busy = self.is_busy(activity.as_ref());
+            if busy {
                 idle_since = None;
             }
             if activity.holds_agents() {
@@ -300,7 +277,7 @@ impl Lifecycle {
                 changed.await;
                 continue;
             }
-            if busy.is_some() {
+            if busy {
                 // Work that is not counted, such as the keeper being started, is looked at again soon.
                 let _ = tokio::time::timeout(BUSY_RECHECK, changed).await;
                 continue;
@@ -313,10 +290,7 @@ impl Lifecycle {
             // A guard may start and drop between checks. Its end restarts the idle interval too.
             let relay_still_closing = {
                 let mut counts = self.counts.lock().unwrap();
-                if Work::ALL
-                    .iter()
-                    .any(|work| work.counts_as_activity() && counts.of(*work) > 0)
-                {
+                if counts.active() {
                     idle_since = None;
                     continue;
                 }
@@ -449,10 +423,10 @@ mod tests {
         let mut managed = lifecycle.begin(Work::Connection).unwrap();
         let guest = lifecycle.begin(Work::Connection).unwrap();
         managed.relay_run_ended();
-        assert_eq!(lifecycle.first_under_way(), Some(Work::Connection));
+        assert!(lifecycle.counts.lock().unwrap().active());
         let guest_ended = Instant::now();
         drop(guest);
-        assert_eq!(lifecycle.first_under_way(), None);
+        assert!(!lifecycle.counts.lock().unwrap().active());
         assert_eq!(lifecycle.count(Work::EndedRunRelay), 1);
 
         tokio::time::advance(Duration::from_secs(15)).await;

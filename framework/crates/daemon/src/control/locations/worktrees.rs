@@ -1,19 +1,18 @@
-//! The places an agent can work in and the worktrees Facade Framework adds to them. A start checks its
-//! folder on the running machine and can create a worktree at that checkout's current HEAD.
+//! Lists working locations and creates Git worktrees for agents. At startup, Facade Framework
+//! checks the folder on the machine where the agent will run. It can create a worktree at the
+//! checkout's current `HEAD`.
 //!
-//! Every folder of a window is a location. So is every checkout of the Git repository a folder sits
-//! in: the main checkout leads, the folder follows where it is a place of its own, and the other
-//! worktrees come last, by branch and path. Paths have their links resolved, and no place is listed
-//! twice. Git is optional: a folder outside any repository, or a machine without Git, is still a
-//! location. When Git cannot be asked or does not answer, the folder keeps what the last read found
-//! and the catalog names the failure as a problem, because a failed read is no proof that a place
-//! is gone.
+//! The main checkout comes first, followed by the requested folder if it is distinct, then the
+//! other worktrees sorted by branch name and path. A detached worktree uses its folder name in
+//! place of a branch name. Paths are resolved through symbolic links and each location appears only
+//! once. If the folder is outside a repository or Git is unavailable or fails to respond, the
+//! folder itself is the only location.
 //!
-//! Git is started as LIFE-34 asks: straight from its arguments with no shell, with the
-//! variables that would send it to another repository or to a prompt program removed, without
-//! optional locks, in English, and for at most 10 seconds a read. Worktrees made into the same
-//! `.worktrees` folder are made one after another; a single daemon serves every window of an
-//! environment, so the turns are kept in memory.
+//! The daemon runs Git directly without a shell (LIFE-34). It removes environment variables that
+//! could redirect Git to another repository or a prompt program, disables optional locks, requests
+//! English output and allows up to 10 seconds for each read. Only one daemon serves each
+//! environment, so an in-memory lock keeps it from creating two worktrees in the same `.worktrees`
+//! folder at once.
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -24,16 +23,6 @@ use std::time::Duration;
 use facade_base::files::{folder_key, real_path};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::{Kept, LocationKind, WorkingLocation, location_id};
-
-/// A new worktree: its branch and where the branch starts.
-#[cfg(test)]
-#[derive(Clone, Debug)]
-pub(crate) struct Worktree {
-    /// The new branch, which must not exist yet.
-    pub(crate) branch: String,
-    /// The commit the branch starts from, as Git reads it: `HEAD`, a branch, a tag, or a commit.
-    pub(crate) base_ref: String,
-}
 
 /// The longest a question to Git may take.
 const READ_LIMIT: Duration = Duration::from_secs(10);
@@ -54,101 +43,30 @@ const UNSET_FOR_GIT: [&str; 8] = [
     "GIT_ASK_YESNO",
 ];
 
-/// Characters a folder name cannot hold on some system; a branch's folder has `-` in their place.
-#[cfg(test)]
-const NOT_IN_FOLDER_NAMES: &str = "/\\<>:\"|?*";
-
-/// A window's locations, and what of them could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Catalog {
-    locations: Vec<WorkingLocation>,
-    /// Beside each location, the window folder whose read brought it.
-    sources: Vec<String>,
-    problems: Vec<String>,
-}
-
-impl Catalog {
-    /// The main checkout first, then the folder itself, then the other worktrees.
-    pub(crate) fn locations(&self) -> &[WorkingLocation] {
-        &self.locations
-    }
-
-    #[cfg(test)]
-    pub(crate) fn problems(&self) -> &[String] {
-        &self.problems
-    }
-
-    /// The location at `path`, a path with its links resolved.
-    pub(crate) fn location(&self, path: &str) -> Option<&WorkingLocation> {
-        self.locations
-            .iter()
-            .find(|place| same_folder(&place.path, path))
-    }
-
-    fn with_sources(&self) -> impl Iterator<Item = (&WorkingLocation, &str)> {
-        self.locations
-            .iter()
-            .zip(self.sources.iter().map(String::as_str))
-    }
-
-    /// Lists `place` as brought by `source`, unless a location at its path is listed already.
-    fn insert(&mut self, place: WorkingLocation, source: &str) {
-        if self.location(&place.path).is_some() {
-            return;
-        }
-        self.locations.push(place);
-        self.sources.push(source.to_owned());
-    }
-}
-
-/// Reads the locations of a window whose folders are `folders`, in that order. A folder Git could
-/// not be asked about keeps what `before` had from it, and its failure becomes a problem.
-pub(crate) async fn read(folders: &[String], before: &Catalog) -> Catalog {
-    let mut catalog = Catalog::default();
-    for folder in folders {
-        let (found, problem) = look_at(folder).await;
-        let carried: Vec<WorkingLocation> = if problem.is_some() {
-            before
-                .with_sources()
-                .filter(|(_, source)| *source == folder.as_str())
-                .map(|(place, _)| place.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for place in found.into_iter().chain(carried) {
-            catalog.insert(place, folder);
-        }
-        catalog.problems.extend(problem);
-    }
-    catalog
-}
-
-/// The locations one window folder brings, and why that folder's read failed where it did.
-async fn look_at(folder: &str) -> (Vec<WorkingLocation>, Option<String>) {
+/// Lists the distinct working locations for `folder`. Returns an empty list if the path is not a
+/// directory and just the folder if Git cannot list its checkouts.
+pub(crate) async fn places(folder: &str) -> Vec<WorkingLocation> {
     let opened = resolve(folder);
     if !Path::new(&opened).is_dir() {
-        return (
-            Vec::new(),
-            Some(format!("The folder {folder} cannot be read")),
-        );
+        return Vec::new();
     }
-    let as_folder = plain_folder(&opened);
-    match Git::in_folder(Path::new(&opened)).checkouts().await {
-        Ok(checkouts) => (repository_places(&opened, checkouts), None),
-        Err(GitError::Missing | GitError::NotARepository) => (vec![as_folder], None),
-        Err(error) => (
-            vec![as_folder],
-            Some(format!(
-                "Could not read the Git worktrees of {folder}: {error}"
-            )),
-        ),
+    let Ok(checkouts) = Git::in_folder(Path::new(&opened)).checkouts().await else {
+        return vec![plain_folder(&opened)];
+    };
+    let mut places: Vec<WorkingLocation> = Vec::new();
+    for place in repository_places(&opened, checkouts) {
+        if !places
+            .iter()
+            .any(|listed| same_folder(&listed.path, &place.path))
+        {
+            places.push(place);
+        }
     }
+    places
 }
 
-/// The places a repository's checkouts give a window that opened the folder `opened`: the main
-/// checkout, then `opened` as whatever it is, then the other worktrees by branch and path. A
-/// checkout Git may prune whose folder is gone is no place.
+/// Lists the main checkout, if any, then `opened`, then the remaining worktrees sorted by label and
+/// path. Skips a checkout if Git marks it as prunable and its folder is gone.
 fn repository_places(opened: &str, listed: Vec<Checkout>) -> Vec<WorkingLocation> {
     let checkouts: Vec<Checkout> = listed
         .into_iter()
@@ -361,9 +279,9 @@ impl<'a> Git<'a> {
         Ok(parse_checkouts(&listed))
     }
 
-    async fn names_a_commit(self, revision: &str) -> bool {
-        let commit = format!("{revision}^{{commit}}");
-        self.agrees(&["rev-parse", "--verify", "--quiet", &commit])
+    /// Whether the checkout has a commit for a new branch to start from.
+    async fn has_commits(self) -> bool {
+        self.agrees(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
             .await
     }
 
@@ -443,7 +361,7 @@ pub(in crate::control) async fn create_worktree(
     let destination = repository.destination(branch).await?;
     let _turn = creations.wait_turn(&repository.parent).await?;
     repository.check_available(branch, &destination).await?;
-    add_worktree(repository.git, branch, &destination, "HEAD").await
+    add_worktree(repository.git, branch, &destination).await
 }
 
 async fn check_source_folder(source: &Path) -> Result<(), ErrorBody> {
@@ -485,7 +403,7 @@ impl<'a> Repository<'a> {
             }
         };
         let main = checkouts.first().ok_or_else(outside)?;
-        if !git.names_a_commit("HEAD").await {
+        if !git.has_commits().await {
             return Err(ErrorBody::invalid_argument(format!(
                 "{shown} has no commits yet"
             )));
@@ -563,101 +481,14 @@ impl<'a> Repository<'a> {
     }
 }
 
-/// A creation that passed every check that needs no turn.
-#[cfg(test)]
-struct Creation<'a> {
-    repository: Repository<'a>,
-    branch: &'a str,
-    base: &'a str,
-    /// The folder name the branch gives.
-    folder: String,
-}
-
-/// Makes a worktree from the checkout `source` is in, on a new branch `worktree.branch` starting at
-/// `worktree.base_ref`, in `<main checkout>.worktrees/<branch folder>`, and answers with the new
-/// location: kind Worktree, labelled with the branch, at its path with links resolved. Nothing is
-/// changed for a folder outside any repository, a repository with no commit, a base that is no
-/// commit, a branch name Git refuses or already has, or a folder name some system cannot hold.
-/// Creations into one `.worktrees` folder take turns, at most 120 seconds of waiting, and the branch
-/// is checked again in the turn. When Git fails partway, the error's `data.kept` names what stays.
-#[cfg(test)]
-pub(crate) async fn create(
-    source: &Path,
-    worktree: &Worktree,
-    branch_prefix: Option<&str>,
-    creations: &Creations,
-) -> Result<WorkingLocation, ErrorBody> {
-    let creation = Creation::check(source, worktree, branch_prefix).await?;
-    let _turn = creations.wait_turn(&creation.repository.parent).await?;
-    // Whoever had the turn before may have made this branch.
-    creation
-        .repository
-        .git
-        .require_new_branch(creation.branch)
-        .await?;
-    creation.make().await
-}
-
-#[cfg(test)]
-impl<'a> Creation<'a> {
-    async fn check(
-        source: &'a Path,
-        worktree: &'a Worktree,
-        branch_prefix: Option<&str>,
-    ) -> Result<Self, ErrorBody> {
-        let shown = source.display();
-        let branch = worktree.branch.trim();
-        let base = worktree.base_ref.trim();
-        if branch.is_empty() || base.is_empty() {
-            return Err(ErrorBody::invalid_argument(
-                "a worktree needs a branch and a base_ref",
-            ));
-        }
-        let repository = Repository::read(source).await?;
-        let git = repository.git;
-        if !git.names_a_commit(base).await {
-            return Err(ErrorBody::invalid_argument(format!(
-                "Git knows no commit {base} in {shown}"
-            )));
-        }
-        if !git.agrees(&["check-ref-format", "--branch", branch]).await {
-            return Err(ErrorBody::invalid_argument(format!(
-                "{branch} is not a branch name Git accepts"
-            )));
-        }
-        let folder = branch_folder(branch, branch_prefix).ok_or_else(|| {
-            ErrorBody::invalid_argument(format!(
-                "{branch} makes a folder name that some systems cannot hold; choose another branch"
-            ))
-        })?;
-        Ok(Self {
-            repository,
-            branch,
-            base,
-            folder,
-        })
-    }
-
-    /// Runs `git worktree add` into the first free folder, and says what stayed when it fails.
-    async fn make(self) -> Result<WorkingLocation, ErrorBody> {
-        let destination = free_destination(
-            &self.repository.parent,
-            &self.folder,
-            &self.repository.registered,
-        );
-        add_worktree(self.repository.git, self.branch, &destination, self.base).await
-    }
-}
-
 async fn add_worktree(
     git: Git<'_>,
     branch: &str,
     destination: &Path,
-    base: &str,
 ) -> Result<WorkingLocation, ErrorBody> {
     let path = destination.to_string_lossy();
     let added = git
-        .run(&["worktree", "add", "-b", branch, &path, base], ADD_LIMIT)
+        .run(&["worktree", "add", "-b", branch, &path, "HEAD"], ADD_LIMIT)
         .await;
     let Err(error) = added else {
         return Ok(place_at(
@@ -693,59 +524,6 @@ fn partial_failure(destination: &str, error: &GitError, kept: Kept) -> ErrorBody
         failure.data.kept = Some(kept);
     }
     failure
-}
-
-/// The folder a worktree of `branch` gets (LIFE-34): the branch without a leading `prefix`,
-/// with `-` for every control character and every character in [`NOT_IN_FOLDER_NAMES`], the same on
-/// every system. None for a name some system cannot hold.
-#[cfg(test)]
-fn branch_folder(branch: &str, prefix: Option<&str>) -> Option<String> {
-    let rest = match prefix {
-        Some(prefix) if !prefix.is_empty() => branch.strip_prefix(prefix).unwrap_or(branch),
-        _ => branch,
-    };
-    let name: String = rest
-        .chars()
-        .map(|c| {
-            if c.is_control() || NOT_IN_FOLDER_NAMES.contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    holdable(&name).then_some(name)
-}
-
-/// Whether every system can hold a folder called `name`: not empty, `.` or `..`, not ending in a
-/// period or a space, and no Windows device name such as `CON` or `LPT1`, with or without a suffix.
-#[cfg(test)]
-fn holdable(name: &str) -> bool {
-    if matches!(name, "" | "." | "..") || name.ends_with(['.', ' ']) {
-        return false;
-    }
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let numbered_port = stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && matches!(stem.as_bytes()[3], b'1'..=b'9');
-    !(numbered_port || ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()))
-}
-
-/// `<folder>` in `parent`, or else `<folder>-1`, `<folder>-2` and on: the first that no file,
-/// folder, link or registered worktree takes.
-#[cfg(test)]
-fn free_destination(parent: &Path, folder: &str, registered: &[String]) -> PathBuf {
-    let mut candidate = parent.join(folder);
-    let mut suffix = 0;
-    while candidate.symlink_metadata().is_ok() || registered_at(&candidate, registered) {
-        suffix += 1;
-        candidate = parent.join(format!("{folder}-{suffix}"));
-    }
-    candidate
 }
 
 fn registered_at(path: &Path, registered: &[String]) -> bool {
@@ -835,57 +613,11 @@ mod tests {
         );
     }
 
-    /// A worktree's folder is its branch less the prefix, with the characters a folder name cannot
-    /// hold replaced, and a name some system cannot hold is refused.
-    #[test]
-    fn a_branch_folder_drops_the_prefix_replaces_what_folders_cannot_hold_and_refuses_unholdable_names()
-     {
-        assert_eq!(
-            branch_folder("user1/review-api", Some("user1/")).as_deref(),
-            Some("review-api")
-        );
-        assert_eq!(
-            branch_folder("feature/a:b*c?", None).as_deref(),
-            Some("feature-a-b-c-")
-        );
-        assert_eq!(branch_folder("x\u{7}y", None).as_deref(), Some("x-y"));
-        for refused in [
-            "", ".", "..", "dot.", "space ", "CON", "con.txt", "LPT1", "com9",
-        ] {
-            assert_eq!(branch_folder(refused, None), None, "{refused:?}");
-        }
-        assert_eq!(
-            branch_folder("user1/", Some("user1/")),
-            None,
-            "the prefix alone leaves no name"
-        );
-        assert_eq!(branch_folder("COM10", None).as_deref(), Some("COM10"));
-    }
-
-    /// The destination takes the next free suffix where a file, a folder or a registered worktree is
-    /// in the way.
-    #[test]
-    fn a_destination_in_use_takes_the_next_free_suffix() {
-        let parent = facade_base::test_support::TestFolder::new("destinations");
-        std::fs::create_dir_all(parent.join("x")).unwrap();
-        std::fs::write(parent.join("x-1"), "").unwrap();
-        let registered = vec![parent.join("x-2").to_string_lossy().into_owned()];
-        assert_eq!(
-            free_destination(&parent, "x", &registered),
-            parent.join("x-3")
-        );
-        assert_eq!(
-            free_destination(&parent, "y", &registered),
-            parent.join("y")
-        );
-    }
-
-    /// A window's folders read as locations: a repository's main checkout first, then the opened
-    /// folder where it is another place, then the other worktrees; a plain folder alone; each place
-    /// once.
+    /// The main checkout comes first, followed by the requested folder if distinct, then the other
+    /// worktrees. Each appears once. A folder outside a repository appears on its own.
     #[tokio::test]
-    async fn a_window_s_folders_read_as_their_checkouts_and_plain_folders_each_once() {
-        let root = facade_base::test_support::TestFolder::new("catalog");
+    async fn a_folder_reads_as_its_repository_s_checkouts_and_a_plain_one_as_itself() {
+        let root = facade_base::test_support::TestFolder::new("places");
         let repo = root.join("app");
         repository(&repo);
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -898,33 +630,32 @@ mod tests {
         let plain = root.join("notes");
         std::fs::create_dir_all(&plain).unwrap();
         preflight(&plain, None).await.unwrap();
-        let text = |path: &Path| resolve(&path.to_string_lossy());
-        let folders = vec![text(&repo.join("src")), text(&plain), text(&repo)];
-        let catalog = read(&folders, &Catalog::default()).await;
-        let listed: Vec<(String, String, LocationKind)> = catalog
-            .locations()
-            .iter()
-            .map(|location| (location.path.clone(), location.label.clone(), location.kind))
-            .collect();
+
+        let place = |path: &Path, label: &str, kind| {
+            place_at(resolve(&path.to_string_lossy()), label.into(), kind)
+        };
+        let main = place(&repo, "main", LocationKind::MainCheckout);
+        let worktree = place(&destination, branch, LocationKind::Worktree);
+        assert_eq!(created, worktree);
+        let folder = |path: &Path| path.to_string_lossy().into_owned();
         assert_eq!(
-            listed,
-            [
-                (text(&repo), "main".into(), LocationKind::MainCheckout),
-                (text(&repo.join("src")), "src".into(), LocationKind::Folder),
-                (text(&destination), branch.into(), LocationKind::Worktree),
-                (text(&plain), "notes".into(), LocationKind::Folder),
-            ]
+            places(&folder(&repo)).await,
+            [main.clone(), worktree.clone()]
         );
-        assert_eq!(created.path, text(&destination));
-        assert!(catalog.problems().is_empty(), "{:?}", catalog.problems());
+        let inside = repo.join("src");
         assert_eq!(
-            catalog.locations()[0].location_id,
-            location_id(&text(&repo))
+            places(&folder(&inside)).await,
+            [main, place(&inside, "src", LocationKind::Folder), worktree]
         );
+        assert_eq!(
+            places(&folder(&plain)).await,
+            [place(&plain, "notes", LocationKind::Folder)]
+        );
+        assert_eq!(places(&folder(&root.join("gone"))).await, []);
     }
 
-    /// A worktree is made at `<main>.worktrees/<branch folder>`, refused before anything changes
-    /// where Git would not take it, and a failure says what it kept.
+    /// A new worktree goes in `<main>.worktrees/<branch>`. If the branch or path is taken or Git
+    /// rejects the branch name, the request fails before anything changes (LIFE-34).
     #[tokio::test]
     async fn a_worktree_is_made_beside_the_main_checkout_and_refused_before_any_change_where_git_would_not_take_it()
      {
@@ -932,85 +663,47 @@ mod tests {
         let repo = root.join("app");
         repository(&repo);
         let creations = Creations::default();
-        let worktree = |branch: &str, base: &str| Worktree {
-            branch: branch.into(),
-            base_ref: base.into(),
-        };
-        let made = create(
-            &repo,
-            &worktree("user1/review-api", "HEAD"),
-            Some("user1/"),
-            &creations,
-        )
-        .await
-        .unwrap();
+        let made = create_worktree(&repo, "review-api", &creations)
+            .await
+            .unwrap();
         let path = resolve(&root.join("app.worktrees/review-api").to_string_lossy());
         assert_eq!(
             made,
             WorkingLocation {
                 location_id: location_id(&path),
-                label: "user1/review-api".into(),
+                label: "review-api".into(),
                 path,
                 kind: LocationKind::Worktree,
             }
         );
-        let again = create(
-            &repo,
-            &worktree("user1/review-api", "HEAD"),
-            Some("user1/"),
-            &creations,
-        )
-        .await
-        .unwrap_err();
+        let again = create_worktree(&repo, "review-api", &creations)
+            .await
+            .unwrap_err();
         assert_eq!(
             (again.data.reason, again.message.as_str()),
             (
                 Reason::InvalidArgument,
-                "Branch user1/review-api already exists; use a new branch name"
+                "Branch review-api already exists; use a new branch name"
             )
         );
-        // The legacy prefix produced this folder for a different branch. A new start keeps its
-        // destination fixed even when the branch itself is free.
-        let collision = preflight(&repo, Some("review-api")).await.unwrap_err();
-        assert_eq!(collision.data.reason, Reason::WorktreeFailed);
-        assert!(collision.message.ends_with("review-api is already in use"));
+        std::fs::create_dir(root.join("app.worktrees/taken")).unwrap();
+        let taken = preflight(&repo, Some("taken")).await.unwrap_err();
+        assert_eq!(taken.data.reason, Reason::WorktreeFailed);
+        assert!(taken.message.ends_with("taken is already in use"));
+        let refused = create_worktree(&repo, "taken", &creations)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.message, taken.message);
+        let refused = create_worktree(&repo, "bad..name", &creations)
+            .await
+            .unwrap_err();
         assert_eq!(
-            create_worktree(&repo, "review-api", &creations)
-                .await
-                .unwrap_err()
-                .message,
-            collision.message
-        );
-        let refused = |error: ErrorBody| (error.data.reason, error.data.kept);
-        assert_eq!(
-            refused(
-                create(&repo, &worktree("bad..name", "HEAD"), None, &creations)
-                    .await
-                    .unwrap_err()
-            ),
-            (Reason::InvalidArgument, None)
-        );
-        assert_eq!(
-            refused(
-                create(&repo, &worktree("ok", "nowhere"), None, &creations)
-                    .await
-                    .unwrap_err()
-            ),
-            (Reason::InvalidArgument, None)
-        );
-        assert_eq!(
-            refused(
-                create(&repo, &worktree("CON", "HEAD"), None, &creations)
-                    .await
-                    .unwrap_err()
-            ),
+            (refused.data.reason, refused.data.kept),
             (Reason::InvalidArgument, None)
         );
         let plain = root.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
-        let outside = create(&plain, &worktree("x", "HEAD"), None, &creations)
-            .await
-            .unwrap_err();
+        let outside = create_worktree(&plain, "x", &creations).await.unwrap_err();
         assert!(
             outside.message.ends_with("is not in a Git repository"),
             "{}",
@@ -1027,9 +720,7 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        let unborn = create(&empty, &worktree("x", "HEAD"), None, &creations)
-            .await
-            .unwrap_err();
+        let unborn = create_worktree(&empty, "x", &creations).await.unwrap_err();
         assert!(
             unborn.message.ends_with("has no commits yet"),
             "{}",

@@ -19,9 +19,7 @@ use facade_base::api_v1::daemon::{
     ForwardRequest, MachineInfo, MachineSleepingParams, MachineState, MachineTransport,
     ResumeTarget, StopSelection, methods,
 };
-use facade_base::api_v1::{
-    ApiVersion, EmptyResult, ErrorBody, Notification, Topic, decode_arguments,
-};
+use facade_base::api_v1::{EmptyResult, ErrorBody, Notification, Topic, decode_arguments};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncWrite};
@@ -343,10 +341,9 @@ impl Connections {
         progress: Option<CallProgress>,
     ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
-            return Err(RequestFailure::Failed(
-                ErrorBody::invalid_argument("Expected a forwarded call."),
-                None,
-            ));
+            return Err(RequestFailure::Failed(ErrorBody::invalid_argument(
+                "Expected a forwarded call.",
+            )));
         }
         let (peer, identity) = self
             .peer_for_forward(target, &mut forward)
@@ -362,15 +359,14 @@ impl Connections {
                 received_at,
             } => result
                 .map(|value| (value, received_at))
-                .map_err(|error| RequestFailure::from_reply(error, received_at)),
-            Reply::Watch { received_at, .. } => Err(RequestFailure::Failed(
-                ErrorBody::invalid_argument("Expected a call response."),
-                Some(received_at),
-            )),
+                .map_err(RequestFailure::from_reply),
+            Reply::Watch { .. } => Err(RequestFailure::Failed(ErrorBody::invalid_argument(
+                "Expected a call response.",
+            ))),
         }
     }
 
-    pub(super) async fn watch_with_receipt(
+    pub(super) async fn watch(
         &self,
         target: &str,
         forward: ForwardParams,
@@ -390,10 +386,9 @@ impl Connections {
         observer: Option<WatchObserver>,
     ) -> Result<Subscription, RequestFailure> {
         let ForwardRequest::Watch(watch) = &forward.request else {
-            return Err(RequestFailure::Failed(
-                ErrorBody::invalid_argument("Expected a forwarded watch."),
-                None,
-            ));
+            return Err(RequestFailure::Failed(ErrorBody::invalid_argument(
+                "Expected a forwarded watch.",
+            )));
         };
         let agents = watch.topic == daemon::AgentsTopic::NAME;
         let (peer, identity) = self
@@ -411,17 +406,14 @@ impl Connections {
             Reply::Watch {
                 snapshot,
                 changes,
-                received_at,
                 view,
-            } => Ok(pending.watch(snapshot, changes, received_at, view)),
+            } => Ok(pending.watch(snapshot, changes, view)),
             Reply::Call {
-                result: Err(error),
-                received_at,
-            } => Err(RequestFailure::from_reply(error, received_at)),
-            Reply::Call { received_at, .. } => Err(RequestFailure::Failed(
-                ErrorBody::invalid_argument("Expected a watch response."),
-                Some(received_at),
-            )),
+                result: Err(error), ..
+            } => Err(RequestFailure::from_reply(error)),
+            Reply::Call { .. } => Err(RequestFailure::Failed(ErrorBody::invalid_argument(
+                "Expected a watch response.",
+            ))),
         }
     }
 
@@ -459,11 +451,6 @@ impl Connections {
                 .links
                 .get(&source)
                 .ok_or_else(|| wire::error("cancelled", "The machine session closed."))?;
-            if link.api_version != ApiVersion::MIN {
-                return Err(ErrorBody::invalid_argument(
-                    "Unexpected machine API version.",
-                ));
-            }
             let origin = caller_machine(&forward.caller);
             if !is_uuid_v4(origin)
                 || (origin != link.remote.machine_id
@@ -612,7 +599,6 @@ impl Connections {
     ) -> Result<(Registered, mpsc::UnboundedReceiver<Output>), ErrorBody> {
         let mut state = self.0.state.lock().unwrap();
         state.check_peer(&remote, &origin)?;
-        let api_version = remote.api_version;
         let remote = remote.machine;
         let table = state.validate_table(None, &remote, &origin, table)?;
         let id = SessionId(state.number());
@@ -620,7 +606,6 @@ impl Connections {
         state.pending_links.insert(
             id,
             Link {
-                api_version,
                 remote,
                 origin,
                 peer: peer.clone(),
@@ -1002,7 +987,6 @@ mod tests {
     ) -> (Registered, mpsc::UnboundedReceiver<Output>) {
         let greeting = MachineGreeting {
             machine: remote.local_hello(),
-            api_version: ApiVersion::MIN,
             foreground: true,
         };
         let (link, output) = local
@@ -1193,7 +1177,7 @@ mod tests {
         let agents = {
             let local = local.clone();
             let target = target.clone();
-            tokio::spawn(async move { local.watch_with_receipt(&target, watch, None).await })
+            tokio::spawn(async move { local.watch(&target, watch, None).await })
         };
         tokio::task::yield_now().await;
         let send = tokio::spawn(async move { local.call_with_receipt(&target, call, None).await });

@@ -21,28 +21,6 @@ use crate::bus::messages::{Deliveries, Due, Messages, OpenMap, Settled};
 use crate::records::api::Cancel;
 use crate::records::{CommandRequest, Gone, InboxPage, api, time_limits};
 
-/// The most message IDs one `messages` watch selects.
-#[cfg(test)]
-const MAX_MESSAGE_IDS: usize = 100;
-
-/// Arguments for the `messages` topic: which messages of the inbox to read. Without `ids` or `all`,
-/// the messages not yet delivered.
-#[cfg(test)]
-#[derive(Clone, Debug, Default)]
-pub(crate) struct MessagesWatchArgs {
-    /// These messages, by ID (`m4` or `#m4`): 1 to 100. Excludes `all` and `cursor`.
-    pub(crate) ids: Option<Vec<String>>,
-    /// Every message in the inbox, delivered or not: messages are kept 30 days.
-    pub(crate) all: bool,
-    /// Continues the previous page of the same selection from its `next_cursor`.
-    pub(crate) cursor: Option<String>,
-    /// The most messages in a page, 1 to 200. Defaults to 100.
-    pub(crate) limit: Option<u16>,
-    /// The newest messages of the selection, this many, 1 to 200, in one page. Excludes `ids`,
-    /// `cursor` and `limit`.
-    pub(crate) last: Option<u16>,
-}
-
 /// Selection for an inbox read. Cursors name local inbox messages, replies use stable references.
 #[derive(Default)]
 pub(crate) struct InboxRead {
@@ -72,14 +50,6 @@ impl<T, Room> InboxSelection<T, Room> {
             enqueue: None,
         }
     }
-}
-
-#[derive(Clone, Copy)]
-enum ReadMode {
-    /// A read of the earlier `messages` call, which unit tests still make.
-    #[cfg(test)]
-    Compatibility,
-    Unstarted,
 }
 
 impl Messages {
@@ -150,7 +120,6 @@ impl Messages {
                     let mut snapshot = MessagesSnapshot {
                         messages,
                         next_cursor,
-                        ..MessagesSnapshot::default()
                     };
                     match project(&snapshot, room.take())? {
                         InboxSelection::Ready {
@@ -169,7 +138,7 @@ impl Messages {
                                     "inbox projection returned more than its candidate page",
                                 )
                             })?;
-                            deliveries.deliver_read(&mut open, prefix, &at, ReadMode::Unstarted)?;
+                            deliveries.deliver_read(&mut open, prefix, &at)?;
                             drop(open);
                             if let Some(enqueue) = enqueue {
                                 enqueue();
@@ -216,7 +185,7 @@ impl Messages {
                     () = cancel.requested() => return Err(read_cancelled()),
                     () = tokio::time::sleep_until(*until) => break 'read,
                     change = changes.recv() => match change {
-                        Ok(change) if change.to() == owner => break,
+                        Ok(changed) if changed == owner => break,
                         Ok(_) => {},
                         Err(RecvError::Lagged(_)) => break,
                         Err(RecvError::Closed) => break 'read,
@@ -247,27 +216,6 @@ impl Messages {
             .map_err(ErrorBody::internal)
     }
 
-    /// Reads `owner`'s inbox as `args` select, oldest first. Each message read that was not yet
-    /// delivered is delivered by this read, in the table before the read returns: one its typist
-    /// had not begun is never typed, and one it was typing finishes with what reached the terminal
-    /// unknown.
-    #[cfg(test)]
-    pub(in crate::bus) fn read(
-        &self,
-        owner: &str,
-        args: &MessagesWatchArgs,
-    ) -> Result<MessagesSnapshot, ErrorBody> {
-        let mut open = self.deliveries.lock();
-        let mut snapshot = self.snapshot(owner, args)?;
-        self.deliveries.deliver_read(
-            &mut open,
-            &mut snapshot.messages,
-            &facade_base::time::iso_now(),
-            ReadMode::Compatibility,
-        )?;
-        Ok(snapshot)
-    }
-
     /// Looks up the original message in its recipient's inbox.
     pub(in crate::bus) fn reply_in_inbox(
         &self,
@@ -285,126 +233,6 @@ impl Messages {
         Ok(kept.map(|kept| kept.message))
     }
 
-    #[cfg(test)]
-    fn snapshot(
-        &self,
-        owner: &str,
-        args: &MessagesWatchArgs,
-    ) -> Result<MessagesSnapshot, ErrorBody> {
-        let limit = usize::from(page_limit(args)?);
-        let after = args.cursor.as_deref().map(cursor_number).transpose()?;
-        let mut snapshot = if let Some(last) = args.last {
-            if args.ids.is_some() || after.is_some() || args.limit.is_some() {
-                return Err(ErrorBody::invalid_argument(
-                    "last selects messages itself; leave out ids, cursor and limit",
-                ));
-            }
-            self.last(owner, args.all, usize::from(last_limit(last)?))
-        } else {
-            match &args.ids {
-                Some(ids) => self.by_ids(owner, ids, args),
-                None => self.page(owner, after.unwrap_or(0), args.all, limit),
-            }
-        }?;
-        for message in &mut snapshot.messages {
-            self.deliveries.identify(message);
-        }
-        Ok(snapshot)
-    }
-
-    /// The messages among `ids` in `inbox`, and the IDs not found there.
-    #[cfg(test)]
-    fn by_ids(
-        &self,
-        owner: &str,
-        ids: &[String],
-        args: &MessagesWatchArgs,
-    ) -> Result<MessagesSnapshot, ErrorBody> {
-        if args.all || args.cursor.is_some() {
-            return Err(ErrorBody::invalid_argument(
-                "ids selects messages itself; leave out all and cursor",
-            ));
-        }
-        if ids.is_empty() || ids.len() > MAX_MESSAGE_IDS {
-            return Err(ErrorBody::invalid_argument(format!(
-                "ids takes 1 to {MAX_MESSAGE_IDS} message IDs"
-            )));
-        }
-        let wanted: Vec<u64> = ids.iter().filter_map(|id| api::parse_number(id)).collect();
-        let table = &self.deliveries.table;
-        let messages = blocking_in_place(|| table.inbox_messages(owner, &wanted))
-            .map_err(ErrorBody::internal)?;
-        let found = |id: &String| {
-            api::parse_number(id)
-                .is_some_and(|wanted| messages.iter().any(|m| api::number(m) == wanted))
-        };
-        let not_found: Vec<String> = ids.iter().filter(|id| !found(id)).cloned().collect();
-        if messages.is_empty() {
-            return Err(ErrorBody::new(
-                Reason::NotFound,
-                format!("no message {} is in this inbox", not_found.join(", ")),
-            ));
-        }
-        Ok(MessagesSnapshot {
-            messages,
-            not_found,
-            next_cursor: None,
-        })
-    }
-
-    /// Up to `limit` messages of `owner`'s inbox after number `after`: undelivered messages by
-    /// default.
-    #[cfg(test)]
-    fn page(
-        &self,
-        owner: &str,
-        after: u64,
-        all: bool,
-        limit: usize,
-    ) -> Result<MessagesSnapshot, ErrorBody> {
-        let table = &self.deliveries.table;
-        let mut messages = blocking_in_place(|| table.inbox_page(owner, after, all, limit + 1))
-            .map_err(ErrorBody::internal)?;
-        let next_cursor = page_cursor(&mut messages, limit);
-        Ok(MessagesSnapshot {
-            messages,
-            not_found: Vec::new(),
-            next_cursor,
-        })
-    }
-
-    /// The newest `last` messages of `owner`'s inbox, oldest first: of every message where `all`,
-    /// else of those not yet delivered.
-    #[cfg(test)]
-    fn last(&self, owner: &str, all: bool, last: usize) -> Result<MessagesSnapshot, ErrorBody> {
-        let table = &self.deliveries.table;
-        let messages = blocking_in_place(|| table.inbox_last(owner, all, last))
-            .map_err(ErrorBody::internal)?;
-        Ok(MessagesSnapshot {
-            messages,
-            not_found: Vec::new(),
-            next_cursor: None,
-        })
-    }
-
-    /// Takes every message not yet delivered to `owner`, oldest first, delivering them as a read
-    /// does.
-    #[cfg(test)]
-    pub(in crate::bus) fn take(&self, owner: &str) -> Result<Vec<Message>, ErrorBody> {
-        let undelivered = MessagesWatchArgs {
-            limit: Some(MAX_MESSAGES),
-            ..MessagesWatchArgs::default()
-        };
-        let mut taken = Vec::new();
-        loop {
-            let page = self.read(owner, &undelivered)?;
-            taken.extend(page.messages);
-            if page.next_cursor.is_none() {
-                return Ok(taken);
-            }
-        }
-    }
-
     /// Every message in `owner`'s inbox as it stands, oldest first, delivering none.
     #[cfg(test)]
     pub(crate) fn inbox(&self, owner: &str) -> Vec<Message> {
@@ -420,7 +248,7 @@ impl Messages {
         let mut open = self.deliveries.lock();
         open.retain(|_, delivery| delivery.message.to != owner);
         for message in gone {
-            self.deliveries.removed(message.to);
+            self.deliveries.changed(&message.to);
         }
     }
 
@@ -438,7 +266,7 @@ impl Messages {
         })?;
         let count = gone.len();
         for message in gone {
-            self.deliveries.removed(message.to);
+            self.deliveries.changed(&message.to);
         }
         Ok(count)
     }
@@ -451,7 +279,6 @@ impl Deliveries {
         open: &mut OpenMap,
         messages: &mut [Message],
         at: &str,
-        mode: ReadMode,
     ) -> Result<(), ErrorBody> {
         let mut delivered = Vec::new();
         for message in messages.iter_mut() {
@@ -461,20 +288,11 @@ impl Deliveries {
                     || (delivery.reason == Some(DeliveryFailure::Timeout)
                         && delivery.text_written == TextWritten::Full));
             if delivery.status == DeliveryStatus::Success
-                || (matches!(mode, ReadMode::Unstarted)
-                    && delivery.status == DeliveryStatus::Failure
-                    && !unsubmitted_notice)
+                || (delivery.status == DeliveryStatus::Failure && !unsubmitted_notice)
             {
                 continue;
             }
-            let typing = match mode {
-                #[cfg(test)]
-                ReadMode::Compatibility => open
-                    .get(&api::number(message))
-                    .is_some_and(|delivery| delivery.pasted),
-                ReadMode::Unstarted => false,
-            };
-            message.delivery = read_delivery(&message.delivery, typing, at);
+            message.delivery = read_delivery(&message.delivery, at);
             delivered.push(&*message);
         }
         if delivered.is_empty() {
@@ -484,17 +302,11 @@ impl Deliveries {
             .iter()
             .map(|message| (api::number(message), &message.delivery))
             .collect();
-        let recorded = blocking_in_place(|| match mode {
-            #[cfg(test)]
-            ReadMode::Compatibility => self.table.record_reads(&writes, &[]),
-            ReadMode::Unstarted => self.table.record_unstarted_reads(&writes),
-        })
-        .map_err(ErrorBody::internal)?;
+        let recorded = blocking_in_place(|| self.table.record_unstarted_reads(&writes))
+            .map_err(ErrorBody::internal)?;
         pause_for_test("after-read-commit");
         for message in delivered {
-            if matches!(mode, ReadMode::Unstarted)
-                && !recorded.settled.contains(&api::number(message))
-            {
+            if !recorded.settled.contains(&api::number(message)) {
                 continue;
             }
             if let Some(ended) = open.remove(&api::number(message)) {
@@ -502,7 +314,7 @@ impl Deliveries {
                     .settled
                     .send_replace(Some(Settled::Kept(Box::new(message.clone()))));
             }
-            self.updated(message);
+            self.changed(&message.to);
         }
         Ok(())
     }
@@ -543,19 +355,6 @@ fn last_limit(last: u16) -> Result<u16, ErrorBody> {
     } else {
         Err(ErrorBody::invalid_argument(format!(
             "last must be between 1 and {MAX_MESSAGES}"
-        )))
-    }
-}
-
-/// The page size `args` ask for.
-#[cfg(test)]
-fn page_limit(args: &MessagesWatchArgs) -> Result<u16, ErrorBody> {
-    let limit = args.limit.unwrap_or(DEFAULT_MESSAGES);
-    if (1..=MAX_MESSAGES).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err(ErrorBody::invalid_argument(format!(
-            "limit must be between 1 and {MAX_MESSAGES}"
         )))
     }
 }

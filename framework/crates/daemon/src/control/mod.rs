@@ -27,7 +27,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::OutsideDesktop;
 use facade_base::process::ProcessState;
 use facade_base::task::blocking_in_place;
-use facade_kernel::runtime::{BegunPastes, Busy, RunIdentity, Runtime};
+use facade_kernel::runtime::{BegunPastes, RunIdentity, Runtime};
 use tokio::sync::watch;
 
 use crate::bus::Bus;
@@ -160,12 +160,12 @@ impl LifecycleActivity for Control {
         (self.records.agents().iter()).any(|agent| agent.is_guest() || agent.exit().is_none())
     }
 
-    fn runs_busy(&self) -> Option<Busy> {
+    fn runs_busy(&self) -> bool {
         self.runtime.busy()
     }
 
-    fn guest_listed(&self) -> bool {
-        self.guests.any_guest()
+    fn unreadable_record(&self) -> Option<String> {
+        self.runtime.unreadable_record()
     }
 
     fn writing_screens(&self) -> bool {

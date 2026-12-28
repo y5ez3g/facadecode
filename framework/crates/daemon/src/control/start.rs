@@ -461,9 +461,6 @@ impl Control {
             None
         };
         let (settings, configured, destination) = self.check_local_start(&args, by_model).await?;
-        if session.is_some() {
-            launch::check_session(&configured)?;
-        }
         api::effect_time_left(origin.deadline)?;
         let slot = match reservation {
             Some(slot) => slot,

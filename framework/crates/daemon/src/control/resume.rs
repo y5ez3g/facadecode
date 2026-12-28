@@ -483,11 +483,6 @@ impl Control {
             .as_ref()
             .filter(|id| *id != self.records.machine_id())
         {
-            if forwarded {
-                return Err(ErrorBody::invalid_argument(
-                    "A forwarded resume needs this machine",
-                ));
-            }
             if !is_uuid_v4(id) {
                 return Err(ErrorBody::invalid_argument(
                     "resume requires a full machine ID",
@@ -598,11 +593,6 @@ impl Control {
             .as_ref()
             .filter(|id| *id != self.records.machine_id())
         {
-            if forwarded {
-                return Err(ErrorBody::invalid_argument(
-                    "A forwarded resume needs this machine",
-                ));
-            }
             let target = self.remote_resume_target(caller, id, &args.target).await?;
             return self
                 .forward_resume(
@@ -874,11 +864,8 @@ impl Control {
                 machine_id: id.into(),
             }),
             key => {
-                let records = self
-                    .network
-                    .query_agents(caller, Some(id), false, true)
-                    .await?
-                    .agents;
+                self.network.open_route_to_run(id, caller).await?;
+                let records = self.network.query_agents(caller, id, false).await?.agents;
                 lookup(key, &Reach::from(caller), OperationTarget::Resume, &records)
             }
         };

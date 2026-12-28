@@ -80,8 +80,8 @@ pub use recovery::{
     Recovery, SavedRun,
 };
 pub use runs::{
-    Busy, CheckedProgram, EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential,
-    RunIdentity, RunRequest, SessionUpdate,
+    CheckedProgram, EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential, RunIdentity,
+    RunRequest, SessionUpdate,
 };
 
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
@@ -298,9 +298,16 @@ impl Runtime {
         self.0.runs.verify_credential(credential).await
     }
 
-    /// Why what runs keeps the daemon from exiting, if it does.
-    pub fn busy(&self) -> Option<Busy> {
+    /// Whether a registered run, a pending start, keeper startup or a handover to the keeper
+    /// prevents an idle exit.
+    pub fn busy(&self) -> bool {
         self.0.runs.busy()
+    }
+
+    /// Returns the ID of an agent whose run has ended but whose record this build cannot read. The
+    /// daemon cannot save the exit, so the run stays registered.
+    pub fn unreadable_record(&self) -> Option<String> {
+        self.0.runs.unreadable_record()
     }
 
     /// Whether a screen is being written to its files.
@@ -1366,7 +1373,7 @@ async fn follow_run(
         }
     }
     let _ = handle.settled().wait_for(|settled| *settled).await;
-    if runs.release(id) && runs.busy().is_none() {
+    if runs.release(id) && !runs.busy() {
         agent::release_view_storage();
     }
     if let Some(follower) = follower {

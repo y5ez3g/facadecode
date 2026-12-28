@@ -187,9 +187,8 @@ impl Bus {
             return None;
         }
         let agent = api::wire_ref(&info.reference());
-        let resumable = info.session.is_some()
-            && crate::records::cli_if_valid(handle.rule())
-                .is_some_and(facade_kernel::interface::Cli::resumes);
+        let resumable =
+            info.session.is_some() && crate::records::cli_if_valid(handle.rule()).is_some();
         let notice = wire::Notice::AgentEnded {
             agent,
             name: info.name,

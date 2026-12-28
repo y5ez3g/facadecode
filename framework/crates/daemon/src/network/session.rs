@@ -19,9 +19,7 @@ use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
     Notification, Operation, Request, Response, ResponseBody, decode_arguments,
 };
-use facade_base::model::machine::{
-    ExecutionOutcome, MachineIdentity, MachineResponseState, Unreached,
-};
+use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -51,31 +49,23 @@ const UPGRADE_DIALER: &str = "The machine opening this saved connection runs an 
 pub(super) enum RequestFailure {
     Unreachable(ErrorBody),
     TimedOut(ErrorBody),
-    Failed(ErrorBody, Option<SystemTime>),
+    Failed(ErrorBody),
 }
 
 impl RequestFailure {
-    pub(super) fn from_reply(error: ErrorBody, received_at: SystemTime) -> Self {
+    pub(super) fn from_reply(error: ErrorBody) -> Self {
         // A relay can report that its route to the target ended.
         if error.data.reason != "unavailable"
             || !error.data.details.as_ref().is_some_and(|details| {
                 details.contains_key("execution") && details.contains_key("machine")
             })
         {
-            return Self::Failed(error, Some(received_at));
+            return Self::Failed(error);
         }
         if wire::reports_timeout(&error) {
             return Self::TimedOut(error);
         }
         Self::Unreachable(error)
-    }
-
-    pub(super) fn observation(&self) -> (MachineResponseState, Option<SystemTime>) {
-        match self {
-            Self::Unreachable(_) => (MachineResponseState::Unreachable, None),
-            Self::TimedOut(_) => (MachineResponseState::TimedOut, None),
-            Self::Failed(_, at) => (MachineResponseState::Failed, *at),
-        }
     }
 }
 
@@ -84,7 +74,7 @@ impl From<RequestFailure> for ErrorBody {
         match failure {
             RequestFailure::Unreachable(error)
             | RequestFailure::TimedOut(error)
-            | RequestFailure::Failed(error, _) => error,
+            | RequestFailure::Failed(error) => error,
         }
     }
 }
@@ -148,20 +138,9 @@ pub(crate) struct CallContext {
     pub(crate) progress: Option<CallProgress>,
 }
 
-pub(crate) struct ReceivedChange {
-    pub(crate) value: Value,
-    pub(super) received_at: SystemTime,
-}
-
-type WatchUpdate = Result<ReceivedChange, RequestFailure>;
-
 pub(super) enum RequestRoute<'a> {
     Ordinary(Option<CallProgress>),
     Resize(Option<&'a WatchRoute>),
-}
-
-fn change_result(update: WatchUpdate) -> Change {
-    update.map(|change| change.value).map_err(Into::into)
 }
 
 /// Applies machine frames to the routes of this connection.
@@ -182,19 +161,14 @@ pub(super) trait SessionHandler: Clone + Send + Sync + 'static {
 
 pub(crate) struct Subscription {
     pub(crate) snapshot: Value,
-    pub(super) received_at: SystemTime,
     pub(crate) view: Option<AttachBinding>,
-    changes: mpsc::UnboundedReceiver<WatchUpdate>,
+    changes: mpsc::UnboundedReceiver<Change>,
     _request: Pending,
 }
 
 impl Subscription {
     /// The final item is an error if the remote watch or its link ended.
     pub(crate) async fn next(&mut self) -> Option<Result<Value, ErrorBody>> {
-        self.next_with_receipt().await.map(change_result)
-    }
-
-    pub(super) async fn next_with_receipt(&mut self) -> Option<WatchUpdate> {
         self.changes.recv().await
     }
 
@@ -272,8 +246,7 @@ pub(super) enum Reply {
     },
     Watch {
         snapshot: Value,
-        changes: mpsc::UnboundedReceiver<WatchUpdate>,
-        received_at: SystemTime,
+        changes: mpsc::UnboundedReceiver<Change>,
         view: Option<AttachBinding>,
     },
 }
@@ -286,7 +259,7 @@ pub(super) enum Delivery {
 enum Changes {
     Local(mpsc::Receiver<Change>),
     Relayed {
-        changes: mpsc::UnboundedReceiver<WatchUpdate>,
+        changes: mpsc::UnboundedReceiver<Change>,
         pending: Pending,
     },
 }
@@ -313,7 +286,7 @@ impl Changes {
     async fn next(&mut self) -> Option<Change> {
         match self {
             Self::Local(changes) => changes.recv().await,
-            Self::Relayed { changes, .. } => changes.recv().await.map(change_result),
+            Self::Relayed { changes, .. } => changes.recv().await,
         }
     }
 }
@@ -374,13 +347,11 @@ impl Pending {
     pub(super) fn watch(
         self,
         snapshot: Value,
-        changes: mpsc::UnboundedReceiver<WatchUpdate>,
-        received_at: SystemTime,
+        changes: mpsc::UnboundedReceiver<Change>,
         view: Option<AttachBinding>,
     ) -> Subscription {
         Subscription {
             snapshot,
-            received_at,
             view,
             changes,
             _request: self,
@@ -462,7 +433,7 @@ enum Outgoing {
         machine: MachineIdentity,
         watch: u64,
         view: Option<AttachBinding>,
-        changes: mpsc::UnboundedSender<WatchUpdate>,
+        changes: mpsc::UnboundedSender<Change>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
     },
@@ -779,11 +750,11 @@ impl Peer {
                 Outgoing::Watching {
                     machine, changes, ..
                 } => {
-                    let _ = changes.send(Err(RequestFailure::Unreachable(wire::unavailable(
+                    let _ = changes.send(Err(wire::unavailable(
                         machine,
                         ExecutionOutcome::OutcomeUnknown,
                         "The subscription ended when the machine session closed.",
-                    ))));
+                    )));
                 }
             }
         }
@@ -863,7 +834,6 @@ impl Peer {
             let _ = reply.send(Ok(Reply::Watch {
                 snapshot,
                 changes: receiver,
-                received_at,
                 view,
             }));
         } else {
@@ -879,7 +849,6 @@ impl Peer {
     }
 
     fn changed(&self, ChangedParams { watch, change }: ChangedParams) {
-        let received_at = SystemTime::now();
         let arrived_at = Instant::now();
         let mut state = self.state.lock().unwrap();
         let mut ended = None;
@@ -899,10 +868,7 @@ impl Peer {
             if let Some(observe) = observer {
                 observe(arrived_at, &change);
             }
-            let _ = changes.send(Ok(ReceivedChange {
-                value: change,
-                received_at,
-            }));
+            let _ = changes.send(Ok(change));
         }
         drop(state);
         drop(ended);
@@ -963,12 +929,11 @@ impl Peer {
     }
 
     fn watch_ended(&self, WatchEndedParams { watch, error }: WatchEndedParams) {
-        let received_at = SystemTime::now();
         let mut state = self.state.lock().unwrap();
         if let Some(id) = state.watches.remove(&watch)
             && let Some(Outgoing::Watching { changes, .. }) = state.outgoing.remove(&id)
         {
-            let _ = changes.send(Err(RequestFailure::from_reply(error, received_at)));
+            let _ = changes.send(Err(error));
         }
     }
 
@@ -1197,9 +1162,7 @@ impl Peer {
             .filter(|_| timed.is_some())
             .map_or(0, |left| wire::forward_end(left).len());
         if line.len() + end_bytes > MAX_LINE_BYTES {
-            self.fail_unwritten(id, |_| {
-                RequestFailure::Failed(ErrorBody::line_too_long(), None)
-            });
+            self.fail_unwritten(id, |_| RequestFailure::Failed(ErrorBody::line_too_long()));
             return Ok(());
         }
 
@@ -1768,7 +1731,6 @@ pub(super) fn missing_installation(machine: &str) -> String {
 mod tests {
     use facade_base::api_v1::Request;
     use facade_base::api_v1::daemon::{AdvertiseParams, MachineInfo, MachineState, WatchResult};
-    use facade_base::model::machine::MachineResponseState;
     use serde_json::json;
     use tokio::io::{BufReader, duplex, split};
     use tokio::sync::Semaphore;
@@ -2091,7 +2053,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_error_reply_has_a_receipt_but_a_local_deadline_does_not() {
+    async fn an_error_reply_is_a_failure_and_a_passed_deadline_a_timeout() {
         let (peer, _output) = Peer::new(None);
         let machine = MachineIdentity {
             machine_id: "peer".into(),
@@ -2113,22 +2075,17 @@ mod tests {
             .unwrap();
         let Ok(Reply::Call {
             result: Err(returned),
-            received_at,
+            ..
         }) = answered.answer(deadline).await
         else {
             panic!("a remote error is still a reply");
         };
-        assert_eq!(returned, error);
-        assert_eq!(
-            RequestFailure::from_reply(returned, received_at).observation(),
-            (MachineResponseState::Failed, Some(received_at))
-        );
+        assert!(matches!(
+            RequestFailure::from_reply(returned),
+            RequestFailure::Failed(returned) if returned == error
+        ));
         let timeout = unanswered.answer(deadline).await.err().expect("no reply");
         assert!(matches!(timeout, RequestFailure::TimedOut(_)));
-        assert_eq!(
-            timeout.observation(),
-            (MachineResponseState::TimedOut, None)
-        );
     }
 
     /// START-63: a peer's progress RPC has its own ID. Its refusal or duplicate leaves the original
@@ -2256,26 +2213,30 @@ mod tests {
             machine_id: "target".into(),
             name: "target".into(),
         };
-        for (detail, state) in [
-            (wire::REQUEST_TIMEOUT, MachineResponseState::TimedOut),
-            (wire::TIMEOUT_BEFORE_SEND, MachineResponseState::TimedOut),
-            (wire::TIMEOUT_BEFORE_TARGET, MachineResponseState::TimedOut),
-            (
-                "The machine session closed.",
-                MachineResponseState::Unreachable,
-            ),
+        for (detail, timed_out) in [
+            (wire::REQUEST_TIMEOUT, true),
+            (wire::TIMEOUT_BEFORE_SEND, true),
+            (wire::TIMEOUT_BEFORE_TARGET, true),
+            ("The machine session closed.", false),
         ] {
             let sent = wire::unavailable(machine.clone(), ExecutionOutcome::OutcomeUnknown, detail);
             let received: ErrorBody =
                 serde_json::from_value(serde_json::to_value(&sent).unwrap()).unwrap();
-            let failure = RequestFailure::from_reply(received, SystemTime::now());
-            assert_eq!(failure.observation(), (state, None));
+            let failure = RequestFailure::from_reply(received);
+            assert!(
+                match &failure {
+                    RequestFailure::TimedOut(_) => timed_out,
+                    RequestFailure::Unreachable(_) => !timed_out,
+                    RequestFailure::Failed(_) => false,
+                },
+                "{detail}"
+            );
             assert_eq!(ErrorBody::from(failure), sent);
         }
     }
 
     #[tokio::test]
-    async fn watch_receipts_keep_the_frame_time_when_consumption_is_delayed() {
+    async fn a_watch_gives_its_changes_before_the_error_that_ended_it() {
         let (peer, _output) = Peer::new(None);
         let machine = MachineIdentity {
             machine_id: "peer".into(),
@@ -2300,15 +2261,13 @@ mod tests {
         let Reply::Watch {
             snapshot,
             changes,
-            received_at,
             view,
         } = pending.answer(None).await.unwrap()
         else {
             panic!("the peer answered with a watch");
         };
-        let mut subscription = pending.watch(snapshot, changes, received_at, view);
+        let mut subscription = pending.watch(snapshot, changes, view);
 
-        let before = SystemTime::now();
         let change = json!({ "kind": "updated" });
         peer.changed(ChangedParams {
             watch,
@@ -2319,26 +2278,9 @@ mod tests {
             watch,
             error: error.clone(),
         });
-        let queued = SystemTime::now();
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        assert!(SystemTime::now() > queued);
-
-        let received = subscription.next_with_receipt().await.unwrap().unwrap();
-        assert_eq!(received.value, change);
-        assert!((before..=queued).contains(&received.received_at));
-        let failed = subscription
-            .next_with_receipt()
-            .await
-            .unwrap()
-            .err()
-            .expect("the watch ended");
-        let (state, at) = failed.observation();
-        assert_eq!(state, MachineResponseState::Failed);
-        assert!(
-            (received.received_at..=queued).contains(&at.expect("an error frame was received"))
-        );
-        assert_eq!(ErrorBody::from(failed), error);
-        assert!(subscription.next_with_receipt().await.is_none());
+        assert_eq!(subscription.next().await, Some(Ok(change)));
+        assert_eq!(subscription.next().await, Some(Err(error)));
+        assert!(subscription.next().await.is_none());
     }
 
     /// An open session counts as its daemon's work, so the daemon does not exit while a reply can

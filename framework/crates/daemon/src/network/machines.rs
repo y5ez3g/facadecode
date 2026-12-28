@@ -92,7 +92,6 @@ impl Network {
                 build: hello.build,
                 ssh_cleans_processes: remote.ssh_cleans_processes,
             },
-            api_version,
             foreground: hello.foreground,
         };
         self.connections.check_peer(&greeting)?;

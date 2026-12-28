@@ -210,7 +210,7 @@ impl Network {
                     });
                 }
                 let selected = self
-                    .query_agents(caller, Some(&target.machine_id), false, false)
+                    .query_agents(caller, &target.machine_id, false)
                     .await?
                     .agents;
                 let Some(literal) = literal_name else {
@@ -249,41 +249,33 @@ impl Network {
             .await
     }
 
-    /// The agent records of `machine`, or of every machine this one knows. Another named machine
-    /// is woken first with the build it has; for a resume onto it (`may_install`), as a start
-    /// would, which can install there.
+    /// Returns the agent records for `machine`. If the machine is remote, wakes its daemon first
+    /// using the build installed there.
     pub(crate) async fn query_agents(
         &self,
         caller: &Caller,
-        machine: Option<&str>,
+        machine: &str,
         active: bool,
-        may_install: bool,
     ) -> Result<QueriedAgents, ErrorBody> {
-        if let Some(machine) = machine
-            && machine != self.records.machine_id()
-        {
-            if may_install {
-                self.open_route_to_run(machine, caller).await?;
-            } else {
-                self.open_route(machine, caller).await?;
-            }
+        if machine != self.records.machine_id() {
+            self.open_route(machine, caller).await?;
         }
         let rows: Vec<_> = self
             .public_machines()?
             .into_iter()
-            .filter(|row| machine.is_none_or(|id| row.machine_id == id))
+            .filter(|row| row.machine_id == machine)
             .map(|row| machine_query_result(row, MachineQueryStatus::Unavailable))
             .collect();
-        if let Some(id) = machine.filter(|_| rows.is_empty()) {
+        if rows.is_empty() {
             return Err(self.machine_failure(
-                id,
+                machine,
                 ErrorBody::new(
                     Reason::Unavailable,
                     "The selected machine is no longer connected",
                 ),
             ));
         }
-        self.read_agent_records(caller, rows, active, machine.is_some(), None)
+        self.read_agent_records(caller, rows, active, true, None)
             .await
     }
 
@@ -303,7 +295,7 @@ impl Network {
         };
         if machine.as_deref() == Some(self.records.machine_id()) {
             return self
-                .query_agents(caller, Some(self.records.machine_id()), true, false)
+                .query_agents(caller, self.records.machine_id(), true)
                 .await;
         }
         // Waking stops early enough to leave the answered machines time to send their records.
@@ -487,7 +479,7 @@ impl Network {
                     row.status = match &error {
                         RequestFailure::TimedOut(_) => MachineQueryStatus::TimedOut,
                         RequestFailure::Unreachable(_) => MachineQueryStatus::Unavailable,
-                        RequestFailure::Failed(_, _) => MachineQueryStatus::Error,
+                        RequestFailure::Failed(_) => MachineQueryStatus::Error,
                     };
                     let error: facade_base::api_v1::ErrorBody = error.into();
                     row.error = Some(error.message);
@@ -539,9 +531,8 @@ impl Network {
         until: Option<Instant>,
     ) -> Result<wire::AgentListResult, ErrorBody> {
         let mut records = if let wire::Scope::Machine { machine } = scope {
-            let id = self.machine_for(Some(&machine))?;
-            self.query_agents(caller, id.as_deref(), true, false)
-                .await?
+            let machine = self.select_machine(machine_selector(&machine)?)?;
+            self.query_agents(caller, &machine.machine_id, true).await?
         } else {
             let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
             self.query_scoped_agents(caller, scope, wake, until).await?

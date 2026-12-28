@@ -97,11 +97,6 @@ impl Guests {
         blocking_in_place(|| self.table.keep_guest(record)).map_err(ErrorBody::internal)
     }
 
-    /// Whether a guest is listed.
-    pub(super) fn any_guest(&self) -> bool {
-        !self.roster.lock().unwrap().members.is_empty()
-    }
-
     /// The environment of guest `id`, as its relay gave it.
     pub(super) fn environment(&self, id: &str) -> Option<BTreeMap<String, String>> {
         self.roster.lock().unwrap().environments.get(id).cloned()

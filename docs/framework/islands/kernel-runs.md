@@ -126,8 +126,9 @@ A run reports five events:
     run.
   - `Runtime::check_version(ResolvedProgram, left) -> CheckedProgram` refuses a CLI version that its driver does not
     support (START-68). `RunRequest` takes only a `CheckedProgram`, so no start or resume goes unchecked.
-  - `busy()` says why the daemon may not exit, as a `Busy`. `writing_screens()` says whether a screen is being written.
-    `close()` waits until none is and every ended run is let go.
+  - `busy()` reports whether the runtime prevents an idle exit. `unreadable_record()` returns the ID of an agent
+    whose run has ended but whose record this build cannot read. `writing_screens()` reports whether a screen write
+    is in progress. `close()` waits for all screen writes to finish and all ended runs to be released.
 
 ### runs
 
@@ -167,7 +168,7 @@ A run reports five events:
     `take_keeper_only(HeldAgent, KeeperOnly::{Unreadable, NoRecord})`, `delete_folders_without_records(&kept)`,
     `release_unused_project_files()`.
   - Other: `environment_of(id)` (the running CLI's environment, blocking), `launch_notes(id)`,
-    `project_restore_warnings()`, `busy()` (why the daemon may not exit), `keeper_info()`, `keeper_api_version()`.
+    `project_restore_warnings()`, `busy()`, `unreadable_record()`, `keeper_info()`, `keeper_api_version()`.
 
 `runs/mod.rs` joins its two child islands and calls them one after the other, never holding a lock of one while calling
 the other. `start` has keeper_link register the run. A recovered Antigravity run that uses a plugin Facade Framework
@@ -207,9 +208,9 @@ The keeper connection, the run registry, and starts not yet registered.
   `record_exit -> RecordedExit::{Unknown, Repeated, Kept, Dropped}`, `installed`, `holds_ended`, `verify_credential`,
   `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`, `running_process`, the recovery calls
   (`take_back -> PtyMaster`, `register_recovered(&HeldAgent, &PtyMaster, ..)`, `restore_credential`,
-  `take_keeper_only`), `busy`, `keeper_info`, `keeper_api_version`. `busy` says, in this order: runs are being handed to
-  the keeper; an unreadable record's exit cannot be saved; an agent is running; an exit is being saved or its output
-  drained; the keeper is being started or a start is waiting.
+  `take_keeper_only`), `busy`, `unreadable_record`, `keeper_info`, `keeper_api_version`. `busy` returns `true` during
+  a handover to the keeper, while any run is registered, while the keeper starts or while a start is pending. A run
+  stays registered until the daemon saves its exit and drains its output.
 
 ### preparation
 

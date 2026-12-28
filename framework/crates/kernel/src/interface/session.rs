@@ -443,11 +443,6 @@ impl Cli {
         self.profile().session.canonical_id(text)
     }
 
-    /// Whether Facade Framework can resume the CLI's sessions.
-    pub fn resumes(&self) -> bool {
-        self.profile().session.resume.is_some()
-    }
-
     /// Whether a stopped run of the CLI resumes only if its history holds the session.
     pub fn requires_saved_session(&self) -> bool {
         self.profile().session.resume_requires_saved_session

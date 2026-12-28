@@ -13,51 +13,18 @@ pub(super) fn read_arguments(
     given: &Value,
     problems: &mut Problems,
 ) -> Map<String, Value> {
-    let arguments = Owner::Arguments(tool);
-    match given {
-        Value::Null => read_fields(schema, &Map::new(), &arguments, problems),
-        Value::Object(given) => read_fields(schema, given, &arguments, problems),
+    let no_fields = Map::new();
+    let given = match given {
+        Value::Null => &no_fields,
+        Value::Object(given) => given,
         other => {
             problems.add(format!(
                 "Arguments must be an object, not {}",
                 kind_of(other)
             ));
-            Map::new()
+            return Map::new();
         }
-    }
-}
-
-/// What a set of fields belongs to: a tool's arguments, or an argument that is an object.
-enum Owner<'a> {
-    Arguments(&'a str),
-    Field(&'a str),
-}
-
-impl Owner<'_> {
-    fn path(&self, key: &str) -> String {
-        match self {
-            Owner::Arguments(_) => key.to_string(),
-            Owner::Field(field) => format!("{field}.{key}"),
-        }
-    }
-
-    fn note_unknown(&self, key: &str, problems: &mut Problems) {
-        match self {
-            Owner::Arguments(tool) => problems.add_unknown_argument(tool, key),
-            Owner::Field(field) => problems.add(format!("{key} is not a field of {field}")),
-        }
-    }
-}
-
-/// The fields of object `given` that `schema` describes: those it does not name are problems, as are
-/// the required ones left out; one left out with a default takes it.
-fn read_fields(
-    schema: &Value,
-    given: &Map<String, Value>,
-    owner: &Owner<'_>,
-    problems: &mut Problems,
-) -> Map<String, Value> {
-    let no_fields = Map::new();
+    };
     let properties = schema["properties"].as_object().unwrap_or(&no_fields);
     let required = |key: &str| {
         schema["required"]
@@ -65,25 +32,17 @@ fn read_fields(
             .is_some_and(|names| names.iter().any(|name| name.as_str() == Some(key)))
     };
     for key in given.keys().filter(|key| !properties.contains_key(*key)) {
-        owner.note_unknown(key, problems);
+        problems.add_unknown_argument(tool, key);
     }
     let mut read = Map::new();
     for (key, property) in properties {
-        let path = owner.path(key);
         match given.get(key) {
-            Some(Value::String(_))
-                if matches!(owner, Owner::Arguments("start_agent"))
-                    && key == "worktree"
-                    && property["type"] == "object" =>
-            {
-                problems.add(r#"worktree must be an object. Use {"branch": "topic"}"#);
-            }
             Some(value) => {
-                if let Some(value) = read_value(property, value, &path, problems) {
+                if let Some(value) = read_value(property, value, key, problems) {
                     read.insert(key.clone(), value);
                 }
             }
-            None if required(key) => problems.missing.push(path),
+            None if required(key) => problems.missing.push(key.clone()),
             None => {
                 if let Some(default) = property.get("default") {
                     read.insert(key.clone(), default.clone());
@@ -94,8 +53,8 @@ fn read_fields(
     read
 }
 
-/// One value, `field`, read as `schema` describes it: a string, a boolean, an integer, an array of
-/// them, or an object of them. None where it has a problem.
+/// Reads `field` according to `schema`. Accepts a string, a boolean, an integer or an array of
+/// these values. On error, adds the details to `problems` and returns `None`.
 fn read_value(
     schema: &Value,
     given: &Value,
@@ -103,23 +62,15 @@ fn read_value(
     problems: &mut Problems,
 ) -> Option<Value> {
     let kind = schema["type"].as_str().unwrap_or_default();
-    // Some CLIs send a list as JSON text or as its one item alone, and an object as JSON text.
-    if let Value::String(text) = given {
-        let parsed = serde_json::from_str::<Value>(text).ok();
-        match kind {
-            "array" => {
-                let list = parsed
-                    .filter(Value::is_array)
-                    .unwrap_or_else(|| json!([text]));
-                return read_value(schema, &list, field, problems);
-            }
-            "object" => {
-                if let Some(object) = parsed.filter(Value::is_object) {
-                    return read_value(schema, &object, field, problems);
-                }
-            }
-            _ => {}
-        }
+    // Some CLIs send an array as JSON text or send its only item as a string.
+    if kind == "array"
+        && let Value::String(text) = given
+    {
+        let list = serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(Value::is_array)
+            .unwrap_or_else(|| json!([text]));
+        return read_value(schema, &list, field, problems);
     }
     let found_before = problems.total();
     let at_most = |key: &str| schema[key].as_u64();
@@ -160,9 +111,6 @@ fn read_value(
             }
             Value::Array(read)
         }
-        ("object", Value::Object(fields)) => {
-            Value::Object(read_fields(schema, fields, &Owner::Field(field), problems))
-        }
         _ => {
             problems.add(format!(
                 "{field} must be {}, not {}",
@@ -191,7 +139,6 @@ fn kind_name(kind: &str) -> &str {
         "boolean" => "a boolean",
         "integer" => "an integer",
         "array" => "an array",
-        "object" => "an object",
         other => other,
     }
 }
@@ -237,49 +184,6 @@ mod tests {
             Some(failure) => Err(failure),
             None => Ok(arguments),
         }
-    }
-
-    /// An object's fields are read as its schema says, named by the object, and an object may come
-    /// as JSON text.
-    #[test]
-    fn an_object_s_fields_are_checked_by_name_and_it_may_come_as_text() {
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "worktree": {
-                    "type": "object",
-                    "properties": {
-                        "branch": { "type": "string", "minLength": 1 },
-                        "base_ref": { "type": "string", "minLength": 1 },
-                    },
-                    "required": ["branch", "base_ref"],
-                },
-            },
-        });
-        let read = |given: Value| {
-            let mut problems = Problems::default();
-            let arguments = read_arguments("example", &schema, &given, &mut problems);
-            problems.into_failure("example").map_or(Ok(arguments), Err)
-        };
-        let worktree = json!({ "branch": "review", "base_ref": "HEAD" });
-        assert_eq!(
-            read(json!({ "worktree": worktree })).unwrap()["worktree"],
-            worktree
-        );
-        assert_eq!(
-            read(json!({ "worktree": worktree.to_string() })).unwrap()["worktree"],
-            worktree
-        );
-        let failure = read(json!({ "worktree": { "branch": "", "colour": "red" } })).unwrap_err();
-        assert_eq!(
-            failure["message"],
-            "example requires worktree.base_ref\ncolour is not a field of worktree\n\
-             worktree.branch must not be empty\nThe request was not executed."
-        );
-        assert_eq!(
-            read(json!({ "worktree": 3 })).unwrap_err()["message"],
-            "worktree must be an object, not an integer\nThe request was not executed."
-        );
     }
 
     #[test]

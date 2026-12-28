@@ -41,7 +41,6 @@ pub(super) enum SessionWork {
 
 pub(crate) struct MachineGreeting {
     pub(crate) machine: ConnectedMachine,
-    pub(crate) api_version: ApiVersion,
     pub(crate) foreground: bool,
 }
 
@@ -273,7 +272,6 @@ pub(super) async fn introduce(
         let hello = daemon::decode_hello_result(result, &offered, ClientKind::Machine)?;
         let remote = hello.machine.ok_or_else(unexpected_output)?;
         Ok(MachineGreeting {
-            api_version: hello.api_version,
             machine: ConnectedMachine {
                 machine_id: hello.machine_id,
                 boot_id: remote.boot_id,
