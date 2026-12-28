@@ -139,10 +139,8 @@ later on x64 and Windows 11 on arm64. Linux needs kernel 5.3 or newer, with proc
 Windows builds with the MSVC toolchain and carries Microsoft's [ConPTY files](vendor/README.md), which the build copies
 beside the programs.
 
-An agent keeps running when the SSH login that started it ends, except where systemd ends a login's processes when it
-ends (`KillUserProcesses=yes`, or `KillOnlyUsers` naming that user), which linger does not prevent: there, an
-administrator lists the user in `KillExcludeUsers`. Facade Framework changes no system settings; `facade machine add`
-and `connect` say when it applies.
+On some Linux systems, systemd stops agents started over SSH when the login session ends. See
+[SSH session limits](../docs/framework/spec/network.md#not-done).
 
 ## What is in this folder
 

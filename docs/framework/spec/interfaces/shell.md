@@ -1,238 +1,16 @@
 # Shell
 
-## Guide
+This page defines the `facade` commands, exit codes, output streams and environment variables. For what the commands do,
+see [startup](../startup.md), [messaging](../messaging.md), [terminals](../terminals.md), [network](../network.md),
+[lifecycle](../lifecycle.md) and [security](../security.md).
 
-The Shell is the `facade` command of Facade Framework. This document is its interface: every public command and
-option, the forms of help, the exit codes, which output goes to standard output and which to standard error, and
-the environment variables the Shell reads or Facade Framework sets. What a command does to agents, messages,
-terminals and machines is specified in the behavior specs: [startup](../startup.md),
-[messaging](../messaging.md), [terminals](../terminals.md), [network](../network.md),
-[lifecycle](../lifecycle.md) and [security](../security.md). The exact help text of each command is its golden
-page in [`framework/tests/golden/help/`](../../../../framework/tests/golden/help/), which a test compares with
-the built program.
+Read this page before you change a command, an option, an exit code or the output stream a command uses. A test compares
+the built program's help output with the files in
+[`framework/tests/golden/help/`](../../../../framework/tests/golden/help/).
 
-```mermaid
-flowchart LR
-  A["facade args"] --> P{parse}
-  P -->|help, version, usage error| O["print; no service contacted"]
-  P -->|command| C["daemon client: connect or wake the home's daemon"]
-  C --> R["result to stdout; guidance and errors to stderr"]
-  R --> X["exit code"]
-  C -->|attach, foreground start or resume| T["terminal view until detach or CLI exit"]
-  T --> X
-```
+## Rules
 
-The Shell parses its arguments before it opens any connection. Help, version and usage errors never start or
-reach Facade Framework. A command then connects to the daemon of its Facade home (waking it when needed, as the
-[daemon API](daemon-api.md) describes), prints the result and exits.
-
-### Rules
-
-1. **SHELL-1** The public commands are `start`, `stop`, `list`, `resume`, `rename`, `attach`, `send`, `screen`,
-   `type`, `status`, `machine` (`add`, `connect`, `list`, `remove`, `rename`) and `upgrade`. Each visible command
-   appears in exactly one group of the root help.
-2. **SHELL-2** `facade` alone, `facade help`, `facade -h` and `facade --help` print the root page; `facade machine`
-   prints the machine page; `facade <COMMAND> --help`, `-h` and `facade help <COMMAND>` print that command's page.
-   Help goes to standard output with exit code 0.
-3. **SHELL-3** A command that needs arguments, run without any (`start`, `attach`, `stop`, `screen`, `rename`,
-   `send`, `type`, `machine add`, `machine connect`, `machine remove`, `machine rename`), prints its help on
-   standard error and exits 2.
-4. **SHELL-4** `facade -V` and `facade --version` print `facade <build>` and exit 0. An unknown command, retired
-   commands included, or an unknown option is an error with a tip, exit code 2. None of these reach Facade
-   Framework.
-5. **SHELL-5** Facade Framework's options come before the CLI name in `start` and before the SSH arguments in
-   `machine add` and `machine connect`. Every word after the CLI name goes to the CLI unchanged, even one that
-   starts with `-`; every word from the first SSH argument on goes to `ssh`.
-6. **SHELL-6** Exit codes: 0 for success, help and version; 1 for a failed command; 2 for a usage error, an
-   invalid argument the service refuses, or a start without a CLI. `attach`, a foreground `start` and a foreground
-   `resume` exit 0 on detach and with the CLI's own exit code when it ends, or 128 plus the signal's number.
-7. **SHELL-7** Results and completion receipts go to standard output. Guidance for an empty result, diagnostics,
-   warnings, progress and errors go to standard error. A reader that closes early, as in
-   `facade list | head`, ends the command quietly with code 0. When a start or resume waits for capacity on its
-   destination (START-63), Shell prints
-   `Waiting to start. This machine is already starting {limit} agents.` on standard error.
-8. **SHELL-8** An error prints what happened and, where there is one, the next step on its own line, with the
-   service's own words for its reason.
-9. **SHELL-9** `FACADE_HOME` selects the Facade home and must be absolute. Unset or empty, the installed `facade`
-   uses the home it is installed in, else `.facade` in `HOME` (or `USERPROFILE`).
-10. **SHELL-10** `start` and `resume` carry the Shell's environment and current folder to the daemon. Variables
-    whose name or value is not UTF-8 are left out and named on standard error.
-11. **SHELL-11** `start [-n NAME] [--machine MACHINE] [--workdir DIRECTORY] [--worktree BRANCH] [-d] <CLI>
-    [CLI_ARGS]...` runs a built-in or configured CLI. The built-in names are `claude`, `codex`, `agy`, `muse`,
-    `opencode`, `pi`, `devin`, `grok` (Grok Build), `kiro-cli`, `qoder`, `omp` (Oh My Pi) and `copilot` (GitHub
-    Copilot CLI); `facade.json` can add others. In the foreground it opens the agent's terminal; with `-d` it prints
-    the name and reference, and the worktree's path when one was made. Without a CLI it lists the CLIs it can start
-    and exits 2. `--workdir` cannot be empty.
-12. **SHELL-12** `list`, `stop` and `resume` take at most one scope. `--local` uses no SSH; `--machine MACHINE`
-    asks that machine; `stop --all` stops every running managed agent on the reachable machines. Two scopes, a
-    scope with agents, or a `resume` scope with a reference or `-d`, is a usage error.
-13. **SHELL-13** `stop` prints `Stopping {agent}.` once the complete batch is accepted or settled. It keeps the
-    successful items in order on standard output, reports failures on standard error, and exits 1 if any target or
-    machine fails. A route that supplies only the final response keeps the command waiting for that response (DAPI-21).
-14. **SHELL-14** `resume` with no reference lists the resumable agents and saved sessions; `resume [-d] REFERENCE`
-    resumes one. A reference is an ended agent's reference, number or name, or a session ID, alone or as `<CLI>:<ID>`.
-    Right after `facade stop`, the resume waits until the CLI has exited and then resumes the agent (LIFE-24).
-15. **SHELL-15** `screen [-n|--lines N] AGENT` prints the last N lines (1–2,000, default 50) of the screen and
-    scrollback as text ending with a line break, for running and ended agents.
-16. **SHELL-16** `type AGENT (TEXT | -k KEY)...` types text and presses keys in the given order as one input
-    operation: up to 100 keys, nonempty text without control characters, at most 1 MiB in all. `--enter` after a
-    single text, with no keys, is the older form of `-k Enter`.
-17. **SHELL-17** `send [-w | -r] [-t SECONDS] RECIPIENT TEXT` sends one message of at most 8,000 characters and
-    540 lines. It prints the receipt once the message is in the recipient's inbox; `-w` waits for delivery; `-r`
-    prints the first linked reply, ending with a line break. `-t` is the whole command's budget, 1–300 seconds
-    (default 30). The daemon spends the time left from receipt of the send, including admission. A wait that
-    expires exits 1. If the send call reaches the local deadline without a delivery or reply receipt, the
-    diagnostic names the wait and explains that the message may never have been saved, may still be queued,
-    or may already have been delivered. It gives the `facade screen` command to look for the message in a
-    managed agent's terminal. Confirm the outcome with the recipient before resending.
-18. **SHELL-18** `status` prints four parts: state, local home, Guest MCP launcher, and the CLIs each machine can
-    start. `status AGENT` shows one agent's state, folder, session and launch details. If the running
-    CLI has no complete input reading, it shows the reason on the `Message input` line.
-19. **SHELL-19** `machine add [--home PATH] [--bidirectional] SSH_ARGS...` connects and saves a machine, installing
-    or upgrading Facade Framework there when needed; `machine connect [--home PATH] SSH_ARGS...` connects while the
-    command runs and installs nothing: an older build connects as it is, and a home without Facade Framework fails
-    with the `machine add` command that installs it. `--home` is the other machine's Facade home and must be an
-    absolute path.
-20. **SHELL-20** `machine rename MACHINE NAME` takes a name of lowercase letters, digits and hyphens. `machine
-    remove [--bidirectional] MACHINE` and `machine list` complete the machine commands.
-21. **SHELL-21** `upgrade [--version X.Y.Z]` takes three decimal numbers. It checks the stable release before it
-    downloads anything.
-22. **SHELL-22** The hidden commands `daemon`, `keeper`, `hook`, `machine link`, `machine serve` and
-    `machine ssh-admin` are for Facade Framework itself. All but `machine link` print errors as
-    `facade: <error>` without tips; a hook always exits 0.
-
-### Commands
-
-| Command | Usage | Notes |
-| --- | --- | --- |
-| `start` | `facade start [OPTIONS] <CLI> [CLI_ARGS]...` | `-n/--name`, `--machine`, `--workdir`, `--worktree`, `-d/--detach`; `--machine` installs or upgrades Facade Framework there when needed (DAPI-15, DAPI-44) |
-| `list` | `facade list [--local \| --machine <MACHINE>]` | Running managed agents and connected Guests, newest first |
-| `stop` | `facade stop <AGENT>...`, `--local`, `--machine <MACHINE>`, `--all` | Records, screens and inboxes are kept; agents it started keep running |
-| `resume` | `facade resume [--local \| --machine <MACHINE>]`; `facade resume [-d] <REFERENCE>` | Lists, or resumes one; resuming onto another machine installs or upgrades Facade Framework there when needed |
-| `rename` | `facade rename <AGENT> <NAME>` | Running or ended agent, or connected Guest; the reference stays |
-| `attach` | `facade attach <AGENT>` | Running managed agent; Ctrl+] detaches |
-| `send` | `facade send [-w \| -r] [-t <SECONDS>] <RECIPIENT> <TEXT>` | `-w/--wait-delivery`, `-r/--wait-reply`, `-t/--timeout` |
-| `screen` | `facade screen [-n <N>] <AGENT>` | `-n/--lines` |
-| `type` | `facade type <AGENT> (<TEXT> \| -k <KEY>)...` | `-k/--key`; keys are listed in `facade type --help` |
-| `status` | `facade status [AGENT]` | Starts the local Facade Framework when it sleeps |
-| `machine add` | `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` | Saves the verified SSH arguments and installs or upgrades Facade Framework there. To update an address, add the same remote Facade home with the new SSH destination. |
-| `machine connect` | `facade machine connect [--home <PATH>] <SSH_ARGS>...` | Two-way connection while it runs; installs nothing |
-| `machine list` | `facade machine list` | No SSH |
-| `machine remove` | `facade machine remove [--bidirectional] <MACHINE>` | Logs in over the saved connection to take this machine's key back (NET-35) |
-| `machine rename` | `facade machine rename <MACHINE> <NAME>` | Lowercase letters, digits, hyphens |
-| `upgrade` | `facade upgrade [--version X.Y.Z]` | Hands off running services without stopping agents |
-
-`AGENT` accepts a reference such as `a3@devbox`, a number such as `a3` (or the legacy `#a3`) or a name; a name or
-number alone searches the awake reachable machines (DAPI-10, DAPI-11). `MACHINE` accepts a name or an ID from
-`facade machine list`.
-
-### Command details
-
-#### list
-
-The table shows the agent, state, CLI, folder, age and `Session`: the latest saved native session name, the
-session preview when unnamed, or `-`. It asks the reachable machines without starting a sleeping daemon.
-
-#### status
-
-Without an agent: the versions and active agent count; the home, settings file and the daemon and keeper process
-IDs; the Guest MCP launcher path; then, for this machine first and each saved or connected machine after it, the
-CLIs installed there and not turned off by its `facade.json`. A machine it cannot reach shows why. With an agent:
-the Agent State with its reason for `Waiting for you` and `Error`, the folder, `Session` (name or preview),
-`Session ID` and viewers. If there are warnings, the **Launch notes** section says what Facade Framework could not
-provide and which of the person's settings do not apply to this run or conflict with it.
-An ended agent reads `Ended (stopped)`, `Ended (code N)`, `Ended (signal <SIGNAL>)` or `Ended`.
-
-#### resume
-
-The list wakes each machine it can reach and names those it could not. It has `Ended` rows for managed agents whose
-run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `Reference` column to `facade resume <REFERENCE>` in the same folder. A
-`Saved` row's reference is the first eight characters of the session ID when they match no other session the
-command searches there, and the full ID otherwise. Resume waits up to 30 seconds for the previous run to let go.
-A resume whose CLI program is missing on that machine fails with, for example, `Could not resume Ada (a1@devbox).
-opencode was not found on PATH. Facade Framework reads PATH from …`, naming the file the login shell reads where
-PATH came from it (DAPI-22).
-
-#### send
-
-Each invocation takes one recipient and one text. A reply to a waiting Shell request goes to its command address,
-such as `c17@devbox` (DAPI-27).
-
-#### type
-
-Key names: Enter, Esc, Tab, Shift+Tab, Backspace, Delete, Up, Down, Left, Right, Home, End, PageUp, PageDown, Space,
-Ctrl+A to Ctrl+Z, or one character. Quote text that contains spaces.
-
-#### attach
-
-Ctrl+] detaches and leaves the agent running. Without a console the command explains how to read the screen
-instead.
-
-#### machine add
-
-If a saved machine's address changes, run `facade machine add` again with the new address. If you used `--home`
-the first time, use it again. Facade Framework confirms the machine ID before updating the saved connection
-(NET-6, NET-33). A saved SSH login failure names the machine and its saved SSH address, describes the failure,
-and gives repair guidance where it applies (NET-15).
-
-#### machine connect
-
-The connection lasts while the command runs (Ctrl+C disconnects) and keeps the daemons at both ends running. It
-uses the build the other machine has; a newer one is refused. Where that home has no Facade Framework, it fails
-with `Facade Framework is not installed on staging. 'facade machine connect' can only start an existing
-installation.` and the tip `Please install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
-
-### Exit codes
-
-| Code | When | Implementation |
-| --- | --- | --- |
-| 0 | Success, help, version, detach, or a reader that closed standard output | `framework/crates/facade/src/main.rs` `main`; `framework/crates/facade/src/output.rs` `write_or_end` |
-| 1 | A failed command, a stop or send that partly failed, an expired reply wait, an agent removed or unreachable while attached | `framework/crates/facade/src/errors.rs` `exit_code` |
-| 2 | A usage error, a command run without its arguments, a service `invalid_argument`, a start without a CLI | `framework/crates/facade/src/arguments.rs` `ParseError`; `framework/crates/facade/src/errors.rs` `Problem::exit_code` |
-| CLI's code | The attached CLI exited (attach, foreground start or resume) | `framework/crates/facade/src/attach/mod.rs` `AttachEnd::code` |
-| 128 + N | The attached CLI ended by signal N, or the Shell itself was ended by signal N while attached | `framework/crates/facade/src/attach/mod.rs` `exit_code`, `follow_signals` |
-| 3 | Hidden `machine serve --no-start` found the daemon asleep | `framework/crates/facade/src/machine/connection.rs` `serve_stdio` |
-
-### Environment variables
-
-| Variable | Read or set by | Meaning |
-| --- | --- | --- |
-| `FACADE_HOME` | Shell, relay, services | The Facade home, an absolute path. Unset or empty: the installation's home, else `~/.facade`. A relative value is an error. |
-| `HOME`, `USERPROFILE` | Shell, relay | Where the default `.facade` is, when no installation home applies |
-| `FACADE_AGENT` | Set by Facade Framework in a managed run; read by `facade hook` | The run's agent ID |
-| `FACADE_RUN` | Set by Facade Framework in a managed Kiro run; read by `facade hook` | The path of the run's folder (START-36) |
-| `FACADE_RUN_TOKEN` | Set by Facade Framework in a managed run | The run relay's private credential; never carried to another start |
-| `FACADE_STARTUP_SELECT_HOME`, `FACADE_STARTUP_REPORT`, `FACADE_EDITOR_STARTUP_REPORT`, `FACADE_UPGRADE_REPORT` | Facade Framework's own launchers | Internal handshakes between the relay, editor, upgrade and `facade daemon`; not for people |
-| `FACADE_TEST_*` | Test builds | Test hooks; a release build does not offer them |
-
-### Scenarios
-
-- You run `facade start -d -n Nova codex --model gpt-6.2-sol`. The Shell sends `codex --model gpt-6.2-sol` with your
-  folder and environment. You see `Nova` and its reference, and the code is 0.
-- You run `facade stop a1 missing`. a1 stops; `missing` is not found. You see a1's receipt on standard output, the
-  error on standard error, and the code is 1.
-- You run `facade send`. You see the send help on standard error, and the code is 2.
-- You run `facade list | head -1`. You see one line, and the code is 0.
-- You run `facade attach Nova`, and Nova's CLI exits with 3. You return to your shell page, see one receipt, and the
-  code is 3.
-
-### Why it works this way
-
-- Parsing never opens a socket, so help and usage errors are instant and cannot wake machines.
-- Words after the CLI name belong to the CLI, so a CLI's own `-m` or `--help` reaches it.
-- Separate streams keep receipts scriptable while guidance and errors stay visible.
-
-### Not done
-
-- No shell completion command, no `ls`, `rm`, `remove`, `inspect` or `version` command; these are unknown commands.
-- No machine-readable output format.
-- No per-command configuration file: settings come from `facade.json` ([settings](settings.md)).
-
-## Reference
-
-### Rules
-
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| ID | Rule | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | SHELL-1 | THE Shell MUST offer the public commands start, stop, list, resume, rename, attach, send, screen, type, status, machine (add, connect, list, remove, rename) and upgrade, each in one root help group. | `framework/crates/facade/src/arguments.rs` `Command`, `MachineAction`; `framework/crates/facade/src/help.rs` | `framework/crates/facade/src/help.rs` `every_visible_root_command_is_in_exactly_one_group`; `framework/tests/tests/commands.rs` `shell_1_the_root_page_groups_the_commands` | implemented |
 | SHELL-2 | WHEN help is asked in any supported form, THE Shell MUST print the one matching page to standard output and exit 0. | `framework/crates/facade/src/arguments.rs` `parse_from`, `requested_help` | `framework/tests/tests/commands.rs` `shell_2_3_every_help_page_is_its_golden_file_whichever_way_it_is_asked_for`; `framework/crates/facade/src/help.rs` `every_way_of_asking_prints_one_page` | implemented |
@@ -257,29 +35,57 @@ installation.` and the tip `Please install it with 'facade machine add --home /s
 | SHELL-21 | IF `upgrade --version` is not three decimal numbers, THEN THE Shell MUST exit 2 before any download. | `framework/crates/facade/src/arguments.rs` `upgrade_version` | `framework/tests/tests/install.rs` `shell_21_a_fixed_upgrade_to_a_missing_version_says_so_once` | implemented |
 | SHELL-22 | WHEN `daemon`, `keeper`, `hook`, `machine serve` or `machine ssh-admin` fails, THE Shell MUST print `facade: <error>`; WHEN a hook runs, THE Shell MUST exit 0 and MUST NOT start Facade Framework. | `framework/crates/facade/src/main.rs` `main`; `framework/crates/facade/src/hooks.rs` `run` | `framework/tests/tests/hooks.rs` `shell_22_hooks_never_start_facade_and_always_exit_0` | implemented |
 
-### Invariants
+### Details
 
-- Help, version and usage errors open no connection.
-- The golden help pages and the built program agree byte for byte.
-- A partial failure never hides the receipts of the targets that succeeded.
+Facts the rules above do not state:
 
-### Change guide
+- **SHELL-2** The Shell parses its arguments before it opens any connection, so help and usage errors never wake a
+  machine.
+- **SHELL-5** Even an option such as `-m` goes to the CLI if it follows the CLI name.
+- **SHELL-6** The Shell also exits with code 1 if a stop or send fails in part or if the attached agent is removed or
+  becomes unreachable. If a signal ends Attach, the Shell exits with 128 plus the signal number. The hidden command
+  `machine serve --no-start` exits with code 3 if the daemon is not running.
+- **SHELL-11** If `start -d` creates a worktree, it also prints the worktree's path.
+- **SHELL-13** If a route supplies only the final response, `stop` waits for that response (DAPI-21).
+- **SHELL-16** With one text argument and no keys, `type` still accepts `--enter` after the text as an alias for
+  `-k Enter`. The help omits this older form.
+- **SHELL-17** The `send -t` timeout covers the entire command. If delivery is unknown, the message may be unsaved,
+  queued or already delivered. Check with the recipient before sending it again.
+- **SHELL-20** A machine name must also start with a letter or digit.
+- **SHELL-22** The hidden command `machine link` reports errors the same way as public commands.
 
-- Commands and options: `framework/crates/facade/src/arguments.rs`; help pages: `framework/crates/facade/src/help.rs`;
-  output: `framework/crates/facade/src/output.rs` and `commands.rs`; errors: `errors.rs`.
-- A help change needs the golden pages regenerated:
-  `FACADE_REGENERATE=1 cargo test -p facade-scenarios --test commands`.
-- Run `cargo test -p facade` and `cargo test -p facade-scenarios --test cli --test commands`.
-- Update this file and, for behavior, the spec that owns it.
+## Output
 
-### Pitfalls
+- **`list`** shows running managed agents and connected Guests, newest first. Its `Session` column has the session's
+  saved native name, a preview of an unnamed session, or `-`.
+- **`status`** without an agent shows versions, the active agent count, the Facade home and settings file, the daemon
+  and keeper process IDs and the Guest launcher. It lists local CLIs first, then each remote machine's CLIs or the
+  reason that machine did not answer. For an agent, **Launch notes** report anything Facade Framework could not provide
+  and any settings that do not apply to the run or conflict with it.
+- **`resume`** without a reference shows `Ended` rows for managed agents and `Saved` rows for sessions in CLI history
+  for the current folder. A `Saved` row uses the first eight characters of the session ID if they form a unique, valid
+  reference that needs no normalization. Otherwise it uses the full ID.
 
-- A Shell that parsed after connecting would wake machines for `--help`; keep parsing first (SHELL-4).
-- Options placed after the CLI name belong to the CLI; a fix that "helps" by reading them breaks CLI flags such as
-  `-m` (SHELL-5).
+## Environment variables
 
-### Inconsistencies and open questions
+| Variable | Read or set by | Meaning |
+| --- | --- | --- |
+| `FACADE_HOME` | Shell, relay, services | Absolute path to the Facade home. If unset or empty, use the installation's home if available, otherwise `~/.facade`. A relative path is an error. |
+| `HOME`, `USERPROFILE` | Shell, relay | The home folder that holds the default `.facade` when no installation home applies |
+| `FACADE_AGENT` | Set for managed runs. Among Shell commands, only `facade hook` reads it. | Agent ID for the run |
+| `FACADE_RUN` | Set by Facade Framework in a managed Kiro run; read by `facade hook` | The path of the run's folder (START-36) |
+| `FACADE_RUN_TOKEN` | Set for runs that need it | Private credential for the run's relay. A new run never inherits it. |
+| `FACADE_STARTUP_SELECT_HOME`, `FACADE_STARTUP_REPORT`, `FACADE_EDITOR_STARTUP_REPORT`, `FACADE_UPGRADE_REPORT` | Facade Framework's own launchers | Internal handshakes between the relay, editor, upgrade and `facade daemon`; not for people |
+| `FACADE_TEST_*` | Builds with debug assertions | Test hooks |
 
-- SHELL-20 has no test of the machine name rule. Option: a unit test beside the rename command.
-- `facade type --enter` works but is not on the help page. Effect: people only learn `-k Enter`. Options: keep it as
-  an undocumented older form, or list it.
+## Not done
+
+- No shell completion command, no `ls`, `rm`, `remove`, `inspect` or `version` command; these are unknown commands.
+- No machine-readable output format.
+- No per-command configuration file: settings come from `facade.json` ([settings](settings.md)).
+
+## Change guide
+
+- After a change to the help, regenerate the golden pages from `framework/` with
+  `FACADE_REGENERATE=1 cargo test --locked -p facade-scenarios --test commands`.
+- Run the `facade` unit tests and the `cli` and `commands` scenarios.

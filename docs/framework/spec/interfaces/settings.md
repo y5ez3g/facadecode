@@ -1,169 +1,16 @@
 # Settings
 
-## Guide
+This page defines the fields in `facade.json`, the settings file for a Facade home. It covers file creation, validation
+and compatibility with older files. See [security](../security.md) for YOLO permissions and [startup](../startup.md) for
+how a launch uses an entry.
 
-`facade.json` in the Facade home holds a machine's settings for Facade Framework: YOLO, the pool of agent names and
-the CLI entries, which edit the built-in CLIs or add others, including bare programs. This document is the file's
-contract: where it is, how it is created, every field, how it is validated, and how older files keep working,
-among them files written for Facade Extension 0.1.5. What YOLO allows is in [security](../security.md); how a start
-uses an entry is in [startup](../startup.md). The file Facade Framework writes when there is none is the template
-[`settings.jsonc`](../../../../framework/crates/base/src/settings.jsonc), which holds the defaults and
-explains each built-in.
+Read this page before you change a setting, an entry field or an error message. The
+[`settings.jsonc`](../../../../framework/crates/base/src/settings.jsonc) template gives the defaults and explains them
+to the person who edits the file.
 
-```mermaid
-flowchart TD
-  F["facade.json"] -->|missing| T["write the template once"]
-  F --> P{"read as JSON with comments"}
-  P -->|file problem| X["every start, resume and CLI list refused, with each problem's line and column"]
-  P --> E["entries: built-ins first, then added CLIs in file order"]
-  E -->|entry problem| Y["only that entry refused"]
-  E -->|"enabled: false"| H["hidden; starts refused"]
-  E --> S["start, resume, cli.list, start_agent"]
-```
+## Rules
 
-Each launch reads the settings of the machine it runs on when it starts or resumes; a running agent keeps what it
-read. Nothing rewrites an existing file.
-
-### Rules
-
-1. **SET-1** Each Facade home has one settings file, `facade.json` at its root. A start or resume reads the file of
-   the machine it runs on at that moment; a running agent keeps the settings it started with.
-2. **SET-2** A missing file is written once from the template: whole or not at all, readable by its user alone,
-   never over a file another process made first. If it cannot be written, the template's defaults apply. An
-   existing file, even an empty one, is never rewritten. The template can leave a built-in out, which then has its
-   defaults.
-3. **SET-3** The file is JSON with comments and trailing commas; a byte order mark is ignored. An empty file, or one
-   with only spaces or comments, means every default.
-4. **SET-4** The top level is one object with up to four settings: `yolo`, `names`, `clis` and `$schema`.
-5. **SET-5** A problem with the file as a whole blocks every start, resume and CLI list. Each problem is reported with
-   the file, line and column; an unreadable file gives its real reason. If the file is not valid JSON with comments,
-   Facade Framework reports only the first syntax error, with its line and column.
-6. **SET-6** A key of `clis` that is a built-in's ID edits that built-in: what the entry leaves out keeps the
-   built-in's default. Any other key adds a CLI, which runs by the rule of the built-in its `type` names, or as a
-   bare program with type `custom`. Entries never borrow from each other. Built-ins appear first, in the
-   `order` set by their rule files, followed by added CLIs in settings file order.
-7. **SET-7** An entry has up to eight fields: `type`, `icon`, `program`, `args`, `env`, `model`, `effort` and
-   `enabled`. Any other field is a problem.
-8. **SET-8** An added CLI's name needs a visible character, no space at either end, no control character, and must
-   differ from every built-in's ID and display name, ignoring case.
-9. **SET-9** A problem in an entry disables only that entry, and is said by its setting path, such as
-   `clis["Codex · work"].args[2]`, and the value it received there: a number, `true`, `false` and `null` as
-   written, and a string, an array or an object as "a string", "an array" or "an object". Only a setting whose
-   values are a fixed list (`yolo`, `type`, `icon`, `enabled`) shows the string it received, quoted and cut with an
-   ellipsis after 40 characters. Problems come before `enabled`: a disabled
-   entry with a problem is still listed with it; a valid disabled entry is hidden and refuses starts. Only a faulty
-   build can contain an invalid built-in rule. The daemon lists the affected built-in after the built-ins with valid
-   rules. The daemon reports the same error for the built-in entry and each added entry of that type. The
-   error gives the rule file name, line, column and full path to the key, in that order. For example,
-   `claude.json:12:3: launch.args[1]` identifies the second item in the argument list. If the JSON reader can
-   identify only the containing object, the error gives the path to that object.
-10. **SET-10** In `env`, a string sets a variable, `null` removes it and an absent name inherits it.
-    `${env:NAME}` inside a value reads `NAME` from the environment the start comes with; a missing `NAME` makes the
-    entry unusable. On Windows names compare without case. What `env` sets or removes is for the entry's own CLI
-    alone: an agent that CLI starts, from its tools or its terminal, gets those variables back as START-57 says.
-11. **SET-11** `args` are literal strings added to the CLI's command line, with no shell or expansion. For a built-in
-    type, they are read as the CLI reads them: an option that takes several values, as Copilot's `--excluded-tools`,
-    takes each argument up to the next option. An option that overrides Facade Framework's own choices or that the
-    driver refuses for managed runs is a problem. A positional argument is also a problem because Facade Framework
-    supplies the task and working folder. A `custom` program gets its `args` unchanged.
-12. **SET-12** `model` and `effort` are kept only for types that take them from Facade Framework; `custom` and
-    `opencode` take neither, and Devin and Grok Build (`grok`) take no effort. A start's own model or effort wins over
-    the entry's; a blank value is a problem.
-13. **SET-13** `program` is a name looked up on the run's `PATH`, or a path; without it the type's own program is
-    used. A `custom` entry needs one. A program that cannot be found is reported with the `PATH` searched and the
-    setting to change.
-14. **SET-14** An entry's `command` is read as `program`, as files written for Facade Extension 0.1.5 have it. An
-    entry with both keys reports a conflict and asks to keep `program`.
-15. **SET-15** An added entry whose name a newer built-in now uses (for example `grok` or `kiro-cli`) keeps its own
-    type when that type is `custom` or one of the earlier built-ins: `claude`, `codex`, `agy`, `muse`, `opencode`
-    or `pi`.
-16. **SET-16** A resume runs the entry its agent started with, with the entry's current program, arguments and
-    environment. A resume whose entry is gone, turned off, wrong or of another type is refused.
-17. **SET-17** The Shell's start and resume, MCP `start_agent` and the CLI lists of `facade status` and
-    `list_agents` use the same reading, validation and refusal.
-18. **SET-18** Cursor's CLI (`agent`) is no longer built in, and nothing migrates its entry: Grok Build (`grok`)
-    takes its place among the built-ins and in the template. A `clis.agent` entry now adds a CLI named `agent`, so
-    one that edited Cursor's (no `type`, or `"type": "agent"`) is one unavailable entry with its problem, and one of
-    type `custom` still runs its own program.
-19. **SET-19** Each built-in CLI's rule file starts with `format`, a whole number that identifies the format
-    version. The kernel checks it before reading the other fields. If the version is unsupported, the kernel
-    reports only the version it found and the one this build supports. It skips further checks, including
-    checks for unknown keys. The version increases whenever a change would cause an earlier build to reject or
-    misinterpret a rule file.
-
-### Top-level settings
-
-| Setting | Value | Default | Meaning |
-| --- | --- | --- | --- |
-| `yolo` | `true` or `false` | `true` | Each CLI's no-approval mode and reach of every agent, or each CLI's own approvals and the agent's own creation tree ([security](../security.md)) |
-| `names` | Array of nonblank strings, each trimmed | The template's built-in names | Names for agents started without one |
-| `clis` | Object of entries by name | `{}` | Edits built-ins or adds CLIs |
-| `$schema` | String | absent | Editor metadata; its value is not used |
-
-### Entry fields
-
-| Field | Value | Default |
-| --- | --- | --- |
-| `type` | A built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) or `custom` | A built-in's own key: that type, and no other. An added CLI: required |
-| `icon` | A built-in ID (`grok` for Grok Build), or one of 16 robots `facade-red` … `facade-graphite` | The type's icon; `facade-pearl` for `custom` |
-| `program` | A program name or path, nonblank, without NUL | The type's program on `PATH`; required for `custom` |
-| `args` | Array of strings without NUL | `[]` |
-| `env` | Object of variable names to a string or `null` | `{}` |
-| `model` | Nonblank string, for types that take it | The CLI's own |
-| `effort` | Nonblank string, for types that take it | The CLI's own |
-| `enabled` | `true` or `false` | `true` |
-
-### Problems
-
-| Scope | Problems | Effect |
-| --- | --- | --- |
-| The file | Unreadable; not JSON with comments; a key twice in one object, at any depth; the root not an object; an unknown top-level key; a wrong type for `yolo`, `names`, `clis` or `$schema`; a `names` member that is not a string or is blank | No start, resume or CLI list on this machine |
-| One entry | A bad name; not an object; an unknown field; a wrong type or value; a missing or changed `type`; a `custom` entry without `program`; a refused argument; a `model` or `effort` the type does not take; a missing `${env:…}` variable; a program that cannot be found | That entry only |
-
-### Older files
-
-| Written by | What it holds | How it reads now |
-| --- | --- | --- |
-| Facade Extension 0.1.5 | `"command": "..."` in an entry | As `program`; the file is left as it is |
-| Any version | Both `command` and `program` | A problem in that entry: keep `program` |
-| A version before a CLI became built in | An added entry named like the new built-in, with type `custom` or an earlier built-in | Keeps its own type and program |
-| A version with Cursor's CLI built in | `clis.agent` editing Cursor's entry, or `"type": "agent"` | An added CLI named `agent` with a problem: `clis.agent.type is missing. Set it to one of: …`, or `… must be one of …; received "agent"`; listed as unavailable. Nothing migrates to `grok` |
-
-### Scenarios
-
-- You write `{"yolo": false, "clis": {"pi": {"enabled": false}}}`. New agents use each CLI's own approvals, and Pi
-  no longer appears among the CLIs you can start.
-- You write `{"clis": {"aider": {"type": "custom", "program": "aider", "args": ["--model", "sonnet"]}}}` and run
-  `facade start aider`. Facade Framework runs `aider --model sonnet` in a terminal and adds only the environment
-  every run gets (START-1).
-- Your file still has `{"clis": {"tool": {"type": "custom", "command": "my tool"}}}` from Facade Extension 0.1.5.
-  `facade start tool` runs `my tool`.
-- You write `{"yolo": "false"}`. Every start fails with `facade.json` line 1's problem: `yolo must be true or false;
-  received "false"`.
-- You give `clis.codex.args` the value `[42]`. Codex starts are refused with the path `clis.codex.args[0]`; Claude
-  still starts.
-
-### Why it works this way
-
-- One file per home and machine: a remote start uses the settings of the machine it runs on, where its programs and
-  keys are.
-- Problems name the path and show the value received, so a person finds what they wrote, except a string of a
-  free-form setting: values there can be keys and tokens, and problems reach models through `start_agent`.
-- A bad entry disables only itself, so one mistake does not stop every CLI.
-- The file is never rewritten, so comments and formatting a person wrote stay theirs.
-
-### Not done
-
-- No per-call or per-entry YOLO.
-- No reload of running agents when the file changes.
-- No migration that rewrites `command` to `program`, and none from Cursor's `agent` entry to Grok Build's `grok`.
-- No API keys or provider URLs as fields: each CLI's own configuration, or `env`, holds them.
-
-## Reference
-
-### Rules
-
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
+| ID | Rule | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | SET-1 | WHEN a start or resume runs, THE daemon of the executing machine MUST read that home's `facade.json`, and the run MUST keep what it read. | `framework/crates/base/src/settings.rs` `settings_file`, `read` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents`; `framework/tests/tests/yolo.rs` `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run` | implemented |
 | SET-2 | WHEN the file is missing, THE daemon MUST write the template whole or not at all, private to the user, and MUST NOT replace a file created first by another process; IF the write fails, THEN the template's defaults MUST apply. | `framework/crates/base/src/settings.rs` `create_missing`, `TEMPLATE` | `framework/crates/base/src/settings.rs` `a_missing_file_holds_every_default_and_an_unreadable_one_says_why` | implemented |
@@ -185,31 +32,62 @@ read. Nothing rewrites an existing file.
 | SET-18 | WHERE an entry is keyed `agent`, THE kernel MUST read it as an added CLI: IF it has no valid `type`, THEN it MUST be listed as unavailable with its problem; THE kernel MUST NOT migrate it to `grok`. | `framework/crates/drivers/build.rs` `registrations`; `framework/crates/kernel/src/interface/entries.rs` `Reader::added_type` | `framework/crates/drivers/tests/entries.rs` `an_entry_s_type_is_its_built_in_s_or_one_it_names`, `a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name` | implemented |
 | SET-19 | WHEN the kernel reads a built-in CLI's rule file, THE kernel MUST check `format` before reading the other fields. IF `format` is missing, THEN THE kernel MUST reject the file and report the missing key and the supported version. IF `format` is present but is not a number, THEN THE kernel MUST reject the file and report that `format` must be a whole number. IF `format` is a number other than the supported version, THEN THE kernel MUST reject the file and report both versions. IF the version check fails, THEN THE kernel MUST NOT report errors in other fields. | `framework/crates/kernel/src/interface/mod.rs` `check_format` | `framework/crates/kernel/src/interface/mod.rs` `set_19_a_rule_file_in_another_format_is_refused_for_its_version`; `framework/crates/drivers/src/lib.rs` `every_rule_file_reads_with_its_name_and_a_unique_program` | implemented |
 
-### Invariants
+### Details
 
-- Facade Framework never rewrites an existing settings file.
-- A problem shows a string of the file only for a fixed-choice setting, at most its first 40 characters, and no part
-  of an array or object.
-- The built-in entries exist whatever `clis` holds.
-- A running agent is never changed by a settings change.
+Facts the rules above do not state:
 
-### Change guide
+- **SET-2** Facade Framework leaves existing files untouched, even if they are empty. Built-in CLIs omitted from the
+  template use their defaults.
+- **SET-5** The entire file is also invalid if it cannot be read, if any object at any depth has a duplicate key or if
+  `names` contains a blank string.
+- **SET-6** A built-in CLI keeps its default for each omitted field. An added CLI with a built-in `type` uses that
+  type's driver and rule file.
+- **SET-9** For `yolo`, `type`, `icon` and `enabled`, errors quote string values and truncate them after 40 characters.
+  For other strings and for all arrays and objects, errors report only the value's type. These values can contain
+  credentials, and `start_agent` can show the error to a model. In a rule error, `claude.json:12:3: launch.args[1]`
+  identifies the second argument.
+- **SET-10** On Windows, environment variable names are case-insensitive.
+- **SET-11** A built-in CLI's `args` cannot contain positional arguments because Facade Framework supplies the task and
+  working folder. A `custom` program receives `args` unchanged.
+- **SET-12** `custom` and `opencode` accept neither `model` nor `effort`. `devin` and `grok` do not accept `effort`.
+- **SET-14** Facade Extension 0.1.5 wrote `command`.
+- **SET-15** The earlier built-ins are `claude`, `codex`, `agy`, `muse`, `opencode` and `pi`.
+- **SET-18** Cursor's CLI used the key `agent` when it was built in. An `agent` entry with `type` set to `custom` still
+  runs its own program.
+- **SET-19** The rule file's `format` number increases when an older build would reject or misread the new format.
 
-- Top-level settings and the reader: `framework/crates/base/src/settings.rs`. The template:
-  `framework/crates/base/src/settings.jsonc`. Entries: `framework/crates/kernel/src/interface/entries.rs`.
-  Each built-in's choices and refused arguments: `framework/crates/drivers/src/<cli>/<cli>.json`.
-- Run `cargo test -p facade-base --lib settings`, `cargo test -p facade-drivers --test entries` and
-  `cargo test -p facade-scenarios --test configuration --test yolo`.
-- A new setting or field changes a published file format: keep older files readable (SET-14, SET-15) and update
-  this file and the template together.
+## Fields
 
-### Pitfalls
+| Setting | Value | Default |
+| --- | --- | --- |
+| `yolo` | `true` or `false` | `true` |
+| `names` | Array of nonblank strings, each trimmed | The built-in names |
+| `clis` | Object of entries by name | `{}` |
+| `$schema` | String for editors; its value is not used | absent |
 
-- A CLI that becomes built in can take the name of a person's existing entry; SET-15 keeps such entries working.
-- A key or token written where a setting takes another kind of value, such as `args` given as one string, would
-  reach the model through `start_agent` if a problem showed it; such a problem says "a string" (SET-9).
+| Field | Value | Default |
+| --- | --- | --- |
+| `type` | A built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) or `custom` | A built-in entry uses its own ID and accepts no other, except as SET-15 allows. An added entry requires `type`. |
+| `icon` | A built-in ID (`grok` for Grok Build) or one of 16 robot icons from `facade-red` to `facade-graphite` | The type's icon, or `facade-pearl` for `custom` |
+| `program` | A program name or path, nonblank, without NUL | The type's program on `PATH`; required for `custom` |
+| `args` | Array of strings without NUL | `[]` |
+| `env` | Object mapping each variable name to a string or `null` | `{}` |
+| `model` | Nonblank string, for types that take it | The CLI's own |
+| `effort` | Nonblank string, for types that take it | The CLI's own |
+| `enabled` | `true` or `false` | `true` |
 
-### Inconsistencies and open questions
+## Not done
 
-- SET-18 has no test that reads a `clis.agent` entry itself; the tests cover a missing type and an old type
-  (`cursor`, `kiro`) on another key. Option: add the `agent` key to `an_entry_s_type_is_its_built_in_s_or_one_it_names`.
+- No per-call or per-entry YOLO.
+- No reload of running agents when the file changes.
+- No migration that rewrites `command` to `program`, and none from Cursor's `agent` entry to Grok Build's `grok`.
+- No API keys or provider URLs as fields: each CLI's own configuration, or `env`, holds them.
+
+## Change guide
+
+- A new setting or field changes a published file format. Keep older files readable (SET-14, SET-15), and change this
+  page and the template together.
+- When changing which arguments a built-in CLI accepts, check both `framework/crates/drivers/src/<cli>/<cli>.json` and
+  the driver's Rust code.
+- Run the `settings` unit tests of `facade-base`, the `entries` test of `facade-drivers`, and the scenarios
+  `configuration` and `yolo`.
