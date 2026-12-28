@@ -62,6 +62,7 @@ pub struct PreparedTerminal<'peer> {
 }
 
 impl PreparedTerminal<'_> {
+    /// Returns the bytes of the line to send, including the final newline.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -170,6 +171,7 @@ pub struct InvalidTerminalEnvelope {
 }
 
 impl InvalidTerminalEnvelope {
+    /// Returns the request ID if the header identifies the request unambiguously.
     pub fn request_id(&self) -> Option<u64> {
         self.request_id
     }

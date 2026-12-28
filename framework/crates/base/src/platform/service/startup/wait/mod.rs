@@ -6,6 +6,8 @@ mod windows;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// The wait between checks of the startup records. On Windows, a change to the records can end the
+/// wait early.
 pub struct StartupWait {
     #[cfg(windows)]
     changes: Option<windows::DirectoryChanges>,

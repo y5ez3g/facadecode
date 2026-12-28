@@ -22,19 +22,28 @@ If tool search is available, load the Facade Framework tools you need in one sea
 
 /// The known facts of a managed run that its instructions give.
 pub struct ManagedRun<'a> {
+    /// The agent's working folder.
     pub folder: &'a str,
+    /// The name of the agent's machine.
     pub machine: &'a str,
+    /// The agent or person who started this agent, if known.
     pub creator: Option<Creator<'a>>,
+    /// Whether YOLO is on for the agent.
     pub yolo: bool,
 }
 
 /// Who started the managed agent, when known.
 pub enum Creator<'a> {
+    /// Another agent.
     Agent {
+        /// The address of the agent that started this one.
         address: &'a str,
+        /// The name of the agent that started this one, if known.
         name: Option<&'a str>,
     },
+    /// A person using the Shell.
     CommandLine,
+    /// A person using VS Code.
     VsCode,
 }
 

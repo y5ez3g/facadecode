@@ -2,8 +2,11 @@
 
 use std::fmt;
 
+/// The maximum number of keys accepted in one call.
 pub const MAX_KEYS: usize = 100;
 
+/// The accepted key names. A call can also specify a single non-control character or `Ctrl+`
+/// followed by an ASCII letter.
 pub const NAMED_KEYS: [&str; 15] = [
     "Enter",
     "Esc",
@@ -34,9 +37,13 @@ const REPLACEMENTS: [(&str, &str); 6] = [
 /// An invalid key count or spelling in one public input call.
 #[derive(Debug)]
 pub enum KeyProblem {
+    /// An invalid key count, either zero or more than [`MAX_KEYS`].
     Count(usize),
+    /// An unrecognized key.
     Unknown {
+        /// The key as the caller wrote it.
         given: String,
+        /// The accepted name for a known alias, such as `Esc` for `Escape`.
         replacement: Option<&'static str>,
     },
 }
@@ -99,8 +106,14 @@ pub(crate) fn paste_bytes(text: &str) -> usize {
 
 /// A key press encoded as terminal input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    missing_docs,
+    reason = "The names of the unit variants identify the keys they represent"
+)]
 pub enum Key {
+    /// A character encoded as UTF-8.
     Character(char),
+    /// The control byte for a Ctrl key combination, from 1 for `Ctrl+A` to 26 for `Ctrl+Z`.
     Ctrl(u8),
     Space,
     Enter,

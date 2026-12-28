@@ -350,8 +350,8 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:1262",
         "framework/tests/tests/configuration.rs:969",
-        "framework/crates/base/src/settings.rs:713",
-        "framework/crates/base/src/settings.rs:778",
+        "framework/crates/base/src/settings.rs:726",
+        "framework/crates/base/src/settings.rs:791",
         "extension/vscode/src/test/configuration.test.ts:985"
       ]
     },
@@ -380,7 +380,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:501",
-        "framework/crates/base/src/settings.rs:778"
+        "framework/crates/base/src/settings.rs:791"
       ]
     },
     {
@@ -1724,8 +1724,8 @@
         "framework/tests/tests/yolo.rs",
         "framework/tests/tests/configuration.rs:1262",
         "framework/tests/tests/configuration.rs:969",
-        "framework/crates/base/src/settings.rs:713",
-        "framework/crates/base/src/settings.rs:778"
+        "framework/crates/base/src/settings.rs:726",
+        "framework/crates/base/src/settings.rs:791"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1749,7 +1749,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:501",
-        "framework/crates/base/src/settings.rs:713"
+        "framework/crates/base/src/settings.rs:726"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1763,8 +1763,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:600",
-        "framework/crates/base/src/settings.rs:713",
-        "framework/crates/base/src/settings.rs:778"
+        "framework/crates/base/src/settings.rs:726",
+        "framework/crates/base/src/settings.rs:791"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2774,7 +2774,7 @@
         "framework/tests/tests/mcp.rs:1162",
         "framework/tests/tests/mcp.rs:571",
         "framework/crates/daemon/src/mcp/lines.rs:454",
-        "framework/crates/base/src/texts/instructions.rs:209",
+        "framework/crates/base/src/texts/instructions.rs:218",
         "framework/crates/base/tests/model_text_limits.rs:7"
       ],
       "test": {

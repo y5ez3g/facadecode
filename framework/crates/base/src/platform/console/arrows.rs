@@ -4,7 +4,9 @@
 /// Which of the arrow keys that the wheel can stand in for are down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Arrows {
+    /// Whether the Up arrow key is pressed.
     pub up: bool,
+    /// Whether the Down arrow key is pressed.
     pub down: bool,
 }
 

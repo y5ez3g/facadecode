@@ -121,7 +121,9 @@ fn stable_version(version: &str) -> Option<[u64; 3]> {
 
 /// Which release asset failed and the HTTP status observed during acquisition.
 pub struct UpgradeDownloadFailure {
+    /// The file name of the asset that could not be downloaded.
     pub asset: String,
+    /// The HTTP status of the failed request, if known.
     pub http_status: Option<u16>,
 }
 

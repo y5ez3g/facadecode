@@ -54,6 +54,7 @@ fn connection_port(port: &str) -> Option<u16> {
     port.parse().ok().filter(|&port| port != 0)
 }
 
+/// The purpose of an SSH connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshMode {
     /// Authorize a saved connection in the person's terminal.
@@ -64,13 +65,20 @@ pub enum SshMode {
     Connect,
 }
 
+/// An error in the SSH arguments or the remote machine's reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshArgumentError {
+    /// The destination is missing or invalid.
     Destination,
+    /// An option is not allowed or lacks a required value.
     Option,
+    /// The arguments include a remote command.
     RemoteCommand,
+    /// The path of the remote Facade home is invalid.
     Home,
+    /// The local or remote build ID is invalid.
     Version,
+    /// The remote machine did not report its Facade home or build in the expected format.
     Probe,
 }
 
@@ -284,6 +292,8 @@ pub const REMOTE_UNIX_LOGIN_COMMAND: &str = concat!(
     r#"elif [ "$shell" = tcsh ]; then exec "$SHELL" -l; fi; exec "$SHELL" -l -c "exec /bin/sh"'"#,
 );
 
+/// The line printed before `csh` or `tcsh` starts as the login shell. The client must then send the
+/// bootstrap through standard input.
 pub const REMOTE_CSH_LOGIN: &[u8] = b"facade-csh-login";
 
 // NET-53: run the bootstrap as part of the exec request so login startup can overlap OpenSSH's
@@ -314,6 +324,7 @@ pub fn ssh_login_args(
     Ok(words)
 }
 
+/// Builds the SSH arguments for running `command` on a remote Unix machine over a saved connection.
 pub fn ssh_cold_unix_login_args(
     args: &[String],
     control_dir: Option<&Path>,
@@ -507,9 +518,12 @@ fn protected_login_options(
     Ok(words)
 }
 
+/// The remote machine's operating system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteSystem {
+    /// macOS or Linux.
     Unix,
+    /// Windows.
     Windows,
 }
 
@@ -522,14 +536,19 @@ pub fn system_for_home(home: &str) -> RemoteSystem {
     }
 }
 
+/// The account's login shell on the remote machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteLoginShell {
+    /// A shell on macOS or Linux.
     Unix,
+    /// Command Prompt on Windows.
     Cmd,
+    /// PowerShell on Windows.
     PowerShell,
 }
 
 impl RemoteLoginShell {
+    /// Returns the operating system on which the shell runs.
     pub fn system(self) -> RemoteSystem {
         match self {
             Self::Unix => RemoteSystem::Unix,
@@ -550,6 +569,7 @@ pub const fn remote_platform_probe(system: RemoteSystem) -> &'static [u8] {
 }
 
 const LOGIN_BEGIN: &str = "facade-bootstrap-begin";
+/// The line that marks the start of bootstrap output. Any earlier output comes from the login.
 pub const REMOTE_BOOTSTRAP_BEGIN: &[u8] = LOGIN_BEGIN.as_bytes();
 
 /// Recognizes one complete probe response. Login banners can contain arbitrary bytes.
@@ -705,6 +725,7 @@ fn unix_pinned_command(
     )
 }
 
+/// The error message the bootstrap prints if it cannot download the installer.
 pub const INSTALLER_DOWNLOAD_FAILED: &str = "Could not download Facade Framework installer.";
 
 fn unix_install_script() -> String {
@@ -732,28 +753,45 @@ fn windows_install_script(version: &str, build: &str, prefix: &str) -> String {
     )
 }
 
+/// The remote machine's report of which Facade Framework build is installed, if any.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteProbe {
+    /// Facade Framework is not installed.
     Missing,
+    /// The installed build's ID.
     Installed(String),
 }
 
+/// The action to take after the remote machine reports its installation status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BootstrapAction {
+    /// Use the installed build.
     Serve,
+    /// Install the local build, then use it.
     Install,
+    /// Stop because Facade Framework is missing and this connection does not allow installation.
     NeedsInstall,
+    /// Stop because the remote build is newer than the local build.
     UpgradeLocal,
 }
 
+/// The line that tells the bootstrap to use the installed build.
 pub const BOOTSTRAP_SERVE: &[u8] = b"serve\n";
+/// The line that tells the bootstrap to install the local build before using it.
 pub const BOOTSTRAP_INSTALL: &[u8] = b"install\n";
+/// The line that the bootstrap prints before it starts Facade Framework.
 pub const BOOTSTRAP_READY: &str = "ready";
+/// The line that the bootstrap prints if the installed build does not support administration
+/// logins.
 pub const BOOTSTRAP_UNSUPPORTED: &str = "unsupported";
 
+/// The installation policy for an SSH administration login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshAdminMode {
+    /// A login that may install Facade Framework to set up a connection.
     Enroll,
+    /// A login that uses only the installed build, either to remove a connection or to set up a
+    /// return connection.
     Remove,
 }
 
@@ -1138,6 +1176,7 @@ pub(super) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
     Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// Decodes a Facade home path from a hexadecimal string representing its UTF-8 bytes.
 pub fn decode_home_hex(hex: &str) -> Result<String, SshArgumentError> {
     if hex.is_empty()
         || !hex.len().is_multiple_of(2)

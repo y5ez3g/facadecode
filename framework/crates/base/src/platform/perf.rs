@@ -347,6 +347,7 @@ mod records {
     pub struct ThreadCount(());
 
     impl ThreadCount {
+        /// Counts one thread start. Dropping the returned value counts one thread exit.
         pub fn start() -> ThreadCount {
             thread_started();
             ThreadCount(())

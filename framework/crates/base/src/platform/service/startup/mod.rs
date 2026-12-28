@@ -22,6 +22,7 @@ use crate::platform::service;
 pub use wait::StartupWait;
 
 const NO_PROGRESS: Duration = Duration::from_secs(75);
+/// The maximum duration of a startup attempt.
 pub const TOTAL: Duration = Duration::from_secs(180);
 /// How long a command may still be following a startup attempt. This exceeds [`TOTAL`].
 const FOLLOWED_FOR: Duration = Duration::from_secs(10 * 60);
@@ -36,6 +37,8 @@ struct Origin {
     owner: ProcessIdentity,
 }
 
+/// An attempt to start the services in a Facade home. The attempt's folder in `framework/startup/`
+/// records its progress and outcome (LIFE-49).
 #[derive(Clone, Debug)]
 pub struct Attempt {
     directory: PathBuf,
@@ -48,12 +51,20 @@ pub(in crate::platform) struct Reservation {
     pub(in crate::platform) lease: File,
 }
 
+/// The daemon's identity and startup deadlines. On request, the Shell prints the ticket as JSON for
+/// the relay and Facade Extension.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Ticket {
+    /// The ID of the startup attempt.
     pub generation: String,
+    /// The daemon's process ID.
     pub pid: u32,
+    /// The daemon's birth value, as defined by [`ProcessIdentity`].
     pub birth: String,
+    /// The deadline for further progress, in nanoseconds on the monotonic clock used by [`now`].
     pub idle: u64,
+    /// The overall startup deadline, in nanoseconds on the monotonic clock used by [`now`].
+    /// Progress cannot extend it.
     pub hard: u64,
 }
 
@@ -87,33 +98,49 @@ struct LaunchImage {
     may_drop_lease: bool,
 }
 
+/// A record of a failed attempt to start a service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
+    /// The ID of the startup attempt.
     pub generation: String,
+    /// The identity of the daemon that failed or the process that could not start a service.
     pub process: ProcessIdentity,
+    /// The startup stage at which the failure occurred, such as `selecting programs`.
     pub stage: String,
+    /// The error message, limited to 1,024 characters.
     pub reason: String,
+    /// The log file to check for details.
     pub log: PathBuf,
 }
 
+/// A queued failure assigned to one process for reporting.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DispatchedFailure {
+    /// The failure to report.
     pub failure: Failure,
     serial: u64,
 }
 
+/// A failure returned by [`next_failure`].
 pub enum StartupFailure {
+    /// The failure of the daemon whose startup the caller is following.
     Followed(Failure),
+    /// A queued failure for the caller to report. Call [`acknowledge`] after reporting it.
     Dispatched(DispatchedFailure),
 }
 
+/// The start time and latest progress time of a startup attempt. Both are in nanoseconds on the
+/// monotonic clock used by [`now`].
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
+    /// The start time of the attempt.
     pub started: u64,
+    /// The time of the last progress update, initially the start time.
     pub advanced: u64,
 }
 
 impl Budget {
+    /// Returns a budget for a startup attempt beginning now.
     pub fn fresh() -> Self {
         let now = now();
         Self {
@@ -122,6 +149,7 @@ impl Budget {
         }
     }
 
+    /// Returns the start time plus [`TOTAL`], in nanoseconds.
     pub fn hard(self) -> u64 {
         self.started.saturating_add(nanos(TOTAL))
     }
@@ -130,6 +158,7 @@ impl Budget {
         self.advanced.saturating_add(nanos(NO_PROGRESS))
     }
 
+    /// Returns the deadline from [`Budget::end`] as an [`Instant`].
     pub fn deadline(self) -> Instant {
         let sampled = Instant::now();
         let clock = now();
@@ -142,6 +171,7 @@ impl Budget {
         }
     }
 
+    /// Whether the attempt has run out of time.
     pub fn exhausted(self) -> bool {
         self.exhausted_at(now())
     }
@@ -150,10 +180,13 @@ impl Budget {
         at >= self.end()
     }
 
+    /// Returns the earlier of the overall deadline and the deadline 75 seconds after the last
+    /// progress update.
     pub fn end(self) -> u64 {
         self.hard().min(self.idle())
     }
 
+    /// Returns the reason to report when the startup deadline expires.
     pub fn limit_reason(self) -> &'static str {
         if self.hard() <= self.idle() {
             "the 180-second startup limit elapsed"
@@ -312,6 +345,8 @@ impl Attempt {
         Self::of(framework, generation.trim())
     }
 
+    /// Reads the startup attempt with ID `generation`. Returns `None` if the ID or record is
+    /// invalid or the record cannot be read.
     pub fn of(framework: &Path, generation: &str) -> Option<Self> {
         if !valid_generation(generation) {
             return None;
@@ -326,6 +361,7 @@ impl Attempt {
         })
     }
 
+    /// Reads the startup attempt identified by the inherited generation ID, if any.
     pub fn inherited(framework: &Path) -> Option<Self> {
         Self::of(framework, &std::env::var(GENERATION_ENV).ok()?)
     }
@@ -335,17 +371,20 @@ impl Attempt {
         self.in_progress() && !self.status().0.exhausted()
     }
 
+    /// Whether the attempt has no recorded outcome yet.
     pub fn in_progress(&self) -> bool {
         !self.directory.join("succeeded").is_file()
             && !self.directory.join("ended").is_file()
             && !self.directory.join("launch-failed").is_file()
     }
 
+    /// Whether `keeper` was the last keeper to record progress on this attempt.
     pub fn belongs_to_keeper(&self, keeper: &ProcessIdentity) -> bool {
         self.progress("keeper")
             .is_some_and(|progress| progress.writer == *keeper)
     }
 
+    /// Returns the attempt's ID.
     pub fn generation(&self) -> &str {
         &self.generation
     }
@@ -445,6 +484,7 @@ impl Attempt {
         )
     }
 
+    /// Records this process as the candidate keeper for this startup attempt.
     pub fn accept_keeper_candidate(&self) -> io::Result<()> {
         let identity = own_identity()?;
         self.record_candidate(identity)
@@ -537,6 +577,7 @@ impl Attempt {
         )
     }
 
+    /// Records that this process has reached `stage`. `role` is `launcher` or `keeper`.
     pub fn record(&self, role: &str, stage: &str) -> io::Result<()> {
         self.write_progress(role, own_identity()?, stage, false)
             .map(drop)
@@ -639,15 +680,19 @@ impl Attempt {
             .filter(|item| &item.writer == identity)
     }
 
+    /// Whether the daemon identified by `identity` has reported that it is ready.
     pub fn daemon_ready(&self, identity: &ProcessIdentity) -> bool {
         self.daemon_progress_read(identity)
             .is_some_and(|progress| progress.ready)
     }
 
+    /// Whether the daemon identified by `identity` has recorded progress in this attempt.
     pub fn follows(&self, identity: &ProcessIdentity) -> bool {
         self.daemon_progress_read(identity).is_some()
     }
 
+    /// Whether the daemon identified by `identity` was started for this attempt or has recorded
+    /// progress in it.
     pub fn supervises(&self, identity: &ProcessIdentity) -> bool {
         self.follows(identity)
             || (valid_birth(&identity.birth)
@@ -770,6 +815,7 @@ impl Attempt {
             .join(format!("failure-{}", process_file(identity)))
     }
 
+    /// Returns the startup failure recorded for the daemon identified by `identity`, if any.
     pub fn candidate_failure(&self, identity: &ProcessIdentity) -> Option<Failure> {
         if !valid_birth(&identity.birth) {
             return None;
@@ -837,6 +883,8 @@ impl Attempt {
         Ok(())
     }
 
+    /// Ends the startup attempt if the daemon identified by `identity` exited before reporting that
+    /// it was ready. Uses `fallback` if the daemon recorded no reason for the failure.
     pub fn finish(
         &self,
         framework: &Path,
@@ -855,6 +903,7 @@ impl Attempt {
         Ok(())
     }
 
+    /// Ends the attempt and records why this process could not start a service.
     pub fn launch_failed(&self, framework: &Path, stage: &str, why: &str) -> io::Result<()> {
         let _ordering = startup_order(self.root())?;
         let failed = Failure {
@@ -903,6 +952,7 @@ impl Attempt {
     }
 }
 
+/// A record of the daemon's progress during startup.
 #[derive(Clone)]
 pub struct DaemonProgress {
     attempt: Attempt,
@@ -922,20 +972,24 @@ impl DaemonProgress {
         Ok(progress)
     }
 
+    /// Records that the daemon has reached `stage`.
     pub fn advance(&self, stage: &str) -> io::Result<()> {
         self.attempt.daemon_progress(&self.identity, stage, false)
     }
 
+    /// Records that the daemon is accepting connections and marks the attempt as successful.
     pub fn ready(&self) -> io::Result<()> {
         self.attempt
             .daemon_progress(&self.identity, "daemon is accepting connections", true)
     }
 
+    /// Records why the daemon could not start.
     pub fn failed(&self, framework: &Path, reason: &str) -> io::Result<()> {
         self.attempt
             .fail_daemon(&self.identity, framework.join("logs/daemon.log"), reason)
     }
 
+    /// Returns the current time budget for this startup attempt.
     pub fn budget(&self) -> Budget {
         self.attempt.status().0
     }
@@ -1099,7 +1153,10 @@ pub fn next_failure(
     }
 }
 
+/// The running daemon that [`accept_detach`] verified.
 pub struct AcceptedDaemon {
+    /// A ticket for following the daemon's startup, or `None` if the daemon is ready or has no
+    /// matching startup record.
     pub ticket: Option<Ticket>,
 }
 

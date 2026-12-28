@@ -19,6 +19,7 @@ pub use random::{random_u64, random_uuid};
 pub enum System {
     /// macOS and Linux.
     Unix,
+    /// Windows.
     Windows,
 }
 

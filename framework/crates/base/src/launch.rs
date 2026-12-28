@@ -58,8 +58,11 @@ pub fn take_terminal_colors(env: &mut BTreeMap<String, String>) -> Option<Termin
 /// The program, arguments and working folder for a CLI run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchCommand {
+    /// The program to start.
     pub program: String,
+    /// The arguments to pass to the program.
     pub args: Vec<String>,
+    /// The working folder.
     pub folder: String,
 }
 

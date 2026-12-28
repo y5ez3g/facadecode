@@ -11,16 +11,24 @@
 //! - The person's terminal — [`console`] and [`clipboard`]
 //! - Testing and measurement — [`test_points`], [`perf`] and `test_support` (when enabled)
 
-#![warn(unreachable_pub)]
+#![warn(missing_docs, unreachable_pub)]
 
 mod line;
 mod platform;
+#[allow(
+    missing_docs,
+    reason = "Adding doc comments here would change the published protocol files"
+)]
 mod protocol;
 mod space;
 
 pub mod build;
 pub mod key_input;
 pub mod launch;
+#[allow(
+    missing_docs,
+    reason = "Adding doc comments here would change the published protocol files"
+)]
 pub mod model;
 pub mod settings;
 pub mod stop_receipt;

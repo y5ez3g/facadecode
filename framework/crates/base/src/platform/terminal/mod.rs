@@ -105,8 +105,12 @@ pub struct PtyIo {
 /// An automatic write's last check and the output prefix at its first actual issue.
 #[derive(Clone, Copy)]
 pub struct WriteCheck<'a> {
+    /// Whether to defer the write unless the terminal reports zero unread output bytes.
     pub defer_for_output: bool,
+    /// The cell that records the unread output byte count when the write is first issued, or `None`
+    /// if the count is unknown.
     pub issued: &'a OnceLock<Option<usize>>,
+    /// The deadline for issuing the write, if any.
     pub deadline: Option<std::time::Instant>,
 }
 
@@ -139,6 +143,7 @@ impl WriteObservation<'_> {
 }
 
 impl PtyIo {
+    /// Prepares `master` for asynchronous reads and writes.
     pub fn new(master: PtyMaster) -> io::Result<PtyIo> {
         let io = imp::Io::new(&master.0)?;
         Ok(PtyIo { io, master })

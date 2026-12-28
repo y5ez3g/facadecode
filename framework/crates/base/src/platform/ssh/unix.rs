@@ -13,6 +13,7 @@ use anyhow::{Context, ensure};
 
 use super::files::Access;
 
+/// Returns the name of the account that runs this process.
 pub fn ssh_account_name() -> anyhow::Result<String> {
     with_account(|account| {
         // SAFETY: a successful passwd result contains a NUL-terminated account name.

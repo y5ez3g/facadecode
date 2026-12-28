@@ -51,8 +51,11 @@ struct Source {
 /// A position in the settings file, with a 1-based line and UTF-16 column.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SourceLocation<'a> {
+    /// The path of the settings file, as shown in error messages.
     pub file: &'a str,
+    /// The line number, starting at 1.
     pub line: usize,
+    /// The column number in UTF-16 code units, starting at 1.
     pub column: usize,
 }
 
@@ -407,12 +410,17 @@ fn loose_string(bytes: &[u8], begins: usize) -> (String, usize) {
 /// A JSON value, as far as the settings read it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
+    /// The members of a JSON object in file order.
     Object(Vec<Member>),
+    /// The elements of a JSON array in file order.
     Array(Vec<Node>),
+    /// A string with its escape sequences decoded.
     String(String),
     /// A number, as the file writes it.
     Number(String),
+    /// `true` or `false`.
     Bool(bool),
+    /// `null`.
     Null,
 }
 
@@ -453,15 +461,20 @@ impl Json {
 /// A value and the byte where it begins.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
+    /// The JSON value at this node.
     pub json: Json,
+    /// The byte offset where the value begins.
     pub at: usize,
 }
 
 /// An object's member, with the byte where its key begins.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
+    /// The member's key.
     pub key: String,
+    /// The byte offset where the key begins.
     pub at: usize,
+    /// The member's value.
     pub value: Node,
 }
 

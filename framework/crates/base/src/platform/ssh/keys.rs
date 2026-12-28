@@ -26,8 +26,11 @@ const PUBLIC_KEY_FILE: &str = "id_ed25519.pub";
 const MAX_KEY_BYTES: usize = 16 * 1024;
 const MAX_PROOF_BYTES: usize = 1024 * 1024;
 
+/// The dedicated SSH key pair a Facade home uses to log in to other machines.
 pub struct DedicatedIdentity {
+    /// The path of the private key.
     pub key_path: PathBuf,
+    /// The public key type and its Base64-encoded data, separated by a space.
     pub public_key: String,
 }
 
@@ -107,6 +110,7 @@ fn read_identity(path: &Path) -> anyhow::Result<String> {
     Ok(key.line())
 }
 
+/// A check of the local `ssh` client's log to verify that a login used the dedicated key.
 pub struct SshKeyProof {
     _scratch: Scratch,
     log_path: PathBuf,
@@ -114,6 +118,7 @@ pub struct SshKeyProof {
 }
 
 impl SshKeyProof {
+    /// Prepares a log file for one SSH login with `identity`.
     pub fn new(home: &Path, identity: &DedicatedIdentity) -> anyhow::Result<Self> {
         let key = PublicKey::parse(&identity.public_key)?;
         ensure!(
@@ -268,6 +273,7 @@ fn ecdsa(wire: &mut &[u8], curve: &[u8], length: usize) -> bool {
         && wire_field(wire).is_some_and(|point| point.len() == length && point[0] == 4)
 }
 
+/// Reads the public host keys of this machine's OpenSSH server.
 pub fn host_public_keys() -> anyhow::Result<Vec<String>> {
     let mut directory = os::host_key_directory()?;
     if cfg!(debug_assertions)
@@ -308,6 +314,7 @@ pub fn host_public_keys() -> anyhow::Result<Vec<String>> {
     Ok(keys)
 }
 
+/// The entries added to `known_hosts` by one call to [`trust_host_keys`], if any.
 pub struct HostTrust {
     path: PathBuf,
     added: Option<NativeAppend>,
@@ -326,10 +333,12 @@ impl fmt::Display for HostTrustCleanupUnconfirmed {
 impl std::error::Error for HostTrustCleanupUnconfirmed {}
 
 impl HostTrust {
+    /// Returns the path of the `known_hosts` file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Removes the entries that [`trust_host_keys`] added.
     pub fn rollback(self) -> anyhow::Result<()> {
         let Some(append) = self.added else {
             return Ok(());

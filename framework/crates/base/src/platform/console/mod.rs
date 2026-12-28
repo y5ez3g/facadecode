@@ -25,6 +25,8 @@ pub use arrows::{Arrows, arrows, sees_keys};
 pub struct VtModes(imp::VtModes);
 
 impl VtModes {
+    /// Enables virtual terminal input and output on Windows and leaves Unix terminals unchanged. On
+    /// Windows, returns an error if either standard input or standard output is not a console.
     pub fn enter() -> io::Result<VtModes> {
         imp::VtModes::enter().map(VtModes)
     }
@@ -46,9 +48,13 @@ impl Drop for VtModes {
 /// A native mouse button action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerAction {
+    /// The left button was pressed.
     LeftDown,
+    /// The pointer moved while the left button was held down.
     LeftDrag,
+    /// The left button was released.
     LeftUp,
+    /// The right button was pressed.
     RightDown,
 }
 
@@ -59,18 +65,25 @@ pub enum ConsoleRead {
     Keys(usize),
     /// The console changed size.
     Resized,
-    /// A native vertical wheel event. Coordinates are one-based within the visible viewport.
-    /// Delta is positive up, and the modifier bits are Shift=4, Alt=8, Control=16.
+    /// A native vertical wheel event.
     Wheel {
+        /// The column in the visible viewport, starting at 1.
         col: u16,
+        /// The row in the visible viewport, starting at 1.
         row: u16,
+        /// The distance scrolled, with 120 units per wheel notch. Positive values indicate upward
+        /// scrolling.
         delta: i16,
+        /// A bit mask of the modifier keys held down. Shift is 4, Alt is 8 and Control is 16.
         modifiers: u8,
     },
-    /// A native pointer action at a one-based position in the visible viewport.
+    /// A native pointer action.
     Pointer {
+        /// The column in the visible viewport, starting at 1.
         col: u16,
+        /// The row in the visible viewport, starting at 1.
         row: u16,
+        /// The pointer action at this position.
         action: PointerAction,
     },
 }
@@ -81,6 +94,7 @@ pub enum ConsoleRead {
 pub struct ConsoleReader(imp::ConsoleReader);
 
 impl ConsoleReader {
+    /// Creates a reader for standard input.
     pub fn new() -> io::Result<ConsoleReader> {
         imp::ConsoleReader::new().map(ConsoleReader)
     }
@@ -123,9 +137,14 @@ pub fn return_input(bytes: &[u8]) {
 pub enum ConsoleSignal {
     /// The console changed size.
     Resized,
-    /// The program is asked to end by the signal `name`, whose number on this system is `number`;
-    /// attach exits with 128 plus it.
-    Ended { name: &'static str, number: i32 },
+    /// A signal requesting that the program exit. Attach exits with a status of 128 plus the signal
+    /// number.
+    Ended {
+        /// The signal's name, such as `SIGTERM`.
+        name: &'static str,
+        /// The signal number on this system.
+        number: i32,
+    },
 }
 
 /// On Unix, SIGWINCH reports a resize, and SIGTERM, SIGHUP, SIGINT, SIGQUIT and SIGPIPE report
@@ -133,6 +152,7 @@ pub enum ConsoleSignal {
 pub struct ConsoleSignals(imp::ConsoleSignals);
 
 impl ConsoleSignals {
+    /// Starts listening for console signals on Unix. On Windows, returns an empty iterator.
     pub fn new() -> io::Result<ConsoleSignals> {
         imp::ConsoleSignals::new().map(ConsoleSignals)
     }

@@ -79,6 +79,9 @@ pub fn require_isolated_home() {
 pub struct TestFolder(PathBuf);
 
 impl TestFolder {
+    /// Creates a temporary test folder with `name` as part of the folder name. Panics if
+    /// `FACADE_HOME` does not point to a folder under the system's temporary directory or if the
+    /// test folder cannot be created.
     pub fn new(name: &str) -> TestFolder {
         require_isolated_home();
         static NEXT_FOLDER: AtomicUsize = AtomicUsize::new(0);

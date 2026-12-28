@@ -135,6 +135,7 @@ pub fn monotonic_now() -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg(unix)]
 pub struct ProcessSnapshot {
+    /// The process's birth value, as defined by [`ProcessIdentity`].
     pub birth: String,
     /// Its process group.
     pub group: i32,
@@ -206,7 +207,9 @@ pub fn own_identity() -> io::Result<ProcessIdentity> {
 /// Whether an identified process still runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
+    /// The process is running.
     Running,
+    /// The process has ended.
     Ended,
     /// The kernel did not say enough; check again later.
     Inconclusive,
@@ -259,6 +262,7 @@ pub struct ProcessObservation {
 pub enum Observed {
     /// It had ended already.
     Ended,
+    /// The process was still running when observation began. The enclosed value tracks its exit.
     Watching(ProcessObservation),
 }
 
@@ -280,6 +284,7 @@ impl ProcessObservation {
         }))
     }
 
+    /// Returns the identity of the watched process.
     pub fn identity(&self) -> &ProcessIdentity {
         &self.identity
     }
@@ -377,6 +382,7 @@ fn readable(fd: BorrowedFd<'_>, timeout: Duration) -> io::Result<bool> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg(unix)]
 pub enum GroupSignal {
+    /// The signal was sent.
     Sent,
     /// Neither the leader nor a recorded member showed the group is still the same; nothing was
     /// sent.

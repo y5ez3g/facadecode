@@ -10,6 +10,7 @@ use anyhow::{Context, ensure};
 use super::files::{self, Access, AppendedLines, TextFile};
 use super::{keys::PublicKey, os};
 
+/// The file listing the SSH public keys authorized for this account.
 pub struct AuthorizationFile {
     path: PathBuf,
     access: Access,
@@ -20,6 +21,7 @@ pub struct AuthorizationFile {
 pub struct AuthorizationRequiresAdministrator(PathBuf);
 
 impl AuthorizationRequiresAdministrator {
+    /// Returns the path of the authorization file that requires administrator privileges.
     pub fn path(&self) -> &Path {
         &self.0
     }
@@ -37,6 +39,7 @@ impl fmt::Display for AuthorizationRequiresAdministrator {
 
 impl std::error::Error for AuthorizationRequiresAdministrator {}
 
+/// Finds the authorization file for this account.
 pub fn authorization_file() -> anyhow::Result<AuthorizationFile> {
     let (path, access) = os::authorization_path()?;
     Ok(AuthorizationFile { path, access })
@@ -48,12 +51,18 @@ pub const KEY_EDIT_UNCHANGED: i32 = 3;
 /// SEC-47: one edit of the lines the key file keeps for one machine, which the program makes again
 /// with administrator permission where Windows needs it.
 pub enum KeyEdit {
+    /// A request to add a machine's key.
     Add {
+        /// The machine's ID.
         machine_id: String,
+        /// The machine's name as written in the file.
         name: String,
+        /// The Base64-encoded data from the machine's Ed25519 public key.
         key: String,
     },
+    /// A request to remove the keys added for a machine.
     Remove {
+        /// The machine's ID.
         machine_id: String,
     },
 }
@@ -69,6 +78,7 @@ impl KeyEdit {
         Self::parse(&["add", machine_id, &marker_name(machine_name), key].map(str::to_owned))
     }
 
+    /// Returns an edit that removes the keys added for the machine identified by `machine_id`.
     pub fn remove(machine_id: &str) -> anyhow::Result<Self> {
         Self::parse(&["remove", machine_id].map(str::to_owned))
     }
@@ -147,14 +157,18 @@ impl KeyEdit {
 }
 
 impl AuthorizationFile {
+    /// Returns the path of the SSH authorization file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Whether this is the file for the Windows Administrators group.
     pub fn administrators(&self) -> bool {
         self.access.administrators()
     }
 
+    /// Adds `key` with the machine's name and ID. Returns `Ok(None)` if the file already contains
+    /// the key.
     pub fn authorize(
         &self,
         key: &str,
@@ -195,6 +209,8 @@ impl AuthorizationFile {
         })())
     }
 
+    /// Removes the keys added for the machine identified by `machine_id`. Returns whether the file
+    /// changed.
     pub fn revoke_peer(&self, machine_id: &str) -> anyhow::Result<bool> {
         let machine_id = full_id(machine_id)?;
         self.with_path_context((|| {
@@ -241,12 +257,14 @@ impl AuthorizationFile {
     }
 }
 
+/// The entry added by a call to [`AuthorizationFile::authorize`].
 pub struct AuthorizationChange {
     file: AuthorizationFile,
     added: AppendedLines,
 }
 
 impl AuthorizationChange {
+    /// Removes the added entry if it is still in the file and unchanged.
     pub fn rollback(self) -> anyhow::Result<()> {
         self.file.with_path_context((|| {
             let _lock = files::lock(&self.file.lock_path(), self.file.access)?;

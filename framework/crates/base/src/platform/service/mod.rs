@@ -74,7 +74,9 @@ fn this_user() -> u32 {
 /// A Facade home's two services.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
+    /// The Facade Framework process that holds managed agents' terminals and starts the daemon.
     Keeper,
+    /// The Facade Framework process that manages agents and messages and serves its clients.
     Daemon,
 }
 
@@ -568,10 +570,12 @@ pub struct StartupReport {
 }
 
 impl Candidate {
+    /// Returns the service's process ID.
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
 
+    /// Waits up to `timeout` for the service's report. See [`StartupReport::read`].
     pub fn report(&mut self, timeout: Duration) -> Option<Report> {
         self.report.read(timeout)
     }
@@ -581,6 +585,7 @@ impl Candidate {
         (ServiceProcess(self.child), self.report)
     }
 
+    /// Returns the service process and drops its startup report.
     pub fn into_process(self) -> ServiceProcess {
         ServiceProcess(self.child)
     }
@@ -662,10 +667,12 @@ impl StartupChannel {
         self.0.as_raw_fd()
     }
 
+    /// Reports that the service has started.
     pub fn started(self) {
         self.tell("started");
     }
 
+    /// Reports that another process holds the service's lock.
     pub fn contention(self) {
         self.tell("contention");
     }
@@ -686,7 +693,9 @@ impl StartupChannel {
 /// leaves it as it is; a minute of healthy running starts it over.
 #[derive(Clone, Debug)]
 pub struct RestartBackoff {
+    /// The delay for the next call to [`RestartBackoff::schedule`].
     pub delay: Duration,
+    /// The time of the next scheduled restart, if any.
     pub at: Option<Instant>,
 }
 
@@ -778,6 +787,7 @@ fn open_fds() -> io::Result<Vec<RawFd>> {
 pub struct ServiceProcess(Child);
 
 impl ServiceProcess {
+    /// Returns the process ID.
     pub fn pid(&self) -> u32 {
         self.0.id()
     }

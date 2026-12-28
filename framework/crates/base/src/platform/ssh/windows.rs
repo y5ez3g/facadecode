@@ -46,6 +46,7 @@ use windows_sys::Win32::UI::Shell::{
 use super::files::Access;
 use crate::platform::windows_token::{Local, TokenUserSid, token_info};
 
+/// Returns the name of the account that runs this process.
 pub fn ssh_account_name() -> anyhow::Result<String> {
     let mut value = [0u16; 257];
     let mut length = value.len() as u32;

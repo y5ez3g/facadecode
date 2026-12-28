@@ -147,14 +147,24 @@ pub fn check_this_build() -> anyhow::Result<()> {
     Bin::here()?.validate_build(&crate::build::id())
 }
 
+/// The location and repair status of the old launchers in `core/bin`. These predate the change of
+/// name from Core to Framework.
 pub struct LegacyUpgrade {
+    /// The folder containing the old launchers.
     pub bin: PathBuf,
+    /// The outcome of the repair attempt.
     pub status: LegacyStatus,
 }
 
+/// The outcome of an attempt to repair the launchers in `core/bin`.
 pub enum LegacyStatus {
+    /// The launchers now start the selected build.
     Migrated,
+    /// The launchers still start the earlier version because its daemon has running agents. Each
+    /// string gives one agent's name and ID as shown to the person.
     Active(Vec<String>),
+    /// The launchers still start the earlier version for another reason. The string explains to the
+    /// person why the repair was deferred.
     Deferred(String),
 }
 
