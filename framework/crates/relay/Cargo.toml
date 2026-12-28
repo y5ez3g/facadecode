@@ -29,6 +29,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 # Stricter than the workspace: the relay is meant to change almost never.
 [lints.rust]
 unsafe_code = "deny"
+unreachable_pub = "warn"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

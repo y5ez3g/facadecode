@@ -66,7 +66,7 @@ It never does these:
 | `daemon.rs` | `DaemonLink::open` (connect, check the peer's user, hello), the response to `closing`, `RelayHelloParams`, `start_facade`. |
 | `jsonrpc.rs` | `read`: sorts a line into `Request`, `Notification`, `Response` or `Other`; `string`: a JSON string for the hello. |
 | `lines.rs` | `Lines`: cuts a stream into lines, newline included. |
-| `windows.rs` | The completion port, standard-input thread, overlapped daemon pipe, user check and process creation flag. The only module that allows unsafe code. |
+| `windows.rs` | The completion port, standard-input thread, overlapped daemon pipe, user check and process creation flag. Only `windows.rs` and `unix.rs` allow unsafe code. |
 
 **The loop.** `relay::run` repeats four steps on one thread:
 
@@ -228,7 +228,7 @@ Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
 
 Read the code in this order:
 
-1. `main.rs`: `main`, and the exit codes in the crate's documentation.
+1. `main.rs` defines `main` and documents the relay's exit codes.
 2. `relay.rs`: `run`, then `Relay::connect_when_due`, `handle_cli_line` and `handle_daemon_line`.
 3. `daemon.rs`: `DaemonLink::open` and `start_facade`.
 4. `jsonrpc.rs`: `read`.

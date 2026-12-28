@@ -1,6 +1,6 @@
 //! Windows pipe I/O and the standard-input thread. Only this module calls Win32 directly.
 
-#![allow(unsafe_code)]
+#![allow(unsafe_code, reason = "This module calls the Win32 API directly")]
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Write};

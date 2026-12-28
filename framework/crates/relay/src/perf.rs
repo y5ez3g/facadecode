@@ -52,6 +52,11 @@ mod records {
     use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
     use std::time::Duration;
 
+    #[cfg(all(unix, not(target_os = "macos")))]
+    use crate::unix::monotonic_now;
+    #[cfg(windows)]
+    use crate::windows::monotonic_now;
+
     struct Sink {
         pid: u32,
         pending: Mutex<String>,
@@ -73,7 +78,7 @@ mod records {
             seconds.saturating_mul(1_000_000_000).saturating_add(nanos)
         }
         #[cfg(not(target_os = "macos"))]
-        crate::relay::monotonic_now()
+        monotonic_now()
     }
 
     /// Starts the records of this relay when `<home>/perf` exists.

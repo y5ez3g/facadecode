@@ -7,12 +7,6 @@
 //! three things of what it passes on: its own hello, the daemon's `closing`, and each line's
 //! `id`, by which it keeps the requests that have no response yet, for the next daemon when this
 //! one ends or a newer one takes over. Its arguments go into the hello and nothing else.
-//!
-//! Exit codes:
-//! - 0: its input ended, or could not be read any more, and every request had its response; or
-//!   its input ended while no daemon was connected.
-//! - 1: no Facade home can be found, its standard input cannot be opened, or its
-//!   standard output cannot be written.
 
 mod daemon;
 mod jsonrpc;
@@ -30,6 +24,12 @@ use std::process::ExitCode;
 
 use crate::daemon::RelayHelloParams;
 
+/// Runs the relay and returns its exit code.
+///
+/// - 0: its input ended, or could not be read any more, and every request had its response; or
+///   its input ended while no daemon was connected.
+/// - 1: no Facade home can be found, its standard input cannot be opened, or its
+///   standard output cannot be written.
 fn main() -> ExitCode {
     let args = std::env::args_os()
         .skip(1)

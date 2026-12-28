@@ -18,8 +18,6 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::windows::{Events, Input};
 #[cfg(unix)]
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-#[cfg(unix)]
-use nix::time::{ClockId, clock_gettime};
 
 use crate::daemon::{self, DaemonLink, OpeningLink, RelayHelloParams};
 use crate::jsonrpc::{self, Id, Message};
@@ -27,9 +25,9 @@ use crate::lines::Lines;
 use crate::socket::Destination;
 use crate::startup::{self, Task, Ticket};
 #[cfg(unix)]
-use crate::unix::ready_input_bytes;
+use crate::unix::{monotonic_now, ready_input_bytes};
 #[cfg(windows)]
-pub(crate) use crate::windows::monotonic_now;
+use crate::windows::monotonic_now;
 
 /// The first wait before the relay tries a daemon again, and the longest.
 const MIN_RECONNECT_DELAY: Duration = Duration::from_millis(100);
@@ -762,17 +760,6 @@ fn drain_ready_input(mut remaining: usize, mut read: impl FnMut(usize) -> usize)
         }
         remaining -= bytes;
     }
-}
-
-/// The local daemon's monotonic clock, in nanoseconds on the same clock.
-#[cfg(unix)]
-pub(crate) fn monotonic_now() -> u64 {
-    let Ok(now) = clock_gettime(ClockId::CLOCK_MONOTONIC) else {
-        return 0;
-    };
-    let seconds = u64::try_from(now.tv_sec()).unwrap_or(0);
-    let nanos = u64::try_from(now.tv_nsec()).unwrap_or(0);
-    seconds.saturating_mul(1_000_000_000).saturating_add(nanos)
 }
 
 #[cfg(test)]
