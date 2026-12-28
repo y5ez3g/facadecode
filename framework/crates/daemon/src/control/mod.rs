@@ -158,10 +158,6 @@ impl Control {
 }
 
 impl LifecycleActivity for Control {
-    async fn announce_machine_sleeping(&self) {
-        self.network.announce_sleeping().await;
-    }
-
     fn holds_agents(&self) -> bool {
         (self.records.agents().iter()).any(|agent| agent.is_guest() || agent.exit().is_none())
     }

@@ -354,7 +354,7 @@ Each detail below belongs to the rule named at its end.
 
 - `foreground: true` in a machine hello registers a foreground connection while it stays open. Route updates after
   the first can arrive as id-less `advertise` notifications; an id-less `machine.sleeping` comes from a verified
-  peer whose daemon is going idle. (DAPI-35)
+  peer whose daemon is running version 0.1.0 or 0.1.1 and is about to exit because it is idle. (DAPI-35)
 - An open session is work for the daemons at both ends, the one that dialed and the one serving it, from activation
   until it closes. A saved session closes after 10 idle minutes, which restart when its last work ends; each
   daemon's 30 idle seconds start when the session closes. (DAPI-4, DAPI-35)

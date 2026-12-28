@@ -16,8 +16,8 @@ use std::time::SystemTime;
 use facade_base::api_v1::daemon::{
     self, AdvertiseParams, AgentRef, AgentTarget, Caller, ClientKind, ConnectFailedParams,
     ConnectedMachine, ConnectedParams, ConnectionKind, DaemonCall, DaemonWatch, ForwardParams,
-    ForwardRequest, MachineInfo, MachineSleepingParams, MachineState, MachineTransport,
-    ResumeTarget, StopSelection, methods,
+    ForwardRequest, MachineInfo, MachineState, MachineTransport, ResumeTarget, StopSelection,
+    methods,
 };
 use facade_base::api_v1::{EmptyResult, ErrorBody, Notification, Topic, decode_arguments};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
@@ -674,33 +674,6 @@ impl Connections {
         }
         false
     }
-
-    pub(super) async fn announce_sleeping(&self) {
-        let peers: Vec<_> = self
-            .0
-            .state
-            .lock()
-            .unwrap()
-            .links
-            .values()
-            .map(|link| link.peer.clone())
-            .collect();
-        let receipts: Vec<_> = peers
-            .iter()
-            .map(|peer| {
-                peer.notify_drained(Notification::new(
-                    methods::MACHINE_SLEEPING,
-                    MachineSleepingParams {},
-                ))
-            })
-            .collect();
-        let _ = tokio::time::timeout(wire::CLOSE_GRACE, async {
-            for receipt in receipts {
-                let _ = receipt.await;
-            }
-        })
-        .await;
-    }
 }
 
 struct Registered {
@@ -950,7 +923,7 @@ mod tests {
     use std::task::Poll;
     use std::time::Duration;
 
-    use facade_base::api_v1::daemon::SshTransport;
+    use facade_base::api_v1::daemon::{MachineSleepingParams, SshTransport};
     use facade_base::api_v1::{MachineMessage, Response};
     use tokio::io::{BufReader, duplex, split};
 
@@ -1385,6 +1358,56 @@ mod tests {
             direct(&local, &remote).is_none(),
             "the silent session stays out of the routes until it answers"
         );
+    }
+
+    /// NET-22. Before exiting, idle daemons in versions 0.1.0 and 0.1.1 send `machine.sleeping` to
+    /// connected peers. The receiver closes the session and marks the sender as sleeping whether or
+    /// not it has a saved connection to the sender.
+    #[tokio::test]
+    async fn net_22_a_machine_that_says_it_is_going_to_sleep_is_shown_as_sleeping() {
+        for saved_here in [false, true] {
+            let (local, _events) = machine("local", 1);
+            let (remote, _) = machine("remote", 2);
+            let remote_id = remote.local_hello().machine_id;
+            if saved_here {
+                local.restore_saved_ssh(
+                    SavedSsh {
+                        config: crate::records::SavedConnection {
+                            machine_id: remote_id.clone(),
+                            ssh_destination: "remote".into(),
+                            remote_home: None,
+                        },
+                        argv: vec!["remote".into()],
+                        reader: None,
+                    },
+                    Some("remote".into()),
+                );
+            }
+            let (link, output) = activate(&local, &remote, Origin::Incoming);
+            let state = || {
+                let row = (local.machines().into_iter()).find(|row| row.machine_id == remote_id);
+                row.map(|row| row.state)
+            };
+            assert_eq!(state(), Some(MachineState::Online));
+            let (session, tester) = duplex(4096);
+            let (read, write) = split(session);
+            let (_tester_read, mut tester_write) = split(tester);
+            let running = async move {
+                let read = Reader::new(BufReader::new(read));
+                link.run(read, write, output).await
+            };
+            let notice = Notification::new(methods::MACHINE_SLEEPING, MachineSleepingParams {});
+            wire::send(&mut tester_write, &notice).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), running)
+                .await
+                .expect("the notice ends the session")
+                .unwrap();
+            assert_eq!(
+                state(),
+                Some(MachineState::Sleeping),
+                "saved here: {saved_here}"
+            );
+        }
     }
 
     #[tokio::test]

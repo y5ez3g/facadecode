@@ -447,7 +447,7 @@ pub(super) enum Output {
     },
     Request(Request),
     Response(Response),
-    Notification(Notification, Option<oneshot::Sender<()>>),
+    Notification(Notification),
 }
 
 enum ReadEnd {
@@ -481,15 +481,7 @@ impl Peer {
     }
 
     pub(super) fn notify(&self, notification: Notification) {
-        let _ = self.outbox.send(Output::Notification(notification, None));
-    }
-
-    pub(super) fn notify_drained(&self, notification: Notification) -> oneshot::Receiver<()> {
-        let (flushed, receipt) = oneshot::channel();
-        let _ = self
-            .outbox
-            .send(Output::Notification(notification, Some(flushed)));
-        receipt
+        let _ = self.outbox.send(Output::Notification(notification));
     }
 
     /// Starts the session's idle timer, and counts the open session as the daemon's work until it
@@ -1132,12 +1124,7 @@ impl Peer {
                 }
                 Output::Request(request) => wire::send(writer, &request).await?,
                 Output::Response(response) => wire::send(writer, &response).await?,
-                Output::Notification(notification, flushed) => {
-                    wire::send(writer, &notification).await?;
-                    if let Some(flushed) = flushed {
-                        let _ = flushed.send(());
-                    }
-                }
+                Output::Notification(notification) => wire::send(writer, &notification).await?,
             }
             *writing_frame = false;
         }
@@ -1999,7 +1986,7 @@ mod tests {
                     .await
                     .unwrap()
             );
-            let Some(Output::Notification(unwatch, None)) = downstream_output.recv().await else {
+            let Some(Output::Notification(unwatch)) = downstream_output.recv().await else {
                 panic!("expected the downstream watch to be released");
             };
             assert_eq!(unwatch.method, methods::UNWATCH);

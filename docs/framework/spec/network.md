@@ -102,9 +102,10 @@ flowchart TD
 21. **NET-21** When a session drops, requests waiting on it fail: not executed if they were not sent, outcome
     unknown if they were. Nothing reconnects; the next request opens the route again. A send with a request ID is
     forwarded once more after an outcome-unknown failure.
-22. **NET-22** A daemon exits for being idle only once no machine session is open (NET-51). It first tells any
-    peer still linked, which marks it sleeping; other peers saw the session close, and their next probe reports
-    it sleeping.
+22. **NET-22** An open machine session keeps both daemons awake (NET-51). An idle daemon exits without sending a
+    notice. A machine that connects just as the daemon decides to exit sees the session close. Its next probe shows
+    the remote machine as sleeping. In versions 0.1.0 and 0.1.1, an idle daemon sends `machine.sleeping` to each
+    connected machine before it exits. Each machine marks the sender as sleeping when it receives the notice.
 23. **NET-23** The daemon exits after 30 idle seconds. Client connections, starts, stops, sends and open machine
     sessions count; a listed Guest or a running agent keeps it awake; a result wait does not, apart from the
     session it keeps open. So a sleeping machine runs no agents.
@@ -486,7 +487,7 @@ Known limits (LIFE-44, SEC-33, SEC-36, SEC-37):
 | NET-19 | WHEN a session opens, THE daemon MUST start that end's own idle timer; WHEN it closes, THE daemon MUST keep the saved connection's settings. | `framework/crates/daemon/src/network/connections/mod.rs` `Registered::activate_with_saved()`, `Connections::withdraw_link()` | `framework/tests/tests/machines_sessions.rs` `life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_time` | implemented |
 | NET-20 | THE dialing side MUST pass `ServerAliveInterval=10` and `ServerAliveCountMax=3` to OpenSSH, and THE daemon MUST NOT reset an idle timer for keepalives. | `framework/crates/base/src/bootstrap/ssh/mod.rs` `connection_args()`, `framework/crates/daemon/src/network/activity.rs` `Activity::hold()` | `framework/tests/tests/machines_add.rs` `net_20_ssh_arguments_for_add_connect_and_saved_sessions`, `framework/tests/tests/machines_sessions.rs` `life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_time` | implemented |
 | NET-21 | WHEN a session closes, THE daemon MUST fail its waiting requests as not executed if unsent and outcome unknown if sent, MUST NOT reconnect by itself, and MUST forward a send with a request ID once more after an outcome-unknown failure. | `framework/crates/daemon/src/network/session.rs` `Peer::close()`, `framework/crates/daemon/src/bus/delivery/mod.rs` `Bus::admit_send()` | `framework/tests/tests/machines_agents.rs` `dapi_40_net_21_raw_input_on_a_cut_peer_link_reports_unknown_and_arrives_once`, `framework/tests/tests/machines_messages.rs` `msg_45_net_21_a_cross_machine_send_replays_its_original_settlement_after_reconnect` | implemented |
-| NET-22 | WHEN a daemon exits for being idle, which happens only with no machine session open (NET-51), THE daemon MUST send `machine.sleeping` to every peer still linked, and THE peer MUST mark it sleeping. | `framework/crates/daemon/src/network/connections/mod.rs` `Connections::announce_sleeping()`, `framework/crates/daemon/src/network/connections/topology.rs` `Topology::observe_sleeping()`, `framework/crates/daemon/src/records/lifecycle/mod.rs` `Lifecycle::exit_when_idle()` | none | implemented |
+| NET-22 | WHEN another machine sends `machine.sleeping`, THE daemon MUST mark that machine as sleeping. | `framework/crates/daemon/src/network/connections/topology.rs` `Topology::observe_sleeping()` | `framework/crates/daemon/src/network/connections/mod.rs` `net_22_a_machine_that_says_it_is_going_to_sleep_is_shown_as_sleeping` | implemented |
 | NET-23 | WHEN 30 s pass with no counted work, no listed Guest, no running agent, no busy keeper and no screen checkpoint, THE daemon MUST exit; an open machine session MUST count as work, and a result hold MUST NOT. | `framework/crates/daemon/src/records/lifecycle/mod.rs` `Lifecycle::exit_when_idle()`, `framework/crates/daemon/src/control/mod.rs` `holds_agents()`, `framework/crates/daemon/src/access/server/connection.rs` `serve()`, `framework/crates/daemon/src/network/session.rs` `Peer::open()` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive`; `framework/tests/tests/machines_sessions.rs` `net_23_an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes`, `life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_time` | implemented |
 | NET-24 | WHEN a person asks for status, a CLI listing or the resume list, or a model lists agents, THE daemon MUST wake each machine asked; WHEN a person or the editor lists running agents, THE daemon MUST only probe; WHEN a query names one machine, THE daemon MUST wake it. | `framework/crates/daemon/src/network/directory.rs` `Query::wakes()`, `Network::query_agents()` | `framework/crates/daemon/src/network/directory.rs` `a_query_wakes_the_machines_for_a_person_or_a_model_s_list` | implemented |
 | NET-25 | WHEN any query runs, THE daemon MUST NOT install or upgrade Facade Framework on any machine. | `framework/crates/daemon/src/network/machines.rs` `Network::open_route()`, `framework/crates/daemon/src/network/directory.rs` `Network::query_machine_states()` | `framework/tests/tests/machines_versions.rs` `dapi_15_net_8_25_status_wakes_saved_machines_without_installing`, `dapi_15_net_9_11_25_42_ovr_7_sec_40_a_query_that_names_a_machine_installs_nothing` | implemented |
@@ -663,13 +664,9 @@ Known limits (LIFE-44, SEC-33, SEC-36, SEC-37):
    older side knowing each call and field (NET-47). Which ones changed since each release is not visible in the
    code of one commit. Options: (a) list them from the release history; (b) test a pair of released builds in both
    directions.
-9. **Rules without a covering test:** NET-2, NET-15, NET-22, NET-30, NET-45 and NET-46, and the Attach that ends
+9. **Rules without a covering test:** NET-2, NET-15, NET-30, NET-45 and NET-46, and the Attach that ends
     during NET-48's handover. Options: (a) add scenario tests; (b) accept them as covered by review.
-10. **The sleeping notice has almost no one to tell.** Current: a daemon exits for being idle only with no session
-    open (NET-51), so `machine.sleeping` reaches only a session that opened as it decided to exit
-    (`framework/crates/daemon/src/network/connections/mod.rs` `Connections::announce_sleeping()`). Effect: peers learn that it
-    sleeps from the closed session and their next probe. Options: (a) keep it as a safeguard; (b) remove it.
-11. **A start over the other machine's connection alone runs on its older build.** Current: NET-48 applies only
+10. **A start over the other machine's connection alone runs on its older build.** Current: NET-48 applies only
     where this machine saved a connection to the target (`framework/crates/daemon/src/network/connections/topology.rs`
     `Topology::runs_older()`); over the target's own session to here, the start runs on the older build. Effect: whether a start upgrades still depends on who saved the connection. Options: (a) keep;
     (b) refuse such a start with a message naming the older build.

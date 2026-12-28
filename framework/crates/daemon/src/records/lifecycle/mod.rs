@@ -1,11 +1,11 @@
-//! The daemon exits after 30 consecutive idle seconds. Work includes client connections, open
-//! machine sessions, starts, stops, calls, sends and exits being saved. A running agent,
-//! a listed Guest, the keeper starting or a screen checkpoint being written also keeps it awake.
+//! The daemon exits after 30 consecutive idle seconds. Client connections, open machine sessions,
+//! running agents and listed Guests keep it awake. So do calls, starts, stops and sends. The daemon
+//! also stays awake while it saves an exit, starts the keeper or writes a screen checkpoint.
 //!
-//! The exit is decided under the same lock that accepts work, so work accepted before the decision
-//! cancels it, and none is accepted after. Once acceptance pauses, the daemon announces sleep.
-//! Writers finish, the socket goes, and the daemon exits still holding its lock. The keeper,
-//! which holds no CLI by then, exits once it sees the daemon end.
+//! The daemon takes the same lock to accept work and to decide whether to exit. Work accepted
+//! before the decision cancels the exit. Once the daemon decides to exit, it accepts no new work.
+//! It waits for its writers to finish, removes its socket and exits while still holding the daemon
+//! lock. The keeper has no CLIs left and exits when it detects that the daemon has stopped.
 
 mod log_file;
 mod relays;
@@ -36,7 +36,6 @@ pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn running_managed_agents(&self) -> Vec<AgentLabel>;
     fn keeper_api_version(&self) -> Option<ApiVersion>;
     fn keeper_build(&self) -> Option<String>;
-    fn announce_machine_sleeping(&self) -> impl Future<Output = ()> + Send;
     /// No agent begins another paste from now on. Gives the pastes that had begun.
     fn pause_pastes(&self) -> impl Future<Output = BegunPastes> + Send;
     /// Every agent stops reading its terminal. Returns whether each did by `deadline`.
@@ -315,7 +314,6 @@ impl Lifecycle {
             if paused.wait_for(|paused| *paused).await.is_err() {
                 return;
             }
-            activity.announce_machine_sleeping().await;
             // The keeper holds no CLI either, so it exits once it sees this daemon end.
             self.finish_and_exit(activity.as_ref()).await;
         }

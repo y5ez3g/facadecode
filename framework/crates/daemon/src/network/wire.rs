@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 use tokio::time::Instant;
 
 pub(super) const INTRODUCTION_TIMEOUT: Duration = Duration::from_secs(10);
-pub(super) const CLOSE_GRACE: Duration = Duration::from_millis(250);
+const CLOSE_GRACE: Duration = Duration::from_millis(250);
 const HELLO_ID: u64 = 0;
 const INITIAL_TABLE_ID: u64 = 1;
 pub(super) const FIRST_REQUEST_ID: u64 = INITIAL_TABLE_ID + 1;

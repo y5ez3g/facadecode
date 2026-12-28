@@ -138,12 +138,6 @@ impl Network {
     pub(crate) fn subscribe_agents(&self) -> broadcast::Receiver<AgentsChange> {
         self.remote_changes.subscribe()
     }
-
-    /// Notifies directly connected machines that this daemon is shutting down after a period of
-    /// inactivity.
-    pub(crate) async fn announce_sleeping(&self) {
-        self.connections.announce_sleeping().await;
-    }
 }
 
 async fn follow_network(network: Arc<Network>, mut events: mpsc::UnboundedReceiver<Event>) {
