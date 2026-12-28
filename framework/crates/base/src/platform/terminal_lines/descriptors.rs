@@ -210,25 +210,6 @@ impl DescriptorLines {
         Ok(())
     }
 
-    /// Takes the `count` descriptors of the line that began at `begin`: those of the read its first
-    /// byte came in. Where that read brought another count, or the kernel dropped some, they are
-    /// closed and the error is the count that came. A line that expects none takes none.
-    #[cfg(test)]
-    fn take(&mut self, begin: u64, count: usize) -> Result<Vec<OwnedFd>, usize> {
-        let began_in_first = self
-            .reads
-            .front()
-            .is_some_and(|read| read.span.contains(&begin));
-        let Some(Received { chunk, .. }) = began_in_first.then(|| self.reads.pop_front()).flatten()
-        else {
-            return if count == 0 { Ok(Vec::new()) } else { Err(0) };
-        };
-        match chunk.fds.len() {
-            came if came == count && !chunk.truncated => Ok(chunk.fds),
-            came => Err(came),
-        }
-    }
-
     /// The descriptors that the line spanning `begin..end`, its newline included, carries, for a
     /// reader that does not know which lines carry some: empty for a line that carries none. A
     /// read's descriptors came with the send that ends it on Linux and with the send that starts
@@ -359,23 +340,11 @@ mod tests {
 
     use super::*;
 
-    /// Reads each line with the descriptors its `fds` field asks for, or the count that came if
-    /// they were refused.
-    fn taken(lines: &mut DescriptorLines) -> Vec<(String, Result<usize, usize>)> {
-        let mut taken = Vec::new();
-        while let Some((begin, line)) = lines.next_line().unwrap() {
-            let count = serde_json::from_slice::<serde_json::Value>(&line)
-                .ok()
-                .and_then(|line| line["fds"].as_u64())
-                .unwrap_or(0) as usize;
-            let took = if count > 0 {
-                lines.take(begin, count).map(|fds| fds.len())
-            } else {
-                Ok(0)
-            };
-            taken.push((String::from_utf8(line).unwrap(), took));
-        }
-        taken
+    /// The next line and the descriptors it carries, or None at the stream's end.
+    fn next(lines: &mut DescriptorLines) -> Option<(String, Vec<OwnedFd>)> {
+        let (begin, line) = lines.next_line().unwrap()?;
+        let carried = lines.take_carried(begin, begin + line.len() as u64 + 1);
+        Some((String::from_utf8(line).unwrap(), carried.unwrap()))
     }
 
     #[test]
@@ -383,8 +352,8 @@ mod tests {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let (one, two) = (std::io::pipe().unwrap(), std::io::pipe().unwrap());
         // A plain line; one with one descriptor; one with two; one sent in two writes, its
-        // descriptor with its first part; and a line with one followed by a plain line in the same
-        // send, which macOS reads as one.
+        // descriptor with its first part; and a line with one followed by a plain line, which macOS
+        // reads as one.
         send_line(theirs.as_fd(), b"{\"plain\":1}\n", &[], None).unwrap();
         send_line(theirs.as_fd(), b"{\"fds\":1}\n", &[one.0.as_fd()], None).unwrap();
         send_line(
@@ -398,38 +367,31 @@ mod tests {
         send_line(theirs.as_fd(), b"1,\"split\":true}\n", &[], None).unwrap();
         send_line(
             theirs.as_fd(),
-            b"{\"fds\":1,\"op\":\"run.add\"}\n{\"op\":\"run.attach\"}\n",
+            b"{\"fds\":1,\"op\":\"run.add\"}\n",
             &[one.0.as_fd()],
             None,
         )
         .unwrap();
-        send_line(
-            theirs.as_fd(),
-            b"{\"fds\":2,\"came\":1}\n",
-            &[two.0.as_fd()],
-            None,
-        )
-        .unwrap();
+        send_line(theirs.as_fd(), b"{\"op\":\"run.attach\"}\n", &[], None).unwrap();
         drop(theirs);
         let mut lines = DescriptorLines::new(ours);
-        let line = |text: &str, took: Result<usize, usize>| (text.to_string(), took);
-        assert_eq!(
-            taken(&mut lines),
-            [
-                line("{\"plain\":1}", Ok(0)),
-                line("{\"fds\":1}", Ok(1)),
-                line("{\"fds\":2}", Ok(2)),
-                line("{\"fds\":1,\"split\":true}", Ok(1)),
-                line("{\"fds\":1,\"op\":\"run.add\"}", Ok(1)),
-                line("{\"op\":\"run.attach\"}", Ok(0)),
-                line("{\"fds\":2,\"came\":1}", Err(1)),
-            ]
-        );
+        for (text, count) in [
+            ("{\"plain\":1}", 0),
+            ("{\"fds\":1}", 1),
+            ("{\"fds\":2}", 2),
+            ("{\"fds\":1,\"split\":true}", 1),
+            ("{\"fds\":1,\"op\":\"run.add\"}", 1),
+            ("{\"op\":\"run.attach\"}", 0),
+        ] {
+            let (line, carried) = next(&mut lines).expect("a line");
+            assert_eq!((line.as_str(), carried.len()), (text, count));
+        }
+        assert!(next(&mut lines).is_none());
     }
 
-    /// A line that claims a descriptor began in a read that brought none; the descriptor of a later
-    /// read belongs to the line that began in that read. The reads are recorded by hand: on Linux
-    /// the kernel can join both into one read, which would give the descriptor to the first line
+    /// The first line began in a read that brought no descriptor; the descriptor of a later read
+    /// belongs to the line that began in that read. The reads are recorded by hand: on Linux the
+    /// kernel can join both into one read, which would give the descriptor to the first line
     /// instead, also within the rule.
     #[test]
     fn a_line_that_began_before_the_read_bringing_descriptors_does_not_take_them() {
@@ -438,29 +400,25 @@ mod tests {
         let text = b"{\"fds\":1,\"early\":1}\n{\"fds\":1,\"late\":1}\n";
         lines.pending.extend_from_slice(text);
         lines.at_end = true;
-        // The first read brought 17 bytes and nothing else; the second brought the rest and one
-        // descriptor.
+        // The second read brought one descriptor. On Linux it can begin with the end of the first
+        // line; on macOS it begins with the line that carries the descriptor.
+        let second = if cfg!(target_os = "linux") { 17 } else { 20 };
         let (descriptor, _) = std::io::pipe().unwrap();
         lines.reads.push_back(Received {
-            span: 17..text.len() as u64,
+            span: second as u64..text.len() as u64,
             chunk: Chunk {
-                read: text.len() - 17,
+                read: text.len() - second,
                 fds: vec![OwnedFd::from(descriptor)],
                 truncated: false,
             },
         });
-        let (early, _) = lines.next_line().unwrap().expect("the early line");
-        assert_eq!(
-            lines.take(early, 1).map(|fds| fds.len()),
-            Err(0),
+        let (_, early) = next(&mut lines).expect("the early line");
+        assert!(
+            early.is_empty(),
             "the early line began before the descriptor's read"
         );
-        let (late, _) = lines.next_line().unwrap().expect("the late line");
-        assert_eq!(
-            lines.take(late, 1).map(|fds| fds.len()),
-            Ok(1),
-            "the late line began in it"
-        );
+        let (_, late) = next(&mut lines).expect("the late line");
+        assert_eq!(late.len(), 1, "the late line began in it");
     }
 
     #[test]
@@ -493,7 +451,7 @@ mod tests {
             refused_write.write_all(b"x").is_ok(),
             "kept while a line of its read may still take it"
         );
-        let (meant, _) = lines.next_line().unwrap().expect("the line with its own");
+        let (_, fds) = next(&mut lines).expect("the line with its own");
         // A concurrent fork can temporarily hold a close-on-exec pipe end until exec finishes.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
@@ -509,7 +467,6 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let fds = lines.take(meant, 1).expect("its own descriptor");
         meant_write.write_all(b"y").unwrap();
         assert!(
             poll(fds[0].as_raw_fd(), libc::POLLIN, 2_000).unwrap(),
@@ -580,12 +537,13 @@ mod tests {
             let before = count();
             send_line(theirs.as_fd(), b"x\n", &vec![read.as_fd(); sent], None).unwrap();
             let mut lines = DescriptorLines::new(ours);
-            let (at, _) = lines.next_line().unwrap().unwrap();
-            assert_eq!(lines.take(at, 1).map(|fds| fds.len()), Err(sent));
+            let (_, carried) = next(&mut lines).unwrap();
+            assert_eq!(carried.len(), sent);
+            drop(carried);
             assert_eq!(
                 count(),
                 before,
-                "every installed descriptor is closed, even when unexpected"
+                "every installed descriptor is owned, so it closes"
             );
         }
     }
@@ -639,8 +597,7 @@ mod tests {
         send_line(theirs.as_fd(), b"x\n", &[file.as_fd()], None).unwrap();
         let receiver = std::thread::spawn(move || {
             let mut lines = DescriptorLines::new(ours);
-            let (at, _) = lines.next_line().unwrap().unwrap();
-            lines.take(at, 1).unwrap()
+            next(&mut lines).unwrap().1
         });
         let until = Instant::now() + Duration::from_secs(5);
         while !framework.join("reached-after-rights-receipt").exists() {

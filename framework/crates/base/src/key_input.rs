@@ -64,13 +64,10 @@ pub fn key_problems(keys: &[String]) -> impl Iterator<Item = KeyProblem> + '_ {
     count_problem
         .into_iter()
         .chain(keys.iter().filter_map(|key| {
-            if public_key(key) {
+            let replacement = replacement(key);
+            if replacement.is_none() && Key::named(key).is_some() {
                 return None;
             }
-            let replacement = REPLACEMENTS
-                .iter()
-                .find(|(alias, _)| key.eq_ignore_ascii_case(alias))
-                .map(|(_, name)| *name);
             Some(KeyProblem::Unknown {
                 given: key.clone(),
                 replacement,
@@ -78,17 +75,12 @@ pub fn key_problems(keys: &[String]) -> impl Iterator<Item = KeyProblem> + '_ {
         }))
 }
 
-fn public_key(key: &str) -> bool {
-    let bytes = key.as_bytes();
-    let control = bytes.len() == 6
-        && bytes[..5].eq_ignore_ascii_case(b"ctrl+")
-        && bytes[5].is_ascii_alphabetic();
-    let mut characters = key.chars();
-    let single = matches!(
-        (characters.next(), characters.next()),
-        (Some(character), None) if !character.is_control()
-    );
-    NAMED_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name)) || control || single
+/// The accepted name for a known alias, such as `Esc` for `Escape`.
+fn replacement(key: &str) -> Option<&'static str> {
+    REPLACEMENTS
+        .iter()
+        .find(|(alias, _)| key.eq_ignore_ascii_case(alias))
+        .map(|(_, name)| *name)
 }
 
 /// The most bytes of input that may wait for an agent's terminal.
@@ -132,23 +124,18 @@ pub enum Key {
     PageDown,
 }
 
-const KEY_NAMES: [(&str, Key); 21] = [
+/// The keys that [`NAMED_KEYS`] names.
+const KEY_NAMES: [(&str, Key); 15] = [
     ("Enter", Key::Enter),
-    ("Return", Key::Enter),
-    ("Escape", Key::Escape),
     ("Esc", Key::Escape),
     ("Tab", Key::Tab),
     ("Shift+Tab", Key::ShiftTab),
     ("Backspace", Key::Backspace),
     ("Delete", Key::Delete),
     ("Up", Key::Up),
-    ("ArrowUp", Key::Up),
     ("Down", Key::Down),
-    ("ArrowDown", Key::Down),
     ("Left", Key::Left),
-    ("ArrowLeft", Key::Left),
     ("Right", Key::Right),
-    ("ArrowRight", Key::Right),
     ("Home", Key::Home),
     ("End", Key::End),
     ("PageUp", Key::PageUp),
@@ -159,11 +146,12 @@ const KEY_NAMES: [(&str, Key); 21] = [
 impl Key {
     /// Decodes a key name, including aliases accepted by the daemon.
     pub fn named(name: &str) -> Option<Self> {
-        let standard = KEY_NAMES
+        let name = replacement(name).unwrap_or(name);
+        let named = KEY_NAMES
             .iter()
-            .position(|(known, _)| name.eq_ignore_ascii_case(known));
-        if let Some(index) = standard {
-            return Some(KEY_NAMES[index].1);
+            .find(|(known, _)| name.eq_ignore_ascii_case(known));
+        if let Some((_, key)) = named {
+            return Some(*key);
         }
         let letters = name.as_bytes();
         if letters.len() == 6

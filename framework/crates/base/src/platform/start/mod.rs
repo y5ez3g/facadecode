@@ -119,14 +119,13 @@ fn launch_selected(
     let launch = |build: &str| {
         let start = |image: &Path| {
             attempt.image(service, build, image)?;
-            service::launch_with_startup(service, &home, image, &[], Some(attempt), lease)
-                .with_context(|| {
-                    format!(
-                        "Could not start {} from {}",
-                        service.command(),
-                        image.display()
-                    )
-                })
+            service::launch(service, &home, image, Some(attempt), lease).with_context(|| {
+                format!(
+                    "Could not start {} from {}",
+                    service.command(),
+                    image.display()
+                )
+            })
         };
         let (image, held) = bin.open_facade(build)?;
         #[cfg(windows)]
@@ -160,7 +159,7 @@ fn launch_selected(
 /// If neither service is running, use [`start_keeper`].
 pub fn start_keeper_for_daemon(home: &Path) -> anyhow::Result<Candidate> {
     let program = keeper_program(home)?;
-    service::launch(Service::Keeper, home, &program, &[])
+    service::launch(Service::Keeper, home, &program, None, None)
 }
 
 /// The program a keeper that the daemon of the Facade home `home` starts runs from: on macOS the

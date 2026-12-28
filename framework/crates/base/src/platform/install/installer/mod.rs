@@ -146,12 +146,7 @@ const UNIX_UPGRADE: &str = r#"
 fetch_installer "$1" "$2"
 status=$?
 if [ "$status" -ne 0 ]; then
-    if [ "${FACADE_UPGRADE_REPORT:-}" = 1 ] && [ "${FACADE_UPGRADE_ASSET_REPORT:-}" = 1 ]; then
-        printf 'facade-upgrade-asset-error install.sh %s\n' "$observed_http"
-    else
-        case "$http" in [1-5][0-9][0-9]) ;; *) http=- ;; esac
-        printf 'facade-upgrade-download-error %s\n' "$http"
-    fi
+    printf 'facade-upgrade-asset-error install.sh %s\n' "$observed_http"
     exit "$status"
 fi
 shift 2
@@ -172,12 +167,7 @@ if ('ExpectedBuild' -notin @($installer.Ast.ParamBlock.Parameters | ForEach-Obje
 
 #[cfg(windows)]
 const WINDOWS_DOWNLOAD_ERROR: &str = r#"
-    if ($env:FACADE_UPGRADE_REPORT -eq '1' -and $env:FACADE_UPGRADE_ASSET_REPORT -eq '1') {
-        [Console]::WriteLine("facade-upgrade-asset-error install.ps1 $observedHttp")
-    } else {
-        if ($http -notmatch '\A[1-5][0-9][0-9]\z') { $http = '-' }
-        [Console]::WriteLine("facade-upgrade-download-error $http")
-    }
+    [Console]::WriteLine("facade-upgrade-asset-error install.ps1 $observedHttp")
     exit 1
 "#;
 

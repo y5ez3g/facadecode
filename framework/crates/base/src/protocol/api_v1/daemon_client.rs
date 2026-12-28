@@ -15,9 +15,9 @@ use crate::platform::sockets::client::{
 };
 
 use super::daemon::{
-    self, AgentSend, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams,
-    ClientKind, ClosingParams, HelloParams, HelloResult, StartQueuedParams, StopAcceptedParams,
-    StopArgs, TAKEOVER_TIMEOUT, WatchEndedParams, WatchParams, WatchResult, methods,
+    self, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams, ClientKind,
+    ClosingParams, HelloParams, HelloResult, StartQueuedParams, StopAcceptedParams, StopArgs,
+    TAKEOVER_TIMEOUT, WatchEndedParams, WatchParams, WatchResult, methods,
 };
 use super::{
     ApiVersions, CallParams, ErrorBody, NoArgs, Notification, Operation, Request, Response,
@@ -224,38 +224,23 @@ impl DaemonClient {
                 queued(limit);
             }
         };
-        self.repeat_exchange::<O>(&params, false, Some(&mut report))
-            .map(|(result, _)| result)
-    }
-
-    fn repeat_exchange<O: Operation>(
-        &mut self,
-        params: &CallParams,
-        after_crash: bool,
-        mut queued: Option<&mut dyn FnMut(u32)>,
-    ) -> anyhow::Result<(O::Result, bool)> {
-        let can_repeat = [AgentStart::NAME, AgentSend::NAME].contains(&O::NAME)
+        let mut report: Option<&mut dyn FnMut(u32)> = Some(&mut report);
+        let result = self.exchange_reporting(methods::CALL, &params, &mut report);
+        // A daemon that hands over can close the connection before it answers. The next one takes a
+        // start with the same request ID as the same start.
+        let repeats = O::NAME == AgentStart::NAME
             && params
                 .args
                 .get("request_id")
                 .and_then(Value::as_str)
-                .is_some_and(|id| !id.is_empty());
-        match self.exchange_reporting(methods::CALL, params, &mut queued) {
-            Ok(result) => Ok((result, false)),
-            Err(error)
-                if error.is::<Cut>()
-                    && can_repeat
-                    && self.origin.is_some()
-                    && (after_crash || self.closing.is_some()) =>
-            {
-                self.connect_again()?;
-                Ok((
-                    self.exchange_reporting(methods::CALL, params, &mut queued)?,
-                    true,
-                ))
-            }
-            Err(error) => Err(error),
+                .is_some_and(|id| !id.is_empty())
+            && self.origin.is_some()
+            && self.closing.is_some();
+        if !(repeats && matches!(&result, Err(error) if error.is::<Cut>())) {
+            return result;
         }
+        self.connect_again()?;
+        self.exchange_reporting(methods::CALL, &params, &mut report)
     }
 
     /// Starts a call without waiting, returning its connection-local request ID.

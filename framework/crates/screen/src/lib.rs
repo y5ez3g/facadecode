@@ -648,14 +648,6 @@ impl Screen {
 mod tests {
     use super::*;
 
-    impl Screen {
-        /// Whether this frame printed the cell after the caller's input boundary, across reads.
-        fn frame_printed_cell(&self, row: usize, column: usize) -> bool {
-            self.frame_follows_input_boundary()
-                && self.terminal.term.frame_printed_cell(row, column)
-        }
-    }
-
     #[test]
     fn replies_to_device_queries_pass_none_on_and_guess_no_colour() {
         let mut screen = Screen::new(20, 5, 0);
@@ -715,26 +707,30 @@ mod tests {
     }
 
     #[test]
-    fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
+    fn written_rows_follow_frames_and_input_boundaries_across_reads() {
+        let written = |screen: &Screen| {
+            (0..5)
+                .filter(|&row| screen.frame_row_writes(row) == CursorRowWrites::Current)
+                .collect::<Vec<_>>()
+        };
         let mut screen = Screen::new(16, 5, 0);
-        screen.feed(b"ab");
-        screen.feed(b"cd");
-        assert!((0..4).all(|column| screen.frame_printed_cell(0, column)));
+        screen.feed(b"a");
+        screen.feed(b"\x1b[2;1Hb");
+        assert_eq!(written(&screen), [0, 1]);
 
         screen.mark_input_boundary();
-        screen.feed(b"ef");
-        assert!((0..4).all(|column| !screen.frame_printed_cell(0, column)));
+        screen.feed(b"\x1b[3;1Hc");
+        assert_eq!(written(&screen), [2]);
         let mut frames = Vec::new();
-        screen.feed_observing(b"gh\x1b[?2026hij\x1b[?2026lkl", &mut |event| {
-            if let FeedEvent::Frame(screen, _) = event {
-                frames.push(
-                    (0..12)
-                        .filter(|&column| screen.frame_printed_cell(0, column))
-                        .collect::<Vec<_>>(),
-                );
-            }
-        });
-        assert_eq!(frames, [vec![4, 5, 6, 7], vec![8, 9], vec![10, 11]]);
+        screen.feed_observing(
+            b"\x1b[4;1Hd\x1b[?2026h\x1b[5;1He\x1b[?2026l\x1b[1;1Hf",
+            &mut |event| {
+                if let FeedEvent::Frame(screen, _) = event {
+                    frames.push(written(screen));
+                }
+            },
+        );
+        assert_eq!(frames, [vec![2, 3], vec![4], vec![0]]);
     }
 
     #[test]
@@ -794,7 +790,6 @@ mod tests {
                         && screen.view().cursor_visible
                     {
                         assert_eq!(screen.cursor(), (6, 1));
-                        assert!(screen.frame_printed_cell(1, 0));
                         restored += 1;
                     }
                 });
@@ -816,10 +811,10 @@ mod tests {
         ] {
             let mut screen = Screen::new(20, 5, 0);
             let mut observe = |event: FeedEvent<'_>| {
-                if let FeedEvent::Frame(screen, _) = event
+                if let FeedEvent::Frame(screen, writes) = event
                     && screen.cursor() == (6, 1)
                 {
-                    assert!(!screen.frame_printed_cell(1, 0));
+                    assert!(writes != CursorRowWrites::Current);
                 }
             };
             screen.feed_observing(frame, &mut observe);
@@ -1002,7 +997,6 @@ mod tests {
                     screen.frame_row_writes(row) == crate::CursorRowWrites::Current,
                     fresh
                 );
-                assert_eq!(screen.frame_printed_cell(row, 2), fresh);
             }
         }
     }

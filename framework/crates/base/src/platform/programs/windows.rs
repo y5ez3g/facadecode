@@ -209,7 +209,7 @@ fn quoted_if_needed(arg: &str) -> String {
 
 /// `arg` in double quotes, as programs read their command line: backslashes before a quote are
 /// doubled, and a quote inside is escaped.
-fn quoted(arg: &str) -> String {
+pub(crate) fn quoted(arg: &str) -> String {
     let mut quoted = String::from('"');
     let mut backslashes = 0;
     for c in arg.chars() {

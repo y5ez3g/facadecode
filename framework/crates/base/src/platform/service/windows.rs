@@ -33,6 +33,7 @@ use super::startup::{self, Attempt};
 use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
 use crate::model::process::ProcessIdentity;
 use crate::platform::process::{birth, fork_lock, own_identity};
+use crate::platform::programs::quoted;
 use crate::platform::sockets::ClientSocket;
 
 /// How often a start's channel is checked for its report.
@@ -134,7 +135,7 @@ pub(super) fn lock_record(
     Ok(serde_json::from_slice(&text).ok())
 }
 
-/// Starts `program`, a `facade.exe`, as `program <service> <words>` for the Facade home `home`:
+/// Starts `program`, a `facade.exe`, as `program <service>` for the Facade home `home`:
 /// detached, without a window, out of its starter's job where that job lets it leave, its output
 /// appended to its log in that home, with a startup channel, inheriting those two handles alone. Its
 /// `FACADE_HOME` is `home` as written, which its sockets are named after.
@@ -142,16 +143,6 @@ pub(in crate::platform) fn launch(
     service: Service,
     home: &Path,
     program: &Path,
-    words: &[&str],
-) -> anyhow::Result<Candidate> {
-    launch_with_startup(service, home, program, words, None, None)
-}
-
-pub(in crate::platform) fn launch_with_startup(
-    service: Service,
-    home: &Path,
-    program: &Path,
-    words: &[&str],
     attempt: Option<&Attempt>,
     lease: Option<&File>,
 ) -> anyhow::Result<Candidate> {
@@ -181,11 +172,11 @@ pub(in crate::platform) fn launch_with_startup(
             return Err(io::Error::last_os_error().into());
         }
     }
-    let mut line = quoted(&program.to_string_lossy());
-    for word in [service.command()].iter().chain(words) {
-        line.push(' ');
-        line.push_str(&quoted(word));
-    }
+    let line = format!(
+        "{} {}",
+        quoted(&program.to_string_lossy()),
+        quoted(service.command())
+    );
     let channel_value = (their_end.as_raw_handle() as usize).to_string();
     let lease_value = lease
         .as_ref()
@@ -351,27 +342,6 @@ fn environment_block(
     }
     block.push(0);
     block
-}
-
-/// `arg` in double quotes, as programs read their command line: backslashes before a quote are
-/// doubled, and a quote inside is escaped.
-fn quoted(arg: &str) -> String {
-    let mut quoted = String::from('"');
-    let mut backslashes = 0;
-    for c in arg.chars() {
-        if c == '\\' {
-            backslashes += 1;
-        } else {
-            if c == '"' {
-                quoted.extend(std::iter::repeat_n('\\', backslashes + 1));
-            }
-            backslashes = 0;
-        }
-        quoted.push(c);
-    }
-    quoted.extend(std::iter::repeat_n('\\', backslashes));
-    quoted.push('"');
-    quoted
 }
 
 /// A started service's process, by its handle.

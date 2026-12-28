@@ -101,7 +101,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut installed = None;
     let mut asset_error = None;
-    let mut download_error = None;
     let mut refused = false;
     let mut blockers = Vec::new();
     let mut diagnostics = Vec::new();
@@ -110,8 +109,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
             asset_error = payload
                 .split_once(' ')
                 .map(|(asset, status)| (asset, http_status(status)));
-        } else if let Some(status) = line.strip_prefix("facade-upgrade-download-error ") {
-            download_error = Some(status);
         } else if line == "facade-upgrade-installer-refused" {
             refused = true;
         } else if let Some(payload) = line.strip_prefix("facade-upgrade-blockers ") {
@@ -136,7 +133,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
             return Err(asset_http_error(version, asset, status));
         }
         if asset_error.is_none()
-            && download_error.is_none()
             && blockers.is_empty()
             && let Some(failure) =
                 install::legacy_package_failure(version, &String::from_utf8_lossy(&output.stderr))
@@ -180,14 +176,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         bail!(
             "Could not update Facade Framework to {version} because {asset} could not be downloaded."
         );
-    }
-    if let Some(status) = download_error {
-        if http_status(status).is_some() {
-            bail!(
-                "Could not update Facade Framework. The installer download returned HTTP {status}."
-            );
-        }
-        bail!("Could not update Facade Framework because the installer could not be downloaded.");
     }
     if !blockers.is_empty() {
         let agents = blockers

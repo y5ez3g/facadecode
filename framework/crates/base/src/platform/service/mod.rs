@@ -388,7 +388,7 @@ pub(super) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
 
 // Starting a service.
 
-/// Starts `program`, a `facade`, as `program <service> <words>` for the Facade home `home`: under
+/// Starts `program`, a `facade`, as `program <service>` for the Facade home `home`: under
 /// the fork lock, in a session of its own, reading /dev/null, its output appended to its log in
 /// that home, with a startup channel. Its `FACADE_HOME` is `home` as written, which its sockets are
 /// named after.
@@ -397,17 +397,6 @@ pub(super) fn launch(
     service: Service,
     home: &Path,
     program: &Path,
-    words: &[&str],
-) -> anyhow::Result<Candidate> {
-    launch_with_startup(service, home, program, words, None, None)
-}
-
-#[cfg(unix)]
-pub(super) fn launch_with_startup(
-    service: Service,
-    home: &Path,
-    program: &Path,
-    words: &[&str],
     attempt: Option<&Attempt>,
     lease: Option<&File>,
 ) -> anyhow::Result<Candidate> {
@@ -421,9 +410,7 @@ pub(super) fn launch_with_startup(
         .open(log_path)?;
     let _forks = fork_lock();
     let (channel, their_end) = std::io::pipe()?;
-    let mut command = service_command(
-        service, home, program, words, &their_end, log, attempt, lease,
-    )?;
+    let mut command = service_command(service, home, program, &their_end, log, attempt, lease)?;
     crate::perf_count!(
         match service {
             Service::Keeper => "spawn.keeper",
@@ -459,15 +446,10 @@ pub(super) fn launch_with_startup(
 /// The command that starts `service` for `home`, given `channel` to report on and `log` for its
 /// output.
 #[cfg(unix)]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "An argument struct would serve only one call site"
-)]
 fn service_command(
     service: Service,
     home: &Path,
     program: &Path,
-    words: &[&str],
     channel: &PipeWriter,
     log: File,
     attempt: Option<&Attempt>,
@@ -477,9 +459,7 @@ fn service_command(
 
     let channel = channel.as_raw_fd();
     let lease = lease.map(AsRawFd::as_raw_fd);
-    let args: Vec<OsString> = std::iter::once(OsString::from(service.command()))
-        .chain(words.iter().map(OsString::from))
-        .collect();
+    let args = [OsString::from(service.command())];
     let replaced = [
         "FACADE_HOME",
         STARTUP_CHANNEL,
@@ -878,23 +858,24 @@ mod tests {
     /// that home, and its log is there.
     #[test]
     fn a_service_is_started_for_the_home_it_is_given() {
-        const TEST: &str =
-            "platform::service::tests::a_service_is_started_for_the_home_it_is_given";
-        // The service, which is this test started by itself.
-        if std::env::var_os(STARTUP_CHANNEL).is_some() {
-            println!("started for {}", std::env::var("FACADE_HOME").unwrap());
-            return;
-        }
         let home = framework("given-home");
         assert_ne!(crate::platform::paths::facade_home().unwrap(), *home);
-        let program = std::env::current_exe().unwrap();
+        // Another process writes the script. Had this one, a child that a test beside this one
+        // forks could still hold it open for writing, and Linux would not run it.
+        let program = home.join("facade");
+        let write =
+            r##"printf '#!/bin/sh\necho "$1 started for $FACADE_HOME"\n' > "$0"; chmod 700 "$0""##;
+        let written = Command::new("sh")
+            .args(["-c", write])
+            .arg(&program)
+            .status();
+        assert!(written.unwrap().success());
         for service in [Service::Keeper, Service::Daemon] {
-            let words = [TEST, "--exact", "--nocapture"];
-            let started = launch(service, &home, &program, &words).unwrap();
+            let started = launch(service, &home, &program, None, None).unwrap();
             assert_eq!(started.into_process().wait().unwrap().code, Some(0));
             let log = home.join("framework/logs").join(service.log_name());
             let written = std::fs::read_to_string(log).unwrap();
-            let told = format!("started for {}\n", home.display());
+            let told = format!("{} started for {}\n", service.command(), home.display());
             assert!(written.contains(&told), "{written}");
         }
     }

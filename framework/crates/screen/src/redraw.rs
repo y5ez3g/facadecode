@@ -328,28 +328,12 @@ fn write_rows(out: &mut Vec<u8>, rows: &AllRows<'_>) {
     out.extend_from_slice(RESET_PEN);
 }
 
-/// Write scrollback rows at the top and scroll them out from the physical bottom, then draw the
-/// viewport.
+/// Places the visible rows explicitly so the host terminal's line endings never decide where the
+/// grid wraps. `rows` includes no scrollback.
 fn write_viewport_rows(out: &mut Vec<u8>, rows: &AllRows<'_>, erase_tail: bool) {
     let cols = rows.grid.columns();
-    let scrollback = rows.scrollback();
-    for y in 0..scrollback {
-        out.extend_from_slice(b"\x1b[H");
-        rows.with_row(y, |row| write_row(out, row, cols, false, 0..0));
-        // CUP clamps the row to the physical bottom, where Index scrolls the full screen.
-        out.extend_from_slice(b"\x1b[0m\x1b[65535;1H\x1bD");
-    }
-    write_positioned_rows(out, rows, scrollback, erase_tail);
-}
-
-/// Place one viewport explicitly so the host terminal's line endings never decide where the
-/// grid wraps.
-fn write_positioned_rows(out: &mut Vec<u8>, rows: &AllRows<'_>, first: usize, erase_tail: bool) {
-    let cols = rows.grid.columns();
     for line in 0..rows.grid.screen_lines() {
-        let end = rows.with_row(first + line, |row| {
-            write_positioned_row(out, line, row, cols, 0..0)
-        });
+        let end = rows.with_row(line, |row| write_positioned_row(out, line, row, cols, 0..0));
         // A full row on an equally wide terminal leaves the cursor on its last cell.
         if erase_tail && end < cols {
             out.extend_from_slice(b"\x1b[0m\x1b[K");

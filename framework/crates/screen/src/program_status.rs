@@ -18,9 +18,6 @@ pub(crate) const STATUS_REPLY: &str =
 const MAX_REPORT_BYTES: usize = 4096;
 const MAX_KEY_BYTES: usize = 16;
 const MAX_APP_BYTES: usize = 32;
-const MAX_ID_BYTES: usize = 128;
-const MAX_ID_SEGMENTS: usize = 8;
-const MAX_ID_SEGMENT_BYTES: usize = 32;
 
 /// How long a base64 field may be, before and after decoding.
 struct Base64Limits {
@@ -107,7 +104,6 @@ struct Fields<'a> {
     state: Option<&'a str>,
     kind: Option<&'a str>,
     words: Option<String>,
-    names_a_part: bool,
 }
 
 impl<'a> Fields<'a> {
@@ -116,7 +112,8 @@ impl<'a> Fields<'a> {
         let base64_charset = |byte: u8| byte.is_ascii_alphanumeric() || b"_.,+/=-".contains(&byte);
         let charset_ok = value.bytes().all(base64_charset);
         let too_long = key.len() > MAX_KEY_BYTES || (key == "app" && value.len() > MAX_APP_BYTES);
-        if too_long || (key == "id" && !is_part_id(value)) {
+        // A report with an ID is about one part of the program, whatever the ID holds.
+        if too_long || key == "id" {
             return None;
         }
         if !charset_ok {
@@ -133,7 +130,6 @@ impl<'a> Fields<'a> {
         match key {
             "state" => self.state = Some(value),
             "kind" => self.kind = Some(value),
-            "id" => self.names_a_part = true,
             "msg" => self.words = Some(decode_text(value, &MSG)?),
             "title" => drop(decode_text(value, &TITLE)?),
             _ => {}
@@ -155,9 +151,6 @@ fn parse_report(body: &str) -> Option<StatusReport> {
         }
     }
     let state = reported_state(fields.state?)?;
-    if fields.names_a_part {
-        return None;
-    }
     let kind = match (state, fields.kind) {
         (Some(ReportedState::Blocked), Some("permission")) => Some(BlockKind::Permission),
         (Some(ReportedState::Blocked), Some("question")) => Some(BlockKind::Question),
@@ -179,25 +172,6 @@ fn reported_state(value: &str) -> Option<Option<ReportedState>> {
         "error" => ReportedState::Error,
         _ => return None,
     }))
-}
-
-/// Whether `id` is a valid name of a program part: at most 8 `/`-separated segments of 1 to 32
-/// letters, digits, `_`, `.`, `+` or `-`, at most 128 bytes in all.
-fn is_part_id(id: &str) -> bool {
-    let segment_ok = |segment: &str| {
-        !segment.is_empty()
-            && segment.len() <= MAX_ID_SEGMENT_BYTES
-            && segment
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_.+-".contains(&byte))
-    };
-    let mut segments = 0;
-    id.len() <= MAX_ID_BYTES
-        && id.split('/').all(|segment| {
-            segments += 1;
-            segment_ok(segment)
-        })
-        && segments <= MAX_ID_SEGMENTS
 }
 
 /// `value` decoded from base64 as text within `limits`, without control characters.
@@ -290,6 +264,7 @@ mod tests {
             format!("state=idle:title={}", "A".repeat(TITLE.encoded + 1)),
             "state=idle:id=tool/1".to_string(),
             "state=idle:id=a//b".to_string(),
+            "state=idle:id=!".to_string(),
             format!("state=idle:app={}", "a".repeat(MAX_APP_BYTES + 1)),
             format!("state=idle:{}=1", "k".repeat(MAX_KEY_BYTES + 1)),
             format!("state=idle:x={}", "a".repeat(MAX_REPORT_BYTES)),
