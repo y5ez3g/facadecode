@@ -5,11 +5,10 @@ mod session;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
+use facade_kernel::interface::Program;
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
-use facade_kernel::interface::reading::{Pattern, Reading};
+use facade_kernel::interface::reading::{CliState, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Profile, Program};
-use facade_screen::ReportedState;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -60,15 +59,10 @@ impl Tools for Driver {
 // Claude Code reports `working` while work it left in the background outlives its turn, and names
 // that work in the report's words. Such a report means that the turn has ended.
 impl Reading for Driver {
-    fn rewrite_report(
-        &self,
-        _: &Profile,
-        state: ReportedState,
-        text: Option<&str>,
-    ) -> ReportedState {
+    fn rewrite_report(&self, state: CliState, text: Option<&str>) -> CliState {
         let in_background = text.is_some_and(|words| self.report_background.is_match(words));
-        if state == ReportedState::Working && in_background {
-            ReportedState::Idle
+        if state == CliState::Working && in_background {
+            CliState::Idle
         } else {
             state
         }
@@ -79,9 +73,9 @@ impl Reading for Driver {
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_kernel::interface::input_box::{Landing, Shape, new_symbol, plain_landing};
+    use facade_kernel::interface::reading::CliState::{self, Idle, Working};
     use facade_kernel::interface::reading::{self, Frame, read_wait, rewrite_report, startup};
     use facade_kernel::interface::session::SessionChange;
-    use facade_screen::ReportedState::{Blocked, Idle, Working};
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -112,12 +106,13 @@ mod tests {
     #[test]
     fn a_working_report_of_work_in_the_background_means_idle() {
         let claude = crate::catalog().get("claude").unwrap().unwrap();
+        let blocked = CliState::waits(WaitKind::Question);
         for (state, words, meant) in [
             (Working, Some("2 tasks still running"), Idle),
             (Working, Some("Still working"), Working),
             (Working, Some("2 tasks still running in parallel"), Working),
             (Working, None, Working),
-            (Blocked, Some("2 tasks still running"), Blocked),
+            (blocked.clone(), Some("2 tasks still running"), blocked),
         ] {
             assert_eq!(rewrite_report(claude, state, words), meant, "{words:?}");
         }

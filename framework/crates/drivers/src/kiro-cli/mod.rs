@@ -333,7 +333,7 @@ mod tests {
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::launch::Launch;
-    use facade_kernel::interface::reading::{Pattern, ScreenState, read_wait, startup};
+    use facade_kernel::interface::reading::{CliState, Pattern, read_wait, startup};
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
 
@@ -678,7 +678,7 @@ mod tests {
         let frame = view_of(&answering).into();
         assert_eq!(
             read_state(built_in("kiro-cli"), &frame),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
 
         let mut screen = Screen::new(120, 30, 0);

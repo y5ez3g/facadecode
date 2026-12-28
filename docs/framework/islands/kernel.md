@@ -154,8 +154,8 @@ delegates CLI-specific operations to methods on `Driver`.
   `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
   with an invalid rule and explains why validation failed.
 - [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/interface/mod.rs),
-  [`Frame`](../../../framework/crates/kernel/src/interface/reading.rs), and `Pattern`, `PatternSet` and `CapturePattern`, the
-  regular expressions of a CLI's data.
+  [`Frame`](../../../framework/crates/kernel/src/interface/reading.rs), `Pattern` and `PatternSet`. The last two
+  represent individual regular expressions and sets of expressions in CLI rule files.
 - `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs for icons.
   Test fixtures use them to disable all shipping CLIs or substitute test programs.
 - Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. Each child module
@@ -432,8 +432,9 @@ feeds and presentation selectors are not visible characters. The
 
 ### state
 
-Reads a CLI's screen, or its reports' words, for evidence of its state. The kernel's `Reading` holds the default,
-which reads around a composer, and `framework/crates/drivers/src/<cli>/mod.rs` what a CLI does in its own way.
+The kernel uses the CLI's reports and screen to determine its state. Each CLI's driver can interpret the screen in
+`framework/crates/drivers/src/<cli>/mod.rs`. If neither a report nor the driver supplies a state, the kernel uses
+`reading.composer` when the rule file defines it.
 
 - **Owns:** the mechanisms, the patterns in `reading.composer`, and the examples in
   `framework/crates/drivers/tests/cases/<cli>/state/`.
@@ -443,15 +444,14 @@ which reads around a composer, and `framework/crates/drivers/src/<cli>/mod.rs` w
   Its working, sign-in and permission cues require whole lines.
 - **Never does:** keep anything between readings, read the CLI's own reports, or write terminal input.
 - **Interface:** in `facade_kernel::interface::reading`, each function takes the catalog's `Cli` and asks its driver.
-  - `reads_frame(cli, source, base) -> bool`: whether the evidence so far calls for a screen reading. `base` is the state
-    before a correction, so that a corrected screen is read again.
-  - `read_frame(cli, frame) -> FrameReading`: its state is a `ScreenState`, which is `Working`, `Idle`,
-    `Blocked(BlockKind)` or `Error(words)`, or None when the screen shows nothing recognized. `Replace` makes the screen
-    the source of the state, and `Correct` covers the reported one, or takes that back with None. The agent's state
-    calls it on each complete frame that `reads_frame` asks for, and never while the CLI is drawing a synchronized
-    update.
-  - `read_wait(cli, frame)` uses the private helper `read_block` to detect a blocked state even when native reports
-    supply the current state (MSG-30).
+  - `state(cli, frame, reported) -> Option<CliState>` returns the state shown in `frame`. With a report, the driver sees
+    the reported state before any screen correction. A new reading can replace the correction. Returning `None` leaves
+    the reported state in effect and clears any previous correction. Without a report, the screen reader returns
+    `Unrecognized` if it cannot identify the state. If there is no screen reader, `state` returns `None`. The actor
+    defers state updates from the screen while the CLI draws a synchronized update.
+  - `reads_screen(cli)` returns `true` if the screen can supply the state when the CLI sends no reports.
+  - `read_wait(cli, frame)` passes `None` for `reported` when it calls `state`. This lets it detect a wait even when the
+    CLI reports its own state or a synchronized update is still in progress (MSG-30).
   - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle.

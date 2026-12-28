@@ -209,11 +209,7 @@ pub fn rule(cli: &Cli) -> &Typing {
 /// `windows` says, for a CLI whose `typing.windows.mode` is `console`. Elsewhere the CLI reads
 /// the terminal's bytes and needs nothing more.
 pub fn console(cli: &Cli, windows: bool) -> Option<ConsoleTyping> {
-    let mut typing = on_windows(cli, windows, WindowsMode::Console)?;
-    if let Some(key) = perf_burst_end_key(cli.name()) {
-        typing.burst_end_key = key.map(BurstEndKey::record);
-    }
-    Some(typing)
+    on_windows(cli, windows, WindowsMode::Console)
 }
 
 /// How to type into the CLI where it turns on win32-input-mode itself and keeps a bracketed
@@ -297,29 +293,6 @@ pub fn console_time(console: Option<ConsoleTyping>, text: &str) -> Duration {
 fn on_windows(cli: &Cli, windows: bool, mode: WindowsMode) -> Option<ConsoleTyping> {
     let console = &rule(cli).windows;
     (windows && console.mode == mode).then(|| console.typing())?
-}
-
-/// In a measurement build, the key that replaces `after_paste` of CLI `cli`:
-/// `<FACADE_HOME>/perf/burst-end-key-<cli>` holding `right`, or `none` for no key. None where the
-/// file is absent or holds neither, and in every other build.
-fn perf_burst_end_key(cli: &str) -> Option<Option<BurstEndKey>> {
-    #[cfg(feature = "perf")]
-    {
-        let folder = facade_base::paths::facade_home().ok()?.join("perf");
-        match std::fs::read_to_string(folder.join(format!("burst-end-key-{cli}")))
-            .ok()?
-            .trim()
-        {
-            "right" => Some(Some(BurstEndKey::Right)),
-            "none" => Some(None),
-            _ => None,
-        }
-    }
-    #[cfg(not(feature = "perf"))]
-    {
-        let _ = cli;
-        None
-    }
 }
 
 /// Calls [`write_paste_text`], then appends the burst end key if the console defines one.

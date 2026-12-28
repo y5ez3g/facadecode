@@ -9,10 +9,7 @@ use std::sync::LazyLock;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
 use facade_base::programs::has_native_executable_header;
-use facade_kernel::interface::reading::{
-    BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
-    StateSource,
-};
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Profile, Program};
 use regex::Regex;
@@ -29,7 +26,7 @@ pub(super) struct Driver {
     /// What starts a line of the input box.
     bar: String,
     /// The line that begins a failed turn's error; its one capture starts the error's words.
-    error: CapturePattern,
+    error: Pattern,
     /// The summary under a turn that produced nothing.
     summary: Pattern,
 }
@@ -78,12 +75,11 @@ impl Tools for Driver {
 // into an error with the error's words. The patterns guard every version: a layout drawn otherwise
 // stops matching and reads nothing.
 impl Reading for Driver {
-    fn reads_frame(&self, _: &Profile, _: StateSource, base: Option<BaseState>) -> bool {
-        matches!(base, Some(BaseState::Idle | BaseState::Done))
-    }
-
-    fn read_frame(&self, _: &Profile, frame: &Frame) -> FrameReading {
-        FrameReading::Correct(self.failed_turn(&Page::of(frame)))
+    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+        match reported {
+            Some(CliState::Idle | CliState::Done) => self.failed_turn(&Page::of(frame)),
+            _ => None,
+        }
     }
 }
 
@@ -151,7 +147,7 @@ impl Driver {
     /// The last turn's error, at the end of the conversation over the input box. Its words run from
     /// the line that begins the error down to the line just over the turn's summary, with no blank
     /// line in between.
-    fn failed_turn(&self, page: &Page) -> Option<ScreenState> {
+    fn failed_turn(&self, page: &Page) -> Option<CliState> {
         let (bar, error) = (self.bar.as_str(), &self.error);
         let border = [self.corner.as_str(), self.edge.as_str()].concat();
         let leads_with = |at: usize, start: &str| page.text(at).trim_start().starts_with(start);
@@ -170,10 +166,12 @@ impl Driver {
         if !page.whole(begin) {
             return None;
         }
-        let opening = error.capture(page.text(begin))?;
+        let opening = error.captures(page.text(begin))?.get(1)?.as_str();
         let mut words = vec![opening];
         words.extend((begin + 1..=end).map(|at| page.text(at).trim()));
-        Some(ScreenState::Error(words.join(" ")))
+        Some(CliState::Error {
+            text: Some(words.join(" ")),
+        })
     }
 }
 
@@ -186,20 +184,9 @@ mod tests {
     };
     use facade_kernel::interface::reading::{self, Frame};
     use facade_screen::Screen;
-    use serde_json::json;
 
     use super::*;
-    use crate::test_support::{edited, entry, reach, recorded, wait_on};
-
-    fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
-        let mut screen = Screen::new(cols, rows, 100);
-        screen.feed(output.as_bytes());
-        let cli = crate::catalog().get("opencode").unwrap().unwrap();
-        match reading::read_frame(cli, &screen.view().into()) {
-            FrameReading::Correct(state) => state,
-            other => panic!("{other:?}"),
-        }
-    }
+    use crate::test_support::{built_in, entry, reach, read_over, read_state, recorded, wait_on};
 
     /// MSG-59. The shell mode is known by its name in the box, however many spaces stand before it, or
     /// by the footer right under the box. A draft that goes on after the word, an agent named after
@@ -283,18 +270,27 @@ mod tests {
     }
 
     /// OpenCode's screen with `turn` as its conversation's last turn, over its input box.
-    fn last_turn(turn: &str) -> Option<ScreenState> {
-        let output = format!(
+    fn last_turn(turn: &str) -> String {
+        format!(
             " • New session\r\n\r\n  ┃\r\n  ┃  say hi\r\n  ┃\r\n\r\n{turn}\r\n\r\n  ┃\r\n  ┃\r\n  \
              ┃  Build · m1 Stand-in\r\n  ╹{}\r\n  /work/probe  shift+tab agents  ctrl+p commands",
             "▀".repeat(60)
-        );
-        shown(80, 24, &output)
+        )
+    }
+
+    fn shown(output: &str) -> Option<CliState> {
+        let mut screen = Screen::new(80, 24, 100);
+        screen.feed(output.as_bytes());
+        read_state(built_in("opencode"), &screen.view().into())
     }
 
     #[test]
     fn a_failed_turn_is_its_error_and_nothing_else_is() {
-        let failed = |words: &str| Some(ScreenState::Error(words.into()));
+        let failed = |words: &str| {
+            Some(CliState::Error {
+                text: Some(words.into()),
+            })
+        };
         let cases = [
             (
                 "     Error: stand-in model: recorded, not answered\r\n\r\n     Build · m1 · 113ms",
@@ -335,39 +331,18 @@ mod tests {
             ),
         ];
         for (turn, state, case) in cases {
-            assert_eq!(last_turn(turn), state, "{case}");
+            assert_eq!(shown(&last_turn(turn)), state, "{case}");
         }
     }
 
-    /// MSG-48. When the screen is read. The base is the state before a correction, so that a
-    /// corrected screen is read again.
+    /// MSG-48. The screen can correct a report of `Idle` or `Done` to `Error`.
     #[test]
     fn msg_48_the_screen_corrects_a_report_of_a_turn_s_end() {
-        use BaseState::{Asked, Blocked, Done, Error, Idle, TakenBack, Unrecognized, Working};
-        let bases = [
-            Idle,
-            Working,
-            Done,
-            Blocked,
-            Error,
-            Asked,
-            TakenBack,
-            Unrecognized,
-        ];
-        let cli = crate::catalog().get("opencode").unwrap().unwrap();
-        for source in [
-            StateSource::Unreported,
-            StateSource::Screen,
-            StateSource::Reports,
-        ] {
-            for base in bases.map(Some).into_iter().chain([None]) {
-                let expected = matches!(base, Some(Idle | Done));
-                let read = reading::reads_frame(cli, source, base);
-                assert_eq!(read, expected, "{source:?} {base:?}");
-            }
-        }
+        let failed = last_turn("     Error: the first part\r\n\r\n     Build · m1 · 113ms");
+        let over = read_over("opencode", &failed);
+        assert_eq!(over, [Some(CliState::Idle), Some(CliState::Done)]);
         // A screen that shows nothing known takes a correction back.
-        assert_eq!(shown(80, 24, ""), None);
+        assert_eq!(shown(""), None);
     }
 
     #[test]
@@ -547,15 +522,5 @@ mod tests {
         std::fs::write(&on_path, b"#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&on_path, PermissionsExt::from_mode(0o755)).unwrap();
         assert_eq!(opencode.resolve_program(&home, &env).unwrap(), on_path);
-    }
-
-    /// The error pattern has the one capture that starts the error's words.
-    #[test]
-    fn an_own_section_that_cannot_be_used_is_refused() {
-        let refused = edited("opencode", "/own/error", Some(json!("^ {5}Error: .+$"))).unwrap_err();
-        assert!(
-            refused.contains("must contain exactly one capture group"),
-            "{refused}"
-        );
     }
 }

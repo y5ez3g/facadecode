@@ -8,12 +8,12 @@ use facade_kernel::interface::reading::{self, Frame};
 use facade_screen::Screen;
 
 #[derive(Clone, Debug)]
-pub(super) struct Reading {
+pub(super) struct InputReading {
     pub(super) info: InputInfo,
     pub(super) wait_kind: Option<WaitKind>,
 }
 
-impl Reading {
+impl InputReading {
     pub(super) fn at(
         cli: Option<&Cli>,
         ended: bool,
@@ -52,7 +52,7 @@ pub(super) fn visible(screen: &Screen) -> String {
 }
 
 #[cfg(test)]
-impl Reading {
+impl InputReading {
     pub(super) fn sample(state: InputState) -> Self {
         Self {
             info: InputInfo {

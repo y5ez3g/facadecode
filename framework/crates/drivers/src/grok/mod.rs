@@ -31,7 +31,7 @@ impl Reading for Driver {}
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
-    use facade_kernel::interface::reading::{ScreenState, read_wait};
+    use facade_kernel::interface::reading::{CliState, read_wait};
     use facade_kernel::interface::typing;
     use facade_kernel::interface::typing::LineBreakKey;
 
@@ -123,9 +123,9 @@ mod tests {
                 check(3944, None); // Welcome with the resume shortcut
                 check(5847, None); // Starting the session
                 check(14049, None); // Last spinner
-                check(14141, Some(ScreenState::Idle));
+                check(14141, Some(CliState::Idle));
             }
-            check(output.len(), Some(ScreenState::Idle));
+            check(output.len(), Some(CliState::Idle));
         }
     }
 

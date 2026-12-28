@@ -8,14 +8,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use facade_base::model::agent::WaitKind;
 use facade_base::system::env_var;
 use facade_kernel::interface::arguments::path_argument;
 use facade_kernel::interface::config::config_home;
-use facade_kernel::interface::reading::{
-    BaseState, Frame, FrameReading, Page, Pattern, Reading, ScreenState, StateSource,
-};
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::{Env, Profile, Program};
-use facade_screen::BlockKind;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -77,19 +75,11 @@ impl Program for Driver {
 // layout, and waiting for the person while a sign-in or trust question stands in place of the
 // frame.
 impl Reading for Driver {
-    fn reads_frame(&self, _: &Profile, source: StateSource, _: Option<BaseState>) -> bool {
-        source != StateSource::Reports
-    }
-
-    fn read_frame(&self, _: &Profile, frame: &Frame) -> FrameReading {
-        FrameReading::Replace(self.shown_state(frame))
-    }
-
-    fn read_block(&self, _: &Profile, frame: &Frame) -> Option<BlockKind> {
-        match self.shown_state(frame)? {
-            ScreenState::Blocked(kind) => Some(kind),
-            ScreenState::Working | ScreenState::Idle | ScreenState::Error(_) => None,
+    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+        if reported.is_some() {
+            return None;
         }
+        Some(self.shown_state(frame).unwrap_or(CliState::Unrecognized))
     }
 
     fn answers_ask(&self) -> bool {
@@ -148,7 +138,7 @@ fn command(file: &Path, env: &BTreeMap<String, String>) -> Option<Vec<String>> {
 }
 
 impl Driver {
-    fn shown_state(&self, frame: &Frame) -> Option<ScreenState> {
+    fn shown_state(&self, frame: &Frame) -> Option<CliState> {
         let page = Page::of(frame);
         match self.frame_rows(&page, true) {
             Some((upper, _)) => self.over_frame(&page, upper),
@@ -190,7 +180,7 @@ impl Driver {
     /// line stands over it, with at most the rows hung under it, a usage warning and queued input
     /// between; idle under the CLI's header, a question it answered, the last line of an earlier
     /// conversation, or an answer whose start scrolled above the screen.
-    fn over_frame(&self, page: &Page, upper: usize) -> Option<ScreenState> {
+    fn over_frame(&self, page: &Page, upper: usize) -> Option<CliState> {
         let (usage, queued_input) = (&self.usage, &self.queued);
         let continuation = self.queue_continuation.as_str();
         let bold_mark = self.answer.as_str();
@@ -237,7 +227,7 @@ impl Driver {
                 at.checked_sub(usize::from(detail))
             });
         if over_hung.is_some_and(|at| page.whole(at) && working(at)) {
-            return Some(ScreenState::Working);
+            return Some(CliState::Working);
         }
         if queued {
             return None;
@@ -248,26 +238,26 @@ impl Driver {
             .chain(self.sign_in.iter())
             .any(|pattern| pattern.is_match(text));
         if resting {
-            return Some(ScreenState::Idle);
+            return Some(CliState::Idle);
         }
         // MSG-48: an answer taller than the screen leaves only its indented lines over the frame,
         // its marker scrolled away, and no working line stands over the frame.
         let Some(start) = page.climb(Some(nearest), |at| page.indented(at) || page.blank(at))
         else {
-            return Some(ScreenState::Idle);
+            return Some(CliState::Idle);
         };
         if !page.whole(start) {
             return None;
         }
         let marked =
             (self.idle_marks.iter()).any(|mark| page.text(start).starts_with(mark.as_str()));
-        (marked || answer(start)).then_some(ScreenState::Idle)
+        (marked || answer(start)).then_some(CliState::Idle)
     }
 
     /// The state with no whole frame: waiting for the person while the CLI asks them to sign in or
     /// to trust the workspace. Part of a frame on the screen means such a question is left from
     /// before.
-    fn instead_of_frame(&self, page: &Page) -> Option<ScreenState> {
+    fn instead_of_frame(&self, page: &Page) -> Option<CliState> {
         let (top, mark, gap) = (&self.upper, self.prompt.as_str(), self.gap.as_str());
         let shows =
             |pattern: &Pattern| (0..page.len()).any(|at| page.matched(pattern, at).is_some());
@@ -277,9 +267,9 @@ impl Driver {
         if part_of_frame {
             None
         } else if self.sign_in.iter().all(shows) {
-            Some(ScreenState::Blocked(BlockKind::Auth))
+            Some(CliState::waits(WaitKind::Auth))
         } else if shows(&self.trust) {
-            Some(ScreenState::Blocked(BlockKind::Permission))
+            Some(CliState::waits(WaitKind::Permission))
         } else {
             None
         }
@@ -328,7 +318,7 @@ mod tests {
     use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::config::encoded_powershell;
-    use facade_kernel::interface::reading::{self, ScreenState};
+    use facade_kernel::interface::reading::CliState;
     use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
@@ -336,8 +326,8 @@ mod tests {
     use super::*;
     use crate::test_support::recorded;
     use crate::test_support::{
-        breaks_lines_with, built_in, by_system, edited, expected, read_state, replay_states,
-        wait_on, waits_without_its_composer,
+        breaks_lines_with, built_in, by_system, edited, expected, read_over, read_state,
+        replay_states, wait_on, waits_without_its_composer,
     };
 
     /// Muse Code's installer's wrapper starts its selected native version, never another
@@ -369,14 +359,10 @@ mod tests {
         assert_eq!(command(&wrapper, &none), None);
     }
 
-    fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
+    fn shown(cols: u16, rows: u16, output: &str) -> Option<CliState> {
         let mut screen = Screen::new(cols, rows, 100);
         screen.feed(output.as_bytes());
-        let cli = crate::catalog().get("muse").unwrap().unwrap();
-        match reading::read_frame(cli, &screen.view().into()) {
-            FrameReading::Replace(state) => state,
-            other => panic!("{other:?}"),
-        }
+        read_state(built_in("muse"), &screen.view().into())
     }
 
     const IDLE: &str =
@@ -386,8 +372,8 @@ mod tests {
     fn a_clipped_line_above_muse_s_frame_is_no_evidence() {
         let working = "◈ Thinking (3s · esc to interrupt)\r\n────────\r\n❯ \r\n────────\r\n  model \
                        · effort · folder";
-        assert_eq!(shown(40, 8, IDLE), Some(ScreenState::Idle));
-        assert_eq!(shown(40, 8, working), Some(ScreenState::Working));
+        assert_eq!(shown(40, 8, IDLE), Some(CliState::Idle));
+        assert_eq!(shown(40, 8, working), Some(CliState::Working));
         // The working line continues a row scrolled out above: its beginning is not known.
         let clipped = format!("{}{working}", "x".repeat(40));
         assert_eq!(shown(40, 5, &clipped), None);
@@ -407,12 +393,12 @@ mod tests {
         };
         let recap = "◆ Recap: The goal is to acknowledge the message. The next action is to wait\r\n         \
                      for further instructions.";
-        assert_eq!(read(recap), Some(ScreenState::Idle));
+        assert_eq!(read(recap), Some(CliState::Idle));
         assert_eq!(
             read(&format!(
                 "{recap}\r\n\r\n◈ Thinking (3s · esc to interrupt)"
             )),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(read("◆ Something else"), None);
     }
@@ -431,11 +417,11 @@ mod tests {
         let full = "⚠ Usage running low · week: 21% left";
         assert_eq!(
             read(working, full, "· resets 4:00 PM · /usage"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(
             read(working, full, " · resets 4:00 PM · /usage"),
-            Some(ScreenState::Working),
+            Some(CliState::Working),
             "the space Muse wrapped may begin the rest"
         );
         assert_eq!(
@@ -451,10 +437,10 @@ mod tests {
         // Queued input right under the warning is not its rest: over an answer, it is no evidence.
         assert_eq!(
             read(working, full, "◆ Queued input"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(read("• Hello.", full, "◆ Queued input"), None);
-        assert_eq!(read("• Hello.", full, ""), Some(ScreenState::Idle));
+        assert_eq!(read("• Hello.", full, ""), Some(CliState::Idle));
     }
 
     #[test]
@@ -465,22 +451,22 @@ mod tests {
         };
         assert_eq!(
             read("◆ Double checking (3s · esc to"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(
             read("◇ Thinking (12s · esc to inter"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(
             read("◈ Thinking (1m 5s · esc to int"),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         // An answer starts with the same mark drawn bold, whatever its words.
         assert_eq!(
             read("\x1b[1m◆\x1b[22m Waited (3s · esc to"),
-            Some(ScreenState::Idle)
+            Some(CliState::Idle)
         );
-        assert_eq!(read("\x1b[1m◆\x1b[22m OK"), Some(ScreenState::Idle));
+        assert_eq!(read("\x1b[1m◆\x1b[22m OK"), Some(CliState::Idle));
         assert_eq!(
             read("◆ send_message(to=a1) · faca"),
             None,
@@ -488,33 +474,12 @@ mod tests {
         );
     }
 
-    /// MSG-48. When the screen is read. The base is the state before a correction, so that a
-    /// corrected screen is read again.
+    /// MSG-48. Until Muse Code reports its state, the driver returns a state even for an empty
+    /// frame.
     #[test]
     fn msg_48_the_screen_gives_the_state_until_the_cli_reports() {
-        use BaseState::{Asked, Blocked, Done, Error, Idle, TakenBack, Unrecognized, Working};
-        let bases = [
-            Idle,
-            Working,
-            Done,
-            Blocked,
-            Error,
-            Asked,
-            TakenBack,
-            Unrecognized,
-        ];
-        let cli = crate::catalog().get("muse").unwrap().unwrap();
-        for source in [
-            StateSource::Unreported,
-            StateSource::Screen,
-            StateSource::Reports,
-        ] {
-            for base in bases.map(Some).into_iter().chain([None]) {
-                let expected = source != StateSource::Reports;
-                let read = reading::reads_frame(cli, source, base);
-                assert_eq!(read, expected, "{source:?} {base:?}");
-            }
-        }
+        assert_eq!(read_over("muse", IDLE), [None]);
+        assert_eq!(read_over("muse", ""), [None]);
         // A screen that shows nothing known leaves no state.
         assert_eq!(shown(80, 24, ""), None);
     }
@@ -535,10 +500,10 @@ mod tests {
         let cli = built_in("muse");
         let screens = recorded::screens("muse", "state", "muse");
         for (name, state) in [
-            ("win32/usage-card", ScreenState::Idle),
-            ("darwin/usage-card-over-a-draft", ScreenState::Idle),
-            ("darwin/answer-after-a-usage-card", ScreenState::Idle),
-            ("darwin/working-after-a-usage-card", ScreenState::Working),
+            ("win32/usage-card", CliState::Idle),
+            ("darwin/usage-card-over-a-draft", CliState::Idle),
+            ("darwin/answer-after-a-usage-card", CliState::Idle),
+            ("darwin/working-after-a-usage-card", CliState::Working),
         ] {
             let label = format!("muse-1.4.25-{name}");
             let screen = screens
@@ -634,7 +599,7 @@ mod tests {
                 .find(|screen| screen["label"] == label.as_str())
                 .unwrap();
             let read = read_state(cli, &recorded::view_of(screen).into());
-            assert_eq!(read, Some(ScreenState::Working), "{label}");
+            assert_eq!(read, Some(CliState::Working), "{label}");
         }
         let border = "─".repeat(120);
         let read = |transcript: &str| {
@@ -652,7 +617,7 @@ mod tests {
         let hook = "└ Hooks running · Stop · 0s";
         assert_eq!(
             read(&format!("{working}\r\n{hook}")),
-            Some(ScreenState::Working)
+            Some(CliState::Working)
         );
         assert_eq!(read(&format!("{working}\r\n\r\n{hook}")), None);
         let thinking = "◇ Thinking (6s · esc to interrupt)";
@@ -664,7 +629,7 @@ mod tests {
             read(
                 "\x1b[1m◆\x1b[22m It printed:\r\n  ◇ Working (6s · esc to interrupt)\r\n  └ Hooks running · Stop · 0s"
             ),
-            Some(ScreenState::Idle)
+            Some(CliState::Idle)
         );
     }
 
@@ -690,7 +655,7 @@ mod tests {
                 .find(|screen| screen["label"] == label.as_str())
                 .unwrap();
             let read = read_state(cli, &recorded::view_of(screen).into());
-            assert_eq!(read, Some(ScreenState::Working), "{label}");
+            assert_eq!(read, Some(CliState::Working), "{label}");
         }
         let read = |cols: usize, transcript: &str| {
             let border = "─".repeat(cols);
@@ -705,19 +670,16 @@ mod tests {
             read_state(cli, &screen.view().into())
         };
         let line = "Run … — running (10s · esc to interrupt)";
-        assert_eq!(read(40, line), Some(ScreenState::Working));
+        assert_eq!(read(40, line), Some(CliState::Working));
         let answer = "\x1b[1m◆\x1b[22m It showed:";
-        assert_eq!(
-            read(120, &format!("{answer} {line}")),
-            Some(ScreenState::Idle)
-        );
+        assert_eq!(read(120, &format!("{answer} {line}")), Some(CliState::Idle));
         assert_eq!(read(120, &format!("{answer}\r\n{line}")), None);
         assert_eq!(
             read(120, &format!("{answer}\r\n  {line}")),
-            Some(ScreenState::Idle)
+            Some(CliState::Idle)
         );
         let message = "❯ Run — running (10s · esc to interrupt)";
-        assert_eq!(read(40, message), Some(ScreenState::Idle));
+        assert_eq!(read(40, message), Some(CliState::Idle));
         assert_eq!(
             read(40, &format!("{message}\r\n└ Hooks running · Stop · 0s")),
             None
@@ -743,8 +705,8 @@ mod tests {
             );
             read_state(cli, &screen.view().into())
         };
-        assert_eq!(state(""), Some(ScreenState::Idle));
-        assert_eq!(state("\t"), Some(ScreenState::Idle));
+        assert_eq!(state(""), Some(CliState::Idle));
+        assert_eq!(state("\t"), Some(CliState::Idle));
     }
 
     #[test]

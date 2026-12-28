@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::reading::Reading;
+use super::reading::InputReading;
 use facade_base::api_v1::daemon::InputStep;
 use facade_base::key_input::{Key, MAX_INPUT_BYTES, MAX_KEYS};
 use facade_base::model::error::{ErrorBody, Reason};
@@ -53,7 +53,7 @@ pub(crate) enum BoxWrites {
 
 /// The input as a step reads it.
 pub(crate) struct InputObservation {
-    pub(crate) current: Reading,
+    pub(crate) current: InputReading,
     /// The CLI's current global report that it needs a person, even with an old composer frame.
     pub(crate) native_wait: Option<WaitKind>,
     /// When the person's last key came (MSG-29).
@@ -1547,7 +1547,7 @@ mod tests {
     struct Terminal {
         queued: Vec<u8>,
         written: usize,
-        reading: Reading,
+        reading: InputReading,
         native_wait: Option<WaitKind>,
         person_key: Option<Instant>,
     }
@@ -1564,8 +1564,8 @@ mod tests {
         }
     }
 
-    fn input(state: InputState) -> Reading {
-        Reading::sample(state)
+    fn input(state: InputState) -> InputReading {
+        InputReading::sample(state)
     }
 
     /// A 120×12 screen that shows `rows`, with the cursor where `‸` stands, else after the last

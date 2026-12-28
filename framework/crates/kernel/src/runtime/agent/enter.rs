@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use super::Submission;
 use super::card::Showed;
-use super::reading::Reading;
+use super::reading::InputReading;
 use super::terminal::Terminal;
 
 /// How long the CLI may take to take what an Enter submitted.
@@ -90,7 +90,7 @@ impl SentEnters {
 
     /// Uses `reading` to update the oldest pending Enter. If the CLI drew the frame between that
     /// Enter and the next one, also checks the frame for the second draft.
-    pub(super) fn observe(&mut self, reading: &Reading, frame: EnterFrame) {
+    pub(super) fn observe(&mut self, reading: &InputReading, frame: EnterFrame) {
         if let Some(first) = self.0.front_mut() {
             let after_paste = frame.after_paste && frame.writes != CursorRowWrites::None;
             first.observe(reading, after_paste, frame.message_in_input, frame.empty_at);
@@ -149,7 +149,7 @@ impl SentEnter {
     /// complete draft and the Enter's empty frame with no interaction between them count.
     fn observe(
         &mut self,
-        reading: &Reading,
+        reading: &InputReading,
         after_paste: bool,
         message_in_input: bool,
         empty_at: Option<u64>,
@@ -188,7 +188,7 @@ fn is_cut_off(terminal: &Terminal) -> bool {
 /// Whether `reading`, a whole frame the CLI drew after a sent Enter reached it, shows that the CLI
 /// took the draft the Enter went over: the input reads empty. A menu, a question or a row that may
 /// be a hint shows nothing of it by itself.
-fn shows_taken(reading: &Reading) -> bool {
+fn shows_taken(reading: &InputReading) -> bool {
     reading.info.state == InputState::Usable
 }
 
@@ -314,7 +314,7 @@ mod tests {
             (InputState::Draft, false),
             (InputState::Unknown, false),
         ] {
-            let now = Reading::sample(state);
+            let now = InputReading::sample(state);
             assert_eq!(shows_taken(&now), taken, "{now:?}");
         }
     }

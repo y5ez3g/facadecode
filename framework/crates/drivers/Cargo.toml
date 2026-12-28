@@ -8,13 +8,13 @@ description = "Drivers for starting built-in CLIs, reporting and resuming sessio
 
 [features]
 # The tools that the tests of this crate, of the daemon and of the scenarios share.
-test-support = ["dep:unicode-width", "facade-base/test-support"]
+test-support = ["dep:facade-screen", "dep:unicode-width", "facade-base/test-support"]
 # Measurement builds: performance records, and the `fake` rule as in debug builds.
 perf = ["facade-base/perf"]
 
 [dependencies]
 facade-base.workspace = true
-facade-screen.workspace = true
+facade-screen = { workspace = true, optional = true }
 facade-kernel.workspace = true
 serde.workspace = true
 serde_json.workspace = true

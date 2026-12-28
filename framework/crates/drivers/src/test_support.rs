@@ -19,9 +19,7 @@ use facade_kernel::interface::launch::{
     CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan,
 };
 use facade_kernel::interface::mcp::Relay;
-use facade_kernel::interface::reading::{
-    Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
-};
+use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
 use facade_kernel::interface::session::resume_args;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
 use facade_kernel::interface::typing::{self, LineBreakKey};
@@ -1326,21 +1324,50 @@ pub fn waits_without_its_composer(cli: &str, rows: &str, kind: WaitKind, compose
     assert_eq!(read(&screen), None, "over the composer: {rows}");
 }
 
-/// The state that `cli` shows on `frame`, whether it is the state or corrects the reported one.
-pub fn read_state(cli: &Cli, frame: &Frame) -> Option<ScreenState> {
-    match read_frame(cli, frame) {
-        FrameReading::Replace(state) | FrameReading::Correct(state) => state,
-    }
+/// Returns the state `cli` shows in `frame`, either directly or as a correction to a report.
+/// Returns `None` if the reader recognizes no state.
+pub fn read_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
+    [None, Some(CliState::Working), Some(CliState::Done)]
+        .iter()
+        .find_map(|reported| state(cli, frame, reported.as_ref()))
+        .filter(|state| *state != CliState::Unrecognized)
+}
+
+/// MSG-48. Lists the reported states for which `cli` returns a screen reading with `output` on an
+/// 80-column, 24-row screen. The list includes `None` if the reader also returns a state without a
+/// report.
+pub fn read_over(cli: &str, output: &str) -> Vec<Option<CliState>> {
+    let mut screen = Screen::new(80, 24, 0);
+    screen.feed(output.as_bytes());
+    let frame = Frame::from(screen.view());
+    let reports = [
+        CliState::Idle,
+        CliState::Working,
+        CliState::Done,
+        CliState::waits(WaitKind::Question),
+        CliState::Error { text: None },
+        CliState::Asked,
+        CliState::TakenBack,
+        CliState::Unrecognized,
+    ];
+    let reads =
+        |reported: &Option<CliState>| state(built_in(cli), &frame, reported.as_ref()).is_some();
+    (reports.map(Some).into_iter().chain([None]))
+        .filter(reads)
+        .collect()
 }
 
 /// How a recording writes `state`.
-pub fn written(state: Option<ScreenState>) -> String {
+pub fn written(state: Option<CliState>) -> String {
     match state {
         None => "none".into(),
-        Some(ScreenState::Working) => "working".into(),
-        Some(ScreenState::Idle) => "idle".into(),
-        Some(ScreenState::Blocked(kind)) => format!("blocked:{kind:?}").to_lowercase(),
-        Some(ScreenState::Error(words)) => format!("error:{words}"),
+        Some(CliState::Working) => "working".into(),
+        Some(CliState::Idle) => "idle".into(),
+        Some(CliState::Blocked {
+            kind: Some(kind), ..
+        }) => format!("blocked:{kind:?}").to_lowercase(),
+        Some(CliState::Error { text: Some(words) }) => format!("error:{words}"),
+        Some(state) => panic!("no recording names {state:?}"),
     }
 }
 

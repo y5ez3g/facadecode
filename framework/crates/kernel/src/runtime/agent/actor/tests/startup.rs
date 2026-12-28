@@ -125,6 +125,30 @@ async fn startup_reads_the_usable_screen_when_verified_tools_arrive() {
     assert!(actor.screen_status_at.is_none());
 }
 
+/// MSG-48. The actor keeps the previous state during a synchronized update and reads the screen
+/// again when the update ends.
+#[tokio::test]
+async fn msg_48_an_update_being_drawn_leaves_the_state_as_it_was() {
+    let home = facade_base::test_support::TestFolder::new("actor-state-in-an-update");
+    let (messages, _) = messages();
+    let (mut actor, mut cli) = test_actor_sized(&home, &messages, "grok", 120, 40).await;
+    let read = |actor: &mut Actor| {
+        actor.read_screen_status();
+        actor.state.read(Instant::now(), Viewing::Unwatched).state
+    };
+    read_output(&mut actor, &mut cli, grok_startup_frame("").as_bytes()).await;
+    assert_eq!(read(&mut actor), ManagedAgentState::Idle);
+    assert!(actor.screen_status_at.is_none());
+
+    read_output(&mut actor, &mut cli, b"\x1b[?2026h\x1b[2J").await;
+    assert_eq!(read(&mut actor), ManagedAgentState::Idle);
+    assert!(actor.screen_status_at.is_some());
+
+    read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
+    assert_eq!(read(&mut actor), ManagedAgentState::Unknown);
+    assert!(actor.screen_status_at.is_none());
+}
+
 async fn actor_with_listed_tools(folder: &Path) -> (Actor, TestCli, ToolsConnection) {
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(folder, &messages).await;

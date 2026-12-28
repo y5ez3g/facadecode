@@ -68,7 +68,7 @@ It never does these:
   CLI. It also provides shared functions and types. The kernel passes a
   [Frame](../../../framework/crates/kernel/src/interface/reading.rs) to drivers that interpret the CLI's screen layout.
   They never read the screen directly.
-- `facade-screen` defines the types for the states and waits that CLIs report (`ReportedState` and `BlockKind`).
+- In `facade-drivers`, only tests and their helpers use `facade-screen` to turn recorded output into frames.
 - The drivers depend on serde, serde_json, regex and sha2. They also use toml for Codex's configuration,
   serde-saphyr for Copilot's YAML session files and rusqlite for CLI session indexes.
 
@@ -283,7 +283,7 @@ require no Rust code in the CLI's rule file. Release builds exclude test-only CL
 | | `recover`, `guest_warning` | Recovery must reconstruct the exact project entries without starting a run. For a shared project server, `guest_warning` can explain in the daemon log why a relay joined as a Guest. |
 | | `placed_projects`, `retire_placed` | An earlier version placed files in a project for the runs that share it. The driver knows its records and which files are still Facade Framework's. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
-| [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `reads_frame`, `read_frame`, `read_block`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some programs show their state in a layout of their own, or in their reports' words. |
+| [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some CLIs use distinctive screen layouts or wording to report their state. |
 
 The [boundary test](../../../framework/crates/drivers/tests/boundary.rs) reads CLI names from
 the rule files. It checks `build.rs` and shared production Rust under `src/`,

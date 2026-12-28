@@ -738,7 +738,7 @@ mod tests {
                     continue;
                 }
                 screen.feed(chunk);
-                let input = super::super::reading::Reading::at(
+                let input = super::super::reading::InputReading::at(
                     cli,
                     false,
                     None,

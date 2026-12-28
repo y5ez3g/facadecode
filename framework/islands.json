@@ -291,7 +291,8 @@
 		"drivers": {
 			"does": "Keeps each built-in CLI's driver in its own folder. The driver consists of the CLI's rule file and any code needed to implement behavior the file cannot describe. The kernel calls that code as needed.",
 			"never": "Starts a process, touches a terminal, opens the store, or uses another CLI's driver.",
-			"uses": ["kernel", "screen", "base"],
+			"uses": ["kernel", "base"],
+			"tests_use": ["screen"],
 			"gives": [
 				{
 					"to": ["facade"],
@@ -484,7 +485,7 @@
 							"to": ["kernel/runtime/agent"],
 							"for": "Interpret a CLI's screen and reports, locate its input box and encode terminal input.",
 							"names": ["interface::input_box", "interface::reading", "interface::typing"],
-							"promises": "These operations use the data the caller supplies. With the `perf` feature enabled, `typing::console` can also read a setting from a file.",
+							"promises": "These operations use only the data the caller supplies.",
 							"on_error": "These operations do not return errors. `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
 						},
 						{
@@ -841,13 +842,6 @@
 					"names": ["ParsedOutput", "Screen", "SelectionView"],
 					"promises": "The screen processes data in memory. The caller handles all I/O.",
 					"on_error": "The caller can feed the screen any byte sequence and split it at any byte boundary. The screen reports no parsing errors."
-				},
-				{
-					"to": ["drivers"],
-					"for": "Represent the state a CLI reports and the kind of input it needs from the person when it is waiting.",
-					"names": ["BlockKind", "ReportedState"],
-					"promises": "`ReportedState` names the states a CLI can report. `BlockKind` describes what the CLI is waiting for.",
-					"on_error": "Using these enum values cannot fail."
 				}
 			],
 			"islands": {

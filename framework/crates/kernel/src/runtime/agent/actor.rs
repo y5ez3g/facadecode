@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use super::reading::Reading;
+use super::reading::InputReading;
 use facade_base::api_v1::Size;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::Sender;
@@ -1513,7 +1513,7 @@ impl Actor {
                     let frame_follows_write = screen.frame_follows_input_boundary();
                     let complete = frame_closed && frame_follows_write;
                     let frame = frames.of(screen);
-                    let reading = Reading::at(cli, ended, None, &frame, keys);
+                    let reading = InputReading::at(cli, ended, None, &frame, keys);
                     let redrawn = complete
                         && screen.output_frame_complete()
                         && (!state.watches_question_composer()
@@ -1560,7 +1560,7 @@ impl Actor {
                 if whole && card.reads(typist.stored.is_some(), typed_line.is_some()) {
                     let question = gate.blocked()
                         || state.native_wait().is_some()
-                        || Reading::at(cli, ended, None, &frames.of(screen), keys)
+                        || InputReading::at(cli, ended, None, &frames.of(screen), keys)
                             .info
                             .state
                             == InputState::Interaction;
@@ -1620,8 +1620,7 @@ impl Actor {
         }
         self.queue_replies(fed.query_replies);
         self.state_changed |= !fed.status.is_empty();
-        let reads_screen = self.state.reads_screen();
-        if reads_screen || self.cli.is_some() {
+        if self.cli.is_some() {
             self.screen_status_at.get_or_insert_with(|| {
                 facade_base::perf_mark!("c4.status.armed", self.id);
                 Instant::now() + SCREEN_STATUS_DELAY
@@ -1996,7 +1995,7 @@ impl Actor {
             && !screen.checkpoint_waiting()
     }
 
-    fn read_screen_input(&self) -> Reading {
+    fn read_screen_input(&self) -> InputReading {
         let screen = self.screen().screen();
         let pending =
             if screen.synchronized_update_deadline().is_some() || screen.awaiting_sync_end() {
@@ -2006,7 +2005,7 @@ impl Actor {
             } else {
                 self.undrawn
             };
-        Reading::at(
+        InputReading::at(
             self.cli,
             self.ended(),
             pending,
@@ -2142,7 +2141,7 @@ impl Actor {
         }
     }
 
-    fn box_writes(&self, now: Instant, ready: bool, reading: &Reading) -> BoxWrites {
+    fn box_writes(&self, now: Instant, ready: bool, reading: &InputReading) -> BoxWrites {
         let pasting = self.typist.pasting();
         let held = self
             .held
@@ -3175,7 +3174,7 @@ fn observe_gate_frame(
     sent_enters: &mut SentEnters,
     terminal: &mut Terminal,
     native_wait: Option<WaitKind>,
-    reading: &Reading,
+    reading: &InputReading,
     (writes, redrawn, frame_follows_write, whole): (CursorRowWrites, bool, bool, bool),
 ) {
     settle_answers(gate, terminal);

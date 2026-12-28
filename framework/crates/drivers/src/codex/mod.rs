@@ -4,13 +4,10 @@ mod launch;
 mod session;
 
 use facade_base::model::error::ErrorBody;
+use facade_kernel::interface::Program;
 use facade_kernel::interface::history::uuid;
-use facade_kernel::interface::reading::{
-    BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
-    StateSource,
-};
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
-use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 
 /// What shows that a turn has finished while its commands still run in the background.
@@ -24,7 +21,7 @@ pub(super) struct Driver {
     /// A line that may stand under the model line.
     hints: Pattern,
     /// The dim line that counts the commands in the background; its capture is the count.
-    background_count: CapturePattern,
+    background_count: Pattern,
     /// That line in full.
     background_footer: Footer,
     /// The dim summary of the finished turn, above that line.
@@ -79,12 +76,11 @@ impl Tools for Driver {
 // `working` is reported while commands left in the background outlive the turn. A finished turn
 // above the input prompt narrows that report to idle.
 impl Reading for Driver {
-    fn reads_frame(&self, _: &Profile, _: StateSource, base: Option<BaseState>) -> bool {
-        base == Some(BaseState::Working)
-    }
-
-    fn read_frame(&self, _: &Profile, frame: &Frame) -> FrameReading {
-        FrameReading::Correct(self.finished_turn(&Page::of(frame)))
+    fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+        match reported {
+            Some(CliState::Working) => self.finished_turn(&Page::of(frame)),
+            _ => None,
+        }
     }
 }
 
@@ -92,7 +88,7 @@ impl Driver {
     /// Idle when, from the bottom up, the screen has the model line (under it at most its hints),
     /// a blank line, the input, the dim count of commands still running in the background drawn
     /// just as the CLI draws it, and over that the dim summary of a finished turn.
-    fn finished_turn(&self, page: &Page) -> Option<ScreenState> {
+    fn finished_turn(&self, page: &Page) -> Option<CliState> {
         let blank = |at: usize| page.blank(at);
         let bottom = page.climb(page.len().checked_sub(1), blank)?;
         let model = match self.hints.is_match(page.text(bottom)) {
@@ -110,7 +106,7 @@ impl Driver {
         }
         let footer = page.climb(prompt.checked_sub(1), blank)?;
         let shown = page.text(footer);
-        let count = self.background_count.capture(shown)?;
+        let count = self.background_count.captures(shown)?.get(1)?.as_str();
         if !page.dim(footer) || !self.background_footer.is_drawn(count, shown, page.width()) {
             return None;
         }
@@ -118,7 +114,7 @@ impl Driver {
             .climb(footer.checked_sub(1), blank)
             .filter(|&at| page.whole(at))?;
         let worked = page.dim(summary) && self.worked.is_match(page.text(summary));
-        worked.then_some(ScreenState::Idle)
+        worked.then_some(CliState::Idle)
     }
 }
 
@@ -136,22 +132,19 @@ impl Footer {
 #[cfg(test)]
 mod tests {
     use facade_base::terminal::KeyRecord;
-    use facade_kernel::interface::reading;
     use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{breaks_lines_with, control, edited};
+    use crate::test_support::{
+        breaks_lines_with, built_in, control, edited, read_over, read_state,
+    };
 
-    fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
+    fn shown(cols: u16, rows: u16, output: &str) -> Option<CliState> {
         let mut screen = Screen::new(cols, rows, 100);
         screen.feed(output.as_bytes());
-        let cli = crate::catalog().get("codex").unwrap().unwrap();
-        match reading::read_frame(cli, &screen.view().into()) {
-            FrameReading::Correct(state) => state,
-            other => panic!("{other:?}"),
-        }
+        read_state(built_in("codex"), &screen.view().into())
     }
 
     /// Codex's finished turn: its summary, the count of commands still running, its input, its
@@ -176,7 +169,7 @@ mod tests {
     fn a_finished_turn_is_drawn_dim() {
         let finished =
             |summary_dim, count_dim| shown(80, 12, &finished_screen(summary_dim, count_dim));
-        assert_eq!(finished(true, true), Some(ScreenState::Idle));
+        assert_eq!(finished(true, true), Some(CliState::Idle));
         assert_eq!(
             finished(true, false),
             None,
@@ -189,33 +182,11 @@ mod tests {
         );
     }
 
-    /// MSG-48. When the screen is read. The base is the state before a correction, so that a
-    /// corrected screen is read again.
+    /// MSG-48. The screen can correct a report of `Working` to `Idle`.
     #[test]
     fn msg_48_the_screen_corrects_a_report_of_work() {
-        use BaseState::{Asked, Blocked, Done, Error, Idle, TakenBack, Unrecognized, Working};
-        let bases = [
-            Idle,
-            Working,
-            Done,
-            Blocked,
-            Error,
-            Asked,
-            TakenBack,
-            Unrecognized,
-        ];
-        let cli = crate::catalog().get("codex").unwrap().unwrap();
-        for source in [
-            StateSource::Unreported,
-            StateSource::Screen,
-            StateSource::Reports,
-        ] {
-            for base in bases.map(Some).into_iter().chain([None]) {
-                let expected = base == Some(Working);
-                let read = reading::reads_frame(cli, source, base);
-                assert_eq!(read, expected, "{source:?} {base:?}");
-            }
-        }
+        let over = read_over("codex", &finished_screen(true, true));
+        assert_eq!(over, [Some(CliState::Working)]);
         // A screen that shows nothing known takes a correction back.
         assert_eq!(shown(80, 24, ""), None);
     }
@@ -239,20 +210,9 @@ mod tests {
 
     #[test]
     fn an_own_section_that_cannot_be_used_is_refused() {
-        for (path, value, problem) in [
-            (
-                "/own/background_footer",
-                json!("${count} background terminal${n}"),
-                "The only other allowed placeholder is ${s}",
-            ),
-            (
-                "/own/background_count",
-                json!("^ {2}[1-9]"),
-                "own.background_count: \"^ {2}[1-9]\" must contain exactly one capture group",
-            ),
-        ] {
-            let refused = edited("codex", path, Some(value)).unwrap_err();
-            assert!(refused.contains(problem), "{path}: {refused}");
-        }
+        let footer = json!("${count} background terminal${n}");
+        let refused = edited("codex", "/own/background_footer", Some(footer)).unwrap_err();
+        let problem = "The only other allowed placeholder is ${s}";
+        assert!(refused.contains(problem), "{refused}");
     }
 }

@@ -21,7 +21,7 @@ use std::ops::{Deref, Range};
 use std::sync::OnceLock;
 
 use facade_base::model::agent::WaitKind;
-use facade_screen::{BlockKind, ReportedState, Screen, ScreenView, VisibleCell};
+use facade_screen::{Screen, ScreenView, VisibleCell};
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
@@ -356,36 +356,6 @@ impl JsonSchema for Pattern {
     }
 }
 
-/// A regular expression with exactly one capture.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CapturePattern(Pattern);
-
-impl CapturePattern {
-    /// Whether the expression matches `text`, whatever its capture holds.
-    pub fn is_match(&self, text: &str) -> bool {
-        self.0.is_match(text)
-    }
-
-    /// What the capture holds where the expression matches `text`: none too where the match leaves
-    /// the capture out, which `is_match` tells apart.
-    pub fn capture<'t>(&self, text: &'t str) -> Option<&'t str> {
-        Some(self.0.captures(text)?.get(1)?.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for CapturePattern {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let pattern = Pattern::deserialize(deserializer)?;
-        if pattern.captures_len() != 2 {
-            let source = pattern.as_str();
-            return Err(D::Error::custom(format!(
-                "{source:?} must contain exactly one capture group"
-            )));
-        }
-        Ok(CapturePattern(pattern))
-    }
-}
-
 /// Regular expressions tried together, without regard to case, on lines without the spaces around
 /// them.
 #[derive(Clone, Debug, Default)]
@@ -438,82 +408,47 @@ impl JsonSchema for PatternSet {
 
 /// How a CLI's driver reads its state.
 pub trait Reading {
-    /// Whether to read the screen given the current state and its source. By default, the driver
-    /// does so only if the CLI defines `reading.composer` and no native report supplies the current
-    /// state.
-    fn reads_frame(
-        &self,
-        profile: &Profile,
-        source: StateSource,
-        _base: Option<BaseState>,
-    ) -> bool {
-        profile.reading.composer.is_some() && source != StateSource::Reports
+    /// Returns the state shown in `frame`. `reported` is the CLI's latest reported state before any
+    /// screen correction, or `None` if there is no report. Return `None` to keep the reported state
+    /// or, without a report, let the kernel try `reading.composer`.
+    ///
+    /// A driver that supplies the state without a report must return a state for every frame.
+    /// Return [`CliState::Unrecognized`] if the frame shows no recognizable state.
+    fn state(&self, _frame: &Frame, _reported: Option<&CliState>) -> Option<CliState> {
+        None
     }
 
-    /// Interprets a frame to replace the current state or correct a native report when
-    /// `reads_frame` returns `true`. By default, frames captured during a synchronized update yield
-    /// no state.
-    fn read_frame(&self, profile: &Profile, frame: &Frame) -> FrameReading {
-        // The rows are the ones from before the update the CLI is drawing.
-        let settled = !frame.synchronized_update;
-        FrameReading::Replace(settled.then(|| composer_state(profile, frame)).flatten())
-    }
-
-    /// MSG-30: what the frame asks the person for where the CLI's state reads as blocked. Like
-    /// every wait it is read whatever the state came from, and from the rows that show, also while
-    /// an update holds the next ones.
-    fn read_block(&self, profile: &Profile, frame: &Frame) -> Option<BlockKind> {
-        match composer_state(profile, frame)? {
-            ScreenState::Blocked(kind) => Some(kind),
-            ScreenState::Working | ScreenState::Idle | ScreenState::Error(_) => None,
-        }
-    }
-
-    /// MSG-28: whether the frame shows that the CLI still prepares its start, so that its message
-    /// input takes no line yet, whatever state the CLI reports.
+    /// MSG-28. Whether the frame shows that the CLI is still starting and cannot accept a message
+    /// yet, regardless of its reported state.
     fn still_starting(&self, _profile: &Profile, _frame: &Frame) -> bool {
         false
     }
 
-    /// The state that a report of `state` with the words `text` means. A report that clears the
-    /// state is no such report.
-    fn rewrite_report(
-        &self,
-        _profile: &Profile,
-        state: ReportedState,
-        _text: Option<&str>,
-    ) -> ReportedState {
+    /// Interprets the reported `state` using the report's `text`. The kernel skips this method when
+    /// a report withdraws a previous state.
+    fn rewrite_report(&self, state: CliState, _text: Option<&str>) -> CliState {
         state
     }
 
-    /// Whether the CLI's reports call a question that its answer asks a wait. A driver that says so
-    /// also gives [`Reading::answer_rows`], which end that wait (MSG-48).
+    /// Whether the CLI reports a wait when its answer includes a question for the person. If so,
+    /// the driver also implements [`Reading::answer_rows`] (MSG-48).
     fn answers_ask(&self) -> bool {
         false
     }
 
-    /// The three rows that show the CLI's input frame again after an answer, by which the actor
-    /// tells that the turn has ended, for a CLI whose reports end a turn before the answer is drawn
-    /// (MSG-48). The actor asks whatever the state came from.
+    /// Returns the three rows that show the input frame again after an answer. The actor uses them
+    /// to detect the end of a turn when the CLI reports it before drawing the answer (MSG-48). The
+    /// actor checks these rows regardless of the source of the state.
     fn answer_rows(&self, _profile: &Profile, _frame: &Frame) -> Option<[usize; 3]> {
         None
     }
 }
 
-/// Where the current state came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateSource {
-    /// Nowhere: nothing has told it.
-    Unreported,
-    /// The state comes from the terminal screen.
-    Screen,
-    /// The state comes from the CLI's native reports.
-    Reports,
-}
-
-/// The state before a correction from the screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BaseState {
+/// The CLI's state, as reported by the CLI or read from its screen.
+// These variant and field names are also used in the saved state JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CliState {
     /// The CLI is idle.
     Idle,
     /// The CLI is working.
@@ -521,48 +456,52 @@ pub enum BaseState {
     /// The CLI has finished a turn.
     Done,
     /// The CLI is waiting for the person.
-    Blocked,
+    Blocked {
+        /// What the CLI is waiting for, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<WaitKind>,
+        /// The text of the CLI's report.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// The CLI's last turn failed.
-    Error,
+    Error {
+        /// The CLI's error message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// The CLI asked to report what it is doing and has not reported since.
     Asked,
     /// The CLI took back what it reported.
     TakenBack,
-    /// The CLI's screen shows nothing its rule recognizes.
+    /// The reader cannot identify the CLI's state from the screen.
     Unrecognized,
 }
 
-/// What a CLI's screen shows it doing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScreenState {
-    /// The screen shows work in progress.
-    Working,
-    /// The screen shows that the CLI is idle.
-    Idle,
-    /// Waiting for the person.
-    Blocked(BlockKind),
-    /// Its last turn failed, with the CLI's own words.
-    Error(String),
+impl CliState {
+    /// Returns a blocked state for a wait detected on the screen.
+    pub fn waits(kind: WaitKind) -> CliState {
+        CliState::Blocked {
+            kind: Some(kind),
+            text: None,
+        }
+    }
 }
 
-/// What one frame says of the state.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrameReading {
-    /// The screen becomes the source, and this the state. None where the screen shows nothing that
-    /// is recognized.
-    Replace(Option<ScreenState>),
-    /// This covers the state the reports gave. None takes an earlier correction back.
-    Correct(Option<ScreenState>),
+/// Calls [`Reading::state`]. If both the report and the driver's result are `None`, tries the CLI's
+/// `reading.composer` rule. Reads the supplied frame even during a synchronized update.
+pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
+    let own = cli.driver().state(frame, reported);
+    if own.is_none() && reported.is_none() {
+        return composer_state(cli.profile(), frame);
+    }
+    own
 }
 
-/// See [`Reading::reads_frame`].
-pub fn reads_frame(cli: &Cli, source: StateSource, base: Option<BaseState>) -> bool {
-    cli.driver().reads_frame(cli.profile(), source, base)
-}
-
-/// See [`Reading::read_frame`].
-pub fn read_frame(cli: &Cli, frame: &Frame) -> FrameReading {
-    cli.driver().read_frame(cli.profile(), frame)
+/// Whether the screen can supply the CLI's state without a report. A screen reader must return a
+/// state even for an empty frame.
+pub fn reads_screen(cli: &Cli) -> bool {
+    state(cli, &Frame::default(), None).is_some()
 }
 
 /// See [`Reading::still_starting`].
@@ -571,8 +510,8 @@ pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
 }
 
 /// See [`Reading::rewrite_report`].
-pub fn rewrite_report(cli: &Cli, state: ReportedState, text: Option<&str>) -> ReportedState {
-    cli.driver().rewrite_report(cli.profile(), state, text)
+pub fn rewrite_report(cli: &Cli, state: CliState, text: Option<&str>) -> CliState {
+    cli.driver().rewrite_report(state, text)
 }
 
 /// MSG-30, MSG-59. Checks the visible rows for a sign-in notice, a menu, a blocked state or dialog
@@ -590,19 +529,10 @@ pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
             return Some(menu.wait_kind.into());
         }
     }
-    if let Some(kind) = read_block(cli, frame) {
-        return Some(wait_kind(kind));
+    if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None) {
+        return Some(kind.unwrap_or(WaitKind::Unknown));
     }
     control_row(cli.profile(), frame).map(|_| WaitKind::Unknown)
-}
-
-/// The wait that a block, reported or read from the screen, is.
-pub fn wait_kind(kind: BlockKind) -> WaitKind {
-    match kind {
-        BlockKind::Auth => WaitKind::Auth,
-        BlockKind::Question => WaitKind::Question,
-        BlockKind::Permission => WaitKind::Permission,
-    }
 }
 
 /// See [`Reading::answers_ask`].
@@ -866,11 +796,10 @@ impl Page {
     }
 }
 
-/// MSG-48. The state that the screen shows around the message input. A working line counts on the
-/// input's edge, as in the hint of an empty input, or above it. Sign-in and approval screens take
-/// its place, so their cues count only where no input shows. The frame is read as it is, also while
-/// the CLI is drawing an update.
-fn composer_state(profile: &Profile, frame: &Frame) -> Option<ScreenState> {
+/// MSG-48. Reads the state around the input box. A working line can appear above the box or on its
+/// edge, including in the hint of an empty box. Sign-in and approval cues count only when the box
+/// is absent. Returns `None` if the CLI has no `reading.composer` rule.
+fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
     let rule = profile.reading.composer.as_ref()?;
     let page = Page::of(frame);
     let shows = |lines: Range<usize>, patterns: &[Pattern]| {
@@ -892,13 +821,13 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<ScreenState> {
     let edge = input_edge(&page, rule.framed).filter(|&edge| {
         !starting && control_row(profile, frame).is_none_or(|control| control < page.row(edge))
     });
-    match edge {
-        Some(edge) if shows(0..edge + 1, &rule.working) => Some(ScreenState::Working),
-        Some(_) => Some(ScreenState::Idle),
-        None if asks(&rule.authentication) => Some(ScreenState::Blocked(BlockKind::Auth)),
-        None if asks(&rule.permission) => Some(ScreenState::Blocked(BlockKind::Permission)),
-        None => None,
-    }
+    Some(match edge {
+        Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working,
+        Some(_) => CliState::Idle,
+        None if asks(&rule.authentication) => CliState::waits(WaitKind::Auth),
+        None if asks(&rule.permission) => CliState::waits(WaitKind::Permission),
+        None => CliState::Unrecognized,
+    })
 }
 
 /// MSG-48. Returns the index of the logical line that marks the input. One frame is enough, even
@@ -915,11 +844,6 @@ fn input_edge(page: &Page, framed: bool) -> Option<usize> {
     let goes_on = |at: usize| page.blank(at) || page.indented(at) || page.frame_edge(at);
     page.climb(Some(line), |at| !prompt(at) && goes_on(at))
         .filter(|&at| prompt(at))
-}
-
-/// See [`Reading::read_block`].
-fn read_block(cli: &Cli, frame: &Frame) -> Option<BlockKind> {
-    cli.driver().read_block(cli.profile(), frame)
 }
 
 impl SignIn {
@@ -1105,26 +1029,6 @@ mod tests {
     use crate::interface::Catalog;
     use crate::test_support::catalog;
 
-    #[test]
-    fn a_capture_pattern_has_exactly_one_capture() {
-        let read = |source: &str| serde_json::from_value::<CapturePattern>(source.into());
-        let count = read("^(\\d+) (?:job|jobs)$").unwrap();
-        assert_eq!(count.capture("12 jobs"), Some("12"));
-        assert_eq!(count.capture("no jobs"), None);
-        assert!(!count.is_match("no jobs"));
-        let optional = read("^(\\d+ )?jobs$").unwrap();
-        assert_eq!(optional.capture("jobs"), None);
-        assert!(optional.is_match("jobs"));
-        for source in ["^\\d+$", "^(\\d+) (jobs)$"] {
-            let error = read(source).unwrap_err().to_string();
-            assert!(
-                error.contains("must contain exactly one capture group"),
-                "{error}"
-            );
-        }
-        assert!(read("(").unwrap_err().to_string().contains("not a valid"));
-    }
-
     fn screen(cols: u16, rows: u16, scrollback: usize, output: &str) -> Screen {
         let mut screen = Screen::new(cols, rows, scrollback);
         screen.feed(output.as_bytes());
@@ -1149,91 +1053,73 @@ mod tests {
         ])
     }
 
-    /// MSG-48. A driver that reads nothing of its own: the screen gives the state until the CLI
-    /// reports, whatever the state before a correction, and only for a CLI with a composer. A
-    /// screen that shows nothing known leaves no state, and a report means what it says.
+    /// MSG-48. If the driver supplies no state, the kernel uses `reading.composer` until the CLI
+    /// reports its state. Without that rule, the kernel has no screen reading. The rule never
+    /// overrides a report.
     #[test]
     fn msg_48_a_cli_with_a_composer_is_read_until_it_reports() {
-        use BaseState::{Asked, Blocked, Done, Error, Idle, TakenBack, Unrecognized, Working};
-        let bases = [
-            Idle,
-            Working,
-            Done,
-            Blocked,
-            Error,
-            Asked,
-            TakenBack,
-            Unrecognized,
-        ];
-        let sources = [
-            StateSource::Unreported,
-            StateSource::Screen,
-            StateSource::Reports,
+        let reports = [
+            CliState::Idle,
+            CliState::Working,
+            CliState::Done,
+            CliState::waits(WaitKind::Question),
+            CliState::Error { text: None },
+            CliState::Asked,
+            CliState::TakenBack,
+            CliState::Unrecognized,
         ];
         let catalog = composers();
         for (name, composer) in [("reads", true), ("unframed", true), ("reports", false)] {
             let cli = catalog.get(name).unwrap().unwrap();
-            for source in sources {
-                for base in bases.map(Some).into_iter().chain([None]) {
-                    assert_eq!(
-                        reads_frame(cli, source, base),
-                        composer && source != StateSource::Reports,
-                        "{name} {source:?} {base:?}"
-                    );
-                }
-            }
-            let blank = Screen::new(80, 24, 0).view().into();
-            assert_eq!(
-                read_frame(cli, &blank),
-                FrameReading::Replace(None),
-                "{name}"
-            );
-            for state in [ReportedState::Working, ReportedState::Idle] {
-                assert_eq!(rewrite_report(cli, state, None), state, "{name}");
+            assert_eq!(reads_screen(cli), composer, "{name}");
+            let idle = view(40, 24, "answer\r\n────\r\n> ");
+            let shown = composer.then_some(CliState::Idle);
+            assert_eq!(state(cli, &idle, None), shown, "{name}");
+            let nothing = composer.then_some(CliState::Unrecognized);
+            assert_eq!(state(cli, &view(40, 24, ""), None), nothing, "{name}");
+            for reported in &reports {
+                let over = state(cli, &idle, Some(reported));
+                assert_eq!(over, None, "{name} {reported:?}");
+                let meant = rewrite_report(cli, reported.clone(), Some("words"));
+                assert_eq!(meant, *reported, "{name}");
             }
         }
     }
 
-    fn reads(cli: &str, output: &str) -> Option<ScreenState> {
+    fn reads(cli: &str, output: &str) -> CliState {
         let catalog = composers();
         let cli = catalog.get(cli).unwrap().unwrap();
-        let frame = Frame::of(&screen(40, 24, 100, output), ScreenView::default());
-        let FrameReading::Replace(state) = read_frame(cli, &frame) else {
-            panic!("{output:?} corrects a report");
-        };
-        let block = match &state {
-            Some(ScreenState::Blocked(kind)) => Some(*kind),
-            _ => None,
-        };
-        assert_eq!(read_block(cli, &frame), block, "{output:?}");
-        state
+        state(cli, &view(40, 24, output), None).unwrap()
     }
 
     #[test]
     fn msg_48_a_framed_input_shows_the_state_at_any_distance() {
         let far = "text\r\n".repeat(18);
         for (output, state) in [
-            ("answer\r\n────\r\n> ", Some(ScreenState::Idle)),
-            ("answer\r\n╭──╮\r\n│> │", Some(ScreenState::Idle)),
-            ("* Working\r\n────\r\n> ", Some(ScreenState::Working)),
+            ("answer\r\n────\r\n> ", CliState::Idle),
+            ("answer\r\n╭──╮\r\n│> │", CliState::Idle),
+            ("* Working\r\n────\r\n> ", CliState::Working),
+            (&format!("* Working\r\n{far}────\r\n> "), CliState::Working),
+            ("────\r\n> \r\n* Working", CliState::Idle),
+            ("* Working\r\n> ", CliState::Unrecognized),
+            ("Starting\r\n────\r\n> ", CliState::Unrecognized),
             (
-                &format!("* Working\r\n{far}────\r\n> "),
-                Some(ScreenState::Working),
+                &format!("Starting\r\n{far}────\r\n> "),
+                CliState::Unrecognized,
             ),
-            ("────\r\n> \r\n* Working", Some(ScreenState::Idle)),
-            ("* Working\r\n> ", None),
-            ("Starting\r\n────\r\n> ", None),
-            (&format!("Starting\r\n{far}────\r\n> "), None),
-            ("Sign in", Some(ScreenState::Blocked(BlockKind::Auth))),
-            ("Allow?", Some(ScreenState::Blocked(BlockKind::Permission))),
+            ("Sign in", CliState::waits(WaitKind::Auth)),
+            ("Allow?", CliState::waits(WaitKind::Permission)),
             (
                 &format!("Allow?\r\n{far}"),
-                Some(ScreenState::Blocked(BlockKind::Permission)),
+                CliState::waits(WaitKind::Permission),
             ),
-            ("Allow?\r\n────\r\n> ", Some(ScreenState::Idle)),
-            ("────\r\n> One\r\nEnter select · Esc cancel", None),
-            ("plain text", None),
-            ("", None),
+            ("Allow?\r\n────\r\n> ", CliState::Idle),
+            (
+                "────\r\n> One\r\nEnter select · Esc cancel",
+                CliState::Unrecognized,
+            ),
+            ("plain text", CliState::Unrecognized),
+            ("", CliState::Unrecognized),
         ] {
             assert_eq!(reads("reads", output), state, "{output:?}");
         }
@@ -1243,38 +1129,38 @@ mod tests {
     fn msg_48_an_unframed_input_is_the_line_the_cursor_is_on() {
         let far = "text\r\n".repeat(18);
         for (output, state) in [
-            ("answer\r\n> ", Some(ScreenState::Idle)),
-            ("answer\r\n> \x1b[?25l", Some(ScreenState::Idle)),
-            (
-                "answer\r\n> one\r\n  two\r\n\r\n  ",
-                Some(ScreenState::Idle),
-            ),
-            ("> \r\n────\x1b[2D", Some(ScreenState::Idle)),
-            (&format!("* Working\r\n{far}> "), Some(ScreenState::Working)),
-            ("* Working\x1b[1;3H", Some(ScreenState::Working)),
-            ("> \r\n* Working\x1b[1;3H", Some(ScreenState::Idle)),
-            ("> \r\nStarting\x1b[1;3H", None),
+            ("answer\r\n> ", CliState::Idle),
+            ("answer\r\n> \x1b[?25l", CliState::Idle),
+            ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
+            ("> \r\n────\x1b[2D", CliState::Idle),
+            (&format!("* Working\r\n{far}> "), CliState::Working),
+            ("* Working\x1b[1;3H", CliState::Working),
+            ("> \r\n* Working\x1b[1;3H", CliState::Idle),
+            ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
             // The cursor is elsewhere, or not right of the sign.
-            ("> \r\nanswer", None),
+            ("> \r\nanswer", CliState::Unrecognized),
             (
                 "Allow?\r\n> Yes\r\n  No\r\n",
-                Some(ScreenState::Blocked(BlockKind::Permission)),
+                CliState::waits(WaitKind::Permission),
             ),
-            ("Allow?\r\n> ", Some(ScreenState::Idle)),
-            ("> One\r\nEnter select · Esc cancel\x1b[1;3H", None),
+            ("Allow?\r\n> ", CliState::Idle),
+            (
+                "> One\r\nEnter select · Esc cancel\x1b[1;3H",
+                CliState::Unrecognized,
+            ),
             // MSG-59. A visible cursor on the lower row prevents the reader from treating the two
             // rows as one wrapped control.
+            ("> One\r\n  Enter select ·\r\n  Esc cancel", CliState::Idle),
             (
-                "> One\r\n  Enter select ·\r\n  Esc cancel",
-                Some(ScreenState::Idle),
+                "> One\r\n  Enter select ·\r\n  Esc cancel\x1b[?25l",
+                CliState::Unrecognized,
             ),
-            ("> One\r\n  Enter select ·\r\n  Esc cancel\x1b[?25l", None),
         ] {
             assert_eq!(reads("unframed", output), state, "{output:?}");
         }
     }
 
-    /// MSG-30: an update the CLI has begun hides its state, and not that it waits.
+    /// MSG-30. `read_wait` still detects a wait while the CLI draws a synchronized update.
     #[test]
     fn a_wait_shows_while_an_update_is_drawn() {
         let catalog = composers();
@@ -1283,18 +1169,7 @@ mod tests {
         screen.feed(b"Sign in");
         let mut view = screen.view();
         view.synchronized_update = true;
-        let frame = Frame::from(view);
-        assert_eq!(read_frame(cli, &frame), FrameReading::Replace(None));
-        assert_eq!(read_block(cli, &frame), Some(BlockKind::Auth));
-    }
-
-    #[test]
-    fn a_report_means_what_it_says_unless_the_driver_differs() {
-        let catalog = composers();
-        let cli = catalog.get("reports").unwrap().unwrap();
-        let state = rewrite_report(cli, ReportedState::Working, Some("words"));
-        assert_eq!(state, ReportedState::Working);
-        assert_eq!(answer_rows(cli, &Frame::default()), None);
+        assert_eq!(read_wait(cli, &view.into()), Some(WaitKind::Auth));
     }
 
     fn dialogs() -> Catalog {
