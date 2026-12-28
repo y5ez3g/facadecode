@@ -256,7 +256,7 @@ pub(crate) enum AgentCommand {
         tools: ToolsGiven,
         /// None leaves the screen's colors in use. Some replaces all of them, an omitted entry included.
         colors: Option<TerminalColors>,
-        allow_auto_trust: bool,
+        allow_auto_answer: bool,
         reply: oneshot::Sender<Status>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
@@ -312,9 +312,9 @@ pub(crate) struct ActorStart {
     pub rule: Option<String>,
     /// Whether the running CLI reports its session.
     pub captures: bool,
-    /// Whether Facade Framework may answer the CLI's workspace trust prompt for this run.
+    /// Whether Facade Framework may answer the CLI's startup question for this run.
     /// Otherwise, the person must answer it.
-    pub allow_auto_trust: bool,
+    pub allow_auto_answer: bool,
     pub launch_command: Option<String>,
     /// Where the typist settles the messages it delivers.
     pub deliveries: Arc<dyn Ledger>,

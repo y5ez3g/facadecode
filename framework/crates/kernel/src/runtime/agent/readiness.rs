@@ -5,7 +5,7 @@ use std::time::Duration;
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::input_box::visible;
-use facade_kernel::interface::reading::{self, Frame, Pattern, ToolsPanel, TrustQuestion};
+use facade_kernel::interface::reading::{self, Frame, Pattern, StartupQuestion, ToolsPanel};
 use facade_screen::Screen;
 use tokio::time::Instant;
 
@@ -23,7 +23,7 @@ pub(crate) enum Press {
     ToolCommand { text: String, deadline: Instant },
     /// A single key for preparing the tools, with the same deadline.
     ToolKey { key: String, deadline: Instant },
-    /// Keys in the trust answer.
+    /// Keys that answer the startup question.
     Keys(Vec<String>),
 }
 
@@ -50,17 +50,18 @@ pub(crate) struct StartStep {
     pub(crate) wake: Option<Instant>,
     /// Readying the tools failed: they stay unavailable until their server connects.
     pub(crate) tools_not_started: bool,
-    /// Facade Framework answered the CLI's trust question.
+    /// Facade Framework answered the CLI's startup question.
     pub(crate) answered: bool,
 }
 
-/// What a run's start does first: readying its CLI's tools and answering its trust question when allowed.
+/// What a run's start does first: readying its CLI's tools and answering its startup question when
+/// allowed.
 pub(crate) struct Readiness {
     agent_id: String,
     panel: Option<&'static ToolsPanel>,
-    question: Option<&'static TrustQuestion>,
+    question: Option<&'static StartupQuestion>,
     tools: Option<ToolStart>,
-    trust: Option<TrustStart>,
+    answer: Option<AnswerStart>,
 }
 
 impl Readiness {
@@ -70,19 +71,20 @@ impl Readiness {
         Readiness {
             agent_id: agent_id.into(),
             panel: startup.and_then(|startup| startup.tools.as_ref()),
-            question: startup.and_then(|startup| startup.trust.as_ref()),
+            question: startup.and_then(|startup| startup.question.as_ref()),
             tools: None,
-            trust: None,
+            answer: None,
         }
     }
 
-    /// Readies tools where the CLI was given them and its rule says how. Answers the rule's trust question
-    /// only if `allow_auto_trust` is true. `started` is when its process started. Returns when to look.
+    /// Readies tools where the CLI was given them and its rule says how. Answers the rule's startup
+    /// question only if `allow_auto_answer` is true. `started` is when its process started. Returns
+    /// when to look.
     pub(crate) fn begin(
         &mut self,
         started: Instant,
         tools: ToolsGiven,
-        allow_auto_trust: bool,
+        allow_auto_answer: bool,
     ) -> Option<Instant> {
         self.end();
         let deadline = started + START_TIMEOUT;
@@ -96,31 +98,31 @@ impl Readiness {
                 echo_at: None,
             });
         }
-        if allow_auto_trust {
-            self.trust = self.question.map(|question| TrustStart {
+        if allow_auto_answer {
+            self.answer = self.question.map(|question| AnswerStart {
                 question,
-                phase: TrustPhase::Question,
+                phase: AnswerPhase::Question,
                 deadline,
             });
         }
         self.is_under_way().then_some(deadline)
     }
 
-    // START-13. A setup sequence or a banner alone says nothing about trust.
-    pub(super) fn stop_trust(&mut self) {
+    // START-13. A setup sequence or a banner alone does not show whether a question will come.
+    pub(super) fn stop_answering(&mut self) {
         if self
-            .trust
+            .answer
             .as_ref()
-            .is_some_and(|t| !matches!(t.phase, TrustPhase::Answer { .. }))
+            .is_some_and(|answer| !matches!(answer.phase, AnswerPhase::Answer { .. }))
         {
-            self.trust = None;
+            self.answer = None;
         }
     }
 
     /// The run ended or a resume began: nothing more is pressed.
     pub(crate) fn end(&mut self) {
         self.tools = None;
-        self.trust = None;
+        self.answer = None;
     }
 
     /// Takes the next steps at `now`; each key goes through `press`, which says why it cannot be typed.
@@ -144,14 +146,14 @@ impl Readiness {
                 self.tools = Some(tools);
             }
         }
-        if let Some(mut trust) = self.trust.take() {
-            let answering = matches!(trust.phase, TrustPhase::Answer { .. });
-            trust.advance(now, view, press, &self.agent_id);
-            result.answered = !answering && matches!(trust.phase, TrustPhase::Answer { .. });
-            if !matches!(trust.phase, TrustPhase::Done) {
-                let next = trust.wake(now, view);
+        if let Some(mut answer) = self.answer.take() {
+            let answering = matches!(answer.phase, AnswerPhase::Answer { .. });
+            answer.advance(now, view, press, &self.agent_id);
+            result.answered = !answering && matches!(answer.phase, AnswerPhase::Answer { .. });
+            if !matches!(answer.phase, AnswerPhase::Done) {
+                let next = answer.wake(now, view);
                 result.wake = Some(result.wake.map_or(next, |wake| wake.min(next)));
-                self.trust = Some(trust);
+                self.answer = Some(answer);
             }
         }
         result
@@ -280,7 +282,7 @@ impl Readiness {
 
     /// Whether anything is under way: the actor steps it each time the CLI draws.
     pub(crate) fn is_under_way(&self) -> bool {
-        self.holds_delivery() || self.trust.is_some()
+        self.holds_delivery() || self.answer.is_some()
     }
 }
 
@@ -578,26 +580,26 @@ fn command_row(frame: &Frame, prefix: bool) -> String {
         .collect()
 }
 
-struct TrustStart {
-    question: &'static TrustQuestion,
-    phase: TrustPhase,
+struct AnswerStart {
+    question: &'static StartupQuestion,
+    phase: AnswerPhase,
     deadline: Instant,
 }
 
-enum TrustPhase {
+enum AnswerPhase {
     Question,
     Selection,
     Answer { absent_since: Option<Instant> },
     Done,
 }
 
-impl TrustStart {
+impl AnswerStart {
     fn wake(&self, now: Instant, view: &StartView<'_>) -> Instant {
         match self.phase {
-            TrustPhase::Answer {
+            AnswerPhase::Answer {
                 absent_since: Some(since),
             } => since + SCREEN_STILL,
-            TrustPhase::Question | TrustPhase::Selection if now < still_at(now, view) => {
+            AnswerPhase::Question | AnswerPhase::Selection if now < still_at(now, view) => {
                 self.deadline.min(still_at(now, view))
             }
             _ => self.deadline,
@@ -613,12 +615,12 @@ impl TrustStart {
     ) {
         if !view.screen.output_frame_complete() || view.screen.awaiting_sync_end() {
             if now >= self.deadline {
-                self.phase = TrustPhase::Done;
+                self.phase = AnswerPhase::Done;
             }
             return;
         }
         let shown = shows(view.frame, &self.question.shown);
-        if let TrustPhase::Answer {
+        if let AnswerPhase::Answer {
             ref mut absent_since,
         } = self.phase
         {
@@ -630,7 +632,7 @@ impl TrustStart {
             } else {
                 let since = *absent_since.get_or_insert(now);
                 if now >= since + SCREEN_STILL {
-                    self.phase = TrustPhase::Done;
+                    self.phase = AnswerPhase::Done;
                     facade_base::log::write(
                         "daemon",
                         "info",
@@ -647,7 +649,7 @@ impl TrustStart {
         if selected && now >= still_at(now, view) {
             match press(Press::Keys(vec![self.question.confirm.clone()])) {
                 Ok(()) => {
-                    self.phase = TrustPhase::Answer { absent_since: None };
+                    self.phase = AnswerPhase::Answer { absent_since: None };
                     self.deadline = now + ANSWER_TIMEOUT;
                 }
                 Err(why) => self.fail(agent_id, &why),
@@ -655,11 +657,11 @@ impl TrustStart {
             return;
         }
         match self.phase {
-            TrustPhase::Question => {
+            AnswerPhase::Question => {
                 if asked && now >= still_at(now, view) {
                     match press(Press::Keys(self.question.keys.clone())) {
                         Ok(()) => {
-                            self.phase = TrustPhase::Selection;
+                            self.phase = AnswerPhase::Selection;
                             self.deadline = now + SELECTION_TIMEOUT;
                         }
                         Err(why) => self.fail(agent_id, &why),
@@ -668,11 +670,11 @@ impl TrustStart {
                     if asked {
                         self.leave(agent_id, "the screen did not stay still while it showed");
                     } else {
-                        self.phase = TrustPhase::Done;
+                        self.phase = AnswerPhase::Done;
                     }
                 }
             }
-            TrustPhase::Selection if now >= self.deadline => self.leave(agent_id,
+            AnswerPhase::Selection if now >= self.deadline => self.leave(agent_id,
                 "the selection did not show on the answer that trusts it while the screen was still"),
             _ => {}
         }
@@ -683,7 +685,7 @@ impl TrustStart {
     }
 
     fn fail(&mut self, agent_id: &str, why: &str) {
-        self.phase = TrustPhase::Done;
+        self.phase = AnswerPhase::Done;
         facade_base::log::write(
             "daemon",
             "warn",

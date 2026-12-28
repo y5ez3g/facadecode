@@ -661,13 +661,53 @@
       },
       "description": "The CLI options that select a model or reasoning effort directly. The driver recognizes choices\nembedded in option values, such as `-c model=…`."
     },
+    "StartupQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shown": {
+          "type": "string",
+          "format": "regex",
+          "description": "Some line of the question."
+        },
+        "answer": {
+          "type": "string",
+          "format": "regex",
+          "description": "The answer to give, selected or not."
+        },
+        "selected": {
+          "type": "string",
+          "format": "regex",
+          "description": "The answer to give while it is selected."
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Pressed in order, these bring the selection from the first answer to the one to give."
+        },
+        "confirm": {
+          "type": "string",
+          "description": "Pressed last, this gives the selected answer."
+        }
+      },
+      "required": [
+        "shown",
+        "answer",
+        "selected",
+        "keys",
+        "confirm"
+      ],
+      "description": "A question the CLI asks at its start, the answer to give and the keys that give it."
+    },
     "StartupRule": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "trust": {
-          "$ref": "#/$defs/TrustQuestion",
-          "description": "The question whether to trust the folder."
+        "question": {
+          "$ref": "#/$defs/StartupQuestion",
+          "description": "A question the CLI asks at its start, for Facade Framework to answer (START-13)."
         },
         "tools": {
           "$ref": "#/$defs/ToolsPanel",
@@ -729,46 +769,6 @@
         }
       },
       "description": "How the CLI receives Facade Framework's tools and managed instructions."
-    },
-    "TrustQuestion": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "shown": {
-          "type": "string",
-          "format": "regex",
-          "description": "Some line of the question."
-        },
-        "answer": {
-          "type": "string",
-          "format": "regex",
-          "description": "The trusting answer, selected or not."
-        },
-        "selected": {
-          "type": "string",
-          "format": "regex",
-          "description": "The trusting answer while it is selected."
-        },
-        "keys": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Pressed in order, these bring the selection from the first answer to the trusting one."
-        },
-        "confirm": {
-          "type": "string",
-          "description": "Pressed last, this gives the selected answer."
-        }
-      },
-      "required": [
-        "shown",
-        "answer",
-        "selected",
-        "keys",
-        "confirm"
-      ],
-      "description": "The question whether to trust the folder, and the keys that answer it."
     },
     "Typing": {
       "type": "object",

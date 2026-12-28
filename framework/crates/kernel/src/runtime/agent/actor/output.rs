@@ -243,7 +243,7 @@ impl Actor {
         if self.readiness.is_under_way()
             && (self.state.native_working() || self.typist.owns_draft())
         {
-            self.readiness.stop_trust();
+            self.readiness.stop_answering();
         }
         // The CLI drew: the start, a message waiting for the input and the person's Enter look
         // again.

@@ -221,7 +221,7 @@ impl Actor {
         } = self.person.read(&keys);
         let has_key = first_edit.is_some() || enter.is_some();
         if has_key {
-            self.readiness.stop_trust();
+            self.readiness.stop_answering();
             self.unknown_hold.person_typed(self.run);
         }
         if has_key && (!startup_menu_keys || first_edit == Some(KeyOffset::Carried)) {
@@ -345,7 +345,7 @@ impl Actor {
     pub(super) fn finish_escape(&mut self, now: Instant) {
         if let Some(key) = self.person.finish_escape(now) {
             let lone_escape = key == ComposerKey::Escape;
-            self.readiness.stop_trust();
+            self.readiness.stop_answering();
             self.unknown_hold.person_typed(self.run);
             self.untouched_input = false;
             self.yield_start_input_to_person();
@@ -2447,7 +2447,7 @@ mod tests {
         let (send, commands) = mpsc::channel(4);
         let actor = tokio::spawn(async move {
             let begins = Begins::New {
-                allow_auto_trust: false,
+                allow_auto_answer: false,
             };
             actor.run(commands, begins, TerminalColors::default()).await;
             actor
@@ -2514,7 +2514,7 @@ mod tests {
         let (send, commands) = mpsc::channel(4);
         let actor = tokio::spawn(async move {
             let begins = Begins::New {
-                allow_auto_trust: false,
+                allow_auto_answer: false,
             };
             actor.run(commands, begins, TerminalColors::default()).await;
             actor

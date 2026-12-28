@@ -130,12 +130,12 @@ How the CLI's screen and reports are read.
 | `reading.dialogs.notices` | list of regular expressions | `[]` | Search and sign-in hints in the last six rows with text. |
 | `reading.dialogs.lists` | list of regular expressions | `[]` | Keyboard instructions for a list or a status line for a running shell command, on any row. |
 | `reading.startup` | object | `{}` | What a start recognizes, and what it types then. |
-| `reading.startup.trust` | object | none | The question whether to trust the folder. |
-| `reading.startup.trust.shown` | regular expression | required | Some line of the question. |
-| `reading.startup.trust.answer` | regular expression | required | The trusting answer, selected or not. |
-| `reading.startup.trust.selected` | regular expression | required | The trusting answer while it is selected. |
-| `reading.startup.trust.keys` | list of strings | required | Pressed in order, these bring the selection from the first answer to the trusting one. |
-| `reading.startup.trust.confirm` | string | required | Pressed last, this gives the selected answer. |
+| `reading.startup.question` | object | none | A question the CLI asks at its start, for Facade Framework to answer (START-13). |
+| `reading.startup.question.shown` | regular expression | required | Some line of the question. |
+| `reading.startup.question.answer` | regular expression | required | The answer to give, selected or not. |
+| `reading.startup.question.selected` | regular expression | required | The answer to give while it is selected. |
+| `reading.startup.question.keys` | list of strings | required | Pressed in order, these bring the selection from the first answer to the one to give. |
+| `reading.startup.question.confirm` | string | required | Pressed last, this gives the selected answer. |
 | `reading.startup.tools` | object | none | The CLI's panel of MCP servers (START-42, START-47). |
 | `reading.startup.tools.text` | string | required | The command that opens the panel, which starts the servers. |
 | `reading.startup.tools.typed` | regular expression | required | The line that shows the panel's command alone in the input. |

@@ -696,7 +696,7 @@ mod tests {
                 "an empty key or empty text",
             ),
             (
-                json!({ "reading": { "startup": { "trust": {
+                json!({ "reading": { "startup": { "question": {
                     "shown": "x", "answer": "x", "selected": "x", "confirm": "enter",
                 } } } }),
                 "missing field `keys`",

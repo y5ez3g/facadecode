@@ -223,8 +223,8 @@ delegates CLI-specific operations to methods on `Driver`.
     enables `typing.windows.drop_final_breaks` (MSG-33).
   - `reading::narrow_selector(cli) -> bool`, for the agents' screens: whether the CLI, on Windows, draws an emoji with
     U+FE0F one column wide, as its `reading.windows` says (TERM-45).
-  - `reading::glyph(cli)`, for the viewers' titles, and `reading::startup(cli)`, for readiness: the trust question and the panel of MCP
-    servers, each as what the screen shows and what is typed.
+  - `reading::glyph(cli)`, for the viewers' titles, and `reading::startup(cli)`, for readiness: the startup question and
+    the panel of MCP servers, each as what the screen shows and what is typed.
 
 **facade** (`facade hook …`)
 
@@ -321,8 +321,8 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     The driver can use the `ask` callback to run a command, for example to get the CLI's version.
 
     For a custom program, the `type` field has the value `"custom"`, defined by `interface::PROGRAM_TYPE`.
-  - To `runtime/agent/readiness.rs`: the `TrustQuestion`, through `reading::startup`. It is the screen question that a
-    CLI with no other way to trust the folder shows, and Facade Framework answers it.
+  - To `runtime/agent/readiness.rs`: the `StartupQuestion`, through `reading::startup`. It is a question that a CLI
+    asks on its screen as it starts, with the answer Facade Framework gives.
 
 ### dialogs
 

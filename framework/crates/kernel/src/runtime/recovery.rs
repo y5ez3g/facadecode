@@ -421,7 +421,7 @@ impl Runtime {
                 colors: TerminalColors::default(),
                 rule: record.rule,
                 captures,
-                allow_auto_trust: false,
+                allow_auto_answer: false,
                 launch_command: None,
                 deliveries: self.0.ledger.clone(),
                 state: StateStart {

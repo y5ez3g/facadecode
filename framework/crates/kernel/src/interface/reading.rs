@@ -84,9 +84,9 @@ impl ReadingRule {
                 ));
             }
         }
-        let (trust, tools) = (&self.startup.trust, &self.startup.tools);
-        let empty = trust.as_ref().is_some_and(|trust| {
-            trust.confirm.is_empty() || trust.keys.iter().any(String::is_empty)
+        let (question, tools) = (&self.startup.question, &self.startup.tools);
+        let empty = question.as_ref().is_some_and(|question| {
+            question.confirm.is_empty() || question.keys.iter().any(String::is_empty)
         }) || (tools.as_ref())
             .is_some_and(|tools| tools.text.is_empty() || tools.close.is_empty());
         if empty {
@@ -246,14 +246,14 @@ impl From<MenuKind> for WaitKind {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StartupRule {
-    /// The question whether to trust the folder.
+    /// A question the CLI asks at its start, for Facade Framework to answer (START-13).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "given"
     )]
-    #[schemars(with = "TrustQuestion")]
-    pub trust: Option<TrustQuestion>,
+    #[schemars(with = "StartupQuestion")]
+    pub question: Option<StartupQuestion>,
     /// The CLI's panel of MCP servers (START-42, START-47).
     #[serde(
         default,
@@ -264,17 +264,17 @@ pub struct StartupRule {
     pub tools: Option<ToolsPanel>,
 }
 
-/// The question whether to trust the folder, and the keys that answer it.
+/// A question the CLI asks at its start, the answer to give and the keys that give it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TrustQuestion {
+pub struct StartupQuestion {
     /// Some line of the question.
     pub shown: Pattern,
-    /// The trusting answer, selected or not.
+    /// The answer to give, selected or not.
     pub answer: Pattern,
-    /// The trusting answer while it is selected.
+    /// The answer to give while it is selected.
     pub selected: Pattern,
-    /// Pressed in order, these bring the selection from the first answer to the trusting one.
+    /// Pressed in order, these bring the selection from the first answer to the one to give.
     pub keys: Vec<String>,
     /// Pressed last, this gives the selected answer.
     pub confirm: String,

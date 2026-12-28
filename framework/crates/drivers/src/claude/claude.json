@@ -172,7 +172,7 @@
 			]
 		},
 		"startup": {
-			"trust": {
+			"question": {
 				"shown": "^ *Quick safety check: Is(?: this(?: a(?: project(?: you(?: created.*)?)?)?)?)?$",
 				"answer": "^ *(?:❯ +)?Yes, I trust this folder$",
 				"selected": "^ *❯ +Yes, I trust this folder$",

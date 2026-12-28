@@ -96,11 +96,11 @@ pub(super) struct Links {
 
 /// How the actor's first run begins.
 enum Begins {
-    /// A new run. Facade Framework may answer the CLI's trust prompt only if `allow_auto_trust` is
-    /// `true`.
-    New { allow_auto_trust: bool },
+    /// A new run. Facade Framework may answer the CLI's startup question only if
+    /// `allow_auto_answer` is `true`.
+    New { allow_auto_answer: bool },
     /// A recovered run, which may still be in progress or may have ended. Facade Framework never
-    /// answers its trust prompt.
+    /// answers its startup question.
     Recovered,
 }
 
@@ -113,7 +113,7 @@ pub(super) fn spawn(
     let colors = start.colors;
     let begins = match start.screen {
         ScreenStart::New(_) => Begins::New {
-            allow_auto_trust: start.allow_auto_trust,
+            allow_auto_answer: start.allow_auto_answer,
         },
         ScreenStart::Recovered { .. } | ScreenStart::Released => Begins::Recovered,
     };
@@ -569,14 +569,14 @@ impl Actor {
         // MSG-43. A recovered run goes by the screen its log replays, also where the log is not
         // whole: what Facade Framework types next makes the CLI draw that part again.
         self.undrawn = (!recovered).then_some("the CLI has not produced any output yet");
-        // A new run readies its tools and may answer its trust question.
-        if let Begins::New { allow_auto_trust } = begins
+        // A new run readies its tools and may answer its startup question.
+        if let Begins::New { allow_auto_answer } = begins
             && self.exit.is_none()
         {
             self.ready_at = self.readiness.begin(
                 self.state.started(),
                 self.state.tools_given(),
-                allow_auto_trust,
+                allow_auto_answer,
             );
         }
         // An agent recovered without a terminal has no output left to drain.
@@ -786,7 +786,7 @@ impl Actor {
                 launch_command,
                 tools,
                 colors,
-                allow_auto_trust,
+                allow_auto_answer,
                 reply,
             } => {
                 let Some((_, Size { cols, rows })) =
@@ -833,7 +833,7 @@ impl Actor {
                 self.ready_at = self.readiness.begin(
                     self.state.started(),
                     self.state.tools_given(),
-                    allow_auto_trust,
+                    allow_auto_answer,
                 );
                 self.record_state();
                 if self.early_exit.is_none() {
@@ -1014,7 +1014,7 @@ mod tests {
             colors: TerminalColors::default(),
             rule: Some(rule.into()),
             captures: false,
-            allow_auto_trust: false,
+            allow_auto_answer: false,
             launch_command: None,
             deliveries: messages.delivery_handle(),
             state: StateStart {
@@ -1118,7 +1118,7 @@ mod tests {
             colors: TerminalColors::default(),
             rule: Some("claude".into()),
             captures: false,
-            allow_auto_trust: false,
+            allow_auto_answer: false,
             launch_command: None,
             deliveries,
             state: StateStart {
@@ -1196,7 +1196,7 @@ mod tests {
             launch_command: None,
             tools: crate::runtime::runs::ToolsGiven::NotInjected,
             colors: None,
-            allow_auto_trust: false,
+            allow_auto_answer: false,
             reply,
         };
         assert!(actor.take_command(install).await);
@@ -1890,14 +1890,15 @@ mod tests {
             )
         }
 
-        /// Starts an actor with kept run facts, its start time and an explicit trust decision.
+        /// Starts an actor with kept run facts and its start time. `allow_auto_answer` says whether
+        /// it may answer the CLI's startup question.
         pub(super) fn start_kept(
             home: &Path,
             status: Status,
             output: &[u8],
             rule: Option<&str>,
             (kept, started): (Kept, Instant),
-            allow_auto_trust: bool,
+            allow_auto_answer: bool,
             screen: impl FnOnce(PathBuf) -> ScreenStart,
         ) -> Harness {
             let (master, mut cli) = raw_terminal(status.cols.unwrap(), status.rows.unwrap());
@@ -1924,7 +1925,7 @@ mod tests {
                 untouched_input,
                 rule: rule.map(str::to_string),
                 captures: false,
-                allow_auto_trust,
+                allow_auto_answer,
                 launch_command: None,
                 deliveries: messages.delivery_handle(),
                 state,
@@ -2143,7 +2144,7 @@ mod tests {
                 launch_command: None,
                 tools,
                 colors: Default::default(),
-                allow_auto_trust: false,
+                allow_auto_answer: false,
                 reply,
             })
             .await;
@@ -2191,7 +2192,7 @@ mod tests {
     }
 
     /// A Claude Code run with Facade Framework's tools and YOLO on, whose CLI has drawn nothing yet.
-    pub(super) fn claude(home: &Path, allow_auto_trust: bool) -> Harness {
+    pub(super) fn claude(home: &Path, allow_auto_answer: bool) -> Harness {
         let kept = Kept::new_run(ToolsGiven::Injected);
         Harness::start_kept(
             home,
@@ -2199,7 +2200,7 @@ mod tests {
             b"",
             Some("claude"),
             (kept, Instant::now()),
-            allow_auto_trust,
+            allow_auto_answer,
             ScreenStart::New,
         )
     }

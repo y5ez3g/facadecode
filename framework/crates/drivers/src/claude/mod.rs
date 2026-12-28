@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
         let cli = built_in("claude");
-        let question = startup(cli).trust.as_ref().unwrap();
+        let question = startup(cli).question.as_ref().unwrap();
         let patterns = [&question.shown, &question.answer, &question.selected];
         let mut wrong = Vec::new();
 

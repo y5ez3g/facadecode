@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn start_13_kiro_finds_its_trust_warning_wrapped_in_a_narrow_terminal() {
         let cli = built_in("kiro-cli");
-        let question = startup(cli).trust.as_ref().unwrap();
+        let question = startup(cli).question.as_ref().unwrap();
         let shows = |screen: &serde_json::Value, pattern: &Pattern| {
             view_of(screen).rows.iter().any(|row| {
                 let text: String = row.iter().map(|cell| cell.text()).collect();

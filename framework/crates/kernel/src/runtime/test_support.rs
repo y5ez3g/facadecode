@@ -128,7 +128,7 @@ fn started_on(
             size: SIZE,
             colors: None,
             slot: StartSlot::new(()),
-            allow_auto_trust: false,
+            allow_auto_answer: false,
             master: started.master,
             prepared: PreparedRun::of_test(tools),
             reporter,

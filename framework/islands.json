@@ -375,7 +375,7 @@
 									"does": "Sends screen changes to viewers and a full frame to any viewer that missed output."
 								},
 								"readiness": {
-									"does": "Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt."
+									"does": "Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its startup question."
 								},
 								"startup": {
 									"does": "Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."

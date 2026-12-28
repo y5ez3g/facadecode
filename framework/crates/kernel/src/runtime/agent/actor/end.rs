@@ -1132,7 +1132,7 @@ mod tests {
             untouched_input: false,
             rule: None,
             captures: false,
-            allow_auto_trust: false,
+            allow_auto_answer: false,
             launch_command: None,
             deliveries: messages.delivery_handle(),
             state,

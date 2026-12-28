@@ -298,7 +298,7 @@ The [kernel](kernel.md) crate has these child islands:
     - `kernel/runtime/agent/state`: Determines the agent's state from run details, CLI reports and screen frames. Saves information that the screen alone cannot provide after recovery.
     - `kernel/runtime/agent/glyph`: Picks the glyph that shows the agent's state.
     - `kernel/runtime/agent/viewers`: Sends screen changes to viewers and a full frame to any viewer that missed output.
-    - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its workspace trust prompt.
+    - `kernel/runtime/agent/readiness`: Plans the keystrokes to set up the CLI's tools and, when allowed, to answer its startup question.
     - `kernel/runtime/agent/startup`: Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
     - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper.

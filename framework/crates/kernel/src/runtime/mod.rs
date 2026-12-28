@@ -275,7 +275,7 @@ impl Runtime {
                     size,
                     colors: launch.colors,
                     slot: launch.slot,
-                    allow_auto_trust: launch.run.yolo && launch.run.unattended,
+                    allow_auto_answer: launch.run.yolo && launch.run.unattended,
                     master: started.master,
                     prepared,
                     reporter,
@@ -463,7 +463,7 @@ struct NewRun {
     size: Size,
     colors: Option<TerminalColors>,
     slot: StartSlot,
-    allow_auto_trust: bool,
+    allow_auto_answer: bool,
     master: PtyMaster,
     prepared: PreparedRun,
     reporter: Reporter,
@@ -525,7 +525,7 @@ impl Started {
                     colors: run.colors.unwrap_or_default(),
                     rule: run.rule,
                     captures: run.prepared.captures,
-                    allow_auto_trust: run.allow_auto_trust,
+                    allow_auto_answer: run.allow_auto_answer,
                     launch_command,
                     deliveries: runtime.0.ledger.clone(),
                     state: StateStart {
@@ -559,7 +559,7 @@ impl Started {
                     launch_command,
                     tools: run.prepared.tools,
                     colors: run.colors,
-                    allow_auto_trust: run.allow_auto_trust,
+                    allow_auto_answer: run.allow_auto_answer,
                     reply,
                 };
                 agent.handle.send(install).await;

@@ -31,7 +31,7 @@ flowchart LR
 | [glyph](#glyph) | The status glyph from the run's rule and reported state |
 | [typist](#typist) | Typing calls and messages into the input box, one at a time, and settling each message |
 | [viewers](#viewers) | Sending the agent's screen changes to the clients watching it |
-| [readiness](#readiness) | The keys that ready the CLI's tools, and the trust answer |
+| [readiness](#readiness) | The keys that ready the CLI's tools and those that answer its startup question |
 
 - **Boundaries.** The actor never touches the database, knows other agents, decides when a run starts or ends, or
   types into a terminal that is not Facade Framework's. Each child's own boundaries are under its "Never does".
@@ -163,7 +163,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
 - **Interface:**
   - `spawn(ActorStart, rx, tx, events) -> anyhow::Result<AgentHandle>`. `ActorStart` includes the agent's ID, initial
     `Status`, optional `PtyMaster`, `ScreenStart`, optional rule name, `Ledger`, `StateStart` and initial terminal colors.
-    Its `allow_auto_trust` flag controls whether Facade Framework may answer the CLI's workspace trust prompt. `events` is
+    Its `allow_auto_answer` flag controls whether Facade Framework may answer the CLI's startup question. `events` is
     the first run's stream. `InstallRun` carries the next run's stream and `Option<TerminalColors>`. `None` leaves the
     screen's colors in use and `Some` replaces all of them, before the actor reads the run's terminal.
   - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
@@ -409,9 +409,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 #### readiness
 
-`Readiness`: decides which keys ready the CLI's tools. The daemon permits an automatic trust answer on any
-unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the target home has
-YOLO on. On a foreground start or resume, the CLI's trust question stays for the person.
+`Readiness`: decides which keys ready the CLI's tools and which answer its startup question. The daemon permits an
+automatic answer on any unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the
+target home has YOLO on. On a foreground start or resume, the CLI's startup question stays for the person.
 
 The tool startup has two parts, the same for every CLI whose `reading::startup` has a `ToolsPanel`.
 
@@ -429,17 +429,17 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
   startup checks the prefix on a complete frame of a CLI at rest. When the startup
   finishes or yields, the actor releases held input in its accepted order.
 
-- **Owns:** the CLI's `ToolsPanel` and `TrustQuestion`, how far each has got, and when each wait ends.
+- **Owns:** the CLI's `ToolsPanel` and `StartupQuestion`, how far each has got, and when each wait ends.
 - **Keeps:** The startup deadline bounds the command echo and panel phases. The command must
   newly appear on the cursor row for 200 ms before Enter. The panel must show the tools ready
   before Escape. The actor reads available terminal output before each stroke and
   verifies the stroke against the current complete frame. A question
   releases the person and withdraws unissued strokes. At the deadline startup reports a
   possible remaining command and that the first turn may lack tools. The panel close interval
-  starts when Terminal writes the key. Each trust key needs one second of stillness and
-  an authorized, selected answer (START-13, START-47).
+  starts when Terminal writes the key. Each key that answers the startup question needs one second of
+  stillness, and the last one an authorized, selected answer (START-13, START-47).
 - **Never does:** type (it hands each `Press` to the actor, which gives it to the typist); read the terminal; hold input; change the state.
-- **Interface:** `new(rule, id)`, `begin(started, tools, allow_auto_trust) -> Option<Instant>`, `end()`,
+- **Interface:** `new(rule, id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
   `step(now, &StartView, press) -> StartStep`, `tool_write_matches(screen, input, composer_allowed)`,
   `tool_write_issued(screen)`, `tool_write_arrived(written_at)`, `holds_input(InputState)`,
   `waiting_for_input()`, `yield_to_input(InputState)`, `readies_tools()` and `is_under_way()`.
