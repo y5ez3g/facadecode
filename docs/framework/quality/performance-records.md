@@ -470,10 +470,10 @@ four stages. [Messaging](../spec/messaging.md#rules) · [Storage](../spec/interf
 
 ## Earlier baseline: the 0.0.2 acceptance round
 
-Measured in the PR3 acceptance round on 2026-11-30, on the fleet [acceptance](acceptance.md#the-fleet) describes, with
-0.0.2's CI packages; how R5 takes the numbers is in
-[R5 performance and stability](acceptance.md#r5-performance-and-stability). It is kept for comparison: its cold connect
-(about 20 round trips) and its missing Windows numbers are answered by the results above.
+The PR3 acceptance tests on 2026-11-30 used the 0.0.2 CI packages on a Mac with Apple silicon, two Ubuntu 24.04 VMs (US
+and EU) and a CentOS Stream 10 VM (Asia). See [Acceptance](acceptance.md#speed-and-a-soak) for the measurement
+procedure. Cold connections took about 20 round trips. The results above include later cold connection measurements and
+Windows results, which this round lacked.
 
 ```mermaid
 flowchart LR
@@ -558,3 +558,42 @@ message was delivered; the missing replies were the routing and Muse Code findin
 - **Resources.** CPU and RSS of the daemon and keeper were sampled on every machine through the soak; fault windows are
   kept apart from quiet windows.
 - **Raw data.** The samples, launch logs and fault timelines are kept with the round's evidence, outside the repository.
+
+## Replies through `send_message` in 0.0.4 and 0.0.5
+
+On 2026-12-02, we tested each CLI with its cheapest model on 0.0.4, usually five times per case. The table counts
+replies sent through `send_message`. The figures in parentheses are for 0.0.3 on the same day and machine with the same
+model.
+
+| CLI and model | Message from an agent | Message from the Shell |
+| --- | --- | --- |
+| Kiro, qwen3-coder-next, low effort | 0 of 5 (5 of 5) | 0 of 5 (5 of 5) with a reply address |
+| Kiro, the same model, high effort | 1 of 5 | 0 of 5 |
+| OpenCode, mimo-v2.6-flash, free | 3 of 5 (5 of 5) | 0 of 5 (4 of 5) |
+| Muse Code, muse-ember-1.0, its default max effort | | 2 of 5 (5 of 5) |
+| Claude Code, claude-haiku-5-5, low effort | | 2 of 5 (4 of 4) |
+| Oh My Pi, gpt-6-luna, low effort | | 0 of 2 (2 of 2) |
+| Devin, swe-2-flash-medium | 4 of 5 (5 of 5) | 3 of 5 (5 of 5) |
+
+As a Guest, Kiro replied through `send_message` in 4 of 5 runs (5 of 5 on 0.0.3).
+
+For Shell messages without a reply address, Codex (gpt-6-luna, low effort) used "command line" as the destination of
+`send_message` in 4 of 5 runs on 0.0.4 and in none of 5 on 0.0.3. Facade Framework refused those calls.
+
+On 2026-12-05, we tested Codex 0.174.0 (gpt-6-luna, low effort) and Claude Code 2.1.337 (claude-haiku-5-5, low effort)
+on 0.0.5. Each CLI ran 50 tasks with only its own tools and another 50 with an additional MCP server that supplied 120
+tools. Each task category required a pass rate of at least 95%.
+
+| CLI and setup | Replies | Listing agents | Starting an agent |
+| --- | --- | --- | --- |
+| Pass mark | 29 of 30 | 10 of 10 | 10 of 10 |
+| Codex, its own tools | 27 of 30 | 9 of 10 | passed |
+| Codex, 120 more tools | 24 of 30 | 6 of 10 | 9 of 10 |
+| Claude Code, its own tools | passed | passed | passed |
+| Claude Code, 120 more tools | 28 of 30 | passed | passed |
+
+In ten runs per model, we asked each model to contact two agents at once. After receiving replies, Claude Code sent 16
+follow-up messages in seven runs and Codex sent six in one run. Most were thanks. With the first line of the 0.0.4
+instructions, Claude Code sent two follow-ups in one run and Codex sent none. In a separate run, Codex repeated a
+request twice before the agent replied. The agents answered every message, so some exchanges continued for two or three
+rounds before the model stopped sending messages.
