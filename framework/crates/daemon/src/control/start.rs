@@ -302,9 +302,7 @@ impl Control {
             None
         };
         let folder = match (args.folder.take(), caller_folder) {
-            (Some(folder), caller_folder) => {
-                Some(launch::start_folder(Some(folder), caller_folder, None)?)
-            }
+            (Some(folder), caller_folder) => Some(launch::start_folder(folder, caller_folder)?),
             (None, caller_folder) => caller_folder,
         };
         args.from_login_shell = args.env.is_empty();

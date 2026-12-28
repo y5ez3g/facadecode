@@ -764,14 +764,11 @@ impl Registered {
                 self.connections
                     .start_attempt(saved, RemoteStart::WakeOrInstall);
             }
-        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id)
-            && saved.seen(&link.remote, &local, None)
-            && !saved.connecting
-        {
-            // Another connection to an older machine serves what waited, but a start or resume
-            // there still upgrades it through its saved connection.
-            self.connections
-                .start_attempt(saved, RemoteStart::WakeOrInstall);
+        } else if let Some(saved) = state.saved.get_mut(&link.remote.machine_id) {
+            // The new connection serves pending requests that do not require an upgrade. A start or
+            // resume that needs an upgrade keeps waiting for the attempt already in progress over
+            // the saved connection.
+            saved.seen(&link.remote, &local, None);
         }
         for id in state.equivalent_earlier_links(&link) {
             self.connections
@@ -1025,47 +1022,35 @@ mod tests {
         local.0.state.lock().unwrap().direct(&remote_id).cloned()
     }
 
-    /// DAPI-44: an older machine connects here by itself while a start waits to upgrade it over the
-    /// saved connection. Where no attempt is under way, one that can upgrade it begins. Where the
-    /// start waits behind a query's attempt, the query is answered and no second attempt begins.
+    /// DAPI-44. A query starts an attempt to open the saved connection. A start request needs an
+    /// upgrade and waits behind the query. The machine running the older build then connects to
+    /// this one. The query completes, the start keeps waiting and no second attempt begins.
     #[tokio::test]
     async fn dapi_44_a_start_still_upgrades_a_machine_that_connects_here_by_itself() {
-        for behind_a_query in [false, true] {
-            let (local, _events) = machine_running("local", 1, "0.1.2+framework.dev");
-            let (remote, _) = machine_running("remote", 2, "0.1.1+framework.dev");
-            let remote_id = remote.local_hello().machine_id;
-            local.restore_saved_ssh(saved_ssh(&remote), None);
-            let caller = Caller::Terminal {
-                machine_id: local.local_hello().machine_id,
-            };
-            let query = local.open_saved_hop(&remote_id, RemoteStart::WakeOnly, &caller);
-            let start = local.open_saved_hop(&remote_id, RemoteStart::WakeOrInstall, &caller);
-            tokio::pin!(query, start);
-            if behind_a_query {
-                assert!(poll_once(&mut query).await.is_pending());
-            }
-            assert!(poll_once(&mut start).await.is_pending());
-            if !behind_a_query {
-                // A start that waits always has an attempt under way, so only the test can end it.
-                let mut state = local.0.state.lock().unwrap();
-                let saved = state.saved.get_mut(&remote_id).unwrap();
-                (saved.connecting, saved.installing) = (false, false);
-            }
+        let (local, _events) = machine_running("local", 1, "0.1.2+framework.dev");
+        let (remote, _) = machine_running("remote", 2, "0.1.1+framework.dev");
+        let remote_id = remote.local_hello().machine_id;
+        local.restore_saved_ssh(saved_ssh(&remote), None);
+        let caller = Caller::Terminal {
+            machine_id: local.local_hello().machine_id,
+        };
+        let query = local.open_saved_hop(&remote_id, RemoteStart::WakeOnly, &caller);
+        let start = local.open_saved_hop(&remote_id, RemoteStart::WakeOrInstall, &caller);
+        tokio::pin!(query, start);
+        assert!(poll_once(&mut query).await.is_pending());
+        assert!(poll_once(&mut start).await.is_pending());
 
-            let (_link, _output) = activate(&local, &remote, Origin::Incoming);
+        let (_link, _output) = activate(&local, &remote, Origin::Incoming);
 
-            let (connecting, installing) = {
-                let state = local.0.state.lock().unwrap();
-                let saved = &state.saved[&remote_id];
-                (saved.connecting, saved.installing)
-            };
-            assert!(connecting, "behind a query: {behind_a_query}");
-            assert_eq!(installing, !behind_a_query);
-            assert!(poll_once(&mut start).await.is_pending());
-            if behind_a_query {
-                assert!(matches!(poll_once(&mut query).await, Poll::Ready(Ok(()))));
-            }
-        }
+        let (connecting, installing) = {
+            let state = local.0.state.lock().unwrap();
+            let saved = &state.saved[&remote_id];
+            (saved.connecting, saved.installing)
+        };
+        assert!(connecting);
+        assert!(!installing);
+        assert!(poll_once(&mut start).await.is_pending());
+        assert!(matches!(poll_once(&mut query).await, Poll::Ready(Ok(()))));
     }
 
     /// NET-4. Delayed consumers must get the name and saved path from the same publication.

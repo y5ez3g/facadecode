@@ -410,19 +410,17 @@ pub(crate) fn check_size(cols: u16, rows: u16) -> Result<(), ErrorBody> {
 }
 
 pub(super) fn start_folder(
-    supplied: Option<String>,
+    folder: String,
     caller_folder: Option<String>,
-    login_folder: Option<String>,
 ) -> Result<String, ErrorBody> {
-    let folder = match (supplied, caller_folder) {
-        (Some(folder), Some(caller)) if !folder.is_empty() && Path::new(&folder).is_relative() => {
+    let folder = match caller_folder {
+        Some(caller) if !folder.is_empty() && Path::new(&folder).is_relative() => {
             Path::new(&caller)
                 .join(folder)
                 .to_string_lossy()
                 .into_owned()
         }
-        (Some(folder), _) => folder,
-        (None, caller) => caller.or(login_folder).unwrap_or_default(),
+        _ => folder,
     };
     if !Path::new(&folder).is_absolute() {
         return Err(ErrorBody::invalid_argument(format!(
@@ -468,24 +466,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_folders_default_only_when_omitted() {
-        let (caller, login) = if cfg!(windows) {
-            (r"C:\caller", r"D:\login")
+    fn a_relative_start_folder_joins_the_callers_folder_or_is_refused() {
+        let caller = if cfg!(windows) {
+            r"C:\caller"
         } else {
-            ("/caller", "/login")
+            "/caller"
         };
-        let from_caller = |folder| start_folder(folder, Some(caller.into()), None);
-        let on_remote = |folder| start_folder(folder, None, Some(login.into()));
-        assert_eq!(from_caller(None).unwrap(), caller);
+        let from_caller = |folder: &str| start_folder(folder.into(), Some(caller.into()));
+        let without_caller = |folder: &str| start_folder(folder.into(), None);
         assert_eq!(
-            Path::new(&from_caller(Some("inside".into())).unwrap()),
+            Path::new(&from_caller("inside").unwrap()),
             Path::new(caller).join("inside")
         );
-        assert_eq!(on_remote(None).unwrap(), login);
-        assert_eq!(on_remote(Some(caller.into())).unwrap(), caller);
-        assert!(on_remote(Some("inside".into())).is_err());
-        assert!(on_remote(Some(String::new())).is_err());
-        assert!(from_caller(Some(String::new())).is_err());
-        assert!(start_folder(None, None, None).is_err());
+        assert_eq!(without_caller(caller).unwrap(), caller);
+        assert!(without_caller("inside").is_err());
+        assert!(without_caller("").is_err());
+        assert!(from_caller("").is_err());
     }
 }
