@@ -38,12 +38,11 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
    evidence for the problem: where and when it was seen, or that it was read from the code. It also states whether a
    person can see the change, and names the DRI and the model.
 7. **REL-7** The owner's approval of the item list is the scope freeze. After it, an item is added only when the owner
-   names it. Record an item the owner decides not to do as Rejected or Deferred, with the decision and its date. No
-   agent proposes that item again for that version.
+   names it. If the owner rejects an item, mark it Rejected and record the decision and its date. No agent
+   proposes that item again for that version.
 8. **REL-8** Before code freeze, the version file records the owner's decision on every known issue listed in the
-   Facade Framework documents: fixed in this version, or kept as it is with the reason, which may be that it is fixed
-   when someone reports it. A known issue is not scheduled for a later version. Writing a problem down as a known
-   issue is not a decision.
+   Facade Framework documents: fix it in this version or leave it unfixed and explain why. Do not schedule it for a
+   later version. Listing a problem as a known issue does not count as a decision.
 9. **REL-9** Each item has exactly one DRI. A Senior Engineer takes items that change core behavior, have an unknown
    root cause or need real-device verification. An Engineer takes clear, small items such as texts, documents, tests
    and understood defects.
@@ -91,7 +90,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 #### Pre-release
 
 18. **REL-18** The Release Manager makes the Pre-release after review ends. Every record in scope, meaning every
-    record of the version except Rejected or Deferred records, must be Verified. Every check of the release pull
+    record for that version except those marked Rejected, must be Verified. Every check of the release pull
     request must pass on the exact head, and the owner must approve the tag. The Release Manager tags
     `framework/<version>` at the release branch head and runs the release workflow's prepare. Prepare checks the tag's commit against GitHub's
     `release/framework-<version>` branch head before the build and again when preparing the candidate. It builds and
@@ -284,8 +283,8 @@ both record the owner's approval to keep the two original commits under FW-505.
 
 Draft release pull requests run these commit checks and can collect CI evidence while records are Implemented.
 When the release pull request is marked Ready for review, the workflow also checks that its branch version
-matches `framework/Cargo.toml` (REL-1) and every record for that version is Verified, except Rejected and
-Deferred records (REL-17). Pull request #131 is the 0.0.4 release pull request under its original branch name
+matches `framework/Cargo.toml` (REL-1) and every record in scope for that version is
+Verified (REL-17). Pull request #131 is the 0.0.4 release pull request under its original branch name
 `feature/210-framework-0.0.4`.
 
 Review enforces the remaining rules marked "check planned" until their checks land.

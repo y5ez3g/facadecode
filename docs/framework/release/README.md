@@ -43,7 +43,7 @@ flowchart LR
 | Scope | Release Manager, TPM, owner | The branch is open | `changes/<version>.md` lists every item with its record, DRI and model, and the owner approves it | REL-6 to REL-9 |
 | Build | DRIs, Release Manager | Scope freeze | Every item is integrated on the release branch with its evidence | REL-10 to REL-14 |
 | Code freeze | Release Manager | Every item is integrated | Only review and acceptance fixes enter from here | REL-15 |
-| Review | Reviewers, DRIs | Code freeze, while the release pull request's checks run | Every blocker is closed and every major finding is closed or deferred by the owner | REL-16, REL-17 |
+| Review | Reviewers, DRIs | Code freeze, while the release pull request's checks run | Every blocker is closed and all major findings are closed except those the owner chose not to fix | REL-16, REL-17 |
 | Additional testing, when requested | DRI | At the stage the owner specifies for this release | Evidence delivered to the TPM for the owner | REL-17, REL-29 |
 | Pre-release | Release Manager | Review has ended, every record in scope is Verified, the release pull request is green on its head and the owner approves the tag | A signed GitHub Pre-release exists for the head | REL-18 to REL-21 |
 | Acceptance | Owner | The Pre-release exists | The owner accepts it, or rejects it and the work returns to Build | REL-22 |

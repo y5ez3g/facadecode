@@ -55,9 +55,10 @@ Write each finding in your working file in this form:
 - **Suggested fix:** <optional, one or two sentences>
 ```
 
-A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner defers it. A minor
-finding is fixed when the cost is low, or recorded in the backlog. A finding nobody has seen happen is recorded and not
-fixed, unless it is a security hole or loses data on the normal path (ENG-1).
+A blocker is fixed before the Pre-release. A major finding is fixed in the release unless the owner decides against
+a fix. A minor finding is fixed when the cost is low. A problem that no one has observed is fixed only if it is a
+security vulnerability or causes data loss in normal use (ENG-1). If a problem is left unfixed and users
+can notice it, describe it as a known limit in the specification.
 
 ## What is a blocker
 

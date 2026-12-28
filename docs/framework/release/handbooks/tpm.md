@@ -70,7 +70,7 @@ continue with placeholder text, but no unapproved text lands on the release bran
 - Show the exact words and record the decision on them, even if the owner has already approved the direction.
 - "It shipped in an earlier version" and "a reviewer accepted it" are not approvals. Anyone who says a text was
   approved must be able to point to the decision.
-- Record a rejection or deferral the same way, with the owner's reason.
+- Record each rejection in the same way, with the owner's reason.
 - When the owner makes or changes a decision, record where it applies. Check the affected rules and handbooks
   at that point. Correct conflicting guidance within your authority or bring it to the owner.
 

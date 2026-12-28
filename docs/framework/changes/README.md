@@ -17,7 +17,6 @@ paths in `.github/`, `ci/`, `docs/` and `extension/`, which are relative to the 
 | --- | --- |
 | `README.md` | This process. |
 | `<version>.md` | The records of one release: the changes it shipped, or the changes that target it. |
-| `backlog.md` | Records with no target release. |
 
 | Release | File | Status |
 | --- | --- | --- |
@@ -29,11 +28,17 @@ paths in `.github/`, `ci/`, `docs/` and `extension/`, which are relative to the 
 | 0.1.0 | [0.1.0.md](0.1.0.md) | In development |
 | 0.1.1 | [0.1.1.md](0.1.1.md) | In development |
 | 0.1.2 | [0.1.2.md](0.1.2.md) | In development |
-| — | [backlog.md](backlog.md) | Work on branches with no target release |
 
-The records for 0.0.1 to 0.0.3, FW-163 to FW-192 and the items left in `backlog.md` were reconstructed from the Git
-history on 2026-12-02. No record existed before the work. None was approved or verified when the work was done.
-Verification lists only tests added with the change. History holds only decisions made since then.
+The records for versions 0.0.1 through 0.0.3 and for FW-163 through FW-192 were reconstructed from Git
+history on 2026-12-02. No records existed before the work began, and none were approved or verified at
+the time. Verification lists only tests added with the change. History lists only later decisions.
+
+Accept or decline each proposal as soon as it is made. Record accepted proposals in the file for the
+version in development. If a proposal is declined and users can notice the problem, describe it as a
+known limit in the specification. Otherwise, take no further action on a declined proposal.
+
+Some IDs do not appear in any release file. They belong to proposals that were declined or to work on
+branches that were never released.
 
 ### 1.1 Adding a release file
 
@@ -63,8 +68,8 @@ change.
 
 | Role | Held by | Responsibilities |
 | --- | --- | --- |
-| Approver | The owner | Approves, rejects or defers records. Performs manual verification. |
-| Editor | The release's Release Manager for `<version>.md`; the TPM for `backlog.md` | The only writer of its file. Writes records, enters the Approver's decisions with their dates and keeps each status current. |
+| Approver | The owner | Approves or rejects records. Performs manual verification. |
+| Editor | The Release Manager | The only writer of `<version>.md`. Writes records, enters the Approver's decisions with their dates and keeps each status current. |
 | Implementer | The item's DRI | Implements an Approved record on a work branch and names it in every commit. |
 
 These roles follow the [release process](../release/roles.md), which defines how to scope, approve, integrate and
@@ -78,8 +83,6 @@ stateDiagram-v2
     [*] --> Proposed
     Proposed --> Approved
     Proposed --> Rejected
-    Proposed --> Deferred
-    Deferred --> Proposed
     Approved --> Implemented
     Implemented --> Verified
     Implemented --> Approved: verification failed
@@ -94,7 +97,8 @@ stateDiagram-v2
 | Verified | Accepted. The branch may merge. | Approver, or CI when Verification names only CI tests | Verification passes on the branch head. |
 | Released | Shipped. | Editor | The release that contains the change is published (REL-24). |
 | Rejected | Will not be done. | Approver | History gives the reason. |
-| Deferred | Not scheduled. The problem stays open and is fixed when someone reports it, with no version named. | Approver | History gives the reason. |
+
+Some records in `0.0.5.md` still show Deferred, a status no longer used for new decisions.
 
 1. Work on a change MUST NOT start before its record is Approved.
 2. A pull request MUST NOT merge before every record it implements is Verified.
@@ -114,7 +118,7 @@ Each change has one index row and one record section in its file.
 
 | Field | Format | Rule |
 | --- | --- | --- |
-| ID | `FW-<n>` | Assigned in order of entry across all files. IDs are never reused and records are never removed. |
+| ID | `FW-<n>` | Assigned in order of entry across all files. IDs are never reused. Once a record appears in a release file, it stays in the register. |
 | Type | A type from 4.3 | Classified by the rule below the type table. |
 | Component | CLI, platform or part of Facade Framework | Where a person sees the change, such as Copilot, macOS, Attach, MCP or Shell. |
 | Title | Imperative sentence, at most 12 words | States the result for the person. Release notes print `**Component:** Title`. |
@@ -133,7 +137,7 @@ Each change has one index row and one record section in its file.
 | Visible | All but reconstructed records | `No`, or `Yes` and what a person sees: every text quoted as the owner approved it, or marked as awaiting approval ([REL-11](../release/process.md#building)). |
 | DRI | Approved and later | The agent that owns the item, and its role ([REL-9](../release/process.md#scope)). |
 | Commits | Implemented and later | Commit hashes and the pull request. |
-| History | All records but reconstructed ones | Dated entries, oldest first, such as `2026-12-03 Approved`. A rejection or deferral gives its reason. |
+| History | All records but reconstructed ones | Dated entries, oldest first, such as `2026-12-03 Approved`. For a rejection, include the owner's reason. |
 
 ### 4.3 Types
 

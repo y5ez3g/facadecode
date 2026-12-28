@@ -76,5 +76,5 @@ assumptions. All agents on an account share its quota. Check the remaining quota
   [Correctness and security](handbooks/reviewer-correctness-security.md),
   [Compatibility](handbooks/reviewer-compatibility.md) and
   [Architecture and quality](handbooks/reviewer-architecture-quality.md).
-- Change register roles: the register's Approver is the owner; its Editor is the Release Manager for `<version>.md`
-  and the TPM for `backlog.md`; its Implementer is the DRI.
+- In the change register, the owner is the Approver, the Release Manager is the Editor and the DRI
+  is the Implementer.
