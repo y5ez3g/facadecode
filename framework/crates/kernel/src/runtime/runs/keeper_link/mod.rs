@@ -40,7 +40,8 @@ pub(crate) enum RecordedExit {
     Repeated,
     /// Retained until it is saved.
     Kept,
-    /// An ended cleanup run was released with this exit.
+    /// An exit report for a run marked for cleanup. The daemon does not save this report, so the
+    /// run can now be released.
     Dropped,
 }
 
@@ -366,6 +367,11 @@ impl KeeperLink {
         self.runs.starts_settled(READY_WAIT).await;
     }
 
+    /// Whether the registry still holds an ended run for agent `id`.
+    pub(crate) fn has_ended(&self, id: &str) -> bool {
+        self.runs.has_ended(id)
+    }
+
     /// Releases an ended run synchronously; a running run remains held.
     pub(crate) fn release(&self, id: &str) -> bool {
         self.runs.release(id)
@@ -391,12 +397,12 @@ impl KeeperLink {
         }
     }
 
-    /// A removed agent's running terminal becomes cleanup; an ended one is released now.
-    pub(crate) fn remove(&self, id: &str) -> bool {
-        self.runs.remove(id)
+    /// Marks the removed agent's run for cleanup so it can be released when it ends.
+    pub(crate) fn remove(&self, id: &str) {
+        self.runs.remove(id);
     }
 
-    /// Waits until the earlier run is ended and releases it, using the caller's deadline.
+    /// Waits for the previous run to end and be released, up to the caller's deadline.
     pub(crate) async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {
         self.runs.ended_run_released(id, deadline).await
     }

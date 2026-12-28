@@ -14,8 +14,8 @@ use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::entries::{Entry, find, read, select};
 use facade_kernel::interface::environment::clean_inherited;
-use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome};
-use facade_kernel::interface::launch::{CommandLine, GivenTools, Run, plan};
+use facade_kernel::interface::hooks::{Hook, HookOutcome};
+use facade_kernel::interface::launch::{CommandLine, GivenTools, Project, Run, plan};
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
 use facade_kernel::interface::session::{LastSession, Resume, resume_args};
@@ -85,12 +85,6 @@ pub const PERSON: LaunchPolicy<'static> = LaunchPolicy {
 pub const YOLO_FOLDER: &str = "/work/app.worktrees/it's \"quoted\"";
 
 pub const RUN_TOKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
-
-/// What the hooks in these tests run, and the home they name.
-pub const HOST: HookHost<'static> = HookHost {
-    facade: "/opt/facade",
-    home: Some("/home/.facade"),
-};
 
 /// What a session-start hook in these tests runs, up to the name of its CLI.
 const HOOK: &str =
@@ -191,6 +185,130 @@ pub fn scratch(test: &str) -> TestFolder {
 pub fn write(file: PathBuf, text: &str) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, text).unwrap();
+}
+
+/// Creates a link at `link` to the folder `target`. On Unix, creates a symbolic link. On Windows,
+/// creates a directory junction so the test can run without the privilege to create symbolic links.
+pub fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Use backslashes because `mklink` treats a forward slash as the start of an option.
+        let [link, target] = [link, target].map(|path| path.components().collect::<PathBuf>());
+        // Pass the paths through environment variables because `cmd.exe` treats an unquoted `&` in
+        // a path as a command separator.
+        let made = std::process::Command::new("cmd.exe")
+            .envs([("LINK", link), ("TARGET", target)])
+            .args(["/d", "/v:off", "/c"])
+            .raw_arg(r#"mklink /j "%LINK%" "%TARGET%""#)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+/// Builds a `Project` for `folder` with the Facade home and program paths used in these tests.
+pub fn project(folder: &Path) -> Project<'_> {
+    Project {
+        folder,
+        home: "/home/.facade",
+        facade: "/opt/facade",
+        facade_mcp: "/opt/facade-mcp",
+    }
+}
+
+/// Returns the contents of the files that the driver for `cli` adds to an empty project. Any hooks
+/// in those files invoke `facade`.
+pub fn shared_texts(cli: &str, facade: &str) -> Vec<String> {
+    let folder = scratch(&format!("shared-{cli}"));
+    let project = Project {
+        facade,
+        ..project(&folder)
+    };
+    built_in(cli).on_start(&project, true).unwrap();
+    contents(&folder).into_values().flatten().collect()
+}
+
+/// Returns every path under `folder`, with the text of each file and `None` for each folder.
+pub fn contents(folder: &Path) -> BTreeMap<PathBuf, Option<String>> {
+    let (mut folders, mut found) = (vec![folder.to_path_buf()], BTreeMap::new());
+    while let Some(folder) = folders.pop() {
+        for path in recorded::files(&folder) {
+            let is_file = path.is_file();
+            let text = is_file.then(|| std::fs::read_to_string(&path).unwrap());
+            if text.is_none() {
+                folders.push(path.clone());
+            }
+            found.insert(path, text);
+        }
+    }
+    found
+}
+
+/// SEC-21, SEC-43. Runs the command in the server entry that the driver for `cli` writes to the
+/// project file `file`. The JSON Pointer `entry` locates that entry. A stand-in for the relay
+/// prints its arguments and environment. The command must start the stand-in only if the run
+/// credential has the expected format. It must pass the credential as an argument and keep it out
+/// of the stand-in's environment. The entry's arguments must contain no `${…}` references that the
+/// CLI might expand.
+#[cfg(unix)]
+pub fn starts_only_a_run_s_relay(cli: &str, file: &str, entry: &str) {
+    let root = scratch(&format!("relay-{cli}"));
+    let (folder, relay) = (root.join("project"), root.join("relay"));
+    std::fs::create_dir_all(&folder).unwrap();
+    // A separate process writes the script. If this process wrote it, a child process started by
+    // another test could inherit the file descriptor and keep the script open for writing. That
+    // would prevent the script from running.
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$0" > "$1" && chmod 700 "$1""#])
+        .arg("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexec /usr/bin/env\n")
+        .arg(&relay)
+        .status();
+    assert!(written.unwrap().success());
+    let project = Project {
+        facade_mcp: relay.to_str().unwrap(),
+        ..project(&folder)
+    };
+    built_in(cli).on_start(&project, true).unwrap();
+    let text = std::fs::read_to_string(folder.join(file)).unwrap();
+    let config: Value = match file.ends_with(".toml") {
+        true => toml::from_str(&text).unwrap(),
+        false => serde_json::from_str(&text).unwrap(),
+    };
+    let server = config.pointer(entry).unwrap();
+    let args = server["args"].as_array().unwrap().iter();
+    let args: Vec<_> = args.map(|arg| arg.as_str().unwrap()).collect();
+    assert!(args.iter().all(|arg| !arg.contains("${")), "{args:?}");
+    let start = |credential: Option<&str>| {
+        let mut command = std::process::Command::new(server["command"].as_str().unwrap());
+        // Clear the environment so the shell does not inherit a variable named `token`. Since
+        // 0.1.0, the command has stored the run credential in a shell variable of that name. If the
+        // shell inherited `token`, it would export the new value to the relay.
+        command.args(&args).env_clear();
+        if let Some(credential) = credential {
+            command.env("FACADE_RUN_TOKEN", credential);
+        }
+        let output = command.output().unwrap();
+        let printed = String::from_utf8(output.stdout).unwrap();
+        output.status.success().then_some(printed)
+    };
+    let printed = start(Some(RUN_TOKEN)).expect("a run's credential starts the relay");
+    let environment = printed.strip_prefix(&format!("--run-credential\n{RUN_TOKEN}\n"));
+    let environment = environment.expect("the relay gets the credential as an argument");
+    assert!(!environment.contains(RUN_TOKEN), "{environment}");
+    for credential in [
+        None,
+        Some(""),
+        Some("${FACADE_RUN_TOKEN}"),
+        Some("abc"),
+        Some(&RUN_TOKEN[1..]),
+        Some(&format!("{RUN_TOKEN}3")),
+        Some(&"ABCDEF0123456789".repeat(4)),
+    ] {
+        assert_eq!(start(credential), None, "{credential:?}");
+    }
 }
 
 /// Starts `cli` with Facade Framework's server, in an environment holding `environment`.
@@ -1056,16 +1174,9 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     let launch = plan(&run, || true).unwrap();
     let mut texts = launch.command;
     texts.extend(launch.files.into_iter().map(|(_, text)| text));
-    if let Some(entry) = launch.entries.session {
-        texts.extend(entry.add(&project.join(&entry.file), None).unwrap());
-    }
     // On Windows a command can be an encoded PowerShell script, which quotes each word.
     let scripts: Vec<String> = (texts.iter())
-        .flat_map(|text| text.split("-EncodedCommand ").skip(1))
-        .filter_map(|rest| {
-            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !"+/=".contains(c));
-            powershell_script(&rest[..end.unwrap_or(rest.len())])
-        })
+        .flat_map(|text| encoded_scripts(text))
         .map(|script| script.replace('\'', ""))
         .collect();
     texts.extend(scripts);
@@ -1091,6 +1202,18 @@ pub fn launcher_text(server: &serde_json::Value) -> String {
     encoded
         .and_then(|text| powershell_script(text))
         .unwrap_or_else(|| args.join(" "))
+}
+
+/// Returns the PowerShell scripts decoded from the `-EncodedCommand` arguments in `text`.
+pub fn encoded_scripts(text: &str) -> Vec<String> {
+    let mut words = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && !"+/=-".contains(c))
+        .filter(|word| !word.is_empty());
+    let mut scripts = Vec::new();
+    while words.any(|word| word == "-EncodedCommand") {
+        scripts.extend(words.next().and_then(powershell_script));
+    }
+    scripts
 }
 
 /// The script in `encoded`, the word after PowerShell's `-EncodedCommand`; none where it is not

@@ -1014,115 +1014,79 @@ fn devin_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&DEVIN);
 }
 
-/// START-39, STORE-16, DAPI-8. Keep the original and give the local Shell a copy it can restore.
+/// START-39, STORE-16. If cleanup cannot remove the server entry when the last run ends, the daemon
+/// logs the failure and retries at the next startup. After the retry, the file matches the original
+/// byte for byte.
 #[test]
-fn project_configuration_is_kept_until_startup_can_restore_it() {
+fn store_16_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts() {
     let stand = Stand::new(&DEVIN, "restore-config");
     let config = stand.place.project.join(".devin/mcp_config.local.json");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let original = b"{ \"mcpServers\": {} }\n";
     std::fs::write(&config, original).unwrap();
     stand.start(None, None, (80, 24));
-    let managed = std::fs::read(&config).unwrap();
-    assert_ne!(managed, original);
-    let backups = files_in(&stand.home.path.join("framework/project-entries"));
-    let [backup] = backups.as_slice() else {
-        panic!("expected one backup, found {backups:?}");
-    };
-    let saved = std::fs::read(backup).unwrap();
-    let record: Value = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(
-        facade_base::base64::decode(record["original"].as_str().unwrap()).unwrap(),
-        original
-    );
+    assert_ne!(std::fs::read(&config).unwrap(), original);
 
-    #[cfg(windows)]
-    let lock = {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-        // Allow reading the configuration but prevent replacing it while it is open.
-        std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(&config)
-            .unwrap()
-    };
-    #[cfg(unix)]
-    let blocked = {
-        let directory = config.with_extension("json.facade-tmp");
-        std::fs::create_dir(&directory).unwrap();
-        directory
-    };
-
+    // Put a folder in place of the file so the driver cannot read it.
+    let aside = config.with_extension("aside");
+    std::fs::rename(&config, &aside).unwrap();
+    std::fs::create_dir(&config).unwrap();
     stand.facade(&["stop", "ada"], &[]);
+    let warning = format!(
+        "could not read {} to take the facade server out of it: ",
+        config.display()
+    );
     assert!(
-        wait_until(LOADED_TIMEOUT, || stand.home.daemon_log().lines().any(
-            |line| { line.contains(" warn: ") && line.contains(&*config.to_string_lossy()) }
-        )),
-        "the daemon did not report the failed restore"
+        wait_until(LOADED_TIMEOUT, || stand
+            .home
+            .daemon_log()
+            .contains(&warning)),
+        "the daemon did not report it"
     );
-    assert_eq!(
-        std::fs::read(backup).expect("the original must survive"),
-        saved
-    );
-    assert_eq!(std::fs::read(&config).unwrap(), managed);
+    std::fs::remove_dir(&config).unwrap();
+    std::fs::rename(&aside, &config).unwrap();
 
-    let previous = stand.home.daemon().unwrap();
     stand.home.kill_home_processes();
-    let retried = stand.run(&["list", "--local"], &[]);
-    assert!(retried.status.success(), "{}", stderr(&retried));
-    let restarted = stand.home.daemon().unwrap();
-    assert_ne!(restarted, previous);
-    let copy = backup.with_extension("original");
-    let prefix = "Could not restore the project configuration at ";
-    let instruction = ". Please copy it back to restore the configuration.";
-    let diagnostics = stderr(&retried);
-    let (warning, (failure, reported_copy)) = diagnostics
-        .lines()
-        .find_map(|line| {
-            let body = line.strip_prefix(prefix)?.strip_suffix(instruction)?;
-            Some((line, body.split_once(". The original is saved at ")?))
-        })
-        .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
-    let (reported_config, reason) = failure.split_once(": ").unwrap();
-    // Path equality accepts both directory separators on Windows.
-    assert_eq!(Path::new(reported_config), config.as_path());
-    assert_eq!(Path::new(reported_copy), copy.as_path());
-    assert!(!reason.is_empty());
-    assert!(!stdout(&retried).contains(prefix));
-    assert!(!stand.home.daemon_log().contains(instruction));
-    let status = stand.run(&["status"], &[]);
-    assert!(status.status.success(), "{}", stderr(&status));
-    assert!(stderr(&status).lines().any(|line| line == warning));
-    let mut editor = DaemonTestClient::open(&stand.home);
-    let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
-    assert_eq!(hello["result"]["api_version"], 1);
-    assert!(hello["result"].get("project_restore_warnings").is_none());
-    drop(editor);
-    assert_eq!(std::fs::read(backup).unwrap(), saved);
-    assert_eq!(std::fs::read(&copy).unwrap(), original);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077,
-            0
-        );
+    stand.facade(&["list", "--local"], &[]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || std::fs::read(&config).unwrap()
+            == original),
+        "{}",
+        std::fs::read_to_string(&config).unwrap()
+    );
+}
+
+/// STORE-15, STORE-16, START-67. Start with a project and a Facade home as 0.1.1 left them,
+/// including a server entry with no home path, a record of the write and a copy of the original
+/// file. The next daemon removes the entry and the record but keeps the person's settings and the
+/// backup.
+#[test]
+fn store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project() {
+    let stand = Stand::new(&DEVIN, "left-by-0-1-1");
+    let config = stand.place.project.join(".devin/mcp_config.local.json");
+    stand.start(None, None, (80, 24));
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&config).unwrap()).unwrap();
+    let mut left = read();
+    let server = left["mcpServers"]["facade"].as_object_mut().unwrap();
+    server.remove("env").unwrap();
+    left["note"] = json!("mine");
+    stand.home.kill_home_processes();
+    std::fs::write(&config, format!("{left:#}\n")).unwrap();
+    let records = stand.home.path.join("framework/project-entries");
+    std::fs::create_dir(&records).unwrap();
+    let [record, copy] = ["1f.json", "1f.original"].map(|name| records.join(name));
+    for file in [&record, &copy] {
+        std::fs::write(file, "{}").unwrap();
     }
-    assert_eq!(std::fs::read(&config).unwrap(), managed);
 
-    #[cfg(windows)]
-    drop(lock);
-    #[cfg(unix)]
-    std::fs::remove_dir(blocked).unwrap();
-    stand.home.kill_home_processes();
-    let restored = stand.run(&["list", "--local"], &[]);
-    assert!(restored.status.success(), "{}", stderr(&restored));
-    assert!(!stderr(&restored).contains(prefix));
-    assert_ne!(stand.home.daemon().unwrap(), restarted);
-    assert_eq!(std::fs::read(config).unwrap(), original);
-    assert!(!backup.exists());
-    assert!(!copy.exists());
+    stand.facade(&["list", "--local"], &[]);
+    let cleaned = json!({ "mcpServers": {}, "note": "mine" });
+    assert!(
+        wait_until(LOADED_TIMEOUT, || read() == cleaned),
+        "{}",
+        read()
+    );
+    assert_eq!(files_in(&records), [copy]);
 }
 
 /// START-42, START-46. Devin requests the tool list only when a turn needs it. While the test
@@ -1231,8 +1195,8 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
 }
 
 /// START-39, SEC-42, STORE-16. Grok Build saves its settings before the CLI, daemon and keeper all
-/// stop, as in a computer restart. The next daemon takes out only Facade's table and deletes the
-/// hook file and write records.
+/// stop, as they would during a system restart. The next daemon removes only Facade Framework's
+/// server table from the settings file and deletes the shared hook file.
 #[test]
 fn store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
     let stand = Stand::new(&GROK, "saved-config");
@@ -1254,12 +1218,13 @@ fn store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
 
     stand.home.kill_home_processes();
     stand.facade(&["list", "--local"], &[]);
+    // Wait for the hook file to disappear. The driver removes it after the server table.
+    assert!(wait_until(LOADED_TIMEOUT, || !folder
+        .join("hooks")
+        .exists()));
     let settings = "[cli]\nchannel = \"unified\"\n[ui]\npermission_mode = \"ask\"\n";
     assert_eq!(read(), settings.parse().unwrap());
     assert_eq!(files_in(&folder), std::slice::from_ref(&config));
-    assert!(!folder.join("hooks").exists());
-    let records = stand.home.path.join("framework/project-entries");
-    assert_eq!(files_in(&records), Vec::<PathBuf>::new());
 }
 
 /// The trust question waits for the person's permission and takes `y`; Grok Build queues early

@@ -91,15 +91,7 @@ fn shell_connection(deadline: Option<Instant>) -> anyhow::Result<DaemonClient> {
     if let Some(why) = DESKTOP_FAILURE.get() {
         eprintln!("{}", errors::desktop_start_failed(why));
     }
-    let client = client.map_err(unreachable)?;
-    report_project_restore_warnings(&client);
-    Ok(client)
-}
-
-pub(super) fn report_project_restore_warnings(client: &DaemonClient) {
-    for warning in &client.hello_result.project_restore_warnings {
-        eprintln!("{warning}");
-    }
+    client.map_err(unreachable)
 }
 
 fn first_connection(deadline: Option<Instant>) -> Result<DaemonClient, ConnectFailure> {

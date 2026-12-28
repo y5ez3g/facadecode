@@ -216,10 +216,6 @@ fn cli_options() -> HashSet<String> {
             &serde_json::to_value(&profile.session).unwrap(),
             &mut options,
         );
-        add(
-            &serde_json::to_value(&profile.tools.entry_args).unwrap(),
-            &mut options,
-        );
     }
     options
 }
@@ -398,10 +394,6 @@ const SHARED: &[(&str, &str)] = &[
     (
         "session.new",
         "a start picks the session and names it to the CLI",
-    ),
-    (
-        "tools.entry_args",
-        "a run whose project entry cannot be added starts without them",
     ),
     (
         "tools.deferred_tool_list",

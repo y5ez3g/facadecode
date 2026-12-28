@@ -726,14 +726,6 @@
           "type": "boolean",
           "description": "Whether the CLI starts the relay at launch and defers requesting the tool list until the\nmodel first needs a Facade Framework tool. If so, Facade Framework treats the tools as\navailable as soon as the relay answers `initialize` (START-46).",
           "default": false
-        },
-        "entry_args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The arguments that select the shared project entry. A run whose entry cannot be added\nstarts without them.",
-          "default": []
         }
       },
       "description": "How the CLI receives Facade Framework's tools and managed instructions."

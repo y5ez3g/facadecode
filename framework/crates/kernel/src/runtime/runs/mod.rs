@@ -1,18 +1,19 @@
-//! The runs: each CLI run Facade Framework starts, from its start or resume until it ends and is let
-//! go.
+//! Manages each CLI run from start or resume until the run ends and the kernel releases it.
 //!
-//! Two parts do the work, and this file joins them:
+//! This module coordinates two parts:
 //!
-//! - the keeper link talks to the keeper, which parents the CLIs; it keeps every run's terminal
-//!   and its first exit until that exit is saved;
-//! - the preparation decides which session a resume continues, composes a run's command line and
-//!   environment, writes its run folder and project entries, and reads the session the CLI reports.
+//! - `keeper_link` communicates with the keeper, the parent process of the CLIs. It retains each
+//!   run's terminal and first exit report until the exit is saved.
+//! - `preparation` chooses the session to resume, builds the command line and environment and
+//!   writes the files in the run folder. It notifies the driver when a run starts or ends in a
+//!   project and reads the session the CLI reports.
 //!
-//! What the keeper reports comes through the channel that [`Runs::new`] gives; a run's exit then
-//! goes to the [`ExitSink`] it was started with.
+//! Keeper reports arrive through the channel returned by [`Runs::new`]. Each exit goes to the
+//! [`ExitSink`] supplied when the run started.
 //!
-//! Locks: the run registry's before the pending starts' (both in the keeper link). Every other lock
-//! here is a leaf, and this file never holds one while it calls either part.
+//! In `keeper_link`, acquire the run registry lock before the lock for pending starts. In
+//! `preparation`, acquire the CLI's project file lock before locking the map of running agents. All
+//! other locks here are leaf locks. This module holds no locks when it calls either submodule.
 
 mod keeper_link;
 mod preparation;
@@ -33,8 +34,9 @@ use facade_base::model::agent::LaunchCommand;
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
+use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
-use facade_kernel::interface::tools::{ProjectEntry, Withdrawal};
+use facade_kernel::interface::Cli;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
@@ -107,13 +109,13 @@ pub(crate) struct PreparedRun {
     /// The CLI reports its session to its run folder.
     pub(crate) captures: bool,
     pub(crate) tools: ToolsGiven,
+    /// Whether the launch plan uses a shared project entry for tools. The driver may still need to
+    /// add the entry.
+    shares_tools: bool,
+    /// Warnings for the daemon log. The kernel logs them once the launch plan is final.
+    warnings: Vec<String>,
     /// The run's folder and what goes in it.
     files: RunFiles,
-    /// The `facade` server the runs in the run's folder share in a project MCP file.
-    project_entry: Option<ProjectEntry>,
-    /// What the run loses where that entry cannot be added.
-    withdrawal: Withdrawal,
-    session_entry: Option<ProjectEntry>,
     credential_digest: Option<[u8; 32]>,
 }
 
@@ -127,10 +129,9 @@ impl PreparedRun {
             env: BTreeMap::new(),
             captures: false,
             tools,
+            shares_tools: false,
+            warnings: Vec::new(),
             files: RunFiles::default(),
-            project_entry: None,
-            withdrawal: Withdrawal::default(),
-            session_entry: None,
             credential_digest: None,
         }
     }
@@ -322,39 +323,21 @@ impl Runs {
         self.preparation.prepare(id, request)
     }
 
-    /// Writes the files of a composed run of agent `id`: its folder, in place of an earlier run's,
-    /// then its entries in the project's files. A run whose tools entry cannot be added goes
-    /// without the tools. Blocking.
+    /// Writes the files prepared from `request` for the new run of agent `id`. Updates shared
+    /// project entries first, then replaces the previous run folder, if any. If the driver cannot
+    /// add the entry that provides the tools, the run starts without them. This call blocks.
     pub(crate) fn write_files(
         &self,
         id: &str,
+        request: &RunRequest<'_>,
         prepared: &mut PreparedRun,
     ) -> Result<(), ErrorBody> {
+        // On resume, releasing the previous run has already removed any entries that no other run
+        // of that CLI used.
+        self.preparation
+            .share_project_files(id, request, prepared)?;
         // Hooks and servers of earlier runs must not reach the new run's files.
         self.preparation.replace_folders(id, prepared)?;
-        let cwd = Path::new(&prepared.launch.folder);
-        if let Some(entry) = &prepared.project_entry {
-            // On a resume, the previous run's release has already taken the entry out where no
-            // other run used it; this run's hold puts it back.
-            if !self.preparation.hold_entry(id, cwd, entry) {
-                prepared.tools = ToolsGiven::NotGiven;
-                prepared.credential_digest = None;
-                // SEC-42: an entry we refused must not receive a run credential.
-                // START-36: the file may have changed after composition. Without the entry, a CLI
-                // that takes its profile from it starts without selecting the profile or reporting
-                // its session.
-                let (args, env) = (&mut prepared.launch.args, &mut prepared.env);
-                if prepared.withdrawal.apply(args, env) {
-                    prepared.captures = false;
-                    prepared.launch_command =
-                        preparation::shown_command(&prepared.launch, &prepared.env, None);
-                }
-            }
-        }
-        if let Some(entry) = &prepared.session_entry {
-            // LIFE-48: a hook conflict never removes the independent MCP entry or launch ID.
-            self.preparation.hold_entry(id, cwd, entry);
-        }
         facade_base::perf_mark!("c4.run.ready", id);
         Ok(())
     }
@@ -466,32 +449,32 @@ impl Runs {
                 "warn",
                 &format!("an exit was reported for unknown agent {id}"),
             ),
-            RecordedExit::Dropped => self.preparation.release_project_files(id),
+            RecordedExit::Dropped => {
+                self.release(id);
+            }
             RecordedExit::Repeated | RecordedExit::Kept => {}
         }
     }
 
-    /// Waits until agent `id`'s ended run is let go of. Returns false where it is not by `deadline`.
+    /// Waits for the kernel to release the previous run of agent `id`, including its claim on the
+    /// project files. Returns `false` if the run is still held at `deadline`.
     pub(crate) async fn ended_run_released(
         &self,
         id: &str,
         deadline: tokio::time::Instant,
     ) -> bool {
-        let released = self.link.ended_run_released(id, deadline).await;
-        if released {
-            self.preparation.release_project_files(id);
-        }
-        released
+        self.link.ended_run_released(id, deadline).await
     }
 
-    /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of the
-    /// files in its project where it was the last run to use them. Reports whether it released a run.
+    /// Releases the run of agent `id` once its exit has been saved and its output drained. Releases
+    /// the run's claim on the project files first so the next run can use them as soon as it
+    /// starts. Returns `true` if a run was released.
     pub(crate) fn release(&self, id: &str) -> bool {
-        if !self.link.release(id) {
+        if !self.link.has_ended(id) {
             return false;
         }
-        self.preparation.release_project_files(id);
-        true
+        blocking_in_place(|| self.preparation.release_project_files(id));
+        self.link.release(id)
     }
 
     /// Stops a run whose agent could not be listed or saved; it goes with its exit.
@@ -501,9 +484,8 @@ impl Runs {
 
     /// Agent `id` was removed: its run is let go of now if it ended, else when it ends.
     pub(crate) fn remove(&self, id: &str) {
-        if self.link.remove(id) {
-            self.preparation.release_project_files(id);
-        }
+        self.link.remove(id);
+        self.release(id);
     }
 
     /// Returns the session ID that the CLI reports for agent `id`, or `None` if the report
@@ -627,14 +609,10 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: retires what an earlier version placed, and puts back the project entry
-    /// file, in each folder no run uses any more.
-    pub(crate) fn release_unused_project_files(&self) {
-        self.preparation.release_unused_project_files();
-    }
-
-    pub(crate) fn project_restore_warnings(&self) -> Vec<String> {
-        self.preparation.project_restore_warnings()
+    /// Removes unused files installed by earlier versions and shared entries that no recovered run
+    /// of the same CLI uses in the projects listed in `known`. This call blocks.
+    pub(crate) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
+        self.preparation.release_unused_project_files(known);
     }
 }
 

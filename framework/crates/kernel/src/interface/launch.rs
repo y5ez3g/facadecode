@@ -17,10 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::interface::arguments::{ArgsGrammar, Choices, Found, chooses_session};
 use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
-use crate::interface::mcp::Relay;
+use crate::interface::mcp::{RUN_TOKEN, Relay};
 use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::session;
-use crate::interface::tools::ProjectEntries;
 use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// Where a hook reads the instructions for its run.
@@ -110,12 +109,45 @@ pub trait Launch {
     /// run of this CLI.
     fn leave_run(&self, _env: &mut Env, _runs: &Path) {}
 
+    /// Adds shared entries to the project's files just before a run starts. `prepare` only builds
+    /// the launch plan. `shared_tools` is `true` when the plan calls for a shared entry to provide
+    /// Facade Framework's tools ([`GivenTools::Shared`]). Returns warnings for the launch notes. If
+    /// `on_start` returns `Err` while `shared_tools` is `true`, the kernel records the reason,
+    /// rebuilds the plan without the tools and calls `on_start` again with `shared_tools` set to
+    /// `false`. If that call also returns `Err`, the run still starts and the launch notes explain
+    /// what failed.
+    fn on_start(&self, _project: &Project<'_>, _shared_tools: bool) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    /// Handles cleanup after a run ends or fails to start. `other_runs` is the number of other runs
+    /// of this CLI still in the project folder. At startup, the daemon also calls `on_end` once for
+    /// each project folder it can resolve from its records for this CLI. Repeated calls must be
+    /// safe. `Err` explains what the driver could not undo.
+    fn on_end(&self, _project: &Project<'_>, _other_runs: usize) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Removes what an ended run of this CLI left outside its folder `run`, whose files say what
     /// that is. Every driver is asked about every run, and most have nothing to remove. The folder's
     /// own files are the caller's to delete once this is done.
     fn end_run(&self, _run: &Path) -> Result<(), String> {
         Ok(())
     }
+}
+
+/// The project folder and the paths a driver needs to write shared entries there. Nothing here
+/// identifies an individual run. The driver writes entries directly to project files, and its
+/// warnings go unchanged into launch notes and logs.
+pub struct Project<'a> {
+    /// The real path of the project folder.
+    pub folder: &'a Path,
+    /// The path to the Facade home.
+    pub home: &'a str,
+    /// The path to `facade` in this home.
+    pub facade: &'a str,
+    /// The path to `facade-mcp` in this home.
+    pub facade_mcp: &'a str,
 }
 
 /// The setting an option controls or the reason a managed run cannot use the option.
@@ -320,18 +352,15 @@ pub struct LaunchPlan {
     pub env: RunVariables,
     /// The relative path and contents of each file in the run's folder.
     pub files: Vec<(String, String)>,
-    /// The entries shared by runs in the same project. They contain no run identity. For the same
-    /// programs, these entries must match those that
-    /// [`Tools::recover`](crate::interface::tools::Tools::recover) reconstructs after a restart.
-    pub entries: ProjectEntries,
-    /// Whether the plan has the CLI report its session to the run's session file. A driver sets it
-    /// only once the arguments, files, variables or entry that do so are in the plan.
+    /// Whether the CLI reports its session to the run's session file. The driver sets this flag
+    /// only after adding the required arguments, files or variables to the plan or when a shared
+    /// project hook reports the session.
     pub captures: bool,
     /// The session ID known before launch, either chosen by Facade Framework for a new session or
     /// supplied in the launch arguments. `None` means the CLI reports the ID.
     pub session: Option<String>,
     /// How the CLI gets Facade Framework's tools or why it runs without them.
-    /// [`give_tools`](Self::give_tools) sets this field.
+    /// [`give_tools`](Self::give_tools) and [`share_tools`](Self::share_tools) set this field.
     pub tools: GivenTools,
     /// Warnings to include in this run's launch notes.
     pub warnings: Vec<String>,
@@ -355,6 +384,16 @@ impl LaunchPlan {
             Err(why) => GivenTools::NotGiven(why.clone()),
         };
         built.ok()
+    }
+
+    /// Configures the run to use the shared project entry for Facade Framework's tools. The CLI
+    /// passes the run credential to the relay through its environment. The entry contains no
+    /// credential.
+    pub fn share_tools(&mut self, relay: &Relay<'_>) {
+        self.tools = GivenTools::Shared;
+        self.env
+            .own
+            .insert(RUN_TOKEN.into(), relay.credential.into());
     }
 
     /// Adds a warning to the run's launch notes and the daemon log.
@@ -413,6 +452,9 @@ pub enum GivenTools {
     NotInjected,
     /// Given: the CLI starts the server.
     Injected,
+    /// Tools provided through a project entry shared by runs of the same CLI
+    /// ([`Launch::on_start`]).
+    Shared,
     /// The driver gives them, but this run cannot have them, for this reason.
     NotGiven(String),
 }
@@ -420,7 +462,7 @@ pub enum GivenTools {
 impl GivenTools {
     /// Whether the CLI starts the server.
     pub fn given(&self) -> bool {
-        *self == Self::Injected
+        matches!(self, Self::Injected | Self::Shared)
     }
 }
 
@@ -433,8 +475,6 @@ pub struct CommandLine {
     pub env: RunVariables,
     /// The files of the run's folder: each one's path there, and its text.
     pub files: Vec<(String, String)>,
-    /// The entries shared by runs in the same project.
-    pub entries: ProjectEntries,
     /// Whether the CLI reports its session to the run's session file, or starts in `new_session`.
     pub captures: bool,
     /// The initial session ID, if known at launch ([`LaunchPlan::session`]). The run's session file
@@ -469,15 +509,23 @@ pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, 
         Ok(launch) if !launch.tools.given() => None,
         _ => run.relay,
     };
-    let Some(relay) = relay.filter(|_| !installed()) else {
-        return launch;
-    };
+    match relay.filter(|_| !installed()) {
+        Some(relay) => {
+            plan_without_tools(run, format!("there is no facade-mcp at {}", relay.program))
+        }
+        None => launch,
+    }
+}
+
+/// Builds the command line for `run` without Facade Framework's tools. Records `why` as the reason
+/// the tools are unavailable.
+pub fn plan_without_tools(run: &Run, why: String) -> Result<CommandLine, ErrorBody> {
     let without_tools = Run {
         relay: None,
         ..*run
     };
     Ok(CommandLine {
-        tools: GivenTools::NotGiven(format!("there is no facade-mcp at {}", relay.program)),
+        tools: GivenTools::NotGiven(why),
         ..compose(&without_tools)?
     })
 }
@@ -486,6 +534,20 @@ impl Cli {
     /// See [`Launch::leave_run`].
     pub fn leave_run(&self, env: &mut Env, runs: &Path) {
         self.driver().leave_run(env, runs);
+    }
+
+    /// Calls [`Launch::on_start`] on the CLI's driver. This call blocks.
+    pub fn on_start(
+        &self,
+        project: &Project<'_>,
+        shared_tools: bool,
+    ) -> Result<Vec<String>, String> {
+        self.driver().on_start(project, shared_tools)
+    }
+
+    /// Calls [`Launch::on_end`] on the CLI's driver. This call blocks.
+    pub fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
+        self.driver().on_end(project, other_runs)
     }
 }
 
@@ -556,7 +618,6 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
         command: plan.command(&run),
         env: plan.env,
         files: plan.files,
-        entries: plan.entries,
         captures: plan.captures || plan.session.is_some(),
         new_session: plan.session,
         tools: plan.tools,

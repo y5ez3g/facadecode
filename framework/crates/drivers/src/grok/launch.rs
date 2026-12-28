@@ -15,14 +15,12 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::Profile;
 use facade_kernel::interface::history::uuid;
-use facade_kernel::interface::hooks::HookHost;
-use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
-use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};
-use facade_kernel::interface::tools::check_entry;
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run, Setting};
+use facade_kernel::interface::mcp::SERVER;
 use serde_json::Value;
 
 use super::Driver;
-use super::tools::{project_entry, session_entry};
+use super::tools::{add_hook, add_server, take_out};
 
 /// Grok Build's approval options with YOLO off. Grok Build asks for approval as usual except for
 /// Facade Framework's own tools.
@@ -38,20 +36,11 @@ impl Launch for Driver {
         if !run.yolo {
             plan.args.tools.extend(APPROVALS.map(String::from));
         }
-        let tools = plan.give_tools(run, |relay| {
-            Ok((
-                relay,
-                check_entry(project_entry(relay.program, relay.home), run.cwd)?,
-            ))
-        });
-        if let Some((relay, entry)) = tools {
+        if let Some(relay) = plan.give_tools(run, Ok) {
             plan.args
                 .tools
                 .extend(["--rules".into(), relay.instructions.into()]);
-            // The shared entry's launcher takes the credential from Grok Build's environment.
-            plan.env
-                .own
-                .insert(RUN_TOKEN.into(), relay.credential.into());
+            plan.share_tools(&relay);
             // Grok Build would import the person's own `facade` server beside the run's.
             let off = imports_off(run.profile(), run.cwd, run.env);
             for (switch, value) in &off {
@@ -61,14 +50,9 @@ impl Launch for Driver {
                 }
             }
             plan.env.settings = off;
-            plan.entries.tools = Some(entry);
         }
         if run.session_file.is_some() {
-            let host = HookHost {
-                facade: run.facade,
-                home: Some(run.home),
-            };
-            plan.entries.session = Some(session_entry(run.profile(), host));
+            // The project's shared hook reports the session.
             plan.captures = true;
             // The kernel does not pick a session ID if the launch arguments already select a
             // session.
@@ -83,6 +67,24 @@ impl Launch for Driver {
             plan.args.late = vec!["--no-auto-update".into()];
         }
         Ok(())
+    }
+
+    /// Adds the shared session hook even when the run has no Facade Framework tools (LIFE-48).
+    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+        if shared_tools {
+            add_server(project)?;
+        }
+        let untracked = add_hook(project).err().map(|why| {
+            format!("Facade Framework will not track CLI session changes for this run: {why}")
+        });
+        Ok(untracked.into_iter().collect())
+    }
+
+    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
+        if other_runs > 0 {
+            return Ok(());
+        }
+        take_out(project)
     }
 
     fn setting(&self, option: &str, value: Option<&str>) -> Option<Setting> {
@@ -204,86 +206,23 @@ mod tests {
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::launch::GivenTools;
-    use facade_kernel::interface::mcp::Relay;
     use serde_json::json;
 
-    use super::super::tools::PROJECT_ENTRY_FILE;
     use super::*;
     use crate::test_support::{
-        LaunchPolicy, PERSON, YOLO_FOLDER, built_in as rule, entry, home_environment,
-        hooks_name_the_registered_cli, refused, report, resume, start, test_server,
+        LaunchPolicy, PERSON, RUN_TOKEN, YOLO_FOLDER, after, built_in as rule, entry,
+        home_environment, launch, refused, report, resume, start, test_server,
     };
 
-    /// A run shares the project entry, whose table passes the run's credential and Facade home
-    /// through, and carries the credential in Grok Build's environment; a `facade` table of the
-    /// person's own in the project's file leaves the run without tools.
+    /// SEC-21, START-39. The shared server entry identifies no individual run. Grok Build passes
+    /// each run's credential through its environment.
     #[test]
-    fn a_run_shares_the_project_entry_unless_the_person_has_a_facade_table() {
-        let folder = TestFolder::new("rules-grok-entry");
-        let cwd = folder.join("project");
-        let run = folder.join("run");
-        std::fs::create_dir_all(cwd.join(".grok")).unwrap();
-        let relay = Relay {
-            program: "/opt/facade/bin/facade-mcp",
-            credential: "run-token",
-            agent: "a1",
-            home: "/home/.facade",
-            instructions: "Facade's instructions",
-        };
-        let run = Run {
-            cli: crate::catalog().get("grok").unwrap().unwrap(),
-            program: &["grok".into()],
-            words: &[],
-            resume: None,
-            unattended: false,
-            yolo: false,
-            cwd: &cwd,
-            folder: &run,
-            env: &BTreeMap::new(),
-            facade: "/opt/facade/bin/facade",
-            home: "/home/.facade",
-            session_file: None,
-            relay: Some(relay),
-        };
-        let prepared = || {
-            let mut plan = LaunchPlan::default();
-            Driver {}.prepare(&run, &mut plan).unwrap();
-            plan
-        };
-        let wired = prepared();
-        let entry = wired.entries.tools.unwrap();
-        assert_eq!(entry, project_entry(relay.program, relay.home));
-        let added = entry
-            .add(&cwd.join(PROJECT_ENTRY_FILE), None)
-            .unwrap()
-            .unwrap();
-        let table: toml::Table = added.parse().unwrap();
-        assert_eq!(
-            table["mcp_servers"]["facade"]["env"]["FACADE_RUN_TOKEN"].as_str(),
-            Some("${FACADE_RUN_TOKEN}")
-        );
-        assert_eq!(
-            wired.env.own,
-            BTreeMap::from([(RUN_TOKEN.to_string(), "run-token".to_string())])
-        );
-        assert_eq!(
-            wired.args.tools,
-            [&APPROVALS[..], &["--rules", "Facade's instructions"]].concat()
-        );
-
-        let theirs = "[mcp_servers.facade]\ncommand = \"their-server\"\n";
-        std::fs::write(cwd.join(PROJECT_ENTRY_FILE), theirs).unwrap();
-        let GivenTools::NotGiven(why) = prepared().tools else {
-            panic!("the run has tools beside the person's table");
-        };
-        assert!(
-            why.contains("does not match this Facade Framework installation"),
-            "{why}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(cwd.join(PROJECT_ENTRY_FILE)).unwrap(),
-            theirs
-        );
+    fn a_run_carries_its_credential_and_its_instructions() {
+        let launch = launch("grok", &[], &[]);
+        assert_eq!(launch.tools, GivenTools::Shared);
+        assert_eq!(launch.env.own["FACADE_RUN_TOKEN"], RUN_TOKEN);
+        assert_eq!(after(&launch, "--rules"), "You are Facade agent #a3.");
+        assert!(launch.captures && launch.files.is_empty());
     }
 
     /// START-18. The tools are part of its start.
@@ -538,10 +477,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_hooks_name_the_cli_as_it_is_registered() {
-        hooks_name_the_registered_cli("grok", "hook session-start --cli copied");
     }
 }

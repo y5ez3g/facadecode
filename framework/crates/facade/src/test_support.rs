@@ -49,7 +49,6 @@ pub(crate) fn client_of_a_closed_daemon(name: &str) -> DaemonClient {
         topics: Vec::new(),
         keeper: None,
         machine: None,
-        project_restore_warnings: Vec::new(),
     };
     let (connected, close) = std::sync::mpsc::channel::<()>();
     let daemon_end = std::thread::spawn(move || {

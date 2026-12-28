@@ -149,8 +149,12 @@ pub trait Session {
         uuid(text)
     }
 
-    /// Determines whether to resume the previous session, start a new one or refuse the resume.
-    /// Called only for CLIs that accept an ID for a new session (`session.new`).
+    /// Decides whether to resume the previous session, start a new one or refuse the resume
+    /// request. The kernel calls this method both before a resume and when listing agents that can
+    /// be resumed, so it must have no side effects. Only CLIs that accept an ID for a new session
+    /// (`session.new`) use this method. For other CLIs, the kernel either resumes the recorded
+    /// session or refuses the request. By default, a new session starts only when the previous
+    /// session is known to be unsaved.
     fn session_to_resume<'a>(&self, last: &LastSession<'a, '_>) -> Result<Resume<'a>, ErrorBody> {
         Ok(match last.id {
             _ if last.reported_unsaved => Resume::New,

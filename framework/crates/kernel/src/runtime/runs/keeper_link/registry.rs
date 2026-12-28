@@ -349,7 +349,6 @@ impl RunRegistry {
                         )
                     });
                     let result = if run.role == RunRole::Cleanup {
-                        runs.remove(id);
                         RecordedExit::Dropped
                     } else {
                         RecordedExit::Kept
@@ -388,6 +387,11 @@ impl RunRegistry {
         outcome
     }
 
+    pub(super) fn has_ended(&self, id: &str) -> bool {
+        let runs = self.runs.lock().unwrap();
+        runs.get(id).is_some_and(|run| run.exit.is_some())
+    }
+
     pub(super) fn release(&self, id: &str) -> bool {
         let removed = {
             let mut runs = self.runs.lock().unwrap();
@@ -421,14 +425,10 @@ impl RunRegistry {
         found
     }
 
-    pub(super) fn remove(&self, id: &str) -> bool {
-        {
-            let mut runs = self.runs.lock().unwrap();
-            if let Some(run) = runs.get_mut(id) {
-                run.role = RunRole::Cleanup;
-            }
+    pub(super) fn remove(&self, id: &str) {
+        if let Some(run) = self.runs.lock().unwrap().get_mut(id) {
+            run.role = RunRole::Cleanup;
         }
-        self.release(id)
     }
 
     pub(super) async fn ended_run_released(&self, id: &str, deadline: Instant) -> bool {

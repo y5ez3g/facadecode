@@ -111,7 +111,6 @@ impl Network {
                 keeper: None,
                 topics: wire::topic_names(wire::ClientKind::Machine),
                 ops: wire::operation_names(wire::ClientKind::Machine),
-                project_restore_warnings: Vec::new(),
             },
             MachineStream::Incoming(greeting, self.hold_machine_handoff()?),
         ))

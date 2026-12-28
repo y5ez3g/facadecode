@@ -81,9 +81,10 @@ A run reports five events:
     can be resumed again.
   - Whoever starts or resumes a run saves its facts, installs it, lists it and then calls `Installed::mark_listed`. The
     run's relays wait for that call, and only it gives the run's events.
-  - A startup calls `connect`, opens the store, gives the messages' ledger to `Connected::open` and then calls
-    `Recovery::recover`. It saves, installs and lists each `Recovered`, and then calls `KeeperReports::serve`, which
-    first puts back the project files whose runs ended while no daemon ran.
+  - At startup, the daemon calls `connect`, opens the store, passes the message ledger to `Connected::open` and then
+    calls `Recovery::recover`. It saves, installs and lists each `Recovered`, and then calls `KeeperReports::serve`. In
+    the background, `serve` asks each listed agent's driver to remove unused shared entries from the agent's project
+    files.
   - A call that names a run takes its `RunId` and changes nothing where that run is over. `refuse_input` keeps one run
     from taking input until its `Refusal` is dropped (LIFE-10).
   - The list of installed agents is a leaf lock. No lock is held while an agent, the keeper or the ledger is called.
@@ -155,8 +156,9 @@ A run reports five events:
   - A launch, in this order: `reserve_start() -> Reservation`; for a resume,
     `session_to_resume(id, &RunRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
     run is let go; `prepare(id, &RunRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;
-    `write_files(id, &mut prepared)`; and `start(reservation, id, number, &prepared, size, ExitSink)`. `StartedRun`
-    returns the process identity, the terminal and the optional digest of the relay credential.
+    `write_files(id, &RunRequest, &mut prepared)`; and
+    `start(reservation, id, number, &prepared, size, ExitSink)`. `StartedRun` returns the process identity, the
+    terminal and the optional digest of the relay credential.
     `take_back_files(id, first)` undoes `write_files` for a run that did not start.
   - Once the run is saved and listed, `installed(id, number)` lets its credential count, and
     `verify_credential(credential) -> Option<RunIdentity>` waits for that. `starts_settled()` waits up to 10 seconds in
@@ -171,16 +173,18 @@ A run reports five events:
     whose CLI reports its session.
   - Recovery: `take_back(&HeldAgent) -> PtyMaster`, `register_recovered(..)`, `restore_credential(..)`,
     `take_keeper_only(HeldAgent, KeeperOnly::{Unreadable, NoRecord})`, `delete_folders_without_records(&kept)`,
-    `release_unused_project_files()`.
+    `release_unused_project_files(known)`.
   - Other: `environment_of(id)` (the running CLI's environment, blocking), `launch_notes(id)`,
-    `project_restore_warnings()`, `busy()`, `unreadable_record()`, `keeper_info()`, `keeper_api_version()`.
+    `busy()`, `unreadable_record()`, `keeper_info()`, `keeper_api_version()`.
 
 `runs/mod.rs` joins its two child islands and calls them one after the other, never holding a lock of one while calling
-the other. `start` has keeper_link register the run. A recovered Antigravity run that uses a plugin Facade Framework
-0.0.1 placed counts as that plugin's user. `record_exit` records the exit in keeper_link, which hands it to the run's
-`ExitSink`. `runtime` then has the run's `Follower` read its session once more. A run let go of by `release`, `remove`
-or its exit as a cleanup run is let go of as a plugin user too. `Agent::wait_drained` waits, under one deadline, for the
-exit's receipt, the last output, the last session read, keeper_link letting go of the run and the deletion of its files.
+the other. `start` has keeper_link register the run. Each recovered Antigravity run counts as using any plugin that
+Facade Framework 0.0.1 installed in its project. `record_exit` records the exit in keeper_link, which hands it to the
+run's `ExitSink`. `runtime` then has the run's `Follower` read its session once more. A run let go of by `release`,
+`remove` or its exit as a cleanup run is let go of as a plugin user too. `Agent::wait_drained` uses a single deadline
+for receiving the exit report and the last output, reading the session one last time, releasing the run and deleting its
+temporary files. `keeper_link` releases the run only after the driver's `on_end` returns. This prevents cleanup from
+removing entries that the same agent's next run needs.
 
 ### keeper_link
 
@@ -211,27 +215,30 @@ The keeper connection, the run registry, and starts not yet registered.
 - **Interface** (runs only): `KeeperLink::new(home, events)`, `find_at_startup`, `serve`, `reserve_start`,
   `send_start(..)`, `stop`, `stop_in_progress`, `confirm_stop`, `creator_stopped`,
   `record_exit -> RecordedExit::{Unknown, Repeated, Kept, Dropped}`, `installed`, `holds_ended`, `verify_credential`,
-  `starts_settled`, `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`, `running_process`, the
-  recovery calls (`take_back -> PtyMaster`, `register_recovered(&HeldAgent, &PtyMaster, ..)`, `restore_credential`,
-  `take_keeper_only`), `busy`, `unreadable_record`, `keeper_info`, `keeper_api_version`. `busy` returns `true`
+  `starts_settled`, `has_ended`, `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`,
+  `running_process`, the recovery calls (`take_back -> PtyMaster`, `register_recovered(&HeldAgent, &PtyMaster, ..)`,
+  `restore_credential`, `take_keeper_only`), `busy`, `unreadable_record`, `keeper_info`, `keeper_api_version`. `busy`
+  returns `true`
   during a handover to the keeper, while any run is registered, while the keeper starts or while a start is pending.
   A run stays registered until the daemon saves its exit and drains its output.
 
 ### preparation
 
 A run's command line, environment, folder, plugin, workspace configuration and session following.
-`runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `program.rs`, `session.rs`).
+`runs/preparation/` (`mod.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `program.rs`, `projects.rs`,
+`session.rs`).
 
 - **Owns:** composing a run's command line from its profile (`facade_kernel::interface::launch::plan`) with a fresh
   credential for the private relay and the managed instructions. `program.rs` resolves the command for the CLI entry
   once per launch. At the driver's request, `program.rs` can run a separate command to check the CLI's version. The
   launch uses the command already chosen for the CLI. `session.rs` decides which session a resume continues, from the
   agent's record, the last run's session file and the CLI's history (LIFE-24). Preparation builds the run's environment
-  from the client's by the rule of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns
-  private run folders `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity project
-  plugins Facade Framework 0.0.1 placed, their ownership records under `framework/plugin-claims/`, which its driver
-  reads, and the recovered runs using those plugins; the project entries shared by Devin, Grok Build and Kiro runs, and
-  the runs using each. It gives `runtime` the `Follower` that reads a run's session file.
+  from the client's by the rule of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`.
+  Preparation owns the private run folders `framework/runs/<agent>/<random>/` with their session and tool files. It
+  manages the Antigravity plugins that Facade Framework 0.0.1 installed in projects, their ownership records under
+  `framework/plugin-claims/` and the recovered runs that use them. Antigravity's driver reads those records. Preparation
+  also tracks each CLI's runs by project folder. It tells the driver when a run starts or ends so the driver can add or
+  remove shared entries. It gives `runtime` the `Follower` that reads a run's session file.
 - **Keeps:** composing a run writes nothing. An agent has at most one run folder, and a folder name is never used again;
   a resume removes the earlier folders before it creates its own. Preparation places each Antigravity run's plugin in
   the run's private folder and passes its dedicated root to Antigravity, never writing the workspace; where the
@@ -239,47 +246,36 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   workspace's. `retire_run_files` leaves the session file and the launch notes of a run that has ended, or of a resume
   that did not start, and deletes the folder's other files. The drivers first remove what an earlier version placed in
   the project for that run alone, as these files say what that is (START-55, START-56).
-  A Devin, Grok Build or Kiro run holds its shared project entries as it starts, after a
-  resume has let go of the previous run. A run holds each file separately; Grok Build also holds its whole
-  `.grok/hooks/facade.json` native session hook. The existing per-file version 1 write records and last-user restoration
-  apply to both entries. Devin merges a server into `.devin/mcp_config.local.json`. Grok Build appends a TOML table to
-  `.grok/config.toml`, known by its values however the file lays it out and taken out alone, so the person's other
-  settings stay, also where Grok Build saved its settings to that file meanwhile (`~/.grok/config.toml`, the project
-  file of a run in the home folder). Kiro uses the whole `.kiro/agents/facade.json` file and owns only a write whose
-  JSON value still matches. The Kiro driver, in `kiro-cli/mod.rs` of the drivers crate, retires per-run Kiro files
-  written by earlier builds. The kernel defines each format in `ProjectEntry`. Runs are counted by the folder's real
-  path, so two spellings of one folder share one entry. An entry that cannot be added then leaves the run without
-  Facade's tools, as its launch notes say. Each insertion takes the file's bytes just before it as what the file gets
-  back, so after the last run there that uses it, a file unchanged since Facade's latest write gets back what it held
-  just before that write, including what a person saved without the entry while a run used it; a changed one loses only
-  Facade's entry, and an entry someone changed stays. Only a file that did not exist just before Facade's latest write
-  goes, and any empty parent folders Facade made. The daemon logs an unreadable file at release. Recovery reads the
-  write records (STORE-16). After recovering active runs, the daemon cleans up recorded project files that
-  no active run uses, including files left after a failed cleanup. Startup and normal cleanup both call
-  `take_back` in `entry.rs`. The drivers identify Facade's entry in a changed file. If cleanup fails, the
-  daemon keeps the record. A new run can reuse an entry still in the file. If the daemon cannot read the
-  file or restore an unchanged file, `Entries::warn_failed_restore` tries to save a private copy of any
-  original bytes in the record. If it succeeds, the local Terminal hello includes a warning with the path
-  to the copy (DAPI-8). Active runs keep all their entries until they end. Recovery recognizes old
-  single-entry records unchanged; it never inserts a hook into an already running CLI that did not start with it. A
-  workspace plugin Facade Framework 0.0.1 placed goes only after the last recovered run using it ends, and only when its
-  ownership record and current files still match. A run-owned workspace file has a private ownership record with its
-  canonical workspace, relative path and content digest. Preparation publishes a complete file without replacing
-  existing content. It removes the owned file, and the folders that leaves empty, on exit, failed launch, replacement
-  and orphan cleanup. Edits or substitutions leave the file alone. The session follower checks the file's modification
-  time and size one second after the CLI produces output. It checks at most once a second while output continues and
-  once more after a second of silence. At each check, the follower reads the file if either value has changed, the
-  previous read failed or the CLI has not yet saved the reported session. It also reads the file once more when the run
-  ends. After the first failed read, the follower retries one second later even if the CLI produces no output. If that
-  retry fails, further checks during the run require CLI output. The follower does not keep polling an idle agent. A
-  session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
-  notes and the daemon log on one line, with the run's credential taken out.
+  `projects.rs` groups runs by CLI and by the real path of the project folder, so different paths to the same folder
+  count as one project. Just before a run starts, preparation calls the driver's `on_start` to add any shared entries
+  the run needs. On resume, preparation waits for the previous run to be released before calling `on_start`. If the
+  driver cannot add the entry that provides the tools, preparation rebuilds the launch plan without the tools, calls
+  `on_start` again and records the reason in the launch notes. When a run ends or fails to start, preparation calls
+  `on_end` with the number of other runs of that CLI in the folder. If none remain, the driver removes the shared
+  entries. The daemon logs any cleanup failure. Preparation holds a separate lock for each CLI while it counts runs and
+  the driver updates project files. Drivers for different CLIs can run concurrently. Every recovered run counts,
+  with or without tools. After recovery, the daemon calls `on_end` once for each distinct combination of CLI and project
+  folder it can resolve from the listed agents' records (START-39, STORE-16). Each driver handles its CLI's file formats
+  and recognizes entries written by earlier versions (SEC-42). The Kiro driver, in `kiro-cli/mod.rs` of the drivers
+  crate, retires per-run Kiro files written by earlier builds. A workspace plugin Facade Framework 0.0.1 placed goes
+  only after the last recovered run using it ends, and only when its ownership record and current files still match. A
+  run-owned workspace file has a private ownership record with its canonical workspace, relative path and content
+  digest. Preparation publishes a complete file without replacing existing content. It removes the owned file, and the
+  folders that leaves empty, on exit, failed launch, replacement and orphan cleanup. Edits or substitutions leave the
+  file alone. The session follower checks the file's modification time and size one second after the CLI produces
+  output. It checks at most once a second while output continues and once more after a second of silence. At each check,
+  the follower reads the file if either value has changed, the previous read failed or the CLI has not yet saved the
+  reported session. It also reads the file once more when the run ends. After the first failed read, the follower
+  retries one second later even if the CLI produces no output. If that retry fails, further checks during the run
+  require CLI output. The follower does not keep polling an idle agent. A session that was not saved is reported again
+  one second later. The reason a run has no tools goes into its launch notes and the daemon log on one line, with the
+  run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
 - **Interface** (runs only): `ProgramRequest::command`, `Preparation::new(home, Arc<HeldPrograms>)`,
   `restore_environment`, `creator_environment`, `resolve`, `session_to_resume`,
   `prepare(id, &RunRequest) -> Result<PreparedRun, ErrorBody>`,
-  `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
-  `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
+  `replace_folders`, `recover_project_files`, `share_project_files`, `release_project_files`, `retire_run_files`,
+  `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`,
   `session_report_path`, `current_session`, `launch_notes`, `captures`; the type `RunFiles`. For
   `runtime`: `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and
   `finished()`, where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate

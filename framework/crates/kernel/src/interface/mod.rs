@@ -8,12 +8,12 @@
 // Program: which program to run, based on the `clis` table in `facade.json`.
 pub mod entries;
 
-// Launch: the command line and the environment of a start.
+// Launch: the command line, environment and shared project entries of a run.
 pub mod arguments;
 pub mod environment;
 pub mod launch;
 
-// Tools: the MCP server, hooks and shared project entries for each run.
+// Tools: the MCP server and hooks for each run.
 pub mod hooks;
 pub mod mcp;
 pub mod tools;
@@ -28,9 +28,6 @@ pub mod typing;
 // Reading: what the screen and the reports say.
 pub mod input_box;
 pub mod reading;
-
-// What these share.
-pub mod config;
 
 mod rule_text;
 
@@ -159,7 +156,6 @@ impl Profile {
         self.catalog.check()?;
         self.program.check()?;
         self.launch.check()?;
-        self.tools.check()?;
         self.session.check()?;
         self.typing.check()?;
         self.reading.check()
@@ -280,10 +276,12 @@ pub trait Program {
         programs::direct_command(file, env, folder)
     }
 
-    /// Checks whether the driver supports the CLI version selected by `command` and the launch
-    /// arguments `words`. If the driver rejects the launch, `Err` gives the reason. `ask` runs a
-    /// command for up to two seconds and returns up to 4 KiB of standard output, or `None` if the
-    /// command fails, times out or produces invalid UTF-8.
+    /// Checks whether the driver supports the CLI version selected by `command` with the launch
+    /// arguments `words`. The kernel calls this method before each start or resume, once it knows
+    /// the command and before it writes any files for the run. The default implementation accepts
+    /// every version. If the driver rejects the launch, `Err` gives the reason. `ask` runs a
+    /// command for up to two seconds and returns up to 4 KiB of standard output. It returns `None`
+    /// if the command fails, times out or produces invalid UTF-8.
     fn check_version(
         &self,
         _command: &[String],
@@ -671,10 +669,6 @@ mod tests {
             (
                 variables(json!([{ "name": "A", "set": "1" }, { "name": "A", "set": "2" }])),
                 "listed twice",
-            ),
-            (
-                json!({ "tools": { "entry_args": [""] } }),
-                "tools.entry_args must be nonempty literal text",
             ),
             (
                 json!({ "session": { "new": ["-s", "${session_id}"] } }),

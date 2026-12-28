@@ -451,6 +451,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "toml_edit",
  "unicode-width",
 ]
 
@@ -482,8 +483,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
- "toml",
- "toml_edit",
  "unicode-width",
 ]
 

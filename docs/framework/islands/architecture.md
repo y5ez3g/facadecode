@@ -310,7 +310,7 @@ The [kernel](kernel.md) crate has these child islands:
     - `kernel/runtime/agent/startup`: Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux.
   - `kernel/runtime/runs`: Prepares each CLI run, asks the keeper to start and stop the CLI, and cleans up after the run.
     - `kernel/runtime/runs/keeper_link`: Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it.
-    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and project entries, and tracks the session the CLI reports.
+    - `kernel/runtime/runs/preparation`: Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder.
   - `kernel/runtime/events`: Sends each run's events to the daemon in order.
   - `kernel/runtime/ledger`: Defines how the typist checks for pending messages, records or undoes the start of a paste and reports each delivery's outcome to the daemon.
   - `kernel/runtime/recovery`: Restores agents from the previous daemon's records and reconnects to the runs the keeper still holds.
@@ -319,16 +319,15 @@ The [kernel](kernel.md) crate has these child islands:
   - `kernel/interface/entries`: Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch.
   - `kernel/interface/arguments`: Parses CLI arguments.
   - `kernel/interface/environment`: Filters inherited variables, sets up the run's environment and restores values for child runs.
-  - `kernel/interface/launch`: Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume.
+  - `kernel/interface/launch`: Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume. Defines the hooks a driver can use when a run starts or ends, for example to add or remove shared project entries.
   - `kernel/interface/mcp`: Provides the values a driver uses to write the MCP server entry for Facade Framework on each run.
-  - `kernel/interface/tools`: Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run. Adds, recognizes and removes shared project entries, including entries from earlier versions.
+  - `kernel/interface/tools`: Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run.
   - `kernel/interface/history`: Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history.
   - `kernel/interface/hooks`: Reads the session reported by a standard `SessionStart` hook and saves it in the run's folder.
   - `kernel/interface/session`: Interprets session reports, maintains the run's session file and looks up saved sessions. Determines whether to continue the previous session, start a new one or refuse the resume request.
   - `kernel/interface/typing`: Encodes keys, pastes and parts of messages as terminal input.
   - `kernel/interface/input_box`: Locates the input box where text appeared and reads its contents in later frames.
   - `kernel/interface/reading`: Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits.
-  - `kernel/interface/config`: Quotes TOML strings.
   - `kernel/interface/rule_text`: Locates keys in CLI rule files for error messages, reads optional fields and checks literal strings.
 
 The [base](base.md) crate has these child islands:

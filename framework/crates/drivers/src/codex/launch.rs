@@ -12,7 +12,6 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_kernel::interface::arguments::{ArgsGrammar, Written, without_spans};
-use facade_kernel::interface::config::toml_string;
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::json;
@@ -485,6 +484,12 @@ fn git_checkout(dir: &Path) -> bool {
     }
 }
 
+/// Quotes `text` as a JSON string and escapes DEL (U+007F), which TOML forbids as a literal
+/// character in a string.
+fn toml_string(text: &str) -> String {
+    json!(text).to_string().replace('\u{7f}', "\\u007F")
+}
+
 /// `value` as one inline TOML value. None for a date or time, which Facade Framework does not carry
 /// over.
 fn inline_toml(value: &toml::Value) -> Option<String> {
@@ -515,7 +520,6 @@ mod tests {
     use facade_base::texts::instructions::{Creator, ManagedRun, for_connection, for_managed};
     use facade_kernel::interface::environment::RunVariables;
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
-    use facade_kernel::interface::tools::ProjectEntries;
 
     use super::*;
     use crate::test_support::{
@@ -819,6 +823,13 @@ mod tests {
     }
 
     #[test]
+    fn a_toml_string_holds_any_character() {
+        let text: String = ('\0'..='\u{ff}').collect();
+        let table: toml::Table = format!("{0} = {0}", toml_string(&text)).parse().unwrap();
+        assert_eq!(table[&text].as_str(), Some(text.as_str()));
+    }
+
+    #[test]
     fn codex_gets_overrides_with_its_tools_approved_and_a_longer_wait_for_the_server() {
         let launch = launch("codex", &["fix it"], &[]);
         let overrides: Vec<&str> = launch
@@ -1088,7 +1099,6 @@ mod tests {
             command: words(&["codex", "--no-daemon", "--model", "gpt-6", "fix it"]),
             env: RunVariables::default(),
             files: Vec::new(),
-            entries: ProjectEntries::default(),
             captures: false,
             new_session: None,
             tools: GivenTools::NotInjected,

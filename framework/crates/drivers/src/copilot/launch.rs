@@ -275,7 +275,6 @@ mod tests {
             launch.files.iter().find(|(name, _)| name == filename),
             Some(&(filename.into(), "You are Facade agent #a3.".into()))
         );
-        assert!(launch.entries.tools.is_none());
         assert_eq!(
             launch.env.own["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
             format!("/person,/project,{}", in_run("copilot-instructions")),

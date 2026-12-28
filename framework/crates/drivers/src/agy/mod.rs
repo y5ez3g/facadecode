@@ -13,11 +13,11 @@ use std::time::SystemTime;
 
 use facade_base::files::real_path;
 use facade_base::model::error::ErrorBody;
+use facade_kernel::interface::Program;
 use facade_kernel::interface::history::uuid;
-use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome};
+use facade_kernel::interface::hooks::{Hook, HookOutcome};
 use facade_kernel::interface::reading::Reading;
-use facade_kernel::interface::tools::{NativeRelay, RecoveredProject, RelayOwner, Tools};
-use facade_kernel::interface::{Profile, Program};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -62,20 +62,6 @@ impl Tools for Driver {
         } else {
             RelayOwner::OtherSession
         })
-    }
-
-    /// A run without a private plugin reads the project's.
-    fn recover(
-        &self,
-        _: &Profile,
-        run: Option<&Path>,
-        _: &str,
-        _: HookHost<'_>,
-    ) -> RecoveredProject {
-        RecoveredProject {
-            uses_legacy_project: !run.is_some_and(|run| run.join(PLUGIN_ROOT).is_dir()),
-            ..RecoveredProject::default()
-        }
     }
 
     fn placed_projects(&self, records: &Path) -> Vec<PathBuf> {
@@ -384,20 +370,6 @@ mod tests {
             assert_eq!(fs::read_to_string(folder.join(name)).unwrap(), text);
         }
         assert!(!records.exists());
-    }
-
-    #[test]
-    fn a_run_without_a_private_plugin_uses_the_project_s() {
-        let run = TestFolder::new("agy-placed-run");
-        let cli = crate::catalog().get("agy").unwrap().unwrap();
-        let uses = |run| {
-            let recovered =
-                Driver {}.recover(cli.profile(), run, "facade-mcp", crate::test_support::HOST);
-            recovered.uses_legacy_project
-        };
-        assert!(uses(None) && uses(Some(&run)));
-        fs::create_dir(run.join(PLUGIN_ROOT)).unwrap();
-        assert!(!uses(Some(&run)));
     }
 
     /// Antigravity's title command for the runs of these tests, which reports their session.

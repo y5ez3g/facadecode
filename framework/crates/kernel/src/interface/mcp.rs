@@ -1,16 +1,12 @@
 //! Provides the values each driver needs to write Facade Framework's MCP server entry for a run.
-//! Also builds the commands that launch the relay from an entry shared by several runs.
+//! Also builds the command that launches the relay from an entry shared by several runs.
 
 use std::fmt;
 
-use facade_base::programs::{encoded_powershell, powershell_word};
 use facade_base::system::{SYSTEM, System};
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
 pub const SERVER: &str = "facade";
-
-/// The program of Facade Framework's server.
-const SERVER_PROGRAM: &str = "facade-mcp";
 
 /// The launcher reads the credential from this variable when several runs use the same entry.
 pub const RUN_TOKEN: &str = "FACADE_RUN_TOKEN";
@@ -46,14 +42,20 @@ impl fmt::Debug for Relay<'_> {
     }
 }
 
-/// The command and arguments, on this system, of a launcher of `program`, the relay, for a server
-/// entry that holds no run's identity: it takes the run's credential from [`RUN_TOKEN`] in the
-/// CLI's environment, takes it out of the relay's, and gives it to the relay. The launcher starts
-/// the relay only if the credential has the expected format. A session gets no tools if the person
-/// starts it without a credential or the CLI passes a literal `${…}` reference.
-pub(crate) fn launcher(program: &str) -> (String, Vec<String>) {
+/// Builds the command and arguments for starting the relay `program` from a shared server entry.
+/// The CLI must pass [`RUN_TOKEN`] to the servers it starts. On Unix, the shell command reads the
+/// credential from that variable, unsets it and starts the relay only if the credential consists of
+/// 64 lowercase hexadecimal digits. It passes the credential as an argument. On Windows, the relay
+/// starts directly, reads and removes the variable and checks the same format itself. Without a run
+/// credential, sessions started outside Facade Framework cannot use its tools (SEC-21, SEC-43).
+///
+/// This function only builds the command. It does not check or run `program`, whose path may come
+/// from a file written by someone else. Drivers match the command exactly to recognize entries
+/// written by 0.1.0 and 0.1.1. Changing even one character would break that match.
+pub fn launcher(program: &str) -> (String, Vec<String>) {
     if SYSTEM == System::Windows {
-        return windows_launcher(program);
+        // The relay itself checks the credential.
+        return (program.into(), vec!["--run-credential-from-env".into()]);
     }
     // Keep the token out of brace expansions that the CLI could replace before the shell runs.
     let check = concat!(
@@ -70,48 +72,13 @@ exec "$1""#,
     );
     (
         "/bin/sh".into(),
-        vec!["-c".into(), script, SERVER_PROGRAM.into(), program.into()],
+        vec!["-c".into(), script, "facade-mcp".into(), program.into()],
     )
-}
-
-/// Builds a command to launch the relay with inherited handles so MCP traffic bypasses PowerShell.
-fn windows_launcher(program: &str) -> (String, Vec<String>) {
-    let program = powershell_word(program);
-    let script = format!(
-        r#"$ErrorActionPreference = 'Stop'
-$token = $env:{RUN_TOKEN}
-if (-not $token) {{ exit 1 }}
-$start = [System.Diagnostics.ProcessStartInfo]::new()
-$start.FileName = {program}
-$start.UseShellExecute = $false
-$start.EnvironmentVariables.Remove('{RUN_TOKEN}')
-if ($token) {{
-    if ($token -cnotmatch '^[0-9a-f]{{64}}$') {{ exit 1 }}
-    $start.Arguments = "{RUN_CREDENTIAL_ARG} $token"
-}}
-$child = [System.Diagnostics.Process]::Start($start)
-$child.WaitForExit()
-exit $child.ExitCode
-"#,
-    );
-    let command = encoded_powershell(&script);
-    let mut words = command.split_ascii_whitespace().map(str::to_owned);
-    let launcher = words.next().expect("encoded PowerShell names its program");
-    (launcher, words.collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The script that encoded PowerShell's last argument holds.
-    fn script_of(args: &[String]) -> String {
-        let bytes = facade_base::base64::decode(args.last().unwrap()).unwrap();
-        let (pairs, rest) = bytes.as_chunks::<2>();
-        assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
-        let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-        String::from_utf16(&units).unwrap()
-    }
 
     /// The launcher requires a credential in the expected format. It starts no relay if the
     /// credential is missing or the CLI passes a literal `${…}` reference.
@@ -152,26 +119,5 @@ mod tests {
         // A CLI that replaces `${…}` in a server's arguments leaves the script whole.
         let (_, args) = launcher("/bin/echo");
         assert!(args.iter().all(|arg| !arg.contains("${")), "{args:?}");
-    }
-
-    /// On Windows, the launcher runs an encoded PowerShell script. It reads `FACADE_RUN_TOKEN` and
-    /// starts the relay only if the credential has the expected format. It passes the credential as
-    /// `--run-credential` and removes it from the relay's environment.
-    #[test]
-    fn the_windows_launcher_passes_the_run_s_credential_from_the_environment() {
-        let program = r"C:\Facade\bin\facade-mcp.exe";
-        let (command, args) = windows_launcher(program);
-        assert_eq!(command, "powershell.exe");
-        let script = script_of(&args);
-        for line in [
-            "$token = $env:FACADE_RUN_TOKEN".to_string(),
-            "if (-not $token) { exit 1 }".into(),
-            format!("$start.FileName = '{program}'"),
-            "$start.EnvironmentVariables.Remove('FACADE_RUN_TOKEN')".into(),
-            "if ($token -cnotmatch '^[0-9a-f]{64}$') { exit 1 }".into(),
-            "$start.Arguments = \"--run-credential $token\"".into(),
-        ] {
-            assert!(script.contains(&line), "{line}\n{script}");
-        }
     }
 }

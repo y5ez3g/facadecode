@@ -76,16 +76,6 @@ pub fn save_session(cli: &Cli, run: &Path, change: &SessionChange) -> io::Result
     write_session_file(&run.join(SESSION_FILE), session.as_ref())
 }
 
-/// The `facade` program that hooks run, and the Facade home that their commands name.
-#[derive(Clone, Copy, Debug)]
-pub struct HookHost<'a> {
-    /// The path to the `facade` program.
-    pub facade: &'a str,
-    /// START-67: the home of the run. None writes the command as versions before 0.1.2 did, to
-    /// recognize what they left in a project.
-    pub home: Option<&'a str>,
-}
-
 /// Corrects a transcript path that still names the previous session, for example after `/clear`
 /// (START-16). If the file stem and `id` are different UUIDs, the lowercase `id` replaces the stem.
 /// The folder and extension stay the same. Otherwise, the function returns the original path.

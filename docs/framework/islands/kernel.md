@@ -78,10 +78,10 @@ It never does these:
 #### Depends on
 
 - `facade-base` provides the platform modules `system`, `programs`, `files` and `paths` and the error types in `model`.
-  The kernel uses `settings` to read `facade.json`, `key_input` and `terminal` for typing, `launch` for the launch
-  context and `base64` to encode the saved contents of shared project files.
+  The kernel uses `settings` to read `facade.json`, `key_input` and `terminal` for typing and `launch` for the launch
+  context.
 - `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/interface/reading.rs) is taken from.
-- anyhow, regex, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
+- anyhow, regex, schemars, serde, serde_json, sha2, tokio and unicode-width.
 - The [drivers](drivers.md) crate, only in its tests of running agents (`tests/runtime.rs`).
 
 ### Children
@@ -98,20 +98,19 @@ It omits dependencies on `interface/mod.rs` and the private `rule_text` module.
 | Layer | Child | Uses | Page |
 | --- | --- | --- | --- |
 | Shared | `interface` | Rule types and driver traits only | [Interface](#interface), [drivers](drivers.md#a-clis-driver) |
-| 1 | `config` | — | [wiring](#wiring) |
 | 1 | `environment` | — | [sessions](#sessions), [wiring](#wiring) |
 | 1 | `reading` | — | [dialogs](#dialogs), [state](#state) |
 | 1 | `typing` | — | [Interface](#interface) |
-| 2 | `history` | `config` | [sessions](#sessions) |
+| 2 | `history` | — | [sessions](#sessions) |
 | 2 | `input_box` | `reading` | [input_box](#input_box) |
-| 2 | `mcp` | `config` | [wiring](#wiring) |
+| 2 | `mcp` | — | [wiring](#wiring) |
 | 3 | `session` | `history` | [sessions](#sessions) |
-| 4 | `arguments` | `config`, `session` | [command_line](#command_line) |
-| 4 | `hooks` | `config`, `history`, `session` | [sessions](#sessions), [wiring](#wiring) |
+| 4 | `arguments` | — | [command_line](#command_line) |
+| 4 | `hooks` | `history`, `session` | [sessions](#sessions), [wiring](#wiring) |
 | 5 | `entries` | `arguments` | [command_line](#command_line) |
-| 5 | `tools` | `config`, `environment`, `hooks`, `mcp` | [sessions](#sessions), [wiring](#wiring) |
-| 6 | `launch` | `arguments`, `config`, `environment`, `mcp`, `session`, `tools` | [command_line](#command_line), [wiring](#wiring) |
-| 7 | `runtime::runs` | `arguments`, `entries`, `environment`, `history`, `hooks`, `launch`, `mcp`, `session`, `tools` | [runs](kernel-runs.md) |
+| 5 | `tools` | `hooks` | [sessions](#sessions), [wiring](#wiring) |
+| 6 | `launch` | `arguments`, `environment`, `mcp`, `session` | [command_line](#command_line), [wiring](#wiring) |
+| 7 | `runtime::runs` | `entries`, `environment`, `history`, `launch`, `mcp`, `session`, `tools` | [runs](kernel-runs.md) |
 | 8 | `runtime::agent` | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
 | 9 | `runtime` | `agent`, `history`, `runs` | [runtime](kernel-runs.md#runtime) |
 
@@ -196,21 +195,22 @@ delegates CLI-specific operations to methods on `Driver`.
   changes and file contents for a start or resume. A request to resume a session fails if the CLI does not support
   resuming sessions. The driver configures the run through `Launch::prepare`. The kernel calls `installed` to check for
   `facade-mcp` only if the launch would provide tools or the driver refuses the launch. If `facade-mcp` is missing, the
-  kernel discards the first result, even if it was a refusal, and prepares the launch again without tools. The result
-  includes any shared project entries in `entries`. `GivenTools` records whether the run gets Facade Framework's tools
-  and, if configuration fails, why. If the run gets the tools, `runtime` gives the daemon a digest of the run credential
-  to save. The `warnings` field says what Facade Framework could not provide and which of the person's settings do not
-  apply to this run or conflict with it. `runtime` adds these warnings to the run's launch notes and the daemon log. The
-  Shell can display the notes without exposing credentials. `Run::program` holds the resolved program. The driver can
-  check it and refuse the launch before `runtime` writes any launch files or asks the keeper to start the program. Muse
-  Code's driver does this when a batch wrapper cannot pass the run's arguments (START-21, START-30).
+  kernel discards the first result, even if it was a refusal, and prepares the launch again without tools. `GivenTools`
+  records whether the run gets Facade Framework's tools and whether it gets them through a shared project entry. If
+  configuration fails, it records the reason. If the run gets the tools, `runtime` gives the daemon a digest of the run
+  credential to save. The `warnings` field says what Facade Framework could not provide and which of the person's
+  settings do not apply to this run or conflict with it. `runtime` adds these warnings to the run's launch notes and the
+  daemon log. The Shell can display the notes without exposing credentials. `Run::program` holds the resolved program.
+  The driver can check it and refuse the launch before `runtime` writes any launch files or asks the keeper to start the
+  program. Muse Code's driver does this when a batch wrapper cannot pass the run's arguments (START-21, START-30).
+- `Cli::on_start(project, shared_tools) -> Result<Vec<String>, String>` tells the driver that a run is about to start in
+  a project folder. `Cli::on_end(project, other_runs) -> Result<(), String>` tells it that a run there has ended or
+  failed to start. The driver uses these hooks to add and remove the entries that runs of the same CLI share in the
+  project. `runtime` tracks runs by CLI and project folder.
 - On resume, `Cli::refused_option(&[String]) -> Option<String>` returns the driver's reason for rejecting the first
   option the run cannot use. `Entry::launch_options` uses the same check on start.
 - `Cli::command(file, env, folder) -> Vec<String>` returns the command the driver chooses to run the program at `file`.
   The default implementation calls `programs::direct_command` in base.
-- `tools::recover(cli, run, program, host) -> RecoveredProject` identifies the shared entries a running agent uses
-  after a daemon restart. It also reports whether the run still uses shared project files installed by an earlier
-  version.
 - `typing` and `reading`, which say what a rule file has for typing into the CLI and reading its screen:
   - `typing::console(cli, windows) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI that reads
     console input records, the wait before submission for each UTF-16 code unit typed, whether
@@ -632,7 +632,7 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
     Hooks already in `hooks.json` keep Codex's one-time review.
   - Each driver writes hook commands in a form its CLI passes on unchanged (START-23). The program is either `facade` or
     `facade.exe`.
-  - Each hook command ends with `--home` and the run's Facade home (`HookHost`, START-67).
+  - Each hook command ends with `--home` and the run's Facade home (START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
     `FACADE_AGENT` in its `session-start` and `approve` hooks.
   - On Windows, the person's own Antigravity title command, when enabled, goes into Facade Framework's
@@ -643,10 +643,10 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
   - On Windows Claude Code keys a project in `.claude.json` by its folder with forward slashes,
     and conflicts use the same spelling.
   - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
-    The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT` selects a
-    candidate; the hook verifies the nearest Grok process against the active run's PID and birth
-    before updating the existing session file (LIFE-48). The MCP and hook entries are held separately,
-    so a conflict in one does not overwrite the other or the person's content.
+    The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT`
+    selects a candidate; the hook verifies the nearest Grok process against the active run's PID and birth before
+    updating the existing session file (LIFE-48). The driver adds the MCP server entry and the hook independently. A
+    conflict with either leaves the other entry and the person's settings intact.
   - No entry names the daemon's socket. The server finds it from its Facade home, which every entry
     names in `FACADE_HOME` (START-67). Muse Code resolves `${FACADE_HOME}` in the server entry using the value that
     Facade Framework sets in Muse Code's environment at launch.
@@ -654,7 +654,7 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
   folders the caller supplies.
 - **Interface:**
   - `launch::plan` calls the driver's `Launch::prepare` to fill in a `LaunchPlan`. The driver groups arguments by
-    purpose and supplies variables, files, shared entries and warnings as needed. Without a relay,
+    purpose and supplies variables, files and warnings as needed. Without a relay,
     `LaunchPlan::give_tools` returns `None` without changing the plan. Otherwise it calls the driver's builder. On
     success, it marks the tools as available and returns the value the driver built. On failure, it records the reason
     and returns `None`. If the plan includes tools but `facade-mcp` is missing, `launch::plan` rebuilds the launch
@@ -663,23 +663,23 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
   - `runtime` supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed. At
     the end of the run, `launch::end_run` asks every driver to remove what the run left outside its folder. `runtime`
     then deletes the files that only the running CLI needed (START-55, START-56). For shared files installed by
-    earlier versions, `runtime` uses `tools::recover` to identify the runs that use them and
-    `tools::placed_projects` to find recorded projects. Once no run of that CLI in the project still uses the files,
-    `runtime` calls `tools::retire_placed`. It logs each failure and continues cleanup.
-  - A launch or `tools::recover` can supply two independent entries in `ProjectEntries`. The optional `tools` entry
-    configures the shared `facade` server in Devin's or Grok Build's MCP file or in Kiro's profile. The optional
-    `session` entry provides Grok Build's native session hook. During recovery, `runtime` checks the files and records
-    which entries each run uses. `ProjectEntry` names the file, whether it is a session hook (`is_session_hook`) and its
-    format (`EntryFormat`: `Json` for `mcpServers.facade` in a plain JSON object written back whole, `Whole` for a whole
-    JSON file that is Facade Framework's, such as Kiro's shared agent profile or Grok Build's native hook file, `Toml`
-    for a table appended to a TOML file as a block of text) and says how the entry goes into and out of its bytes
-    (`add`, `is_in`, `take_out`); `runtime` keeps the file. The driver places the TOML table and gives its values, as
-    Grok Build gives `[mcp_servers.facade]` with references to its own variables, and the kernel writes the table,
-    recognizes it and takes it out from that one description. The TOML entry is the table of Facade's values however the
-    file lays it out, since the CLI may save the file again in a layout of its own while runs use it, as Grok Build
-    saves its settings to `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went
-    in, or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings stay as the CLI
-    laid them out, though comments just above the table go with it and line breaks are written as `\n`.
+    earlier versions, `runtime` uses `tools::placed_projects` to find recorded projects and counts every recovered run
+    of the CLI there as a user. Once no run of that CLI in the project still uses the files, `runtime` calls
+    `tools::retire_placed`. It logs each failure and continues cleanup.
+  - For each of Devin, Grok Build and Kiro, runs of the same CLI in a project share entries in its files (SEC-42). In
+    `prepare`, the driver calls `LaunchPlan::share_tools` if the run gets its tools from a shared entry. Just before the
+    CLI starts, `runtime` calls `Cli::on_start`. Its `shared_tools` argument indicates whether the run needs that entry
+    for tools. If the driver cannot add it, `runtime` rebuilds the launch plan without the tools and calls `on_start`
+    again with `shared_tools` set to `false` to add any remaining entries. When a run ends or fails to start, `runtime`
+    calls `Cli::on_end`. The `other_runs` argument gives the number of other runs of that CLI in the same project
+    folder. The driver removes the shared entries when the count reaches zero. Each driver's `tools.rs` defines the file
+    formats, explains why an entry cannot be added and recognizes entries written by earlier versions. Devin's driver
+    inserts a server entry in the JSON object in `.devin/mcp_config.local.json`. Grok Build's driver appends a table to
+    `.grok/config.toml`. Grok Build's session hook and Kiro's shared agent each occupy a whole file. The driver
+    preserves the person's text when it adds a server entry and removes the exact text it inserted. If the file has been
+    reformatted, the driver recognizes the entry by its values and removes only that entry. When the project folder is
+    the person's home folder, Grok Build reformats `~/.grok/config.toml` when it saves its settings. The driver uses
+    `toml_edit` to preserve the layout of the other settings. Comments immediately above the table are removed with it.
   - `facade hook` uses the kernel's `Cli::on_hook` and `save_session`. It reads the run's managed
     instructions from the file named by `INSTRUCTIONS_FILE`. On `PermissionRequest`, Muse Code's driver approves calls
     to Facade Framework tools on the run's server. If the run uses an alias because another installation owns the name
@@ -743,17 +743,13 @@ names. A saved `facade` or legacy `facade-<16 hex>` session can resume with the 
 chosen by the person keeps its own configuration and tools.
 
 Each driver uses the values in the kernel's `mcp.rs` to write its CLI's MCP server entry. A server entry without a run
-identity gets the run credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). On Unix, `launcher` builds the
-shell command for shared entries. Antigravity's driver supplies a separate launcher for its private plugin. Without a
-run credential, that launcher starts the relay for a Guest. On Windows, `shared_entry` in `tools.rs` points shared
-entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes earlier entries that omit the Facade
-home, including those that 0.0.3 wrote on Windows to launch the relay through PowerShell.
-`facade_kernel::interface::tools::ProjectEntry` supports merging entries into JSON or TOML files and writing entire JSON
-files. When preparing a launch, the driver calls `check_entry` in `tools.rs` to check the project file. Session hook
-entries have their own error messages for conflicts and symbolic links. The messages for MCP and Kiro entries stay the
-same. `config.rs` quotes TOML strings. Each driver writes its CLI's hook commands, interprets their input and formats
-their output. It also finds the CLI's settings files, merges the run's settings into the person's settings and handles
-plugins, server conflicts and import checks.
+identity gets the run credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). For Devin, Grok Build and Kiro,
+`launcher` in `mcp.rs` builds the command that starts the relay from a shared entry. On Unix, the shell command checks
+the format of the run credential before starting the relay. On Windows, the relay starts directly and checks the
+credential itself. Antigravity's driver supplies a separate launcher for its private plugin. Without a run credential,
+that launcher starts the relay for a Guest. Each driver writes its CLI's hook commands, interprets their input and
+formats their output. It also finds the CLI's settings files, merges the run's settings into the person's settings and
+handles plugins, server conflicts and import checks.
 
 ### Change guide
 

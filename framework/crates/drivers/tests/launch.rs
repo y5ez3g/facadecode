@@ -3,8 +3,9 @@
 
 use facade_drivers::catalog;
 use facade_drivers::test_support::{
-    Asked, ID, LaunchPolicy, PERSON, RUN_TOKEN, SessionReport, built_in, home_environment, report,
-    resume, scratch, start, start_in_a_project, test_server, words, write,
+    Asked, ID, LaunchPolicy, PERSON, RUN_TOKEN, SessionReport, built_in, contents, encoded_scripts,
+    home_environment, project, report, resume, scratch, shared_texts, start, start_in_a_project,
+    test_server, words, write,
 };
 use facade_kernel::interface::launch::{CommandLine, GivenTools};
 use facade_kernel::interface::session::SESSION_FILE;
@@ -100,7 +101,7 @@ fn start_19_a_launch_that_gets_all_it_asks_for_has_no_warnings() {
                 if session.is_some() && !launch.tools.given() {
                     continue;
                 }
-                assert_eq!(launch.tools, GivenTools::Injected, "{case}");
+                assert!(launch.tools.given(), "{case}: {:?}", launch.tools);
                 assert!(launch.captures, "{case}");
                 assert_eq!(launch.warnings, [""; 0], "{case}");
             }
@@ -108,17 +109,18 @@ fn start_19_a_launch_that_gets_all_it_asks_for_has_no_warnings() {
     }
 }
 
-/// START-16. For each CLI, this test compares two launches in the same project. It varies only the
-/// paths to the session file and the `facade` program. The launches must differ in the command,
-/// environment, files or project entries. Each driver has its own test for the resulting
+/// START-16. Compares two launches of each CLI in the same project, changing only the paths to the
+/// session file and the `facade` program. The change must affect the command, the environment, the
+/// run's files or the shared project entries. Each driver's own tests check the resulting
 /// configuration.
 #[test]
 fn start_16_each_cli_that_reports_its_session_is_given_what_reports_it() {
     let root = scratch("session-report");
     let file = report().folder().join("other");
     for cli in catalog().clis().iter().map(|cli| cli.name()) {
+        let facade = "/opt/other/facade";
         let other = SessionReport {
-            facade: "/opt/other/facade",
+            facade,
             file: &file,
             ..report()
         };
@@ -129,8 +131,68 @@ fn start_16_each_cli_that_reports_its_session_is_given_what_reports_it() {
             launch.command != other.command
                 || launch.env != other.env
                 || launch.files != other.files
-                || launch.entries != other.entries,
+                || shared_texts(cli, report().facade) != shared_texts(cli, facade),
             "{cli} is given nothing for its session report"
+        );
+    }
+}
+
+/// START-39. Runs of the same CLI in a project share any entries the first run adds. Starting a
+/// second run and ending one of the two runs must leave every project file unchanged, byte for
+/// byte. After the last run ends, the project must match its original contents. Calling `on_end`
+/// again, as the daemon may do after a restart, must change nothing.
+#[test]
+fn start_39_each_cli_leaves_a_project_as_it_was_after_its_last_run_there() {
+    let root = scratch("last-run");
+    let folder = root.join("project");
+    write(folder.join("notes.txt"), "mine");
+    let (project, original) = (project(&folder), contents(&folder));
+    for cli in catalog().clis() {
+        for shared_tools in [false, true] {
+            let case = format!("{}, shared tools: {shared_tools}", cli.name());
+            assert_eq!(cli.on_start(&project, shared_tools), Ok(vec![]), "{case}");
+            let shared = contents(&folder);
+            cli.on_start(&project, shared_tools).unwrap();
+            assert_eq!(contents(&folder), shared, "{case}: another run starts");
+            cli.on_end(&project, 1).unwrap();
+            assert_eq!(contents(&folder), shared, "{case}: another run remains");
+            for _ in 0..2 {
+                cli.on_end(&project, 0).unwrap();
+                assert_eq!(contents(&folder), original, "{case}: no run remains");
+            }
+        }
+    }
+}
+
+/// Checks that each CLI gets Facade Framework's tools and that the relay path appears where the
+/// launch plan says it should. For a shared server, the test looks in the files the driver adds to
+/// the project. Otherwise, it checks the run's command line, environment and files. The test starts
+/// with an empty project and no user settings because a driver can reuse a server defined in the
+/// person's own files.
+#[test]
+fn each_cli_holds_the_relay_s_command_where_its_launch_plan_says() {
+    let root = scratch("relay-command");
+    for cli in catalog().clis().iter().map(|cli| cli.name()) {
+        let launch = start_in_a_project(&root, cli, &report());
+        assert!(launch.tools.given(), "{cli}: {:?}", launch.tools);
+        let texts = if launch.tools == GivenTools::Shared {
+            shared_texts(cli, report().facade)
+        } else {
+            let variables = [launch.env.own, launch.env.settings].into_iter().flatten();
+            let named = launch.files.into_iter().chain(variables);
+            let texts = named.map(|(_, text)| text);
+            texts.chain(launch.command).collect()
+        };
+        // On Windows, the relay path may appear inside an encoded PowerShell script.
+        let scripts: Vec<_> = texts
+            .iter()
+            .flat_map(|text| encoded_scripts(text))
+            .collect();
+        let found = |text: &String| text.contains("/opt/facade-mcp");
+        assert!(
+            texts.iter().chain(&scripts).any(found),
+            "{cli}: {:?}",
+            launch.tools
         );
     }
 }
@@ -254,7 +316,7 @@ fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
                 continue;
             };
             match asked.compose(|| true).unwrap().tools {
-                GivenTools::Injected => starts += usize::from(!resumed),
+                GivenTools::Injected | GivenTools::Shared => starts += usize::from(!resumed),
                 refused => {
                     if let GivenTools::NotGiven(why) = &refused {
                         assert!(!why.is_empty(), "{name}, resumed: {resumed}");
@@ -290,10 +352,7 @@ fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
 
 /// That nothing of Facade Framework's tools is left in `launch`, a launch of the CLI `name`.
 fn holds_no_tools(name: &str, launch: &CommandLine) {
-    assert!(
-        launch.entries.tools.is_none() && !launch.tools.given(),
-        "{name}"
-    );
+    assert!(!launch.tools.given(), "{name}");
     let files = launch.files.iter().map(|(_, text)| text);
     let texts = (launch.command.iter().chain(files)).chain(&launch.warnings);
     for text in texts {

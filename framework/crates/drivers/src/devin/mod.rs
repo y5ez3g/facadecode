@@ -1,22 +1,20 @@
-//! Devin.
+//! The Devin driver.
 //!
-//! The runs in a folder share one MCP server in the project's personal MCP file ([`ProjectEntry`]).
-//! Devin is started as its program is found, and its own reports are taken as they are.
+//! Devin runs in the same folder share one MCP server entry in the project's personal MCP file. The
+//! driver starts the program it finds and uses Devin's status reports unchanged.
 
 mod launch;
 mod session;
+mod tools;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
-use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::reading::Reading;
-use facade_kernel::interface::tools::{
-    NativeRelay, ProjectEntries, ProjectEntry, RecoveredProject, RelayOwner, Tools, shared_entry,
-};
-use facade_kernel::interface::{Env, Profile, Program};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
+use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -43,22 +41,6 @@ impl Tools for Driver {
             _ => RelayOwner::Other,
         })
     }
-
-    fn recover(
-        &self,
-        _: &Profile,
-        _: Option<&Path>,
-        program: &str,
-        host: HookHost<'_>,
-    ) -> RecoveredProject {
-        RecoveredProject {
-            entries: ProjectEntries {
-                tools: host.home.map(|home| project_entry(program, home)),
-                session: None,
-            },
-            uses_legacy_project: false,
-        }
-    }
 }
 
 impl Driver {
@@ -83,17 +65,6 @@ impl Driver {
         let root = named.or_else(|| Some(home_folder_in(environment)?.join(default)))?;
         Some(root.join("devin"))
     }
-}
-
-/// The project's personal MCP file, which holds the server a folder's runs share.
-const PROJECT_ENTRY_FILE: &str = ".devin/mcp_config.local.json";
-
-/// The entry the Devin runs of `program` and `home` in a folder share. Devin passes its environment, with
-/// the run's credential, to the servers it starts in-process.
-fn project_entry(program: &str, home: &str) -> ProjectEntry {
-    shared_entry(program, home, |server, _| {
-        ProjectEntry::json(PROJECT_ENTRY_FILE, server)
-    })
 }
 
 /// The object at `key` in `value`, added where it is missing; `place` names `value` in an error.

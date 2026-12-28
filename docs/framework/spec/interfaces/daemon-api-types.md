@@ -231,7 +231,6 @@ guide says.
 | | `topics` | `string[]` | yes |  |
 | | `keeper` | `KeeperInfo` | no |  |
 | | `machine` | `MachineHelloResult` | no |  |
-| | `project_restore_warnings` | `string[]` | no |  |
 | <a id="howended"></a>`HowEnded` | | `'normal' \| 'stopped' \| 'crashed'` | | How an agent's process ended. |
 | <a id="inputinfo"></a>`InputInfo` | | object | | An agent's message input as its screen shows it now. |
 | | `state` | `InputState` | yes |  |

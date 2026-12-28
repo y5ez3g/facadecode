@@ -199,8 +199,8 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        HOST, ID, PERSON, SessionReport, built_in as rule, replays, report, resume, resumed_after,
-        start, words,
+        ID, PERSON, SessionReport, built_in as rule, replays, report, resume, resumed_after, start,
+        words,
     };
 
     /// Grok Build needs a recorded session ID to resume. It continues if the session was saved or
@@ -390,12 +390,6 @@ mod tests {
         );
         assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
         assert!(first.captures);
-        assert_eq!(
-            first.entries.session,
-            facade_kernel::interface::tools::recover(rule("grok"), None, "facade-mcp", HOST)
-                .entries
-                .session
-        );
         let resumed = resume(
             rule("grok"),
             &id,
@@ -407,7 +401,6 @@ mod tests {
         )
         .unwrap();
         assert!(resumed.captures);
-        assert_eq!(resumed.entries.session, first.entries.session);
         assert_eq!(
             first.command,
             words(&[
@@ -423,7 +416,7 @@ mod tests {
         );
         assert_ne!(start(Some(&report)).new_session, Some(id));
         let unreported = start(None);
-        assert!(unreported.entries.session.is_none());
+        assert!(!unreported.captures);
         assert_eq!(unreported.new_session, None);
         assert!(!unreported.command.iter().any(|arg| arg == "-s"));
     }

@@ -94,11 +94,6 @@ impl Control {
         self.runtime.keeper()
     }
 
-    /// Lists the project files the daemon could not restore.
-    pub(crate) fn project_restore_warnings(&self) -> Vec<String> {
-        self.runtime.project_restore_warnings()
-    }
-
     /// Identifies the run associated with the relay's `credential`. Returns `None` if the
     /// credential is unknown. If the run is still starting, waits for it to be listed and returns
     /// an error if it ends or the wait times out.

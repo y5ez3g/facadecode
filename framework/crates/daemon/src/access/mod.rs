@@ -138,12 +138,6 @@ impl Service for Access {
             machine: None,
             topics: wire::topic_names(hello.kind),
             ops: wire::operation_names(hello.kind),
-            // DAPI-8, STORE-16. Recovery paths are for the local Shell.
-            project_restore_warnings: if hello.kind == wire::ClientKind::Terminal {
-                self.control.project_restore_warnings()
-            } else {
-                Vec::new()
-            },
         };
         let client = Client {
             kind: hello.kind,

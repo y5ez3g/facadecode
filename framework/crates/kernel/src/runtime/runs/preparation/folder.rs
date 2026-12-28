@@ -11,7 +11,7 @@ use facade_kernel::interface::session::SESSION_FILE;
 
 use crate::runtime::catalog::catalog;
 
-pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
+const LAUNCH_NOTES: &str = "launch-notes.json";
 /// Where versions before 0.1.2 noted why the run's project entry could not be added.
 const ENTRY_REFUSED: &str = "entry-refused";
 /// What stays of an ended run: the session, which a resume continues, and the launch notes.
@@ -23,6 +23,8 @@ pub(crate) struct RunFiles {
     folder: Option<PathBuf>,
     session: Option<Option<String>>,
     contents: Vec<(String, String)>,
+    /// The run's launch notes.
+    pub(super) notes: Vec<String>,
 }
 
 impl RunFiles {
@@ -39,9 +41,15 @@ impl RunFiles {
         self.folder.as_deref().expect("a rule has a run folder")
     }
 
-    pub(super) fn fill(&mut self, session: Option<Option<&str>>, contents: Vec<(String, String)>) {
+    pub(super) fn fill(
+        &mut self,
+        session: Option<Option<&str>>,
+        contents: Vec<(String, String)>,
+        notes: Vec<String>,
+    ) {
         self.session = session.map(|value| value.map(str::to_owned));
         self.contents = contents;
+        self.notes = notes;
     }
 
     pub(super) fn create(&self) -> anyhow::Result<()> {
@@ -57,7 +65,9 @@ impl RunFiles {
             facade_kernel::interface::session::write_session_file(&path, reported.as_ref())
                 .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
         }
-        for (name, text) in &self.contents {
+        let notes = serde_json::to_string(&self.notes).expect("launch notes are strings");
+        let contents = self.contents.iter().map(|(name, text)| (&**name, text));
+        for (name, text) in contents.chain([(LAUNCH_NOTES, &notes)]) {
             let path = at.join(name);
             let write = || -> io::Result<()> {
                 if let Some(parent) = path.parent().filter(|parent| *parent != at) {
@@ -139,16 +149,6 @@ pub(super) fn without_tools(why: &str) -> String {
     format!("Could not configure Facade Framework tools for this run: {why}.")
 }
 
-/// Adds `note` to the launch notes in `file`. The file is replaced whole, so that a reader never
-/// finds half of it.
-pub(super) fn add_note(file: &Path, note: String) -> io::Result<()> {
-    let mut notes: Vec<String> = serde_json::from_slice(&std::fs::read(file)?)?;
-    notes.push(note);
-    let staged = file.with_extension("json.tmp");
-    facade_base::files::create_private_file(&staged)?.write_all(&serde_json::to_vec(&notes)?)?;
-    std::fs::rename(staged, file)
-}
-
 pub(super) fn launch_notes(run: &Path) -> Vec<String> {
     let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
         .ok()
@@ -213,25 +213,6 @@ mod tests {
             .collect();
         names.sort();
         names
-    }
-
-    /// START-19. A warning raised during startup goes into the same file as the run's other launch
-    /// notes.
-    #[test]
-    fn a_warning_as_a_run_starts_joins_its_launch_notes() {
-        let run = TestFolder::new("run-notes");
-        let file = run.join(LAUNCH_NOTES);
-        std::fs::write(&file, r#"["YOLO is off."]"#).unwrap();
-        let why = "the file is not a JSON object that Facade Framework can read";
-        add_note(&file, without_tools(why)).unwrap();
-        assert_eq!(
-            launch_notes(&run),
-            [
-                "YOLO is off.",
-                "Could not configure Facade Framework tools for this run: the file is not a JSON object that Facade Framework can read.",
-            ]
-        );
-        assert_eq!(names(&run), [LAUNCH_NOTES]);
     }
 
     /// START-55, START-56. When a run ends, it keeps its session and launch notes, including any
@@ -311,8 +292,11 @@ mod tests {
         first.fill(
             Some(Some("86da4482-2bae-4a45-b193-a5664c19826a")),
             files.to_vec(),
+            vec!["a note".into()],
         );
         first.create().unwrap();
+        let notes = first.path().join(LAUNCH_NOTES);
+        assert_eq!(std::fs::read(&notes).unwrap(), br#"["a note"]"#);
         assert_eq!(find(&runs, "a1"), Some(first.path().to_owned()));
         assert!(session_file(first.path()).exists());
         for folder in [first.path(), &first.path().join("plugin")] {
@@ -326,6 +310,7 @@ mod tests {
             session_file(first.path()),
             first.path().join("mcp.json"),
             first.path().join("plugin/index.mjs"),
+            notes,
         ] {
             assert!(
                 facade_base::test_support::is_private(&file).unwrap(),
@@ -333,7 +318,7 @@ mod tests {
                 file.display()
             );
         }
-        second.fill(None, vec![]);
+        second.fill(None, vec![], vec![]);
         second.create().unwrap();
         assert!(
             !session_file(second.path()).exists(),

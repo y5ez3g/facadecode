@@ -37,7 +37,7 @@ below.
 | Published protocol files, examples in the API guides and length limits for text that models read | `crates/base/tests/` (`protocol_files.rs`, `guide_examples.rs`, `model_text_limits.rs`) |
 | The public daemon client over a real socket and SSH commands in a real login shell | `crates/base/tests/` (`daemon_client.rs`, `home_ssh.rs`) |
 | Screen memory allocation, which requires a dedicated allocator | `crates/screen/tests/` (`memory.rs`, `reserve.rs`) |
-| Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `project`, `reading`, `session` or `typing`) |
+| Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `reading`, `session` or `typing`) |
 | Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
 | Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/interface/<module>.rs` |
 | The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/` that implements the behavior under test. Shared test helpers go in `actor/mod.rs` |

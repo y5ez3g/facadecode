@@ -330,7 +330,6 @@ export interface HelloResult {
 	readonly topics: string[];
 	readonly keeper?: KeeperInfo;
 	readonly machine?: MachineHelloResult;
-	readonly project_restore_warnings?: string[];
 }
 
 /** How an agent's process ended. */

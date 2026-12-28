@@ -5,6 +5,7 @@
 
 mod launch;
 mod session;
+mod tools;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,18 +15,14 @@ use std::path::{Component, Path, PathBuf};
 use facade_base::files::{ReadError, directory_entries, read_small};
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
-use facade_base::programs::{encoded_powershell, powershell_word, program_name, shell_word};
-use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
+use facade_base::programs::program_name;
+use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::interface::history::Folder;
-use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome, session_start};
-use facade_kernel::interface::mcp::SERVER;
+use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
 use facade_kernel::interface::reading::Reading;
-use facade_kernel::interface::tools::{
-    NativeRelay, ProjectEntries, ProjectEntry, RecoveredProject, RelayOwner, Tools, shared_entry,
-};
-use facade_kernel::interface::{Env, Profile, Program};
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
+use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
@@ -56,28 +53,6 @@ impl Tools for Driver {
             RelayOwner::Other
         })
     }
-
-    /// A run that an earlier version gave an agent file of its own does not use the shared one.
-    fn recover(
-        &self,
-        profile: &Profile,
-        run: Option<&Path>,
-        program: &str,
-        host: HookHost<'_>,
-    ) -> RecoveredProject {
-        if run.is_some_and(holds_note) {
-            return RecoveredProject::default();
-        }
-        RecoveredProject {
-            entries: ProjectEntries {
-                tools: host
-                    .home
-                    .map(|home| project_entry(profile, program, host.facade, home)),
-                session: None,
-            },
-            uses_legacy_project: false,
-        }
-    }
 }
 
 impl Reading for Driver {}
@@ -94,67 +69,6 @@ fn start_relay(images: &[Option<PathBuf>]) -> bool {
 /// The environment variable that identifies the run's folder for Kiro's shared hook (START-36).
 const RUN_FOLDER: &str = "FACADE_RUN";
 
-const PROFILE: &str = "facade";
-const PROJECT_ENTRY_FILE: &str = ".kiro/agents/facade.json";
-
-/// The whole JSON profile used for this CLI's shared agent.
-fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
-    ProjectEntry::profile(
-        file,
-        value,
-        "is an existing Kiro agent profile that does not match this Facade Framework installation",
-    )
-}
-
-/// SEC-42, SEC-43: the project agent is the same for every run in this folder. The launcher
-/// reads the run's credential from its environment. Kiro gives the model the relay's instructions.
-fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> ProjectEntry {
-    shared_entry(program, home, |server, home| {
-        let hook = session_hook(&cli.catalog.cli, facade, home);
-        whole(
-            PROJECT_ENTRY_FILE,
-            json!({
-                "name": PROFILE,
-                "description": "Facade",
-                "tools": ["@builtin", "@mcp"],
-                "includeMcpJson": true,
-                "includePowers": true,
-                "mcpServers": { SERVER: server },
-                "permissions": { "rules": [
-                    { "capability": "mcp", "match": ["facade/*"], "effect": "allow" },
-                ] },
-                "hooks": [{
-                    "name": "facade-session",
-                    "trigger": "SessionStart",
-                    "action": { "type": "command", "command": hook },
-                }],
-            }),
-        )
-        .selected_by(cli.tools.entry_args.clone())
-    })
-}
-
-/// Builds the command that reports a session. If `home` is `None`, builds the command used by
-/// earlier versions. It names neither the CLI nor the Facade home, so the hook looks up the CLI in
-/// the agent's record.
-fn session_hook(cli: &str, facade: &str, home: Option<&str>) -> String {
-    match SYSTEM {
-        System::Unix => {
-            let named = home.map(shell_word);
-            let named = named.map(|home| format!(" --cli {cli} --home {home}"));
-            let (facade, named) = (shell_word(facade), named.unwrap_or_default());
-            format!("{facade} hook session-start{named}")
-        }
-        System::Windows => {
-            let named = home.map(powershell_word);
-            let named = named.map(|home| format!(" '--cli' '{cli}' '--home' {home}"));
-            let (facade, named) = (powershell_word(facade), named.unwrap_or_default());
-            let script = format!("& {facade} 'hook' 'session-start'{named}; exit $LASTEXITCODE");
-            encoded_powershell(&script)
-        }
-    }
-}
-
 /// The record, in a run's folder, of the agent file that a version before the shared entry gave the
 /// run (START-36, SEC-42).
 const NOTE: &str = "workspace-file.json";
@@ -166,11 +80,6 @@ struct Note {
     relative: PathBuf,
     digest: Vec<u8>,
     bytes: u64,
-}
-
-/// Whether `run`, a run's folder, holds the record of an agent file of its own.
-fn holds_note(run: &Path) -> bool {
-    run.join(NOTE).is_file()
 }
 
 /// Removes an agent file the run still owns, and the folders it leaves empty. User edits and
@@ -340,6 +249,7 @@ mod tests {
     use facade_kernel::interface::reading::{CliState, Pattern, read_wait, startup};
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
+    use serde_json::json;
 
     use super::*;
     use crate::test_support::recorded::{self, view_of};
@@ -435,25 +345,6 @@ mod tests {
         place();
         retire(&run).unwrap();
         assert!(own.is_file() && !file.exists());
-    }
-
-    /// A run with an agent file of its own uses no shared entry, so it holds none after a restart.
-    #[test]
-    fn a_run_with_an_agent_file_of_its_own_recovers_no_shared_entry() {
-        let run = TestFolder::new("kiro-recover");
-        let cli = crate::catalog().get("kiro-cli").unwrap().unwrap();
-        let recover = |run: Option<&Path>| {
-            let host = HookHost {
-                facade: "/opt/facade",
-                home: Some("/home/.facade"),
-            };
-            Driver {}.recover(cli.profile(), run, "/opt/facade-mcp", host)
-        };
-        let shared = recover(None);
-        assert!(shared.entries.tools.is_some());
-        assert_eq!(recover(Some(&run)), shared);
-        fs::write(run.join(NOTE), "{}").unwrap();
-        assert_eq!(recover(Some(&run)), RecoveredProject::default());
     }
 
     #[test]

@@ -317,7 +317,6 @@ mod tests {
                 keeper: None,
                 topics: Vec::new(),
                 ops: Vec::new(),
-                project_restore_warnings: Vec::new(),
             };
             let client = Client {
                 kind: hello.kind,

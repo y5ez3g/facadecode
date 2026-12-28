@@ -250,7 +250,7 @@ impl Runtime {
         let mut prepared = blocking_in_place(|| runs.prepare(id, &launch.run))?;
         reserved.wait_for_keeper().await?;
         let start = async move {
-            blocking_in_place(|| runs.write_files(id, &mut prepared))?;
+            blocking_in_place(|| runs.write_files(id, &launch.run, &mut prepared))?;
             let (number, commands) = match &of {
                 RunOf::New { commands, .. } => (FIRST_RUN, commands.clone()),
                 RunOf::Resumed(agent) => (agent.next_run(size).await?, agent.handle.mailbox()),
@@ -331,11 +331,6 @@ impl Runtime {
     /// The API version selected with the last keeper that told this daemon which runs it holds.
     pub fn keeper_api_version(&self) -> Option<ApiVersion> {
         self.0.runs.keeper_api_version()
-    }
-
-    /// The project files that could not be put back.
-    pub fn project_restore_warnings(&self) -> Vec<String> {
-        self.0.runs.project_restore_warnings()
     }
 
     fn installed(&self) -> Vec<AgentHandle> {

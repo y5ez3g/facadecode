@@ -62,17 +62,13 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 14. **STORE-14** Files Facade Framework creates in the home are readable by their user alone.
 15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
     a defined refusal, and a test that reopens a store written by a supported earlier build.
-16. **STORE-16** Before writing a project entry, the daemon saves a record in `framework/project-entries/`. It
-    records the file's previous contents or absence, the bytes it writes and the number of parent folders Facade
-    creates. When the last run using the file ends, the daemon restores an unchanged file to its previous state.
-    For a whole JSON file, the same JSON value counts as unchanged. If a merge-format file has changed, the daemon
-    takes out only Facade's unchanged entry (START-39). At startup, it applies the same rules to each recorded file
-    that no active run uses. If cleanup fails, it keeps the record and retries at the next startup. If the retry
-    fails because the daemon cannot read the file or restore an unchanged file, it tries to save a private copy of
-    any original bytes in the record. If successful, it tells the local Shell where to find the copy (DAPI-8,
-    SHELL-7). The daemon deletes the record and any recovery copy once cleanup succeeds or is no longer needed. A
-    run can use several entries. Each file has its own set of users and its own version 1 recovery record.
-    Releasing one file never releases another file still in use.
+16. **STORE-16** The daemon keeps no copies of project files. Each driver recognizes the entries its CLI's runs share,
+    including entries written by versions 0.1.0 and 0.1.1 (SEC-42). After recovering its runs at startup, the daemon
+    checks each listed agent's project folder. If no run of that agent's CLI remains there, the driver removes the
+    shared entries (START-39). If cleanup fails, the daemon logs the reason and tries again at the next startup if the
+    agent is still listed. Versions 0.1.0 and 0.1.1 recorded their writes in `framework/project-entries/`. At startup,
+    the daemon deletes those records without reading them. It keeps all `.original` files because each may be the only
+    copy of a project's original file.
 
 ### Home layout
 
@@ -84,7 +80,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, launch notes and, until the run ends, its settings and tool files |
 | `framework/runs/<agent>/creator-stop` | Keeper | The keeper's receipt for a stop by the agent's creator |
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
-| `framework/project-entries/` | Daemon runs | Records of Facade's writes to project entry files ([project entry records](#project-entry-records)) |
+| `framework/project-entries/` | Daemon runs | Records of changes that 0.1.0 and 0.1.1 made to project files. At startup, the daemon deletes all files here except `.original` files (STORE-16) |
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log`, `hook.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
 | `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
@@ -93,44 +89,6 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
 pipes on Windows (DAPI-1). On macOS and Linux, the `ssh-<key>/` folder beside the daemon and keeper sockets holds
 the control sockets for shared SSH connections (NET-58).
-
-### Project entry records
-
-Devin, Grok Build and Kiro runs use a shared project entry in their starting folder (SEC-42). Before each
-write, the daemon records it in `framework/project-entries/<key>.json`, where `<key>` is the hex SHA-256 of
-the file's path under its folder's real path. A record is written whole by rename and readable by its user
-alone because `original` may hold the person's keys.
-
-| Field | Holds |
-| --- | --- |
-| `version` | The record's format, now 1 |
-| `file` | The entry file's absolute path |
-| `original` | The file's bytes just before the write, in base64; `null` where the file did not exist |
-| `folder_made` | Whether Facade made the file's parent folder. Older builds use only this field for folder cleanup |
-| `folder_levels_made` | Number of consecutive parent folders Facade made, starting with the file's immediate parent. An older record without this field uses `folder_made` for the immediate parent |
-| `whole_json` | True for a whole file matched by JSON value. Older records default to false |
-| `written` | The bytes the write left in the file, in base64 |
-
-- **The last run's end.** If the file still matches `written` byte for byte or, for `whole_json`, has the same JSON
-  value, the daemon restores its previous state. It writes back the bytes in `original` or deletes the file if
-  `original` is `null`. If a merge-format file has changed, the daemon takes out only Facade's unchanged entry. It
-  deletes the file if Facade created it and nothing else remains. It preserves edited whole files and removes only
-  empty parent folders that Facade created. The daemon deletes the record when cleanup succeeds or is no longer
-  needed. If a write or removal fails, it keeps the record.
-- **Restart and takeover.** Recovery reads the record of each file a running run uses, so a restarted daemon, or a
-  newer build that takes over, puts the file back the same way. By the record it also knows an entry an earlier
-  build wrote in other words.
-- **Leftovers.** After recovery, the daemon applies the same cleanup rules to each recorded file that no active run
-  uses. Such files can remain after a restart or a failed cleanup. The drivers identify Facade's entry in a changed
-  file. The daemon keeps the record if cleanup fails or this build cannot read the record. If the daemon cannot
-  read the project file or restore an unchanged file, it tries to copy the original bytes, if recorded, to a
-  private `<key>.original` file beside the record. The Shell warning gives the path to this copy. If the daemon
-  detects changes, it skips the copy because restoring the original would overwrite later edits. A failed copy
-  leaves the record intact. A new run can reuse an entry still in the file. Cleanup then runs again when the last
-  run using the file ends. Successful cleanup also removes the recovery copy.
-- **Older and newer builds.** A build that does not know the folder ignores it. A record of another `version`, or
-  one that cannot be read, counts as missing: at the last run's end only Facade's entry comes out of the file, as
-  from a changed file.
 
 ### Store tables
 
@@ -163,7 +121,6 @@ authenticated table for the hop in question.
 | Run folder: settings and tool files | Until the run ends (START-56) | The run's end; a resume that could not start its CLI; daemon start |
 | Log lines | 30 days | Hourly prune by each service |
 | `startup/` attempts | Until the next daemon startup at which the folder is no longer needed (LIFE-49) | Daemon start |
-| Project entry record | While a run uses its file | The file's last run's end; daemon start after recovery |
 
 ### Migrations
 
@@ -259,7 +216,7 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_as_a_daemon_starts` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files/mod.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the last run using a file ends or the daemon finds a recorded file at startup that no active run uses, THE daemon MUST restore the file's previous state if it still contains the recorded bytes or, for a whole JSON file, the same JSON value. IF a merge-format file has changed, THE daemon MUST take out only Facade's unchanged entry during cleanup (START-39). IF cleanup fails, THE daemon MUST keep the record and retry at the next startup. IF the daemon cannot read the file or restore an unchanged file on retry, THE daemon MUST try to save a private recovery copy if the record contains the original bytes. IF it succeeds, THE daemon MUST give the local Shell the path to the copy (DAPI-8, SHELL-7). THE daemon MUST delete the record and recovery copy after successful cleanup or when the file no longer needs cleanup. Each file MUST count all of its users independently when one run holds several entries. | `framework/crates/kernel/src/runtime/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `warn_failed_restore`, `Written::left`, `take_back` | `framework/crates/kernel/src/runtime/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table`, `store_16_a_crash_leaves_a_project_as_the_last_run_s_end_does`, `store_16_a_changed_file_that_cannot_be_written_waits_for_the_next_try`; `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `store_16_a_starting_daemon_takes_every_cli_s_entry_out_of_a_changed_file`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it`, `store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash`; `framework/crates/kernel/src/runtime/runs/preparation/entry.rs` `multiple_entries_stay_for_concurrent_runs_and_restore_after_recovery`, `multiple_unused_entries_restore_with_existing_recovery_records` | implemented |
+| STORE-16 | THE daemon MUST NOT keep copies of project files or records of its writes to them. WHEN the daemon has recovered its runs at startup, IT MUST check each listed agent's project folder. IF no run of that agent's CLI remains there, THEN THE daemon MUST have the driver remove the shared entries (START-39). IF the driver cannot remove an entry, THEN THE daemon MUST log the reason and MUST retry at the next startup if the agent is still listed. WHEN the daemon starts, IT MUST keep all `.original` files in `framework/project-entries/` and MUST delete the other files left there by versions 0.1.0 and 0.1.1 without reading them. | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `Projects::unused`, `Projects::delete_records`, `framework/crates/kernel/src/runtime/recovery.rs` `KeeperReports::serve` | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `store_16_the_records_of_earlier_versions_go_and_their_copies_stay`, `recovery_tells_each_driver_about_the_folders_of_its_cli`, `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `store_16_a_starting_daemon_takes_out_what_each_cli_shared`, `framework/tests/tests/providers.rs` `store_16_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts`, `store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project`, `store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash` | implemented |
 
 ### Invariants
 

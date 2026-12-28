@@ -20,12 +20,12 @@ use facade_base::programs::{
 };
 use facade_base::system::{SYSTEM, System, env_var, remove_env_var, same_variable, set_env_var};
 use facade_kernel::interface::Env;
-use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
-use facade_kernel::interface::tools::{ProjectEntry, check_entry};
 use serde_json::{Value, json};
 
-use super::{Driver, PROJECT_ENTRY_FILE, object_at, project_entry};
+use super::tools::{PROJECT_FILE, add, is_shared, take_out};
+use super::{Driver, object_at};
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
@@ -35,12 +35,15 @@ impl Launch for Driver {
         });
         let mut settings = None;
         if let Some((relay, tools)) = tools {
-            // The run's credential reaches the shared entry through Devin's environment.
-            plan.env
-                .own
-                .insert(RUN_TOKEN.into(), relay.credential.into());
-            plan.entries.tools = tools.entry;
-            plan.warnings.extend(tools.warnings);
+            if tools.source.in_project {
+                // Devin also passes the run credential to the project's own server through its
+                // environment.
+                let credential = relay.credential.into();
+                plan.env.own.insert(RUN_TOKEN.into(), credential);
+            } else {
+                plan.share_tools(&relay);
+            }
+            plan.warnings.extend(tools.source.warnings);
             settings = Some(tools.settings);
         }
         let hook = run
@@ -55,6 +58,20 @@ impl Launch for Driver {
             plan.captures = run.session_file.is_some();
         }
         Ok(())
+    }
+
+    fn on_start(&self, project: &Project<'_>, shared_tools: bool) -> Result<Vec<String>, String> {
+        if shared_tools {
+            add(project)?;
+        }
+        Ok(Vec::new())
+    }
+
+    fn on_end(&self, project: &Project<'_>, other_runs: usize) -> Result<(), String> {
+        if other_runs > 0 {
+            return Ok(());
+        }
+        take_out(project)
     }
 
     fn leave_run(&self, env: &mut Env, _: &Path) {
@@ -86,10 +103,7 @@ fn session_hook(run: &Run, file: &str) -> String {
 struct Tools {
     /// The person's settings, with the tools allowed.
     settings: Value,
-    /// The entry shared by runs in the same folder, or `None` if the run uses the project's own
-    /// `facade` server.
-    entry: Option<ProjectEntry>,
-    warnings: Vec<String>,
+    source: Source,
 }
 
 /// The tools of `run`, with the person's settings in `config_dir`.
@@ -106,20 +120,7 @@ fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools,
     if !allow.contains(&grant) {
         allow.push(grant);
     }
-    // A Facade server the project already gives the run serves it through Devin's child MCP host;
-    // otherwise the runs here share the project entry, which has to fit in its file.
-    let entry = match source.in_project {
-        true => None,
-        false => Some(check_entry(
-            project_entry(relay.program, relay.home),
-            run.cwd,
-        )?),
-    };
-    Ok(Tools {
-        settings,
-        entry,
-        warnings: source.warnings,
-    })
+    Ok(Tools { settings, source })
 }
 
 /// Where a run started by an earlier build kept the configuration folder it replaced.
@@ -274,7 +275,7 @@ const ZED: Import = Import {
 // the dedicated file for that scope.
 const PROJECT_MCP: &[(&str, Option<Import>)] = &[
     (LOCAL_SETTINGS, None),
-    (PROJECT_ENTRY_FILE, None),
+    (PROJECT_FILE, None),
     (SHARED_SETTINGS, None),
     (".devin/mcp_config.json", None),
     (".claude/settings.local.json", Some(CLAUDE)),
@@ -346,9 +347,8 @@ fn source(
             let Some(config) = jsonc::read(&file) else {
                 continue;
             };
-            if name == PROJECT_ENTRY_FILE
-                && project_entry(relay.program, relay.home)
-                    .matches_value(&config["mcpServers"][SERVER])
+            if name == PROJECT_FILE
+                && is_shared(&config["mcpServers"][SERVER], relay.program, relay.home)
             {
                 // The entry this installation's runs in the folder share.
                 return Ok(Source {
@@ -370,7 +370,7 @@ fn source(
             }
             let Some(command) = configured.command.filter(|cmd| {
                 is_relay(cmd)
-                    && !(name == PROJECT_ENTRY_FILE
+                    && !(name == PROJECT_FILE
                         && shared_by_another_home(cmd, &config["mcpServers"][SERVER], relay))
             }) else {
                 return Err(relay_conflict(
@@ -486,8 +486,7 @@ impl<'a> ProjectServer<'a> {
 /// share here. On Windows that entry runs `facade-mcp` itself; elsewhere it runs a shell.
 fn shared_by_another_home(command: &str, entry: &Value, relay: &Relay) -> bool {
     variable(&entry["env"], "FACADE_HOME").is_some_and(|home| {
-        !same_path(Path::new(relay.home), Path::new(home))
-            && project_entry(command, home).matches_value(entry)
+        !same_path(Path::new(relay.home), Path::new(home)) && is_shared(entry, command, home)
     })
 }
 
@@ -534,7 +533,7 @@ mod tests {
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::launch::{CommandLine, GivenTools};
 
-    use super::super::PROJECT_ENTRY_FILE;
+    use super::super::tools::shared_server;
     use super::*;
     use crate::test_support::{
         self, Server, adds_to_environment, after, given_file, in_run, json_of, launch_in,
@@ -591,14 +590,11 @@ mod tests {
             given => panic!("{given:?}"),
         };
         let wired = prepared();
-        let shared = project_entry(relay.program, relay.home);
-        assert_eq!(wired.entries.tools, Some(shared.clone()));
-        assert_eq!(shared.file, Path::new(PROJECT_ENTRY_FILE));
-        let added = shared.add(Path::new("f"), None).unwrap().unwrap();
-        let server_entry: Value = serde_json::from_str(&added).unwrap();
-        let server_entry = &server_entry["mcpServers"][SERVER];
+        assert_eq!(wired.tools, GivenTools::Shared);
+        let added = json!({ "mcpServers": { SERVER: shared_server(relay.program, relay.home) } });
+        let server_entry = &added["mcpServers"][SERVER];
         assert_eq!(server_entry["env"], json!({ "FACADE_HOME": relay.home }));
-        assert!(!added.contains(&token));
+        assert!(!added.to_string().contains(&token));
         let launcher = launcher_text(server_entry);
         if cfg!(windows) {
             assert_eq!(server_entry["command"], relay.program);
@@ -619,30 +615,18 @@ mod tests {
         assert_eq!(settings["permissions"]["allow"], json!(["mcp__facade__*"]));
 
         // A later run in the folder shares the entry an earlier one added, beside the person's.
-        let file = cwd.join(PROJECT_ENTRY_FILE);
+        let file = cwd.join(PROJECT_FILE);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let mut config: Value = serde_json::from_str(&added).unwrap();
+        let mut config = added;
         config["mcpServers"]["db"] = json!({ "command": "db-mcp" });
         std::fs::write(&file, config.to_string()).unwrap();
-        assert_eq!(prepared().entries.tools, Some(shared));
+        assert_eq!(prepared().tools, GivenTools::Shared);
 
         // A facade server of the person's own there takes precedence: the run has no tools.
         config["mcpServers"]["facade"] = json!({ "command": "their-server" });
         std::fs::write(&file, config.to_string()).unwrap();
         let why = refusal();
         assert!(why.contains("does not belong to Facade Framework"), "{why}");
-
-        // A file Devin reads but Facade could not write back whole, as it has a comment, is left
-        // as it is, and the run has no tools; Facade does not find out only as it writes.
-        let commented = "{\n  // the person's note\n  \"mcpServers\": {}\n}";
-        std::fs::write(&file, commented).unwrap();
-        let why = refusal();
-        assert!(why.contains("not a plain JSON object"), "{why}");
-        assert!(
-            why.contains("Facade Framework tools are unavailable for this run"),
-            "{why}"
-        );
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), commented);
     }
 
     /// START-18. The tools are part of its start.
@@ -696,23 +680,17 @@ mod tests {
         );
         assert_eq!(content(setting)["theme_mode"], "dark");
         // The run's server is the entry the Devin runs in the folder share, holding no identity.
-        let entry = launch.entries.tools.as_ref().unwrap();
-        assert_eq!(entry.file, Path::new(".devin/mcp_config.local.json"));
-        let added = entry.add(Path::new("f"), None).unwrap().unwrap();
-        let server: Value = serde_json::from_str(&added).unwrap();
-        let relay = &server["mcpServers"]["facade"];
-        let launcher = launcher_text(relay);
+        let relay = shared_server("/opt/facade-mcp", "/home/.facade");
+        let launcher = launcher_text(&relay);
         if cfg!(windows) {
             assert_eq!(relay["command"], "/opt/facade-mcp");
             assert_eq!(launcher, "--run-credential-from-env");
         } else {
             assert!(launcher.contains("/opt/facade-mcp"), "{launcher}");
         }
-        assert!(
-            !added.contains(test_support::RUN_TOKEN) && !launcher.contains(test_support::RUN_TOKEN)
-        );
+        assert!(!relay.to_string().contains(test_support::RUN_TOKEN));
         assert_eq!(launch.env.own["FACADE_RUN_TOKEN"], test_support::RUN_TOKEN);
-        assert_eq!(launch.tools, GivenTools::Injected);
+        assert_eq!(launch.tools, GivenTools::Shared);
         assert!(launch.captures);
         assert_eq!(std::fs::read_to_string(cursor).unwrap(), old);
     }
@@ -832,7 +810,7 @@ mod tests {
                 serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
                 json!({key: false})
             );
-            assert_eq!(result.tools, GivenTools::Injected);
+            assert_eq!(result.tools, GivenTools::Shared);
             let [note] = result.warnings.as_slice() else {
                 panic!("missing import warning")
             };
@@ -847,10 +825,11 @@ mod tests {
         }
     }
 
-    /// Whether the run described by `launch` uses the project's own `facade` server. Such a run
-    /// needs no shared entry.
+    /// Whether `launch` uses the project's own `facade` server. The driver skips the shared entry
+    /// in this case but still passes the run credential to the server.
     fn served_by_the_project(launch: &CommandLine) -> bool {
-        launch.tools == GivenTools::Injected && launch.entries.tools.is_none()
+        let credential = launch.env.own.get(RUN_TOKEN).map(String::as_str);
+        launch.tools == GivenTools::Injected && credential == Some(test_support::RUN_TOKEN)
     }
 
     #[test]
@@ -901,7 +880,7 @@ mod tests {
         let relay = root.join(facade_base::test_support::PROGRAMS[1]);
         write(relay.clone(), "");
         let relay = relay.to_str().unwrap();
-        let file = cwd.join(PROJECT_ENTRY_FILE);
+        let file = cwd.join(PROJECT_FILE);
         let start = || {
             let server = Server {
                 program: relay,
@@ -910,15 +889,14 @@ mod tests {
             launch_with_server("devin", &[], server, &[("HOME", root.to_str().unwrap())])
         };
         let other = root.join("other-home");
-        let other = project_entry(relay, other.to_str().unwrap());
-        let placed = other.add(&file, None).unwrap().unwrap();
+        let other = shared_server(relay, other.to_str().unwrap());
+        let placed = json!({ "mcpServers": { SERVER: other } }).to_string();
         write(file.clone(), &placed);
         let launch = start();
         let GivenTools::NotGiven(why) = launch.tools else {
             panic!("used another home's entry: {:?}", launch.tools);
         };
         assert!(why.contains("does not belong to Facade Framework"), "{why}");
-        assert!(launch.entries.tools.is_none());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), placed);
 
         let own = json!({"mcpServers": {"facade": {"command": relay}}}).to_string();

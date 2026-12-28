@@ -89,14 +89,13 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      - `Program` identifies the native command behind a wrapper and checks the CLI's version.
        If the default program is missing from `PATH`, the kernel calls `Program::installed`.
        Implement it to look in the CLI's own installation folder.
-     - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. It
-       identifies shared project entries during recovery, explains in the daemon log why a relay joined as a Guest and
-       cleans up shared files that earlier versions installed. By default, a relay without a run credential does not
-       belong to the run.
+     - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. By
+       default, a relay without a run credential does not belong to the run.
      - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient.
    - In `launch.rs`, implement `Launch` for `Driver`. `Launch::prepare` configures tools, merges settings and sets up
      session reporting. Implement `Launch::setting` if a configuration override can select the model or reasoning
-     effort.
+     effort. If runs of this CLI share entries in project files, implement `Launch::on_start` to add them and
+     `Launch::on_end` to clean them up.
    - In `session.rs`, implement `Session` for `Driver`. `Session::history` reads the CLI's saved sessions. Implement
      `Session::canonical_id` if the CLI's session IDs are not UUIDs.
    - Keep code shared by `launch.rs` and `session.rs` in `mod.rs`. Neither module may depend on the other.

@@ -420,10 +420,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
             // A running daemon of any build only reports; status takes nothing over. A sleeping
             // home starts its services.
             let mut client = match daemon_client::probe()? {
-                Some(client) => {
-                    daemon_client::report_project_restore_warnings(&client);
-                    client
-                }
+                Some(client) => client,
                 None => connect_or_start()?,
             };
             commands::status(&mut client).map(done)

@@ -302,7 +302,7 @@ Paths are inside the Facade home unless they say otherwise.
 | `framework/bin/.keeper/facade` | On macOS, the program every keeper starts from (START-66) | Keeper start | Always; given the selected build's program before a keeper starts |
 | `framework/clean-end` | The departing daemon's note of a clean handover | Daemon | Until the next daemon reads it |
 | `framework/plugin-claims/` | Ownership of Antigravity plugins placed by 0.0.1 | Daemon | Until their last run ends |
-| `framework/project-entries/` | What Facade Framework wrote to project entry files, and what they held before (STORE-16) | Daemon | Until the last run using the file ends and the daemon cleans up the file |
+| `framework/project-entries/` | Records of changes that 0.1.0 and 0.1.1 made to project files (STORE-16) | Daemon | Until the next daemon startup. The daemon keeps `.original` files |
 | `framework/startup/` | Startup attempts, one folder per generation | Launchers, the keeper and the daemon | Until the next daemon startup at which the folder is no longer needed (LIFE-49) |
 | `framework/ssh/` | Dedicated SSH keys | See `network.md` | See there |
 | `extension/` | Facade Extension workspace state and Pins | Facade Extension | Not covered here |

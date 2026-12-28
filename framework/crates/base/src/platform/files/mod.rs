@@ -8,7 +8,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -84,13 +84,22 @@ pub fn replace_private_file(
     path: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    replace(path, private_options(), write)
+}
+
+fn replace(
+    path: &Path,
+    mut options: OpenOptions,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let temporary = path.with_extension(format!(
         "{}.{}.tmp",
         std::process::id(),
         CALLS.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut file = create_private_file(&temporary)?;
+    options.create(true).write(true).truncate(true);
+    let mut file = options.open(&temporary)?;
     let replaced = write(&mut file).and_then(|()| {
         drop(file);
         std::fs::rename(&temporary, path)
@@ -99,6 +108,30 @@ pub fn replace_private_file(
         let _ = std::fs::remove_file(&temporary);
     }
     replaced
+}
+
+/// Creates or replaces the person's file at `path` with `bytes`. Like [`replace_private_file`],
+/// this function writes a temporary file before renaming it into place. It syncs the contents to
+/// disk before the rename. On Unix, a replacement keeps the original file's permissions. New files
+/// get the usual permissions for the folder.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let permissions = match std::fs::metadata(path) {
+        // On Windows, the file inherits its access control list from the parent folder.
+        Ok(found) => cfg!(unix).then(|| found.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let options = match permissions {
+        Some(_) => private_options(),
+        None => OpenOptions::new(),
+    };
+    replace(path, options, |file| {
+        file.write_all(bytes)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()
+    })
 }
 
 /// Makes the folder `path`, private, where it is missing; its parent must exist.
@@ -392,8 +425,6 @@ pub fn folder_key(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
-
     use super::*;
     use crate::test_support::{TestFolder, is_private};
 
@@ -445,5 +476,28 @@ mod tests {
         // SAFETY: getuid has no preconditions and cannot fail.
         let root = unsafe { libc::getuid() } == 0;
         assert_eq!(check(Path::new("/")).is_ok(), root, "root owns /");
+    }
+
+    /// On Unix, replacing a file preserves its permissions. Creating a file gives it the usual
+    /// permissions for a new file in that folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = TestFolder::new("replaced-permissions");
+        let file = folder.join("config");
+        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777;
+        std::fs::write(&file, "any").unwrap();
+        let any = mode();
+        std::fs::remove_file(&file).unwrap();
+        replace_file(&file, b"first").unwrap();
+        assert_eq!(mode(), any);
+        for kept in [0o644, 0o664, 0o640, 0o400] {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(kept)).unwrap();
+            replace_file(&file, b"second").unwrap();
+            assert_eq!(mode(), kept);
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     }
 }

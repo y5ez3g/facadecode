@@ -154,11 +154,9 @@ was exercised. End only the services and agents owned by the test. The
 [`leftovers.sh`](../../../framework/scripts/leftovers.sh) and
 [`leftovers.ps1`](../../../framework/scripts/leftovers.ps1) scripts can inspect the temporary scope.
 
-For a failed project configuration restore (START-39, STORE-16), block replacement of a project file the run
-changed. End the run and confirm its backup still holds the original. Restart with the file still blocked and
-check that the local Shell's standard error names a private copy with the original bytes. Let replacement
-succeed and restart again. Check that the file has its original bytes and the backup and copy are gone.
-On Windows the automated check holds the file open.
+To test a failed cleanup (START-39, STORE-16), move a project file that the run changed to another location and put a
+folder in its place. End the run and check that the daemon log names the file. Put the file back and restart the daemon.
+Check that the file matches the original byte for byte.
 
 ### One 80 × 24 journey per CLI
 

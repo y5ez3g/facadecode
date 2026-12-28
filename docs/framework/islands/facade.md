@@ -115,7 +115,6 @@ that paste with Enter.
 
 `main.rs` parses arguments. When a command needs a connection, `main.rs` opens one and passes it to the command
 handler. The commands in `machine/` are an exception. They open their own connections.
-`daemon_client.rs` prints project restore warnings from the local Terminal hello to standard error (SHELL-7, DAPI-8).
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
 stable reference to Attach. `arguments.rs` owns command parsing, `help.rs` owns the examples and groups, `output.rs` prints
 results and formats tables, and `errors.rs` adds Shell guidance to Facade Framework's diagnostics. The Shell prints

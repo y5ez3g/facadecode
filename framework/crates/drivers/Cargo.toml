@@ -17,12 +17,13 @@ facade-base.workspace = true
 facade-screen = { workspace = true, optional = true }
 facade-kernel.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 serde-saphyr = { version = "=2.2.0", default-features = false, features = ["deserialize"] }
 sha2.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 unicode-width = { workspace = true, optional = true }
 
 [build-dependencies]

@@ -1910,7 +1910,7 @@
       "assertion": "Acknowledge takeover with an id-less empty closing frame; verify the old stream ends and a fresh attachment reaches the same surviving CLI.",
       "stage": "pr",
       "existing_tests": [
-        "framework/crates/daemon/src/access/server/mod.rs:468",
+        "framework/crates/daemon/src/access/server/mod.rs:467",
         "framework/tests/tests/takeover.rs:48"
       ]
     },
@@ -3946,7 +3946,7 @@
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
         "framework/tests/tests/hooks.rs:570",
-        "framework/crates/drivers/tests/launch.rs:116"
+        "framework/crates/drivers/tests/launch.rs:117"
       ],
       "test": {
         "runner": "framework-scenario",

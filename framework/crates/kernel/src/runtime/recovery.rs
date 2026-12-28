@@ -12,6 +12,7 @@ use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState
 use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
 use facade_base::test_points::mark_for_test;
+use facade_kernel::interface::Cli;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -106,6 +107,12 @@ impl Recovery {
             .collect();
         let mut recorded = unreadable.clone();
         recorded.extend(readable.iter().map(|agent| agent.id.clone()));
+        let projects = (readable.iter())
+            .filter_map(|agent| {
+                let cli = catalog::cli_if_valid(agent.rule.as_deref())?;
+                Some((cli, PathBuf::from(&agent.cwd)))
+            })
+            .collect();
         let slots = Arc::new(Semaphore::new(MAX_RECOVERIES_IN_FLIGHT));
         let mut recoveries = JoinSet::new();
         for agent in readable {
@@ -138,7 +145,12 @@ impl Recovery {
         while let Some(agent) = recoveries.join_next().await {
             recovered.push(agent??);
         }
-        Ok((recovered, KeeperReports { runtime, reports }))
+        let reports = KeeperReports {
+            runtime,
+            reports,
+            projects,
+        };
+        Ok((recovered, reports))
     }
 }
 
@@ -147,17 +159,23 @@ impl Recovery {
 pub struct KeeperReports {
     runtime: Runtime,
     reports: mpsc::UnboundedReceiver<RunEvent>,
+    /// The CLI and project folder of each agent in the daemon's records.
+    projects: Vec<(&'static Cli, PathBuf)>,
 }
 
 impl KeeperReports {
-    /// Puts back the project files whose runs ended while no daemon ran, then follows the keeper
-    /// for as long as this daemon runs.
+    /// Starts background cleanup of unused project entries and listens for keeper reports for the
+    /// lifetime of the daemon.
     pub fn serve(self) {
         let KeeperReports {
             runtime,
             mut reports,
+            projects,
         } = self;
-        runtime.0.runs.release_unused_project_files();
+        let cleaned = runtime.clone();
+        tokio::task::spawn_blocking(move || {
+            cleaned.0.runs.release_unused_project_files(projects);
+        });
         runtime.0.runs.serve_keeper();
         tokio::spawn(async move {
             while let Some(report) = reports.recv().await {

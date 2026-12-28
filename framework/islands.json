@@ -397,7 +397,7 @@
 									"does": "Manages the connection to the keeper. Retains a copy of each run's terminal for reconnection and keeps the first exit report until the daemon saves it."
 								},
 								"preparation": {
-									"does": "Chooses which session to resume, builds the launch command, writes the run's files and project entries, and tracks the session the CLI reports."
+									"does": "Chooses which session to resume, builds the launch command, writes the run's files and tracks the session the CLI reports. Tracks each CLI's runs by project folder. Notifies the driver when a run starts or ends. When a run ends, it also tells the driver how many other runs of that CLI remain in the folder."
 								}
 							}
 						},
@@ -435,24 +435,22 @@
 							"to": ["drivers"],
 							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type. Use shared functions to match saved sessions by folder and, if specified, by ID. Use them to choose session titles, read session reports from hooks and parse arguments. Use shared constants to write MCP server entries.",
 							"names": [
-								"interface::arguments", "interface::Catalog", "interface::config",
-								"interface::Env", "interface::history", "interface::hooks::Hook",
-								"interface::hooks::hook_transcript", "interface::hooks::HookHost",
-								"interface::hooks::HookOutcome", "interface::hooks::session_start",
-								"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
-								"interface::launch::LaunchPlan", "interface::launch::Run",
+								"interface::arguments", "interface::Catalog", "interface::Env",
+								"interface::history", "interface::hooks::Hook",
+								"interface::hooks::hook_transcript", "interface::hooks::HookOutcome",
+								"interface::hooks::session_start", "interface::launch::INSTRUCTIONS_FILE",
+								"interface::launch::Launch", "interface::launch::LaunchPlan",
+								"interface::launch::Project", "interface::launch::Run",
 								"interface::launch::Setting", "interface::mcp", "interface::Profile",
 								"interface::Program", "interface::reading", "interface::Registration",
 								"interface::session::LastSession", "interface::session::Reported",
 								"interface::session::Resume", "interface::session::Session",
 								"interface::session::SESSION_FILE", "interface::session::SessionChange",
-								"interface::tools::check_entry", "interface::tools::NativeRelay",
-								"interface::tools::ProjectEntries", "interface::tools::ProjectEntry",
-								"interface::tools::RecoveredProject", "interface::tools::RelayOwner",
-								"interface::tools::shared_entry", "interface::tools::Tools"
+								"interface::tools::NativeRelay", "interface::tools::RelayOwner",
+								"interface::tools::Tools"
 							],
-							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder. The shared functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
-							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path. If an entry cannot be added to a project file, `check_entry` returns the reason."
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions.",
+							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path."
 						},
 						{
 							"to": ["facade"],
@@ -481,14 +479,14 @@
 						},
 						{
 							"to": ["kernel/runtime/runs"],
-							"for": "Plan the launch command, files and project entries for a run. Track the session the CLI reports and identify what needs cleanup when the run ends.",
+							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports and identify what needs cleanup when the run ends.",
 							"names": [
 								"interface::entries::Entry", "interface::entries::LaunchOptions",
-								"interface::environment", "interface::hooks::HookHost", "interface::launch",
-								"interface::mcp::Relay", "interface::session", "interface::tools"
+								"interface::environment", "interface::launch", "interface::mcp::Relay",
+								"interface::session", "interface::tools"
 							],
-							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `end_run`, `retire_placed` and `write_session_file` can change files.",
-							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
+							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end`, `end_run`, `retire_placed` and `write_session_file` can change files.",
+							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. If `Cli::on_start` cannot add the tools, it returns the reason. The caller then plans the launch again without the tools. If `Cli::on_end` cannot remove all the shared entries, it returns the reason. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
 						}
 					],
 					"islands": {
@@ -502,13 +500,13 @@
 							"does": "Filters inherited variables, sets up the run's environment and restores values for child runs."
 						},
 						"launch": {
-							"does": "Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume."
+							"does": "Handles model and effort options, builds the launch command and prepares the file contents and launch notes for a start or resume. Defines the hooks a driver can use when a run starts or ends, for example to add or remove shared project entries."
 						},
 						"mcp": {
 							"does": "Provides the values a driver uses to write the MCP server entry for Facade Framework on each run."
 						},
 						"tools": {
-							"does": "Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run. Adds, recognizes and removes shared project entries, including entries from earlier versions."
+							"does": "Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run."
 						},
 						"history": {
 							"does": "Defines `SavedSession` and provides shared functions to match saved sessions by folder and ID, choose session titles and report errors reading session history."
@@ -527,9 +525,6 @@
 						},
 						"reading": {
 							"does": "Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits."
-						},
-						"config": {
-							"does": "Quotes TOML strings."
 						},
 						"rule_text": {
 							"does": "Locates keys in CLI rule files for error messages, reads optional fields and checks literal strings."
@@ -586,8 +581,8 @@
 					"to": ["kernel"],
 					"for": "Use the keeper protocol, start a keeper, locate programs, manage files and handle terminal input and output.",
 					"names": [
-						"api_v1", "base64", "files", "install::HeldPrograms", "key_input", "launch", "log",
-						"model", "paths", "perf", "perf_count", "perf_mark", "perf_thread", "process", "programs",
+						"api_v1", "files", "install::HeldPrograms", "key_input", "launch", "log", "model",
+						"paths", "perf", "perf_count", "perf_mark", "perf_thread", "process", "programs",
 						"service", "settings", "sockets", "startup", "stop_receipt", "system", "task", "terminal",
 						"terminal_lines", "test_points", "time"
 					],
@@ -607,21 +602,21 @@
 				},
 				{
 					"to": ["drivers"],
-					"for": "Look up files, programs, processes, system information, times and text. Read a CLI's settings and session files. Merge Facade Framework's settings into the person's settings. Open SQLite databases in read-only mode. Quote arguments for POSIX shells and PowerShell.",
+					"for": "Look up files, programs, processes, system information, times and text. Read a CLI's settings and session files. Merge Facade Framework's settings into the person's settings. Open SQLite databases in read-only mode. Quote arguments for POSIX shells and PowerShell. Write project files.",
 					"names": [
 						"base64::decode", "build::version", "files::directory_entries", "files::file_url",
 						"files::folder_key", "files::if_present", "files::metadata", "files::open_database",
-						"files::read_small", "files::ReadError", "files::real_path", "files::same_path", "jsonc",
-						"jsonl", "model", "process::environment", "process::executable", "process::own_identity",
-						"process::parent_identity", "process::ProcessIdentity", "process::started_at",
-						"programs::direct_command", "programs::encoded_powershell", "programs::on_path",
-						"programs::powershell_word", "programs::program_name", "programs::program_of",
-						"programs::quoted_command", "programs::runnable", "programs::shell_word",
-						"system::env_var", "system::home_folder_in", "system::remove_env_var",
-						"system::same_variable", "system::set_env_var", "system::SYSTEM", "system::System",
-						"texts", "time"
+						"files::read_small", "files::ReadError", "files::real_path", "files::replace_file",
+						"files::same_path", "jsonc", "jsonl", "model", "process::environment",
+						"process::executable", "process::own_identity", "process::parent_identity",
+						"process::ProcessIdentity", "process::started_at", "programs::direct_command",
+						"programs::encoded_powershell", "programs::on_path", "programs::powershell_word",
+						"programs::program_name", "programs::program_of", "programs::quoted_command",
+						"programs::runnable", "programs::shell_word", "system::env_var", "system::home_folder_in",
+						"system::remove_env_var", "system::same_variable", "system::set_env_var",
+						"system::SYSTEM", "system::System", "texts", "time"
 					],
-					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions. `files::replace_file` writes the new contents to disk before replacing the file. On macOS and Linux, the replacement file keeps the original permissions. On Windows, it inherits the parent folder's access control list.",
 					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report. The file readers in `files` and `jsonl` return `None` for a missing file. `files::directory_entries` returns an empty list for a missing folder. `files::read_small` also returns `None` if the file exceeds the size limit. For other read errors, these functions return a `files::ReadError` that identifies the affected path. `jsonc::read` returns `None` if it cannot read or parse the file. `jsonl` skips lines that are not JSON objects."
 				}
 			],
