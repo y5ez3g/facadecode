@@ -19,12 +19,12 @@ use facade_base::programs::{
     encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
 };
 use facade_base::system::{SYSTEM, System, env_var, remove_env_var, same_variable, set_env_var};
+use facade_kernel::interface::Env;
 use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
 use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
 use facade_kernel::interface::tools::{ProjectEntry, check_entry};
-use facade_kernel::interface::{Env, Profile};
 use serde_json::{Value, json};
 
 use super::{Driver, PROJECT_ENTRY_FILE, object_at, project_entry};
@@ -65,7 +65,7 @@ impl Launch for Driver {
         Ok(())
     }
 
-    fn leave_run(&self, _: &Profile, env: &mut Env, _: bool) {
+    fn leave_run(&self, env: &mut Env, _: &Path) {
         restore_config_home(self.config_home_variable(), env);
     }
 }
@@ -545,9 +545,9 @@ mod tests {
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;
     use crate::test_support::{
-        self, Server, a_child_has_no_run_token, adds_to_environment, after, describes,
-        facade_server, given_file, in_run, json_of, launch_in, launch_with_server, launcher_text,
-        noted_values, reports_its_session, scratch, starts_with_report, test_server, write,
+        self, Server, adds_to_environment, after, describes, facade_server, given_file, in_run,
+        json_of, launch_in, launch_with_server, launcher_text, noted_values, reports_its_session,
+        scratch, starts_with_report, test_server, write,
     };
 
     /// On every system the Devin runs in a folder share one project entry, which holds no run's
@@ -731,13 +731,6 @@ mod tests {
     #[test]
     fn what_a_launch_added_to_the_environment_comes_out_again() {
         assert!(adds_to_environment("devin", &[("PATH", "/bin")]));
-    }
-
-    /// A child launch from a run's environment does not carry the run's credential, which a run
-    /// of Devin holds in FACADE_RUN_TOKEN for a server entry that is not for the run alone.
-    #[test]
-    fn a_child_launch_does_not_carry_the_run_s_token() {
-        a_child_has_no_run_token("devin");
     }
 
     /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,

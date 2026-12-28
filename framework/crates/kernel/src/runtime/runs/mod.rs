@@ -34,7 +34,6 @@ use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
-use facade_kernel::interface::Cli;
 use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::interface::tools::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
@@ -294,17 +293,15 @@ impl Runs {
         self.preparation.restore_environment(env);
     }
 
-    /// The environment that a launch by agent `id`, whose CLI is `cli`, starts with (START-41,
-    /// START-57). Blocking.
+    /// The environment that a launch by agent `id` starts with (START-41, START-57). Blocking.
     pub(crate) fn environment_for_child(
         &self,
         id: &str,
-        cli: Option<&Cli>,
     ) -> Result<BTreeMap<String, String>, EnvironmentError> {
         let read = self.environment_of(id);
         let read = read.map_err(EnvironmentError::Unreadable)?;
         let read = read.ok_or(EnvironmentError::NotRunning)?;
-        Ok(self.preparation.creator_environment(read, cli))
+        Ok(self.preparation.creator_environment(read))
     }
 
     /// Refuses a version of the CLI in `found` that its driver does not support.
@@ -664,7 +661,7 @@ mod tests {
     #[test]
     fn a_cli_that_does_not_run_gives_no_environment() {
         let home = facade_base::test_support::TestFolder::new("runs-environment");
-        let why = runs(&home).environment_for_child("a1", None).unwrap_err();
+        let why = runs(&home).environment_for_child("a1").unwrap_err();
         assert_eq!(why.to_string(), "its CLI is not running");
     }
 

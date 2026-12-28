@@ -60,8 +60,7 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "ANTIGRAVITY_CONVERSATION_ID", "roles": ["session"] },
-				{ "name": "FACADE_RUN_TOKEN", "roles": ["remove_on_child"] },
+				{ "name": "ANTIGRAVITY_CONVERSATION_ID", "per_run": true },
 				{
 					"name": "AGY_CLI_DISABLE_AUTO_UPDATE",
 					"unattended": "true",

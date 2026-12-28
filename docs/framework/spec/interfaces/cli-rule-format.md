@@ -64,7 +64,7 @@ How the CLI starts.
 | `launch.env` | object | `{}` | The environment variables the CLI reads or a run sets. |
 | `launch.env.variables` | list of objects | `[]` | The variables, each named once. |
 | `launch.env.variables[].name` | string | required | The variable's name. |
-| `launch.env.variables[].roles` | list of [Role](#role) | `[]` | What the variable is for. |
+| `launch.env.variables[].per_run` | boolean | `false` | Whether Facade Framework prevents new agents from inheriting this environment variable. |
 | `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
 | `launch.env.variables[].unattended` | string | none | The value an unattended run sets. |
 | `launch.env.variables[].conditional` | string | none | The value a run sets where giving it Facade Framework's tools needs it. |
@@ -178,16 +178,6 @@ How the CLI's screen and reports are read.
 Fields specific to this CLI. The `Driver` struct in `framework/crates/drivers/src/<cli>/mod.rs` defines and documents them. The driver rejects unknown fields and reports missing required fields.
 
 ## Words
-
-### Role
-
-What an environment variable is for.
-
-| Word | Meaning |
-| --- | --- |
-| `session` | Names the CLI's session or thread. A new agent never inherits it. |
-| `run` | Marks a run of the CLI. A new agent never inherits it. |
-| `remove_on_child` | Set for one run, and removed before another program starts. |
 
 ### Permission
 

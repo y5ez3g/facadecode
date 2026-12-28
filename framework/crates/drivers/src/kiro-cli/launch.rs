@@ -181,15 +181,12 @@ mod tests {
             (&second, "second-run-token", "/runs/a82/second"),
         ] {
             assert_eq!(plan.args.tools, ["--agent", PROFILE]);
-            let mut env = plan.env.own.clone();
             let own = [(RUN_TOKEN, token), (RUN_FOLDER, folder)];
             assert_eq!(
-                env,
+                plan.env.own,
                 own.map(|(name, value)| (name.into(), value.into())).into()
             );
             assert!(plan.captures && plan.files.is_empty());
-            facade_kernel::interface::environment::remove_run_environment(cli, &mut env);
-            assert!(env.is_empty(), "{env:?}");
         }
         let entry = first.entries.tools.unwrap();
         assert_eq!(second.entries.tools, Some(entry.clone()));

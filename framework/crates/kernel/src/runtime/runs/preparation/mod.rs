@@ -66,17 +66,16 @@ impl Preparation {
     /// The environment that a launch from inside a run, or from a shell there, starts with (START-57).
     /// Blocking.
     pub(crate) fn restore_environment(&self, env: &mut BTreeMap<String, String>) {
-        environment::restore_launch_environment(env, None, &self.folders, &self.own);
+        environment::restore_launch_environment(env, &self.folders, &self.own);
     }
 
-    /// The environment that a launch by an agent starts with, `read` from the process of its `cli`
+    /// The environment that a launch by an agent starts with, `read` from the process of its CLI
     /// (START-41, START-57). Blocking.
     pub(crate) fn creator_environment(
         &self,
         read: BTreeMap<String, String>,
-        cli: Option<&Cli>,
     ) -> BTreeMap<String, String> {
-        environment::creator_environment(read, cli, &self.folders, &self.own)
+        environment::creator_environment(read, &self.folders, &self.own)
     }
 
     /// Refuses a version of the CLI in `found` that its driver does not support (START-68), asking
@@ -175,12 +174,9 @@ impl Preparation {
         };
         let composed = launch::plan(&run, || mcp.is_file())?;
         notes.extend_from_slice(&composed.notes);
-        let mut contents = composed.files;
-        notes.extend(environment::apply(
+        notes.extend(facade_kernel::interface::environment::apply(
             &mut env,
             composed.env,
-            files.path(),
-            &mut contents,
         ));
         if let GivenTools::NotGiven(why) = &composed.tools {
             notes.push(folder::without_tools(&redacted(why, &credential)));
@@ -196,6 +192,7 @@ impl Preparation {
             notes.push(format!("Wrote {} in this run's private folder to track the CLI session. Facade Framework removes it when the agent resumes or is removed.", cli_session::SESSION_FILE));
         }
         notes.push(format!("Wrote {} in this run's private folder to record the launch notes. Facade Framework removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
+        let mut contents = composed.files;
         contents.push((
             folder::LAUNCH_NOTES.into(),
             serde_json::to_string(&notes).expect("launch notes are strings"),
@@ -549,7 +546,7 @@ mod tests {
         let tools = &config["mcp"]["facade"]["environment"];
         assert_eq!(tools["FACADE_HOME"], named);
         preparation.replace_folders("a1", &run).unwrap();
-        let child = preparation.creator_environment(run.env, Some(known("opencode")));
+        let child = preparation.creator_environment(run.env);
         assert_eq!(child[key], theirs);
         assert_eq!(child["QA_PROFILE"], "the daemon's");
 
@@ -566,6 +563,130 @@ mod tests {
             (hook.as_str().unwrap()).ends_with(&format!(" --home {home}")),
             "{hook}"
         );
+    }
+
+    /// Checks that a child launch undoes the driver's changes before undoing the CLI entry's `env`
+    /// changes (START-57). The launch applied `env` first. Undoing the entry's changes first would
+    /// pass the entry's OpenCode configuration to the next CLI.
+    #[test]
+    fn a_launch_from_inside_a_run_gets_no_inline_configuration_of_the_entry_s() {
+        let home = facade_base::test_support::TestFolder::new("preparation-entry-configuration");
+        let preparation = preparation(&home);
+        let key = "OPENCODE_CONFIG_CONTENT";
+        program(&home, "opencode");
+        let named = home.to_str().unwrap();
+        let clis = r#"{"opencode":{"env":{"OPENCODE_CONFIG_CONTENT":"{\"theme\":\"mine\"}"}}}"#;
+        let found = resolved(clis, "opencode", &home, &[("PATH", named)]);
+        assert_eq!(found.env[key], r#"{"theme":"mine"}"#);
+        let run = preparation.prepare("a1", &request(found)).unwrap();
+        assert!(run.env[key].contains("facade") && run.env[key].contains("mine"));
+        preparation.replace_folders("a1", &run).unwrap();
+
+        let mut shell = run.env.clone();
+        preparation.restore_environment(&mut shell);
+        assert_eq!(shell.get(key), None);
+        let child = preparation.creator_environment(run.env);
+        assert_eq!(child.get(key), None);
+    }
+
+    /// Checks that an agent started from a shell inside an OpenCode run never inherits that run's
+    /// credential, whether the server entry is in `mcp` or `mcp.servers` (SEC-22, START-57). The
+    /// driver restores the original configuration even when `runs` is a symbolic link. Without the
+    /// saved copy, it keeps the person's theme but cannot restore the server the run replaced.
+    #[cfg(unix)]
+    #[test]
+    fn sec_22_a_launch_from_a_shell_never_gets_the_run_s_credential() {
+        let home = facade_base::test_support::TestFolder::new("preparation-shell-credential");
+        let preparation = preparation(&home);
+        let key = "OPENCODE_CONFIG_CONTENT";
+        program(&home, "opencode");
+        let named = home.to_str().unwrap();
+        let (runs, elsewhere) = (home.join("framework/runs"), home.join("elsewhere"));
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &runs).unwrap();
+        for (theirs, place) in [
+            (
+                r#"{ "theme": "mine", "mcp": { "facade": { "command": ["mine"] } } }"#,
+                "/mcp/facade/command/2",
+            ),
+            (
+                r#"{ "theme": "mine", "mcp": { "servers": { "facade": { "command": ["mine"] } } } }"#,
+                "/mcp/servers/facade/command/2",
+            ),
+        ] {
+            let found = resolved("{}", "opencode", &home, &[("PATH", named), (key, theirs)]);
+            let run = preparation.prepare("a1", &request(found)).unwrap();
+            preparation.replace_folders("a1", &run).unwrap();
+            let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
+            let credential = config.pointer(place).unwrap().as_str().unwrap();
+            assert_eq!(credential.len(), 64);
+            let child = || {
+                let mut shell = run.env.clone();
+                preparation.restore_environment(&mut shell);
+                let (child, _) = environment::build(shell, named, &home, "a2", &preparation.own);
+                assert!(!child.values().any(|value| value.contains(credential)));
+                child
+            };
+            assert_eq!(child()[key], theirs);
+            std::fs::remove_dir_all(elsewhere.join("a1")).unwrap();
+            assert_eq!(child()[key], r#"{"theme":"mine"}"#);
+        }
+    }
+
+    /// Checks what a child launch inherits when the daemon started inside a run (SEC-22, START-41,
+    /// START-57). If only the driver changed a variable, the child gets the person's original
+    /// value. If the run's CLI entry set the variable, the child leaves it unset. The child uses
+    /// the daemon's own `PATH` when available. If the daemon's `PATH` came from a CLI entry, the
+    /// child keeps the `PATH` it inherited from the run that launched it.
+    #[test]
+    fn sec_22_a_daemon_started_inside_a_run_passes_on_none_of_its_changes() {
+        let home = facade_base::test_support::TestFolder::new("preparation-daemon-inside");
+        let mut preparation = preparation(&home);
+        for (cli, key, theirs, entry_s) in [
+            (
+                "opencode",
+                "OPENCODE_CONFIG_CONTENT",
+                r#"{"theme":"mine"}"#,
+                r#"{"theme":"entry"}"#,
+            ),
+            (
+                "copilot",
+                "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
+                "/mine",
+                "/entry",
+            ),
+        ] {
+            let folders = ["own", "first", "second"].map(|name| home.join(name));
+            for folder in &folders {
+                std::fs::create_dir_all(folder).unwrap();
+                program(folder, cli);
+            }
+            let [own, first, second] = folders.each_ref().map(|folder| folder.to_str().unwrap());
+            let started = |id: &str, clis: serde_json::Value| {
+                let env = [("PATH", own), (key, theirs)];
+                let found = resolved(&clis.to_string(), cli, &home, &env);
+                let run = preparation.prepare(id, &request(found)).unwrap();
+                preparation.replace_folders(id, &run).unwrap();
+                run.env
+            };
+            let entry =
+                |path: &str| serde_json::json!({ cli: { "env": { key: entry_s, "PATH": path } } });
+            let plain = started("a1", serde_json::json!({}));
+            let with_entry = started("a2", entry(first));
+            let source = started("a3", entry(second));
+            for (daemon, expected, path) in [(plain, Some(theirs), own), (with_entry, None, second)]
+            {
+                assert!(![theirs, entry_s].contains(&daemon[key].as_str()));
+                preparation.own = daemon;
+                let mut shell = source.clone();
+                preparation.restore_environment(&mut shell);
+                let agent = preparation.creator_environment(source.clone());
+                for child in [shell, agent] {
+                    assert_eq!(child.get(key).map(String::as_str), expected);
+                    assert_eq!(child["PATH"], path);
+                }
+            }
+        }
     }
 
     /// Composing a run writes nothing, so a launch that is refused or finds no keeper leaves no

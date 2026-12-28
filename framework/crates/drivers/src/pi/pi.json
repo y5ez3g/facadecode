@@ -75,8 +75,8 @@
 		"yolo": { "startup": { "args": ["--approve"] } },
 		"env": {
 			"variables": [
-				{ "name": "PI_SESSION_ID", "roles": ["session"] },
-				{ "name": "PI_SESSION_FILE", "roles": ["run"] },
+				{ "name": "PI_SESSION_ID", "per_run": true },
+				{ "name": "PI_SESSION_FILE", "per_run": true },
 				{
 					"name": "PI_SKIP_VERSION_CHECK",
 					"unattended": "1",

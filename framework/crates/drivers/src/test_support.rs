@@ -13,7 +13,7 @@ use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
 use facade_kernel::interface::entries::{Entry, find, read, select};
-use facade_kernel::interface::environment::remove_run_environment;
+use facade_kernel::interface::environment::clean_inherited;
 use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome};
 use facade_kernel::interface::launch::{
     CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan,
@@ -117,6 +117,11 @@ pub fn by_system(unix: &str, windows: &str) -> String {
         System::Windows => windows,
     }
     .to_string()
+}
+
+/// Undoes the changes a test run of `cli` made to `env`, as a child launch would.
+pub fn leave_run(cli: &str, env: &mut Env) {
+    built_in(cli).leave_run(env, Path::new("/home/.facade/framework/runs"));
 }
 
 /// `name` in the run folder of these tests, as the system joins it.
@@ -734,8 +739,9 @@ pub fn replays(cli: &str, cases: &[(&[&str], &[&str])]) {
     }
 }
 
-/// Whether a launch of `cli` adds to an environment that holds `person`. What it adds comes out
-/// again, and what the person set stays.
+/// Whether launching `cli` changes the environment supplied in `person`. Also checks that the
+/// person's settings survive after the driver undoes its changes and the kernel removes variables
+/// that new agents cannot inherit.
 pub fn adds_to_environment(cli: &str, person: &[(&str, &str)]) -> bool {
     let mut set: BTreeMap<String, String> = person
         .iter()
@@ -745,18 +751,12 @@ pub fn adds_to_environment(cli: &str, person: &[(&str, &str)]) -> bool {
     let mut started = set.clone();
     started.extend(launch(cli, &[], person).env.own);
     let adds = started != set;
-    remove_run_environment(built_in(cli), &mut started);
+    leave_run(cli, &mut started);
+    for env in [&mut started, &mut set] {
+        clean_inherited(env, catalog());
+    }
     assert_eq!(started, set);
     adds
-}
-
-/// That a child launch from the environment of a run of `cli` does not carry the run's credential.
-pub fn a_child_has_no_run_token(cli: &str) {
-    let mut env: BTreeMap<String, String> = run_variables().into_iter().collect();
-    let kept = env.clone();
-    env.insert("FACADE_RUN_TOKEN".into(), RUN_TOKEN.into());
-    remove_run_environment(built_in(cli), &mut env);
-    assert_eq!(env, kept);
 }
 
 /// That a person's start or resume of `cli` with YOLO adds `added` to its arguments and `settings`

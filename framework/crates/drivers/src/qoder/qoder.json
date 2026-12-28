@@ -99,7 +99,7 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "QODER_SESSION_ID", "roles": ["session"] }
+				{ "name": "QODER_SESSION_ID", "per_run": true }
 			]
 		},
 		"notes": {

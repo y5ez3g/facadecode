@@ -60,12 +60,12 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "CODEX_SESSION_ID", "roles": ["session"] },
-				{ "name": "CODEX_THREAD_ID", "roles": ["session"] },
-				{ "name": "CODEX_SANDBOX", "roles": ["run"] },
-				{ "name": "CODEX_SANDBOX_NETWORK_DISABLED", "roles": ["run"] },
-				{ "name": "CODEX_COMPANION_SESSION_ID", "roles": ["run"] },
-				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "roles": ["run"] }
+				{ "name": "CODEX_SESSION_ID", "per_run": true },
+				{ "name": "CODEX_THREAD_ID", "per_run": true },
+				{ "name": "CODEX_SANDBOX", "per_run": true },
+				{ "name": "CODEX_SANDBOX_NETWORK_DISABLED", "per_run": true },
+				{ "name": "CODEX_COMPANION_SESSION_ID", "per_run": true },
+				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "per_run": true }
 			]
 		},
 		"notes": {

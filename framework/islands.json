@@ -52,7 +52,7 @@
 				"commands": {
 					"does": "Runs agent commands and `facade status` over an existing connection and prints the results.",
 					"never": "Selects the daemon, opens the initial connection or starts a service.",
-					"uses": ["facade/attach", "kernel", "base"]
+					"uses": ["facade/attach", "base"]
 				},
 				"attach": {
 					"does": "Displays an agent's screen in the person's terminal. Forwards keystrokes, mouse input and terminal size changes to the agent.",
@@ -442,10 +442,10 @@
 								"interface::reading", "interface::Registration",
 								"interface::session::LastSession", "interface::session::Reported",
 								"interface::session::Resume", "interface::session::Session",
-								"interface::session::SessionChange", "interface::tools::NativeRelay",
-								"interface::tools::ProjectEntries", "interface::tools::ProjectEntry",
-								"interface::tools::RecoveredProject", "interface::tools::RelayOwner",
-								"interface::tools::Tools"
+								"interface::session::SESSION_FILE", "interface::session::SessionChange",
+								"interface::tools::NativeRelay", "interface::tools::ProjectEntries",
+								"interface::tools::ProjectEntry", "interface::tools::RecoveredProject",
+								"interface::tools::RelayOwner", "interface::tools::Tools"
 							],
 							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
@@ -464,12 +464,11 @@
 						},
 						{
 							"to": ["facade"],
-							"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
+							"for": "Install the CLI catalog and handle calls from CLI hooks.",
 							"names": [
-								"interface::Catalog", "interface::Cli", "interface::environment::leave_runs",
-								"interface::hooks::Hook", "interface::hooks::save_session",
-								"interface::launch::INSTRUCTIONS_FILE", "interface::session::run_folder",
-								"interface::session::SESSION_FILE"
+								"interface::Catalog", "interface::Cli", "interface::hooks::Hook",
+								"interface::hooks::save_session", "interface::launch::INSTRUCTIONS_FILE",
+								"interface::session::run_folder", "interface::session::SESSION_FILE"
 							],
 							"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. For each hook, `Cli::on_hook` uses only the rule file and driver code for the CLI that invoked it. It returns any session change and any text to print. Only `save_session` changes a file. It updates the session file in the run's folder.",
 							"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the reported session ID is not valid for the CLI, `save_session` leaves the session file unchanged. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."

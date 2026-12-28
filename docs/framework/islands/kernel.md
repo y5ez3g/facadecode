@@ -78,7 +78,7 @@ It never does these:
 #### Depends on
 
 - `facade-base` provides the platform modules `system`, `programs`, `files` and `paths` and the error types in `model`.
-  The kernel uses `settings` to read `facade.json`, `key_input` and `terminal` for typing, `start` for the launch
+  The kernel uses `settings` to read `facade.json`, `key_input` and `terminal` for typing, `launch` for the launch
   context and `base64` to encode the saved contents of shared project files.
 - `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/interface/reading.rs) is taken from.
 - anyhow, regex, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
@@ -126,9 +126,7 @@ definitions.
   `launch.choices`. Callers read these fields through `Profile::variables`, `Profile::arguments` and `Profile::choices`,
   respectively. Only these methods and the checks in `LaunchRule` access the fields directly.
 
-The table omits calls through `Cli::driver`. Two methods come from a later layer. `environment` calls
-`Launch::leave_run` and `Launch::owns_wiring_value` even though `launch` is in layer 6. Only the driver knows which
-changes it made to the CLI's environment and how to undo them for a child run.
+The table omits calls through `Cli::driver`.
 
 ### How it works
 
@@ -188,9 +186,14 @@ delegates CLI-specific operations to methods on `Driver`.
 
 - `environment::build` prepares the run's environment from the variables it inherits at startup. `environment::apply`
   sets the run's own variables and records what changed. `environment::entry_changes` records which variables the CLI
-  entry's `env` field set or removed. Before a new launch reuses that environment, `environment::restore_from`,
-  `environment::remove_run_environment` and `environment::take_back_entry` undo those changes (SET-10, START-57).
-  `environment::clean_inherited` drops an enclosing agent's identity and launch settings before another process starts.
+  entry's `env` field set or removed. Before reusing the environment, Facade Framework undoes those changes in reverse
+  order (SET-10, START-57). It calls `environment::restore_settings` first, then `Cli::leave_run` for each CLI and
+  finally `environment::take_back_entry`. If the daemon started inside a run, Facade Framework also undoes that run's
+  changes on a copy of the daemon's environment. `environment::take_back_entry` first undoes the CLI entry's changes
+  on that copy, then uses the copy to restore variables for the new agent (SEC-22, START-41). If the daemon has no
+  value of its own for `PATH`, `HOME` (Unix) or `USERPROFILE` (Windows), the new agent keeps the inherited value of
+  that variable so it can find programs and the person's home folder. `environment::clean_inherited` drops an
+  enclosing agent's identity and launch settings before another process starts.
 - `launch::plan(run, installed) -> Result<CommandLine, ErrorBody>` builds the command line and prepares the environment
   changes and file contents for a start or resume. A request to resume a session fails if the CLI does not support
   resuming sessions. The driver configures the run through `Launch::prepare`. The kernel calls `installed` to check for
@@ -225,16 +228,12 @@ delegates CLI-specific operations to methods on `Driver`.
   - `reading::glyph(cli)`, for the viewers' titles, and `reading::startup(cli)`, for readiness: the trust question and the panel of MCP
     servers, each as what the screen shows and what is typed.
 
-**facade** (`facade hook …` and the environment the Shell sends with a start request)
+**facade** (`facade hook …`)
 
 - `Cli::on_hook(&Hook) -> HookOutcome` passes a hook to the CLI's driver. The result specifies any session change and
   any text to print. `hooks::save_session` applies the change to the run's session file. By default, drivers use
   `hooks::session_start` to read the session from a standard `SessionStart` event.
 - `session::run_folder`, `session::SESSION_FILE` and `launch::INSTRUCTIONS_FILE`.
-- The Shell uses `environment::leave_runs` to prepare the environment it sends to the daemon with a start request.
-- `environment::leave_runs(catalog, env)`: puts back the configuration folder that a Devin run an earlier build started
-  replaced, in the environment a child launch from that run uses; runs now leave it as it is. It also removes a Copilot
-  run's instructions directory for Shell child launches.
 
 ### Invariants
 
@@ -472,7 +471,7 @@ Which session a run is in, how a CLI reports it to MCP, and which saved sessions
 kernel's `session.rs` manages the lookup. Each driver reads its CLI's native session store. The kernel's `history.rs`
 matches saved sessions by folder and ID and chooses their titles.
 
-- **Owns:** the format of a run's session file, `<run folder>/session`. It holds a session ID and a newline. For a CLI that says where it saves the session, a second line follows with that file's absolute path and a newline. An empty file means no session is selected. A file over 4 KiB is unreadable. The `session` module also owns the `${session_id}` placeholder in `session.resume`. The `environment` module defines the roles that `launch.env` can assign to variables. The `session` role identifies variables that name the CLI's session or thread, such as `CLAUDE_CODE_SESSION_ID` and `CODEX_THREAD_ID`. The `run` role identifies variables that mark a run of the CLI, such as `PI_SESSION_FILE`.
+- **Owns:** the format of a run's session file, `<run folder>/session`. It holds a session ID and a newline. For a CLI that says where it saves the session, a second line follows with that file's absolute path and a newline. An empty file means no session is selected. A file over 4 KiB is unreadable. The `session` module also owns the `${session_id}` placeholder in `session.resume`.
 - **Keeps:**
   - The `session.resume` template contains `${session_id}` exactly once and has no other placeholders.
   - History readers use the selected CLI's effective configuration, environment and arguments.
@@ -497,7 +496,7 @@ matches saved sessions by folder and ID and chooses their titles.
   - The kernel writes the session report to a private temporary file and calls `files::sync_to_disk` once on that file. Then `files::replace_private_file` in base renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
   - On Windows a session variable's name is compared without case.
   - The run's folder is never created, so a late hook from a removed run writes nothing.
-  - Only the kernel's `environment` module decides which variables to exclude from the environment a new agent inherits. `environment::build` and `environment::clean_inherited` exclude Facade Framework's own variables, the terminal and editor variables listed in the module, and any variable with the `session` or `run` role in a CLI's rule file. `environment::remove_run_environment` removes what the run added to its environment.
+  - Only the kernel's `environment` module decides which variables to exclude from the environment a new agent inherits. `environment::build` and `environment::clean_inherited` exclude Facade Framework's own variables, the terminal and editor variables listed in the module and any variable marked `per_run` in a CLI's rule file. Each driver uses `Launch::leave_run` to undo its own changes to the inherited environment.
 - **Never does:** create or remove run folders, or decide when a session is resumed.
 - **Interface:**
   - Within the kernel: `SessionRule::check` validates the resume template, and `launch` calls `session::resume_args(profile, session)` to fill in the session ID.
@@ -619,13 +618,17 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
     to them, and the run reports no session that way.
   - `runtime` writes managed settings into the run's folder and deletes them once the run has ended (START-56).
     Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1 placed after the last run that uses it.
-  - The kernel's `environment::remove_run_environment` takes the run's tools and session-reporting entries out of the
-    environment Facade Framework uses to start another agent. It also removes Facade Framework's old OpenCode skill
-    path from inherited inline configuration.
-  - A run that replaces OpenCode's inline configuration saves the original value in its private run folder.
-    `FACADE_LAUNCH_ENV` carries a short reference and a fingerprint for a child launch. A run without that record uses
-    legacy cleanup, which removes the old tool allowance and leaves the native permission list intact. A child launch
-    that cannot read the saved value keeps the inherited one for the same cleanup, and `runtime` logs it.
+  - Each driver uses `Launch::leave_run` to remove entries for the run's tools and session reporting from the
+    environment a new agent inherits. OpenCode's driver checks the session plugin's full path so it can keep plugins
+    with the same name elsewhere.
+  - When an OpenCode run replaces the inline configuration, the driver saves the original value and a fingerprint of
+    the replacement in the private run folder. For a child launch, it searches the daemon's run folders for the
+    fingerprint of the inherited value. If it finds a match, it restores the original. Otherwise, it removes the run's
+    server entry, including the run credential, and any old Facade Framework skill path the driver can trace to a run
+    (SEC-22). It removes `facade_*` from the `permission` map only if the value is `allow` and there is no
+    `permissions` list. It leaves the list intact.
+  - The driver also records the run folder and fingerprint in `FACADE_LAUNCH_ENV` so versions 0.1.0 and 0.1.1 can find
+    the original configuration. This record contains no run credential.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.
@@ -723,8 +726,9 @@ source and the conflict that prevents skipping it. An effective different server
 prevents Facade Framework from giving the run its tools, and the launch diagnostic names the
 source. Devin 3000 stores its sessions in `devin/cli/sessions.db` under its data folder. The driver looks
 there first and falls back to `devin/sessions.db`. A child Facade Framework agent keeps the person's own
-configuration folder. If an earlier build started the parent run, `environment::leave_runs` restores the
-path to that folder for the child. Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
+configuration folder. If an earlier build redirected the parent run to a different configuration
+folder, Devin's `leave_run` restores the original path for the child.
+Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
 and an extension that reports session changes. The extension quiets successful connection
 notices for the managed server. OMP keeps its own tool command notifications and shows connection
 failures. The overlay runs MCP servers inside the managed OMP process with `mcp.shared: false`

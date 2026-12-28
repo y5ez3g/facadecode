@@ -209,18 +209,10 @@ pub trait Launch {
         None
     }
 
-    /// Whether a run of this CLI can have given the variable `name` this `value`, in which the
-    /// person's own configuration is merged. The run then keeps the value it replaced in its folder
-    /// for a launch from inside it (START-57). A run sets one such variable at most.
-    fn owns_wiring_value(&self, _profile: &Profile, _name: &str, _value: &str) -> bool {
-        false
-    }
-
-    /// Takes out of `env` what a run of this CLI added to variables that also hold the person's
-    /// values, and puts back the configuration paths it redirected (START-57). `own_run` says that
-    /// `env` comes from a run of this CLI. Without it, `env` may come from anywhere, and only what
-    /// is a run's beyond doubt may go.
-    fn leave_run(&self, _profile: &Profile, _env: &mut Env, _own_run: bool) {}
+    /// Undoes changes inherited from a managed run of this CLI. `runs` contains this daemon's run
+    /// folders. Because `env` can come from any source, undo only changes that can be traced to a
+    /// run of this CLI.
+    fn leave_run(&self, _env: &mut Env, _runs: &Path) {}
 
     /// Removes what an ended run of this CLI left outside its folder `run`, whose files say what
     /// that is. Every driver is asked about every run, and most have nothing to remove. The folder's
@@ -559,7 +551,8 @@ pub enum FilePart {
     Report,
     /// It holds the run's settings.
     Settings,
-    /// A note of the driver's describes it, so it gets no general one.
+    /// A file without a generic launch note. Either the driver provides its own note or the file is
+    /// used only for child launches.
     Noted,
 }
 
@@ -685,6 +678,13 @@ pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, 
         tools: GivenTools::NotGiven(format!("there is no facade-mcp at {}", relay.program)),
         ..compose(&without_tools)?
     })
+}
+
+impl Cli {
+    /// See [`Launch::leave_run`].
+    pub fn leave_run(&self, env: &mut Env, runs: &Path) {
+        self.driver().leave_run(env, runs);
+    }
 }
 
 /// Has every driver remove what the ended run of the folder `run` left outside it

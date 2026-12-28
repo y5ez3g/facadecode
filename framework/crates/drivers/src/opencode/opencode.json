@@ -33,7 +33,7 @@
 		"yolo": { "work": { "args": ["--auto"] } },
 		"env": {
 			"variables": [
-				{ "name": "OPENCODE_SESSION_ID", "roles": ["session"] },
+				{ "name": "OPENCODE_SESSION_ID", "per_run": true },
 				{
 					"name": "OPENCODE_CONFIG_CONTENT",
 					"note": "to supply the run's MCP server and tool permissions"

@@ -1218,8 +1218,7 @@ impl Agent {
     /// The environment that a launch by the agent starts with: the one its running CLI started with,
     /// without what its own launch added (START-41, START-57). Blocking.
     pub fn environment_for_child(&self) -> Result<BTreeMap<String, String>, EnvironmentError> {
-        let runs = &self.runtime.0.runs;
-        runs.environment_for_child(self.id(), self.cli)
+        self.runtime.0.runs.environment_for_child(self.id())
     }
 
     /// Finds the CLI's saved `session` as a run in `folder` with these `arguments` would. None also

@@ -44,11 +44,6 @@
 			"work": { "args": ["--permission-mode", "dangerous"] },
 			"startup": { "args": ["--respect-workspace-trust=false"] }
 		},
-		"env": {
-			"variables": [
-				{ "name": "FACADE_RUN_TOKEN", "roles": ["remove_on_child"] }
-			]
-		},
 		"notes": {
 			"values": {
 				"--process-model": ["in-process"],

@@ -3428,7 +3428,7 @@
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1446",
         "framework/crates/drivers/src/claude/launch.rs:694",
-        "framework/crates/drivers/src/opencode/launch.rs:675"
+        "framework/crates/drivers/src/opencode/launch.rs:973"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3946,7 +3946,7 @@
       "existing_tests": [
         "framework/tests/tests/hooks.rs:258",
         "framework/tests/tests/hooks.rs:570",
-        "framework/crates/drivers/tests/launch.rs:97"
+        "framework/crates/drivers/tests/launch.rs:105"
       ],
       "test": {
         "runner": "framework-scenario",

@@ -395,18 +395,17 @@ struct Merged {
 mod tests {
     use facade_base::model::error::Reason;
     use facade_base::model::message::MAX_MESSAGE_LINES;
-    use facade_kernel::interface::environment::remove_run_environment;
     use facade_kernel::interface::launch::{CommandLine, LaunchOrigin, plan};
 
     use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
-        a_child_has_no_run_token, adds_to_environment, after, built_in, by_system, choice_args,
-        chosen, describes, entry, entry_problems, facade_server, given_file, given_tools,
-        home_environment, hooks_name_the_registered_cli, in_run, json_of, launch, launch_in,
-        launcher_text, noted_values, passed_settings, problem_at, refused, report, reporting,
-        reports_its_session, resume, scratch, servers, start, test_server, words, write, yolo_adds,
+        adds_to_environment, after, built_in, by_system, choice_args, chosen, describes, entry,
+        entry_problems, facade_server, given_file, given_tools, home_environment,
+        hooks_name_the_registered_cli, in_run, json_of, launch, launch_in, launcher_text,
+        noted_values, passed_settings, problem_at, refused, report, reporting, reports_its_session,
+        resume, scratch, servers, start, test_server, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -868,13 +867,10 @@ mod tests {
         assert!(relay.contains(server.program), "{relay}");
         assert_eq!(plugin, plugin_of(&resumed));
         for (launch, credential) in [(managed, first), (resumed, second)] {
-            let mut environment = launch.env.own;
             assert_eq!(
-                environment,
+                launch.env.own,
                 [("FACADE_RUN_TOKEN".to_owned(), credential)].into()
             );
-            remove_run_environment(rule, &mut environment);
-            assert!(environment.is_empty());
         }
 
         std::fs::remove_dir_all(&home).unwrap();
@@ -967,13 +963,6 @@ mod tests {
     #[test]
     fn what_a_launch_added_to_the_environment_comes_out_again() {
         assert!(adds_to_environment("agy", &[("PATH", "/bin")]));
-    }
-
-    /// A child launch from a run's environment does not carry the run's credential, which a run
-    /// of Antigravity holds in FACADE_RUN_TOKEN for a server entry that is not for the run alone.
-    #[test]
-    fn a_child_launch_does_not_carry_the_run_s_token() {
-        a_child_has_no_run_token("agy");
     }
 
     /// A person's start or resume with YOLO adds the rule's work arguments and settings.

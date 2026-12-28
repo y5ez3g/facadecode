@@ -148,7 +148,7 @@ A run reports five events:
     exit, `RunExit { run, exit, stopped, stopped_by }`.
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
-  - Before a start: `restore_environment(env)`, `environment_for_child(id, cli)`, `check_version(..)`.
+  - Before a start: `restore_environment(env)`, `environment_for_child(id)`, `check_version(..)`.
   - A launch, in this order: `reserve_start() -> Reservation`; for a resume,
     `session_to_resume(id, &RunRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
     run is let go; `prepare(id, &RunRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;

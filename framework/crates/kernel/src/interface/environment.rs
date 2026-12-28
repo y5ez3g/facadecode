@@ -1,20 +1,18 @@
 //! Builds the environment for a run and restores settings for child runs. A new run gets its own
 //! identity and terminal settings. It keeps `TERM_PROGRAM` and `TERM_PROGRAM_VERSION` because a
 //! CLI may adapt its display to the terminal in use.
-//!
-//! The CLI's `launch.env` rules assign roles to variables so that other code can look them up by
-//! role.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use facade_base::system::{env_var, remove_env_var, same_variable, set_env_var};
+use facade_base::system::{SYSTEM, System, env_var, remove_env_var, same_variable, set_env_var};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::interface::rule_text::{Wrong, given};
-use crate::interface::{Catalog, Cli, Env};
+use crate::interface::{Catalog, Env};
 
 /// Travels with a run's environment so a Shell command inside the run can restore its inputs.
 pub const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
@@ -24,8 +22,11 @@ pub const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
 /// the value the entry set, or null where the entry removed the variable. It holds no value.
 pub const ENTRY_ENV: &str = "FACADE_ENTRY_ENV";
 
-/// The file in a run's folder that keeps the value its wiring replaced.
-pub const WIRING_INPUT: &str = "wiring-input.json";
+/// Environment variables used at startup to find programs and the person's home folder.
+const NEEDED_VARIABLES: &[&str] = match SYSTEM {
+    System::Unix => &["PATH", "HOME"],
+    System::Windows => &["PATH", "USERPROFILE"],
+};
 
 /// START-36: the variable that names the run's folder to a session hook that the runs in a project
 /// share, where its driver sets it.
@@ -89,13 +90,6 @@ pub struct EnvironmentRule {
 }
 
 impl EnvironmentRule {
-    /// The variables with the requested role, in file order.
-    pub(crate) fn with_role(&self, role: Role) -> impl Iterator<Item = &Variable> {
-        self.variables
-            .iter()
-            .filter(move |variable| variable.roles.contains(&role))
-    }
-
     pub(crate) fn check(&self) -> Result<(), Wrong> {
         let mut names = HashSet::new();
         for (index, variable) in self.variables.iter().enumerate() {
@@ -113,14 +107,10 @@ impl EnvironmentRule {
             if !names.insert(name) {
                 return problem("is listed twice");
             }
-            let roles = &variable.roles;
-            if (1..roles.len()).any(|at| roles[..at].contains(&roles[at])) {
-                return problem("lists the same role more than once");
-            }
             // The CLI's own code sets a variable that has only a note.
             let unused = variable.values().next().is_none() && variable.note.is_none();
-            if roles.is_empty() && unused {
-                return problem("needs a role, a value or a note");
+            if !variable.per_run && unused {
+                return problem("needs a value, a note or per_run set to true");
             }
         }
         Ok(())
@@ -133,9 +123,9 @@ impl EnvironmentRule {
 pub struct Variable {
     /// The variable's name.
     pub name: String,
-    /// What the variable is for.
+    /// Whether Facade Framework prevents new agents from inheriting this environment variable.
     #[serde(default)]
-    pub(crate) roles: Vec<Role>,
+    pub(crate) per_run: bool,
     /// The value every start and resume sets for the run alone.
     #[serde(
         default,
@@ -180,18 +170,6 @@ impl Variable {
     }
 }
 
-/// What an environment variable is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    /// Names the CLI's session or thread. A new agent never inherits it.
-    Session,
-    /// Marks a run of the CLI. A new agent never inherits it.
-    Run,
-    /// Set for one run, and removed before another program starts.
-    RemoveOnChild,
-}
-
 /// The variables a run sets in its CLI's environment.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RunVariables {
@@ -201,11 +179,13 @@ pub struct RunVariables {
     /// The driver's values override those the CLI's rule file sets for all launches or for
     /// unattended launches.
     pub settings: Env,
+    /// The driver's records in [`LAUNCH_ENV`], keyed by variable name. Every program in the run can
+    /// read this variable. Never include credentials in these records.
+    pub records: BTreeMap<String, Value>,
 }
 
 /// Drops an enclosing agent's identity and launch settings before starting another process.
 pub fn clean_inherited(inherited: &mut Env, catalog: &Catalog) {
-    leave_runs(catalog, inherited);
     inherited.retain(|name, _| keep(name, catalog));
     remove_env_var(inherited, LAUNCH_ENV);
     remove_env_var(inherited, ENTRY_ENV);
@@ -257,35 +237,13 @@ pub fn build(
     (inherited, notes)
 }
 
-/// Sets `added` in `env` and records what this run actually changed. The value that the run's
-/// wiring replaced joins `contents`, the files of the run's folder, `run`.
-pub fn apply(
-    env: &mut Env,
-    added: RunVariables,
-    run: &Path,
-    contents: &mut Vec<(String, String)>,
-    catalog: &Catalog,
-) -> Option<String> {
-    let mut changed = BTreeMap::new();
+/// Applies `added` to `env`. For each setting that changes, [`LAUNCH_ENV`] records the new value
+/// and the previous value, if any.
+pub fn apply(env: &mut Env, added: RunVariables) -> Option<String> {
     for (name, value) in added.own {
-        if owns_wiring_value(catalog, &name, &value) {
-            let fingerprint = fingerprint(&value);
-            let input = WiringInput {
-                name: name.clone(),
-                fingerprint: fingerprint.clone(),
-                previous: env_var(env, &name).map(str::to_owned),
-            };
-            let input = serde_json::to_string(&input);
-            contents.push((
-                WIRING_INPUT.into(),
-                input.expect("the original configuration is text"),
-            ));
-            let run = run.to_owned();
-            let reference = WiringReference { run, fingerprint };
-            changed.insert(name.clone(), LaunchValue::Wiring(reference));
-        }
         set_env_var(env, &name, value);
     }
+    let mut changed = added.records;
     for (name, generated) in added.settings {
         let previous = env_var(env, &name).map(str::to_owned);
         if previous.as_ref() != Some(&generated) {
@@ -294,7 +252,8 @@ pub fn apply(
                 generated,
                 previous,
             };
-            changed.insert(name, LaunchValue::Setting(setting));
+            let setting = serde_json::to_value(setting).expect("a launch setting is JSON");
+            changed.insert(name, setting);
         }
     }
     if changed.is_empty() {
@@ -324,38 +283,17 @@ pub fn entry_changes(env: &mut Env, given: &Env, names: &[String]) -> Option<Str
     ))
 }
 
-/// Restores the inputs that the source run's wiring and launch settings replaced. `saved` reads
-/// [`WIRING_INPUT`] in a run's folder, and `clean_source` removes the source's own wiring. A later
-/// change from the invoking shell, including unsetting a variable, takes precedence. Returns a
-/// warning for each saved value that could not be read.
-pub fn restore_from(
-    env: &mut Env,
-    saved: impl Fn(&Path) -> Option<Vec<u8>>,
-    clean_source: impl FnOnce(&mut Env),
-    catalog: &Catalog,
-) -> Vec<String> {
-    let mut warnings = Vec::new();
+/// Restores the previous settings recorded in [`LAUNCH_ENV`], skipping the driver's own records. If
+/// the invoking shell later changed or unset a variable, that change takes precedence.
+pub fn restore_settings(env: &mut Env, catalog: &Catalog) {
     let changed = env_var(env, LAUNCH_ENV)
-        .and_then(|text| serde_json::from_str::<BTreeMap<String, LaunchValue>>(text).ok())
+        .and_then(|text| serde_json::from_str::<BTreeMap<String, Value>>(text).ok())
         .unwrap_or_default();
     remove_env_var(env, LAUNCH_ENV);
-    // Hold tracked wiring aside so a legacy cleanup cannot strip the restored user's entry.
-    let (mut settings, mut wiring) = (Vec::new(), Vec::new());
     for (name, value) in changed {
-        match value {
-            LaunchValue::Setting(setting) => settings.push((name, setting)),
-            LaunchValue::Wiring(reference) => wiring.extend(restore_wiring(
-                env,
-                &saved,
-                name,
-                reference,
-                catalog,
-                &mut warnings,
-            )),
-        }
-    }
-    clean_source(env);
-    for (name, setting) in settings {
+        let Ok(setting) = serde_json::from_value::<LaunchSetting>(value) else {
+            continue;
+        };
         if env_var(env, &name) == Some(&setting.generated)
             && is_launch_value(catalog, &name, &setting.generated)
         {
@@ -365,84 +303,49 @@ pub fn restore_from(
             }
         }
     }
-    for (name, value) in wiring {
-        set_env_var(env, &name, value);
-    }
-    warnings
 }
 
 /// Gives a variable that the source run's entry set or removed, as [`ENTRY_ENV`] lists, its `own`
-/// value, or none, where the variable still is as the entry left it (SET-10, START-57). The entry
-/// applied before the rule's settings and wiring, so this runs after those are restored.
-pub fn take_back_entry(env: &mut Env, own: impl Fn(&str) -> Option<String>) {
-    let changes = env_var(env, ENTRY_ENV)
-        .and_then(|text| serde_json::from_str::<BTreeMap<String, Option<String>>>(text).ok())
-        .unwrap_or_default();
-    remove_env_var(env, ENTRY_ENV);
-    for (name, set) in changes {
-        if env_var(env, &name).map(fingerprint) != set {
+/// value, or none, where the variable still is as the entry left it (SET-10, START-57). `own` is a
+/// copy of the daemon's environment. If the daemon started inside a run, the function discards
+/// values in `own` that still match what that run's CLI entry set. If `own` has no value for a
+/// variable in [`NEEDED_VARIABLES`], the function leaves that variable unchanged in `env`. The
+/// entry applied before the rule's settings and wiring, so this runs after those are restored.
+pub fn take_back_entry(env: &mut Env, mut own: Env) {
+    for name in take_entry_names(&mut own) {
+        remove_env_var(&mut own, &name);
+    }
+    for name in take_entry_names(env) {
+        let value = env_var(&own, &name).map(str::to_owned);
+        let needed = |known: &&str| same_variable(known, &name);
+        if value.is_none() && NEEDED_VARIABLES.iter().any(needed) {
             continue;
         }
         remove_env_var(env, &name);
-        if let Some(value) = own(&name) {
+        if let Some(value) = value {
             env.insert(name, value);
         }
     }
 }
 
-/// START-57: puts back the configuration that a run of any CLI redirected, before a launch uses
-/// its environment.
-pub fn leave_runs(catalog: &Catalog, env: &mut Env) {
-    for cli in catalog.clis() {
-        cli.driver().leave_run(cli.profile(), env, false);
-    }
+/// Removes [`ENTRY_ENV`] from `env`. Returns the names of the listed variables that still have the
+/// values the CLI entry set or remain unset after the entry removed them.
+fn take_entry_names(env: &mut Env) -> Vec<String> {
+    let changes = env_var(env, ENTRY_ENV)
+        .and_then(|text| serde_json::from_str::<BTreeMap<String, Option<String>>>(text).ok())
+        .unwrap_or_default();
+    remove_env_var(env, ENTRY_ENV);
+    let unchanged = |(name, set): (String, Option<String>)| {
+        (env_var(env, &name).map(fingerprint) == set).then_some(name)
+    };
+    changes.into_iter().filter_map(unchanged).collect()
 }
 
-/// Takes out of `env`, the environment a run of `cli` started with, what the run added to it, so
-/// that a CLI started with what is left is no part of the run.
-pub fn remove_run_environment(cli: &Cli, env: &mut Env) {
-    for variable in cli.profile().variables().with_role(Role::RemoveOnChild) {
-        remove_env_var(env, &variable.name);
-    }
-    cli.driver().leave_run(cli.profile(), env, true);
-}
-
-/// Whether a run of some CLI can have given `name` this value, with the person's configuration
-/// merged in it
-/// ([`Launch::owns_wiring_value`](crate::interface::launch::Launch::owns_wiring_value)).
-pub fn owns_wiring_value(catalog: &Catalog, name: &str, value: &str) -> bool {
-    (catalog.clis().iter()).any(|cli| cli.driver().owns_wiring_value(cli.profile(), name, value))
-}
-
-/// The record for one environment variable in [`LAUNCH_ENV`].
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum LaunchValue {
-    Setting(LaunchSetting),
-    Wiring(WiringReference),
-}
-
-/// The value the run set and the previous value, if any.
+/// The kernel's record of a setting in [`LAUNCH_ENV`]. It holds the value the run set and the
+/// previous value, if any.
 #[derive(Serialize, Deserialize)]
 struct LaunchSetting {
     generated: String,
-    previous: Option<String>,
-}
-
-/// Identifies the run folder and the generated value so the kernel can verify the [`WIRING_INPUT`]
-/// record.
-#[derive(Serialize, Deserialize)]
-struct WiringReference {
-    run: PathBuf,
-    fingerprint: String,
-}
-
-/// The record in [`WIRING_INPUT`] includes the variable name, a fingerprint of the generated value
-/// and the previous value, if any.
-#[derive(Serialize, Deserialize)]
-struct WiringInput {
-    name: String,
-    fingerprint: String,
     previous: Option<String>,
 }
 
@@ -457,16 +360,12 @@ fn keep(name: &str, catalog: &Catalog) -> bool {
         })
     };
     is_one_of(KEPT_VARIABLES)
-        || !(is_one_of(FACADE_VARIABLES)
-            || is_session_variable(catalog, name)
-            || has_dropped_prefix())
+        || !(is_one_of(FACADE_VARIABLES) || is_per_run(catalog, name) || has_dropped_prefix())
 }
 
-/// Whether `name` marks some CLI's session, thread or run, which a new agent never inherits.
-fn is_session_variable(catalog: &Catalog, name: &str) -> bool {
-    variables(catalog)
-        .filter(|known| same_variable(&known.name, name))
-        .any(|known| (known.roles.iter()).any(|role| matches!(role, Role::Session | Role::Run)))
+/// Whether any CLI's rule prevents new agents from inheriting the variable `name`.
+fn is_per_run(catalog: &Catalog, name: &str) -> bool {
+    variables(catalog).any(|known| known.per_run && same_variable(&known.name, name))
 }
 
 /// Whether a launch setting of some CLI can set this exact variable and value.
@@ -481,59 +380,16 @@ fn variables(catalog: &Catalog) -> impl Iterator<Item = &Variable> {
     (catalog.clis().iter()).flat_map(|cli| &cli.profile().variables().variables)
 }
 
-/// With a valid saved record, removes `name` before `clean_source` runs and returns the name and
-/// value to restore afterward. A later change by the invoking shell takes precedence. If the shell
-/// has unset the variable, there is nothing to restore.
-fn restore_wiring(
-    env: &mut Env,
-    saved: impl Fn(&Path) -> Option<Vec<u8>>,
-    name: String,
-    reference: WiringReference,
-    catalog: &Catalog,
-    warnings: &mut Vec<String>,
-) -> Option<(String, String)> {
-    let inherited = env_var(env, &name);
-    let from_run = inherited.is_some_and(|value| {
-        owns_wiring_value(catalog, &name, value) && fingerprint(value) == reference.fingerprint
-    });
-    let saved = saved(&reference.run)
-        .and_then(|bytes| serde_json::from_slice::<WiringInput>(&bytes).ok())
-        .filter(|input| input.fingerprint == reference.fingerprint && input.name == name);
-    // Without the saved value, the inherited one stays, as for an older run that saved none: the
-    // source's legacy cleanup takes out only what the run added, and the person's settings stay.
-    let Some(saved) = saved else {
-        warnings.push(format!(
-            "could not read the original {name} saved in {}; kept the inherited value",
-            reference.run.display()
-        ));
-        return None;
-    };
-    let original = if from_run {
-        saved.previous
-    } else {
-        inherited.map(str::to_owned)
-    };
-    remove_env_var(env, &name);
-    original.map(|value| (name, value))
-}
-
 fn fingerprint(value: &str) -> String {
     format!("{:x}", Sha256::digest(value))
 }
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::error::ErrorBody;
     use serde_json::json;
 
     use super::*;
-    use crate::interface::history::{History, SavedSession};
-    use crate::interface::launch::{Launch, LaunchPlan, Run};
-    use crate::interface::reading::Reading;
-    use crate::interface::session::Session;
-    use crate::interface::tools::Tools;
-    use crate::interface::{Profile, Program, Registration};
-    use crate::test_support::{catalog, profile_json};
+    use crate::test_support::catalog;
 
     fn built(inherited: Env, id: &str) -> (Env, Vec<String>) {
         let home = Path::new("/me/.facade");
@@ -568,96 +424,119 @@ mod tests {
         );
     }
 
-    /// START-57: a value takes back what it replaced only where some CLI's driver knows it as a
-    /// run's, whatever the record says of it.
+    /// Checks that `FACADE_LAUNCH_ENV` stores driver records alongside launch settings in the
+    /// format that 0.1.0 and 0.1.1 read. A child launch restores the settings and lets the driver
+    /// restore its own variables (START-57).
     #[test]
-    fn a_recorded_value_that_no_driver_owns_stays() {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Merging {}
-        impl Program for Merging {}
-        impl Tools for Merging {}
-        impl Session for Merging {
-            fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-                Ok(Vec::new())
-            }
-        }
-        impl Reading for Merging {}
-        impl Launch for Merging {
-            fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
-                Ok(())
-            }
+    fn a_driver_s_record_goes_beside_the_settings_and_its_variable_stays() {
+        let variables = json!([{ "name": "IMPORTS", "conditional": "0" }]);
+        let more = json!({ "launch": { "env": { "variables": variables } } });
+        let catalog = catalog(&[("sample", more)]);
+        let env = |name: &str, value: &str| BTreeMap::from([(name.to_owned(), value.to_owned())]);
+        let mut run = env("CONFIG", "mine");
+        let added = RunVariables {
+            own: env("CONFIG", "mine and ours"),
+            settings: env("IMPORTS", "0"),
+            records: BTreeMap::from([(
+                "CONFIG".to_owned(),
+                json!({ "run": "/runs/a1/1f", "fingerprint": "ab" }),
+            )]),
+        };
+        assert!(apply(&mut run, added).is_some());
+        assert_eq!(
+            run[LAUNCH_ENV],
+            r#"{"CONFIG":{"run":"/runs/a1/1f","fingerprint":"ab"},"IMPORTS":{"generated":"0","previous":null}}"#
+        );
+        restore_settings(&mut run, &catalog);
+        assert_eq!(run, env("CONFIG", "mine and ours"));
 
-            fn owns_wiring_value(&self, _: &Profile, name: &str, value: &str) -> bool {
-                name == "CONFIG" && value.contains("facade")
-            }
-        }
-        let json = profile_json("sample", &json!({}));
-        let json: &str = json.to_string().leak();
-        let owning = Registration::new::<Merging>("sample", json);
-        let owning = Catalog::new(vec![owning].leak());
-        let env = |value: &str| BTreeMap::from([("CONFIG".to_owned(), value.to_owned())]);
-        let (mut run, mut files) = (env("mine"), Vec::new());
-        let added = || RunVariables {
-            own: env("mine and facade"),
+        let own = RunVariables {
+            own: env("CONFIG", "ours"),
             ..RunVariables::default()
         };
-        let folder = Path::new("/run");
-        assert!(apply(&mut run, added(), folder, &mut files, &owning).is_some());
-        let [(name, saved)] = files.as_slice() else {
-            panic!("{files:?}");
-        };
-        assert_eq!(name, WIRING_INPUT);
-        let none = Catalog::new(&[]);
-        for (catalog, left) in [(&owning, "mine"), (&none, "mine and facade")] {
-            let mut child = run.clone();
-            let read = |_: &Path| Some(saved.clone().into_bytes());
-            let warnings = restore_from(&mut child, read, |_| {}, catalog);
-            assert_eq!((child, warnings), (env(left), Vec::new()));
-        }
-        let mut plain = env("mine");
-        assert_eq!(
-            apply(&mut plain, added(), folder, &mut Vec::new(), &none),
-            None
-        );
-        assert!(!plain.contains_key(LAUNCH_ENV));
+        assert_eq!(apply(&mut run, own), None);
+        assert_eq!(run, env("CONFIG", "ours"));
     }
 
     /// A launch from inside a run gives each variable the run's entry set or removed the daemon's
-    /// own value, or none where the daemon has none. A value the run's shell changed since stays,
-    /// and what the entry did not touch is inherited (SET-10, START-57).
+    /// own value, or none where the daemon has none. If the daemon has no value of its own for
+    /// `PATH`, `HOME` (Unix) or `USERPROFILE` (Windows), the child keeps the inherited value of
+    /// that variable. A value the run's shell changed since stays, and what the entry did not touch
+    /// is inherited (SET-10, START-57).
     #[test]
     fn what_a_run_s_entry_set_or_removed_takes_the_daemon_s_value_on_a_child_launch() {
-        // The entry set TOOL_HOME, PATH and PROVIDER_KEY and removed KEPT; SHARED came with the
-        // start.
-        let given: Env = [
+        let env = |values: &[(&str, &str)]| -> Env {
+            let owned = |&(name, value): &(&str, &str)| (name.to_owned(), value.to_owned());
+            values.iter().map(owned).collect()
+        };
+        let (home, unused_home) = match SYSTEM {
+            System::Unix => ("HOME", "USERPROFILE"),
+            System::Windows => ("USERPROFILE", "HOME"),
+        };
+        // The run inherited SHARED. Its CLI entry removed KEPT and set the other variables listed
+        // here.
+        let given = env(&[
             ("TOOL_HOME", "/test/tool"),
             ("PATH", "/entry/bin"),
+            (home, "/entry/home"),
+            (unused_home, "/entry/unused"),
             ("PROVIDER_KEY", "sk-entry"),
             ("SHARED", "person"),
-        ]
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
-        let names = ["TOOL_HOME", "PATH", "PROVIDER_KEY", "KEPT"].map(String::from);
+        ]);
+        let names = [
+            "TOOL_HOME",
+            "PATH",
+            home,
+            unused_home,
+            "PROVIDER_KEY",
+            "KEPT",
+        ];
+        let names = names.map(String::from);
         let (mut run, mut notes) = built(given.clone(), "a3");
         notes.extend(entry_changes(&mut run, &given, &names));
         let note = "Set FACADE_ENTRY_ENV so a child launch leaves out this CLI entry's env.";
         assert!(notes.iter().any(|written| written == note), "{notes:?}");
         assert!(!run[ENTRY_ENV].contains("sk-entry") && !run[ENTRY_ENV].contains("/test/tool"));
-        let daemon = |name: &str| match name {
-            "PATH" => Some("/daemon/bin".to_owned()),
-            "KEPT" => Some("daemon".to_owned()),
-            _ => None,
-        };
 
         let mut child = run.clone();
-        take_back_entry(&mut child, daemon);
+        let daemon = [
+            ("PATH", "/daemon/bin"),
+            (home, "/daemon/home"),
+            ("KEPT", "daemon"),
+        ];
+        take_back_entry(&mut child, env(&daemon));
         assert_eq!(child["PATH"], "/daemon/bin");
+        assert_eq!(child[home], "/daemon/home");
         assert_eq!(child["KEPT"], "daemon");
         assert_eq!(child["SHARED"], "person");
-        for gone in ["TOOL_HOME", "PROVIDER_KEY", ENTRY_ENV] {
+        for gone in ["TOOL_HOME", unused_home, "PROVIDER_KEY", ENTRY_ENV] {
             assert!(!child.contains_key(gone), "{gone}");
+        }
+
+        // The second daemon started inside a run whose CLI entry set the variables in `other`. The
+        // daemon has its own value for KEPT.
+        let other = env(&[
+            ("PATH", "/other/bin"),
+            (home, "/other/home"),
+            (unused_home, "/other/unused"),
+            ("PROVIDER_KEY", "sk-other"),
+        ]);
+        let mut inside = other.clone();
+        inside.insert("KEPT".into(), "daemon".into());
+        entry_changes(
+            &mut inside,
+            &other,
+            &other.keys().cloned().collect::<Vec<_>>(),
+        );
+        for (daemon, kept) in [(Env::new(), None), (inside, Some("daemon"))] {
+            let mut child = run.clone();
+            take_back_entry(&mut child, daemon);
+            assert_eq!(child["PATH"], "/entry/bin");
+            assert_eq!(child[home], "/entry/home");
+            assert_eq!(child.get("KEPT").map(String::as_str), kept);
+            for gone in ["TOOL_HOME", unused_home, "PROVIDER_KEY", ENTRY_ENV] {
+                assert!(!child.contains_key(gone), "{gone}");
+            }
         }
 
         // Since the run started, its shell changed TOOL_HOME, set KEPT and unset PROVIDER_KEY.
@@ -665,7 +544,8 @@ mod tests {
         shell.insert("TOOL_HOME".into(), "/shell/tool".into());
         shell.insert("KEPT".into(), "shell".into());
         shell.remove("PROVIDER_KEY");
-        take_back_entry(&mut shell, |_| Some("daemon".to_owned()));
+        let daemon = ["TOOL_HOME", "KEPT", "PATH", "PROVIDER_KEY"].map(|name| (name, "daemon"));
+        take_back_entry(&mut shell, env(&daemon));
         assert_eq!(shell["TOOL_HOME"], "/shell/tool");
         assert_eq!(shell["KEPT"], "shell");
         assert_eq!(shell["PATH"], "daemon");
@@ -681,19 +561,16 @@ mod tests {
     #[test]
     fn a_child_gets_no_variable_of_the_run_and_a_generated_value_is_known_by_name_and_value() {
         let more = json!({ "launch": { "env": { "variables": [
-            { "name": "RUN_TOKEN", "roles": ["remove_on_child"] },
+            { "name": "RUN_TOKEN", "per_run": true },
             { "name": "IMPORTS", "conditional": "0" },
         ] } } });
         let catalog = catalog(&[("sample", more)]);
-        let cli = catalog.get("sample").unwrap().unwrap();
         let mut env =
             BTreeMap::from(["RUN_TOKEN", "IMPORTS"].map(|name| (name.into(), "0".into())));
-        remove_run_environment(cli, &mut env);
+        clean_inherited(&mut env, &catalog);
         assert_eq!(env.keys().collect::<Vec<_>>(), ["IMPORTS"]);
         assert!(is_launch_value(&catalog, "IMPORTS", "0"));
         assert!(!is_launch_value(&catalog, "IMPORTS", "1"));
         assert!(!is_launch_value(&catalog, "RUN_TOKEN", "0"));
-        assert!(!is_session_variable(&catalog, "IMPORTS"));
-        assert!(!owns_wiring_value(&catalog, "IMPORTS", "0"));
     }
 }

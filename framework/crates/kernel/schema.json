@@ -745,26 +745,6 @@
       },
       "description": "How the launch notes describe the argument that sets up the session hook."
     },
-    "Role": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "session",
-          "description": "Names the CLI's session or thread. A new agent never inherits it."
-        },
-        {
-          "type": "string",
-          "const": "run",
-          "description": "Marks a run of the CLI. A new agent never inherits it."
-        },
-        {
-          "type": "string",
-          "const": "remove_on_child",
-          "description": "Set for one run, and removed before another program starts."
-        }
-      ],
-      "description": "What an environment variable is for."
-    },
     "RunOptions": {
       "type": "object",
       "additionalProperties": false,
@@ -1059,13 +1039,10 @@
           "type": "string",
           "description": "The variable's name."
         },
-        "roles": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Role"
-          },
-          "description": "What the variable is for.",
-          "default": []
+        "per_run": {
+          "type": "boolean",
+          "description": "Whether Facade Framework prevents new agents from inheriting this environment variable.",
+          "default": false
         },
         "set": {
           "type": "string",

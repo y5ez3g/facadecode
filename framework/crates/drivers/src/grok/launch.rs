@@ -177,9 +177,9 @@ mod tests {
     use super::super::tools::PROJECT_ENTRY_FILE;
     use super::*;
     use crate::test_support::{
-        LaunchPolicy, PERSON, YOLO_FOLDER, a_child_has_no_run_token, built_in as rule, describes,
-        entry, facade_server, hooks_name_the_registered_cli, noted_values, notes_native_effect,
-        refused, report, resume, start,
+        LaunchPolicy, PERSON, YOLO_FOLDER, built_in as rule, describes, entry, facade_server,
+        hooks_name_the_registered_cli, noted_values, notes_native_effect, refused, report, resume,
+        start,
     };
 
     /// A run shares the project entry, whose table passes the run's credential and Facade home
@@ -423,13 +423,6 @@ mod tests {
     fn runs_of_short_options_are_read_as_their_cli_reads_them() {
         assert_eq!(refused("grok", &["-mgrok-4"]), ["0:-m"]);
         assert_eq!(refused("grok", &["-s", "x"]), ["0:-s"]);
-    }
-
-    /// A child launch from a run's environment does not carry the run's credential, which a run
-    /// of Grok Build holds in FACADE_RUN_TOKEN for a server entry that is not for the run alone.
-    #[test]
-    fn a_child_launch_does_not_carry_the_run_s_token() {
-        a_child_has_no_run_token("grok");
     }
 
     /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,

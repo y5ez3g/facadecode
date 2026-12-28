@@ -777,10 +777,6 @@ fn environment() -> BTreeMap<String, String> {
             _ => left_out.push(name.to_string_lossy().into_owned()),
         }
     }
-    facade_kernel::interface::environment::leave_runs(
-        facade_kernel::interface::Catalog::installed(),
-        &mut variables,
-    );
     if !left_out.is_empty() {
         write_console_warning(format_args!(
             "Warning: Skipped environment variables that are not valid UTF-8: {}",

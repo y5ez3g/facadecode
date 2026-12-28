@@ -60,8 +60,8 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "MUSE_SESSION_ID", "roles": ["session"] },
-				{ "name": "MUSE_THREAD_ID", "roles": ["session"] },
+				{ "name": "MUSE_SESSION_ID", "per_run": true },
+				{ "name": "MUSE_THREAD_ID", "per_run": true },
 				{
 					"name": "MUSE_NO_AUTO_UPDATE",
 					"unattended": "1",

@@ -22,10 +22,9 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "FAKECLI_MCP", "roles": ["remove_on_child"] },
 				{
 					"name": "FAKECLI_SESSION_HOOK",
-					"roles": ["remove_on_child"],
+					"per_run": true,
 					"note": "to record the test CLI's native session"
 				}
 			]

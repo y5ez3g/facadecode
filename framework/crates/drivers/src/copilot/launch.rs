@@ -5,15 +5,18 @@
 //! The person's options and Copilot's settings can turn off a server named `facade`, the name of
 //! the run's server; the run's launch notes then say so.
 
+use std::ffi::OsStr;
 use std::path::Path;
 
+use facade_base::files::same_path;
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{powershell_word, shell_word};
 use facade_base::system::{env_var, remove_env_var, set_env_var};
+use facade_kernel::interface::Env;
 use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
-use facade_kernel::interface::{Env, Profile};
+use facade_kernel::interface::session::SESSION_FILE;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -37,8 +40,8 @@ impl Launch for Driver {
         Ok(())
     }
 
-    fn leave_run(&self, _: &Profile, env: &mut Env, _: bool) {
-        drop_instructions(env);
+    fn leave_run(&self, env: &mut Env, runs: &Path) {
+        drop_instructions(env, runs);
     }
 }
 
@@ -79,23 +82,16 @@ fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
     }
 }
 
-/// START-57: Removes the source run's instructions directory from a child's environment.
-fn drop_instructions(env: &mut Env) {
-    let (Some(home), Some(agent), Some(dirs)) = (
-        env_var(env, "FACADE_HOME"),
-        env_var(env, "FACADE_AGENT"),
-        env_var(env, INSTRUCTIONS_DIRS_ENV),
-    ) else {
+/// Removes the run's private instructions folder from the list of paths the child inherits
+/// (START-57).
+fn drop_instructions(env: &mut Env, runs: &Path) {
+    let Some(dirs) = env_var(env, INSTRUCTIONS_DIRS_ENV) else {
         return;
     };
-    let runs = Path::new(home).join("framework/runs").join(agent);
+    let agent = env_var(env, "FACADE_AGENT");
     let kept: Vec<_> = dirs
         .split(',')
-        .filter(|dir| {
-            let dir = Path::new(dir);
-            !(dir.ends_with(INSTRUCTIONS_DIR)
-                && dir.parent().and_then(Path::parent) == Some(runs.as_path()))
-        })
+        .filter(|dir| !added_by_run(Path::new(dir), runs, agent))
         .collect();
     let value = (!kept.is_empty()).then(|| kept.join(","));
     if value.as_deref() == Some(dirs) {
@@ -105,6 +101,25 @@ fn drop_instructions(env: &mut Env) {
         Some(value) => set_env_var(env, INSTRUCTIONS_DIRS_ENV, value),
         None => remove_env_var(env, INSTRUCTIONS_DIRS_ENV),
     }
+}
+
+/// Whether `path` identifies a folder added by a run. The path must have the form
+/// `<runs>/<agent>/<run>/copilot-instructions`. If `FACADE_AGENT` is set, `<agent>` must match it.
+/// Otherwise, the run folder must contain a session file. No component below `runs` may be `..` or
+/// a symbolic link.
+fn added_by_run(path: &Path, runs: &Path, agent: Option<&str>) -> bool {
+    let levels: Vec<&Path> = path.ancestors().take(4).collect();
+    let [_, run, owner, root] = levels[..] else {
+        return false;
+    };
+    let is_source = match agent {
+        Some(agent) => owner.file_name() == Some(OsStr::new(agent)),
+        None => run.join(SESSION_FILE).is_file(),
+    };
+    is_source
+        && path.ends_with(INSTRUCTIONS_DIR)
+        && same_path(root, runs)
+        && (levels[..3].iter()).all(|level| level.file_name().is_some() && !level.is_symlink())
 }
 
 /// Adds the plugin whose session-start hook reports the session to `file`.

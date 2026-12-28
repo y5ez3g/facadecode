@@ -4,10 +4,13 @@
 use facade_drivers::catalog;
 use facade_drivers::test_support::{
     Asked, PERSON, PERSON_OPTION, RUN_TOKEN, SessionReport, built_in, described_launches, report,
-    resume, scratch, start, start_in_a_project, test_server, words,
+    resume, scratch, start, start_in_a_project, test_server, words, write,
 };
 use facade_kernel::interface::launch::{CommandLine, GivenTools};
+use facade_kernel::interface::session::SESSION_FILE;
+use serde_json::json;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
 /// says, and a resume leaves it out, also from saved words that still hold it, as an earlier
@@ -76,9 +79,14 @@ fn every_builtin_describes_the_launch_it_composes() {
                 notes.contains(&format!("Configured the {mcp} MCP server")),
                 "{cli}: {notes}"
             );
-            for (name, _) in &launch.files {
-                assert!(notes.contains(&format!("Wrote {name} ")), "{cli}: {notes}");
-            }
+            // Each file without a generic launch note should have one corresponding record for
+            // child launches.
+            let files = launch.files.iter().map(|(name, _)| name);
+            let unnoted: Vec<_> = files
+                .filter(|name| !notes.contains(&format!("Wrote {name} ")))
+                .collect();
+            let records = launch.env.records.len();
+            assert_eq!(unnoted.len(), records, "{cli}: {unnoted:?}: {notes}");
             for name in launch.env.own.keys().chain(launch.env.settings.keys()) {
                 assert!(notes.contains(&format!("Set {name} ")), "{cli}: {notes}");
             }
@@ -114,6 +122,88 @@ fn start_16_each_cli_that_reports_its_session_is_given_what_reports_it() {
             "{cli} is given nothing for its session report"
         );
     }
+}
+
+/// Returns the name of the environment variable `cli` uses for its folder list and a value that
+/// lists one folder for each run in `runs`.
+fn listed(cli: &str, runs: &[PathBuf]) -> (String, String) {
+    let folders = |name: &str| -> Vec<String> {
+        let folders = runs.iter().map(|run| run.join(name));
+        folders
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .collect()
+    };
+    let (variable, list) = match cli {
+        "copilot" => (
+            "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
+            folders("copilot-instructions").join(","),
+        ),
+        "opencode" => (
+            "OPENCODE_CLI_CONFIG_CONTENT",
+            json!({ "plugins": folders("facade-session") }).to_string(),
+        ),
+        _ => unreachable!("{cli} adds no folder to a list"),
+    };
+    (variable.into(), list)
+}
+
+/// Checks that both drivers keep exactly the paths built from `kept` when the child inherits the
+/// paths built from `places`. Uses `runs` as the root of the daemon's run folders and sets
+/// `FACADE_AGENT` to `agent` if supplied.
+fn keeps(runs: &Path, agent: Option<&str>, places: &[PathBuf], kept: &[PathBuf]) {
+    for cli in ["copilot", "opencode"] {
+        let mut child = BTreeMap::from([listed(cli, places)]);
+        child.extend(agent.map(|agent| ("FACADE_AGENT".to_owned(), agent.to_owned())));
+        built_in(cli).leave_run(&mut child, runs);
+        let (variable, list) = listed(cli, kept);
+        assert_eq!(child.get(&variable), Some(&list), "{cli} from {agent:?}");
+    }
+}
+
+/// Checks which folders a child launch removes (START-57). With `FACADE_AGENT` set, it removes only
+/// folders for the named agent. Otherwise, it removes folders only for runs with a session file.
+/// Paths that merely resemble run paths stay in the list.
+#[test]
+fn start_57_a_child_launch_drops_only_the_folders_of_the_run_it_comes_from() {
+    let folder = scratch("child-folders");
+    let runs = folder.join("runs");
+    for run in ["a1/1f", "a2/2f", "../mine"] {
+        write(runs.join(run).join(SESSION_FILE), "");
+    }
+    std::fs::create_dir(runs.join("a2/mine")).unwrap();
+    let [ours, ended, other] = ["a1/1f", "a1/ended", "a2/2f"].map(|run| runs.join(run));
+    let theirs = ["a2/mine", "a1/..", "../mine", "a1", "a1/1f/deeper"].map(|at| runs.join(at));
+    let places = [&[ours, ended.clone(), other.clone()][..], &theirs].concat();
+    keeps(
+        &runs,
+        Some("a1"),
+        &places,
+        &[&[other][..], &theirs].concat(),
+    );
+    keeps(&runs, None, &places, &[&[ended][..], &theirs].concat());
+    keeps(&runs, Some("a3"), &places, &places);
+}
+
+/// Checks that a child launch keeps paths through symbolic links to agent or run folders. A
+/// symbolic link to the Facade home does not prevent the driver from recognizing and removing a
+/// run's path (START-57).
+#[cfg(unix)]
+#[test]
+fn start_57_a_child_launch_follows_a_link_to_the_facade_home_only() {
+    use std::os::unix::fs::symlink;
+    let folder = scratch("child-links");
+    let (home, alias) = (folder.join("home"), folder.join("alias"));
+    let runs = home.join("runs");
+    write(runs.join("a1/1f").join(SESSION_FILE), "");
+    symlink(runs.join("a1"), runs.join("a2")).unwrap();
+    symlink(runs.join("a1/1f"), runs.join("a1/2f")).unwrap();
+    symlink(&home, &alias).unwrap();
+    let links = [runs.join("a2/1f"), runs.join("a1/2f")];
+    let places = [&[runs.join("a1/1f"), alias.join("runs/a1/1f")][..], &links].concat();
+    for agent in [Some("a1"), None] {
+        keeps(&runs, agent, &places, &links);
+    }
+    keeps(&runs, Some("a2"), &places, &places);
 }
 
 /// START-18: where `facade-mcp` is missing, a start and a resume of each CLI are those without the

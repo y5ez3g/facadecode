@@ -704,15 +704,11 @@ mod tests {
             ),
             (
                 variables(json!([{ "name": "A" }])),
-                "needs a role, a value or a note",
+                "needs a value, a note or per_run set to true",
             ),
             (
                 variables(json!([{ "name": "A", "set": "1" }, { "name": "A", "set": "2" }])),
                 "listed twice",
-            ),
-            (
-                variables(json!([{ "name": "A", "roles": ["run", "run"] }])),
-                "the same role more than once",
             ),
             (
                 json!({ "tools": { "entry_args": [""] } }),

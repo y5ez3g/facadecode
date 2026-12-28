@@ -86,8 +86,7 @@
 		},
 		"env": {
 			"variables": [
-				{ "name": "GROK_SESSION_ID", "roles": ["session"] },
-				{ "name": "FACADE_RUN_TOKEN", "roles": ["remove_on_child"] },
+				{ "name": "GROK_SESSION_ID", "per_run": true },
 				{
 					"name": "GROK_PROMPT_SUGGESTIONS",
 					"set": "0",

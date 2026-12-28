@@ -86,7 +86,7 @@
 			"work": { "args": ["--approval-mode", "yolo"] }
 		},
 		"env": {
-			"variables": [{ "name": "PI_SESSION_ID", "roles": ["session"] }]
+			"variables": [{ "name": "PI_SESSION_ID", "per_run": true }]
 		},
 		"notes": {
 			"argument_tail": 2,
