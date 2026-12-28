@@ -167,7 +167,7 @@ fields. Keep the keys in the order shown below, omit values that match their def
 | `launch` | `args` | literal arguments after the program |
 | | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | | `choices` | arguments for passing a model or reasoning effort to the CLI and the options a person can use to choose either |
-| | `yolo` | `work` arguments for native permissions, `startup` arguments for unattended launches with YOLO on and optional `off_args` for explicit consent mode. The driver applies the settings |
+| | `yolo` | With YOLO on, `work` arguments control native permissions on every launch and `startup` arguments apply only to unattended launches. The driver applies the YOLO settings. With YOLO off, the driver specifies the approval mode if the CLI requires an explicit choice |
 | | `env` | each variable the CLI's runs use, once, in `variables`, with a `note` explaining any change. Every launch applies `set`. Only unattended launches apply `unattended`. The driver applies `conditional` when the run needs it for tools. `per_run` specifies whether Facade Framework prevents new agents from inheriting the variable |
 | | `notes` | descriptions of launch changes, selected by the arguments, settings or files actually added |
 | `tools` | `managed_instructions_from_hook` | whether a hook, an extension or a file supplies the managed instructions in place of the MCP server |

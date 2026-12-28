@@ -81,10 +81,7 @@
 			"effort": ["--thinking", "${value}"],
 			"spelling": { "model": ["--model"], "effort": ["--thinking"] }
 		},
-		"yolo": {
-			"off_args": ["--approval-mode", "always-ask"],
-			"work": { "args": ["--approval-mode", "yolo"] }
-		},
+		"yolo": { "work": { "args": ["--approval-mode", "yolo"] } },
 		"env": {
 			"variables": [{ "name": "PI_SESSION_ID", "per_run": true }]
 		},

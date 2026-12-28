@@ -266,10 +266,10 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
   `facade_base::settings` parses `facade.json`. The `entries` module converts the `clis` table into `Entry` values.
   It never writes to the file.
 - **Keeps:**
-  - YOLO enables `work` controls. `startup` controls require YOLO and an unattended launch. A rule can specify
-    `off_args` to select its normal approval mode explicitly. The rule specifies the arguments, and the driver applies
-    the settings. When marking a folder as trusted, Codex's driver uses the resolved path if available. On Windows, it
-    converts ASCII letters in the path to lowercase.
+  - YOLO enables `work` controls. `startup` controls require YOLO and an unattended launch. The rule specifies the
+    arguments, and the driver applies the settings. With YOLO off, the driver specifies the approval mode if the CLI
+    requires an explicit choice. When marking a folder as trusted, Codex's driver uses the resolved path if available.
+    On Windows, it converts ASCII letters in the path to lowercase.
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
     A terminal too narrow for the title or the consent text wraps them, as Kiro 3.8.2 does 40

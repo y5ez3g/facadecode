@@ -16,8 +16,14 @@ use super::{Driver, TOOL_PREFIX, imported_relay};
 const PLUGIN: &str = "omp-facade";
 const PLUGIN_NAME: &str = "facade-managed";
 
+/// The option that sets Oh My Pi's approval mode to `always-ask` when YOLO is off.
+const APPROVALS: [&str; 2] = ["--approval-mode", "always-ask"];
+
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        if !run.yolo {
+            plan.args.tools.extend(APPROVALS.map(String::from));
+        }
         // Nothing the person has configured takes the server's place.
         let tools = plan.give_tools(run, Ok);
         let mut additions = json!({});
@@ -27,7 +33,9 @@ impl Launch for Driver {
                 config: None,
             };
             let folder = run.folder.join(PLUGIN);
-            plan.args.tools = vec!["--plugin-dir".into(), folder.to_string_lossy().into_owned()];
+            plan.args
+                .tools
+                .extend(["--plugin-dir".into(), folder.to_string_lossy().into_owned()]);
             for file in plugin(&relay) {
                 plan.files.push((FilePart::Tools, file));
             }
@@ -404,18 +412,20 @@ mod tests {
         );
     }
 
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
+    /// START-11, SEC-23. On both start and resume, the launch notes show Oh My Pi's approval mode
+    /// as `yolo` with YOLO on and `always-ask` with YOLO off.
     #[test]
     fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("omp", false, false),
-            ["Set --approval-mode to always-ask."]
-        );
-        assert_eq!(
-            noted_values("omp", true, false),
-            ["Set --approval-mode to yolo."]
-        );
+        for resumed in [false, true] {
+            assert_eq!(
+                noted_values("omp", false, resumed),
+                ["Set --approval-mode to always-ask."]
+            );
+            assert_eq!(
+                noted_values("omp", true, resumed),
+                ["Set --approval-mode to yolo."]
+            );
+        }
     }
 
     #[test]

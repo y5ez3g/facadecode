@@ -55,9 +55,6 @@ pub struct LaunchRule {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct YoloRule {
-    /// Arguments for a run with YOLO off, for a CLI that needs an explicit approval mode.
-    #[serde(default)]
-    pub(crate) off_args: Vec<String>,
     /// For every run with YOLO on.
     #[serde(default)]
     pub(crate) work: RunOptions,
@@ -174,7 +171,6 @@ impl LaunchRule {
     pub(crate) fn check(&self) -> Result<(), Wrong> {
         for (field, args) in [
             ("args", &self.args),
-            ("yolo.off_args", &self.yolo.off_args),
             ("yolo.work.args", &self.yolo.work.args),
             ("yolo.startup.args", &self.yolo.startup.args),
         ] {
@@ -526,7 +522,8 @@ pub struct Arguments {
     /// What is left of the person's words. It starts as all of them, and a driver takes out those
     /// it merges into arguments of its own.
     pub words: Vec<String>,
-    /// They give the CLI the tools.
+    /// Arguments that give the CLI its tools and, with YOLO off, set the approval mode if the CLI
+    /// requires an explicit choice.
     pub tools: Vec<String>,
     /// The option among `tools` whose last value wins: where the person gives it too, ours goes
     /// after theirs.
@@ -765,14 +762,14 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
     })
 }
 
-/// The CLI's own arguments, and the selected approval mode's.
+/// Returns `launch.args` with `launch.yolo.work.args` appended only when YOLO is on.
 fn rule_args(run: &Run) -> Vec<String> {
     let launch = &run.profile().launch;
-    let mode = match run.yolo {
-        true => &launch.yolo.work.args,
-        false => &launch.yolo.off_args,
-    };
-    [&launch.args[..], mode].concat()
+    let mut args = launch.args.clone();
+    if run.yolo {
+        args.extend_from_slice(&launch.yolo.work.args);
+    }
+    args
 }
 
 /// Whether the run's own server gives it `tools` and holds its credential.

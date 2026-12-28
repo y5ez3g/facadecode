@@ -532,7 +532,6 @@
           "$ref": "#/$defs/YoloRule",
           "description": "What YOLO adds to a launch.",
           "default": {
-            "off_args": [],
             "work": {
               "args": []
             },
@@ -1082,14 +1081,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "off_args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Arguments for a run with YOLO off, for a CLI that needs an explicit approval mode.",
-          "default": []
-        },
         "work": {
           "$ref": "#/$defs/RunOptions",
           "description": "For every run with YOLO on.",

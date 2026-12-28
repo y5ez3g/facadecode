@@ -412,12 +412,12 @@ mod tests {
             first.command,
             words(&[
                 "grok",
+                "-s",
+                &id,
                 "--permission-mode",
                 "default",
                 "--allow",
                 "MCPTool(facade__*)",
-                "-s",
-                &id,
                 "fix it",
             ])
         );

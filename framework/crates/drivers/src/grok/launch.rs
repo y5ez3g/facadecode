@@ -24,8 +24,20 @@ use serde_json::Value;
 use super::Driver;
 use super::tools::{project_entry, session_entry};
 
+/// Grok Build's approval options with YOLO off. Grok Build asks for approval as usual except for
+/// Facade Framework's own tools.
+const APPROVALS: [&str; 4] = [
+    "--permission-mode",
+    "default",
+    "--allow",
+    "MCPTool(facade__*)",
+];
+
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        if !run.yolo {
+            plan.args.tools.extend(APPROVALS.map(String::from));
+        }
         let tools = plan.give_tools(run, |relay| {
             Ok((
                 relay,
@@ -33,7 +45,9 @@ impl Launch for Driver {
             ))
         });
         if let Some((relay, entry)) = tools {
-            plan.args.tools = vec!["--rules".into(), relay.instructions.into()];
+            plan.args
+                .tools
+                .extend(["--rules".into(), relay.instructions.into()]);
             // The shared entry's launcher takes the credential from Grok Build's environment.
             plan.env
                 .own
@@ -179,7 +193,7 @@ mod tests {
     use crate::test_support::{
         LaunchPolicy, PERSON, YOLO_FOLDER, built_in as rule, describes, entry, facade_server,
         hooks_name_the_registered_cli, noted_values, notes_native_effect, refused, report, resume,
-        start,
+        start, test_server,
     };
 
     /// A run shares the project entry, whose table passes the run's credential and Facade home
@@ -235,7 +249,10 @@ mod tests {
             wired.env.own,
             BTreeMap::from([(RUN_TOKEN.to_string(), "run-token".to_string())])
         );
-        assert_eq!(wired.args.tools, ["--rules", "Facade's instructions"]);
+        assert_eq!(
+            wired.args.tools,
+            [&APPROVALS[..], &["--rules", "Facade's instructions"]].concat()
+        );
 
         let theirs = "[mcp_servers.facade]\ncommand = \"their-server\"\n";
         std::fs::write(cwd.join(PROJECT_ENTRY_FILE), theirs).unwrap();
@@ -326,6 +343,30 @@ mod tests {
             imports_off(&cwd, &configured),
             BTreeMap::from([(CLAUDE_IMPORT.to_string(), "0".to_string())])
         );
+    }
+
+    /// START-11, START-61. With YOLO off, the driver sets Grok Build's default approval mode and
+    /// allows Facade Framework's tools on both start and resume. It passes these options even when
+    /// the run has no Facade Framework tools.
+    #[test]
+    fn grok_keeps_its_normal_approvals_with_yolo_off() {
+        let server = test_server(Path::new("/nowhere/project"), Path::new("/tmp/runs/a3/run"));
+        let id = "0199c0de-0000-7000-8000-000000000001";
+        let environment = BTreeMap::new();
+        for server in [None, Some(&server)] {
+            let started = start(rule("grok"), &[], None, server, &environment, PERSON);
+            let resumed = resume(rule("grok"), id, &[], None, server, &environment, PERSON);
+            for launch in [started, resumed.unwrap()] {
+                let command = &launch.command;
+                let given = command.windows(APPROVALS.len());
+                assert_eq!(
+                    given.filter(|words| *words == APPROVALS).count(),
+                    1,
+                    "{command:?}"
+                );
+                assert!(!command.iter().any(|word| word == "--always-approve"));
+            }
+        }
     }
 
     /// With YOLO on, Grok Build approves every tool; only an unattended start trusts the folder for

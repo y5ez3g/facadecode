@@ -80,7 +80,6 @@
 		},
 		"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model", "-m"] } },
 		"yolo": {
-			"off_args": ["--permission-mode", "default", "--allow", "MCPTool(facade__*)"],
 			"work": { "args": ["--always-approve"] },
 			"startup": { "args": ["--trust"] }
 		},

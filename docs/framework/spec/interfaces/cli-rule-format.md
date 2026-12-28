@@ -55,7 +55,6 @@ How the CLI starts.
 | `launch.choices.spelling.model` | list of strings | `[]` | The options that pick the model. |
 | `launch.choices.spelling.effort` | list of strings | `[]` | The options that pick the effort. |
 | `launch.yolo` | object | `{}` | What YOLO adds to a launch. |
-| `launch.yolo.off_args` | list of strings | `[]` | Arguments for a run with YOLO off, for a CLI that needs an explicit approval mode. |
 | `launch.yolo.work` | object | `{}` | For every run with YOLO on. |
 | `launch.yolo.work.args` | list of strings | `[]` | The arguments to add. |
 | `launch.yolo.startup` | object | `{}` | For an unattended start with YOLO on. |
