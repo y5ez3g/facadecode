@@ -190,7 +190,7 @@ failure that depends on a particular host, terminal mode or width.
 | --- | --- |
 | Shell `-d` | Use `facade start -d <CLI>` and `facade resume -d <AGENT>`. Check the reported reference, native arguments and session, actual run settings and relay, tool readiness at 60 seconds, one delivery and the unattended startup policy. Compare a clean project with an authorized copy of competing configuration. Use a linked worktree or a side-by-side installation where it affects launch. Exercise recognizable login, approval and startup failure on separate test runs when supported. |
 | Managed MCP | From a real managed parent, call `start_agent` with a distinct first prompt. Check the selected CLI, folder and supported options, first-prompt delivery, child tools and permissions, and one authenticated linked reply. Verify that the child inherits the parent's terminal colors, including over a routed connection when that path changes. Exercise each CLI as a sender and a recipient. A directed ring gives every CLI one incoming and one outgoing peer. |
-| Native MCP reconnect | On macOS, Linux and Windows, run Devin and Muse with an existing project MCP entry and Qoder with native process proof. In an isolated home start from the released 0.0.3, use a tool while the keeper, CLI and relay are live, and upgrade the daemon. Use a tool again and observe a linked reply from the same agent and processes. Repeat after ending just the candidate daemon. Record each CLI and platform separately (SEC-25, MCP-4). |
+| Native MCP reconnect | On macOS, Linux and Windows, test Devin and Muse Code with an existing project MCP entry and Qoder with native process proof. Start with Facade Framework 0.1.1 in an isolated home. Use a tool, then upgrade the daemon while the keeper, CLI and relay are still running. Use the tool again and verify that the reply is linked to the same agent and that the keeper, CLI and relay are still the same processes. Repeat after stopping only the new daemon. Record the results for each CLI on each platform (SEC-25, MCP-4). |
 | Guest MCP | In a real standalone client that supports MCP, use the Guest command shown by `facade status` in a private project configuration. Call `list_agents` to establish identity, send with `send_message`, and take replies with `read_messages`. Confirm that an agent started by the Guest uses the CLI's default theme. Compare admission with actual delivery, check withdrawal when a Guest leaves a delivery unread, and confirm the Guest leaves the list on disconnect. Repeat with the relay of a side-by-side installation where the configuration can choose one. Verify that a nested native session uses its own Guest identity. |
 
 Compare launch options, settings precedence, distinct relay identities and user-visible diagnostics through the
@@ -226,7 +226,7 @@ of each online peer and the number of store transactions. Interrupt a write in a
 daemon and verify it recovers a complete version of the topology, including any path retirements (NET-4,
 STORE-2).
 
-Start with a Framework 0.0.3 home that remembers one path to an old machine ID and another through that ID
+Start with a Framework 0.1.1 home that remembers one path to an old machine ID and another through that ID
 to a third machine. Give the replacement home the same name and keep a saved wake path to it. Compare three
 `facade list` calls and one `facade status` call with `facade machine list` after the old hop is removed.
 After upgrading, verify that opening the first hop retires both obsolete paths, that the queries omit

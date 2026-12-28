@@ -355,10 +355,10 @@ adds that the other machine's agents can reach this one only while a connection 
 session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
-For the two known_hosts return failures, `admin.rs` keeps the complete error chain and the existing
-cleanup and key-rollback facts before one final trust-check Tip (SEC-34). It recognizes only the two
-current or previous context templates. Other return diagnostics retain their original rendering;
-an older caller still uses its original first-line display.
+For the return SSH connection, `admin.rs` recognizes two `known_hosts` diagnostics. One reports that the helper could
+not find a safe file for the return address. The other reports that it could not update the file. Both must include
+the tip about verifying the return host. The Shell preserves the error chain and any cleanup and key rollback details,
+then prints the tip once at the end (SEC-34). Other return errors keep their usual wording.
 
 `remove` hands the person's words to `machine.remove` with the `plain` scope, so the daemon says which machine they
 name, and prints what became of the key on the other

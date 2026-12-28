@@ -1,4 +1,4 @@
-//! Stable Facade Framework metadata and HTTP evidence for older installers.
+//! Looks up published builds of Facade Framework.
 
 use std::{cmp::Ordering, path::PathBuf};
 
@@ -7,7 +7,6 @@ use anyhow::{Context, Result, bail, ensure};
 use super::{RELEASES, WEBSITE};
 
 const VERSION_FILE: &str = "facade-framework-version.txt";
-const CHECKSUMS: &str = "SHA256SUMS";
 
 /// Selects the full ID of a newer stable build advertised by the release origins.
 pub fn latest_stable(current: &str) -> Result<Option<String>> {
@@ -15,93 +14,44 @@ pub fn latest_stable(current: &str) -> Result<Option<String>> {
         crate::platform::build::compare(current, current).is_some(),
         "invalid local build {current}"
     );
-    let website = format!("{WEBSITE}/{VERSION_FILE}");
-    let github = format!("{RELEASES}/latest/download/{VERSION_FILE}");
-    let sources = [&website, &github];
-    let responses = sources.map(|url| request(url, Request::Version));
-
-    if responses.iter().all(|result| {
-        result
-            .as_ref()
-            .is_ok_and(|response| response.http == Some(404))
-    }) {
-        let url = format!("{RELEASES}/latest");
-        let response = request(&url, Request::LatestTag)?;
-        if !response.exit.success() || response.http != Some(302) {
-            bail!(
-                "{url}: expected an HTTP 302 release redirect, {}",
-                response.detail()
-            );
-        }
-        let location = response
-            .text
-            .strip_prefix(&format!("{RELEASES}/tag/"))
-            .unwrap_or_default();
-        let strip = |product| {
-            ["/", "%2F", "%2f"]
-                .into_iter()
-                .find_map(|slash| location.strip_prefix(&format!("{product}{slash}")))
-                .filter(|tag| stable_version(tag).is_some())
-        };
-        let (tag, build) = if let Some(tag) = strip("framework") {
-            (tag, format!("{tag}+framework.dev"))
-        } else if let Some(tag) = strip("extension") {
-            (tag, tag.to_owned())
-        } else {
-            bail!("{url}: did not redirect to a stable Facade release tag");
-        };
-        ensure!(
-            crate::platform::build::compare(&build, current)
-                .is_some_and(|order| order != Ordering::Greater),
-            "{url}: release {tag} is newer than this build, but {VERSION_FILE} returned HTTP 404 from both origins"
-        );
-        return Ok(None);
-    }
-
-    let [website, github] = responses.map(|response| response.and_then(Response::version));
+    let [website, github] = [
+        format!("{WEBSITE}/{VERSION_FILE}"),
+        format!("{RELEASES}/latest/download/{VERSION_FILE}"),
+    ]
+    .map(|url| request(&url).and_then(Response::version));
     let selected = newest_marker(website, github)?;
     Ok(crate::platform::build::takes_over(&selected, current).then_some(selected))
 }
 
-/// Resolves the dated BUILD marker for one numeric release tag. None when both origins answer
-/// HTTP 404 for the marker under the release's tag and its historical tag: there is no such release.
+/// Returns the build ID for release `version`, or `None` if both download sites return HTTP 404.
 pub fn release_build(version: &str) -> Result<Option<String>> {
     ensure!(
-        stable_version(version).is_some(),
+        version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && crate::platform::build::version_numbers(version).is_some(),
         "invalid release version {version}"
     );
-    let pair = |framework| -> Result<Option<String>> {
-        let responses = super::tagged_asset_urls(version, VERSION_FILE, framework)
-            .map(|url| request(&url, Request::Version).map(|response| (url, response)));
-        let missing = |result: &Result<(String, Response)>| {
-            result
-                .as_ref()
-                .is_ok_and(|(_, response)| response.http == Some(404))
-        };
-        if responses.iter().all(missing) {
-            return Ok(None);
-        }
-        let [github, website] = responses.map(|result| {
-            let (url, response) = result?;
-            let build = response.version()?;
-            ensure!(
-                crate::platform::build::version_text(&build) == version
-                    && crate::platform::build::commit_time(&build).is_some()
-                    && crate::platform::build::is_framework(&build) == framework,
-                "{url}: expected a dated BUILD for release {version}, found {build}"
-            );
-            Ok(build)
-        });
-        newest_marker(website, github).map(Some)
+    let responses = super::tagged_asset_urls(version, VERSION_FILE)
+        .map(|url| request(&url).map(|response| (url, response)));
+    let missing = |result: &Result<(String, Response)>| {
+        result
+            .as_ref()
+            .is_ok_and(|(_, response)| response.http == Some(404))
     };
-    match pair(true) {
-        Ok(Some(build)) => Ok(Some(build)),
-        Ok(None) => pair(false),
-        Err(error) => match pair(false) {
-            Ok(None) => Err(error),
-            legacy => legacy.with_context(|| format!("Framework release: {error:#}")),
-        },
+    if responses.iter().all(missing) {
+        return Ok(None);
     }
+    let [github, website] = responses.map(|result| {
+        let (url, response) = result?;
+        let build = response.version()?;
+        ensure!(
+            crate::platform::build::version_text(&build) == version
+                && crate::platform::build::commit_time(&build).is_some()
+                && crate::platform::build::is_framework(&build),
+            "{url}: expected a dated BUILD for release {version}, found {build}"
+        );
+        Ok(build)
+    });
+    newest_marker(website, github).map(Some)
 }
 
 fn newest_marker(website: Result<String>, github: Result<String>) -> Result<String> {
@@ -113,75 +63,6 @@ fn newest_marker(website: Result<String>, github: Result<String>) -> Result<Stri
     Ok(selected)
 }
 
-fn stable_version(version: &str) -> Option<[u64; 3]> {
-    if !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return None;
-    }
-    crate::platform::build::version_numbers(version)
-}
-
-/// Which release asset failed and the HTTP status observed during acquisition.
-pub struct UpgradeDownloadFailure {
-    /// The file name of the asset that could not be downloaded.
-    pub asset: String,
-    /// The HTTP status of the failed request, if known.
-    pub http_status: Option<u16>,
-}
-
-/// Looks for corroborating HTTP failures after an older installer's generic package error.
-pub fn legacy_package_failure(
-    version: &str,
-    installer_stderr: &str,
-) -> Option<UpgradeDownloadFailure> {
-    stable_version(version)?;
-    let suffix = format!(" and its checksums for Facade {version} from GitHub or facadecode.com.");
-    let archive = installer_stderr.lines().find_map(|line| {
-        let line = line.strip_prefix("facade install: ").unwrap_or(line);
-        let archive = line
-            .strip_prefix("Could not download ")?
-            .strip_suffix(&suffix)?;
-        match archive {
-            "facade-framework-linux-x64.tar.gz"
-            | "facade-framework-linux-arm64.tar.gz"
-            | "facade-framework-darwin-x64.tar.gz"
-            | "facade-framework-darwin-arm64.tar.gz"
-            | "facade-framework-win32-x64.zip"
-            | "facade-framework-win32-arm64.zip" => Some(archive),
-            _ => None,
-        }
-    })?;
-
-    // Confirm the endpoints the older installer tried. Prefer the last attempted origin.
-    missing_package_asset(
-        &format!("{RELEASES}/download/extension%2F{version}"),
-        archive,
-    )?;
-    missing_package_asset(&format!("{WEBSITE}/releases/{version}"), archive)
-}
-
-fn missing_package_asset(origin: &str, archive: &str) -> Option<UpgradeDownloadFailure> {
-    for asset in [archive, CHECKSUMS] {
-        let response = request(&format!("{origin}/{asset}"), Request::AssetStatus).ok()?;
-        if matches!(response.http, Some(400..=599)) {
-            return Some(UpgradeDownloadFailure {
-                asset: asset.to_owned(),
-                http_status: response.http,
-            });
-        }
-        if !response.available() {
-            return None;
-        }
-    }
-    None
-}
-
-#[derive(Clone, Copy)]
-enum Request {
-    Version,
-    LatestTag,
-    AssetStatus,
-}
-
 struct Response {
     text: String,
     http: Option<u16>,
@@ -190,12 +71,12 @@ struct Response {
 }
 
 impl Response {
-    fn available(&self) -> bool {
-        self.exit.success() && matches!(self.http, Some(200..=299))
-    }
-
     fn version(self) -> Result<String> {
-        ensure!(self.available(), "{VERSION_FILE}: {}", self.detail());
+        ensure!(
+            self.exit.success() && matches!(self.http, Some(200..=299)),
+            "{VERSION_FILE}: {}",
+            self.detail()
+        );
         let version = self
             .text
             .strip_suffix("\r\n")
@@ -224,36 +105,26 @@ impl Response {
     }
 }
 
-fn request(url: &str, request: Request) -> Result<Response> {
+fn request(url: &str) -> Result<Response> {
     let program = curl_program()?;
-    let mut command = crate::platform::programs::command(&program);
-    command.args([
-        "-q",
-        "--proto",
-        "=https",
-        "--proto-redir",
-        "=https",
-        "-fsS",
-        "--connect-timeout",
-        "10",
-        "--max-time",
-        "30",
-    ]);
-    if !matches!(request, Request::LatestTag) {
-        command.arg("--location");
-    }
-    if !matches!(request, Request::Version) {
-        let discard = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        command.args(["--head", "--output", discard]);
-    }
-    // Keep the write-out separator independent of Windows newline translation.
-    let write_out = if matches!(request, Request::LatestTag) {
-        "%{redirect_url}\t%{http_code}"
-    } else {
-        "\t%{http_code}"
-    };
-    let output = command
-        .args(["--write-out", write_out, url])
+    let output = crate::platform::programs::command(&program)
+        .args([
+            "-q",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "-fsS",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "30",
+            "--location",
+            // A tab before the HTTP status survives Windows newline conversion.
+            "--write-out",
+            "\t%{http_code}",
+            url,
+        ])
         .output()
         .with_context(|| format!("could not run {} for {url}", program.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);

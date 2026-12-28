@@ -288,7 +288,9 @@ pub struct MachineRemoveArgs {
     /// it itself (SEC-36).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_authorization: bool,
-    /// Takes the other machine's side too, over the saved connection. Without it, no SSH is used.
+    /// The scope of the removal. If specified, the daemon contacts the other machine over the saved
+    /// connection, if one exists. If omitted, the request must set `keep_authorization` to `true`
+    /// and the daemon does not use SSH.
     #[serde(
         default,
         deserialize_with = "present",

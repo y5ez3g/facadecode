@@ -35,7 +35,7 @@ use facade_base::model::agent::{
     AgentRef, AgentsUpdate, ManagedAgent, ManagedAgentState, Stopper, ToolsState,
 };
 use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessIdentity, ProcessState};
+use facade_base::process::ProcessState;
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_kernel::interface::entries;
@@ -90,9 +90,6 @@ pub(crate) struct RecoveredAgent {
     pub(crate) events: Events,
     /// Its exit is saved, and its last output is still to be read.
     pub(crate) draining: bool,
-    /// The process identity of a committed run whose saved identity matches the keeper's. A relay
-    /// that predates relay bindings may still serve this run (SEC-25).
-    pub(crate) legacy_relay: Option<ProcessIdentity>,
 }
 
 pub(super) type ResumeLogin = OnceCell<Result<LoginContext, ErrorBody>>;
@@ -138,14 +135,11 @@ impl Control {
         let agents: Vec<_> = installed.iter().map(|(agent, ..)| agent.clone()).collect();
         let recovered = self.records.list(agents, None, || {
             let listed = installed.into_iter();
-            let listed = listed.map(
-                |(agent, installed, draining, legacy_relay)| RecoveredAgent {
-                    agent,
-                    events: installed.mark_listed(),
-                    draining,
-                    legacy_relay,
-                },
-            );
+            let listed = listed.map(|(agent, installed, draining)| RecoveredAgent {
+                agent,
+                events: installed.mark_listed(),
+                draining,
+            });
             listed.collect()
         });
         Ok((recovered, reports))
@@ -176,15 +170,15 @@ impl Control {
 
     /// Commits any resume the previous daemon left unsaved, tries to save any session change and
     /// installs the recovered agent. Also reports whether the exit is saved but output remains to
-    /// be read, and returns the run's process identity if a legacy relay may still serve it.
+    /// be read.
     fn install_recovered(
         &self,
         recovered: Recovered,
         mut record: AgentRecord,
-    ) -> anyhow::Result<(AgentHandle, Installed, bool, Option<ProcessIdentity>)> {
+    ) -> anyhow::Result<(AgentHandle, Installed, bool)> {
         let id = record.agent_id.clone();
         let facts = recovered.facts();
-        let (mut credential, mut slot, mut legacy_relay) = (None, None, None);
+        let (mut credential, mut slot) = (None, None);
         if let RecoveredRun::Running {
             process,
             unsaved_resume,
@@ -204,13 +198,6 @@ impl Control {
                 );
             }
             let kept = blocking_in_place(|| self.records.store().relay_run(&id))?;
-            if kept.as_ref().is_some_and(|kept| kept.process == *process)
-                && record.pid == process.pid
-                && record.run_birth.as_deref() == Some(process.birth.as_str())
-                && !unsaved_resume
-            {
-                legacy_relay = Some(process.clone());
-            }
             credential = kept.and_then(|kept| {
                 Some(RunCredential {
                     digest: kept.digest?,
@@ -266,7 +253,7 @@ impl Control {
         };
         let runs = installed.agent().clone();
         let agent = (self.records).managed(runs, agent, record.rule, record.prompt);
-        Ok((agent, installed, draining, legacy_relay))
+        Ok((agent, installed, draining))
     }
 
     /// Takes what the run that `agent` has installed now reports, until nothing reports of it any

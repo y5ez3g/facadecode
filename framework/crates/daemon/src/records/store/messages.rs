@@ -39,8 +39,8 @@ const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, 
                        call_id, result_owed, result, from_machine_id, reply_to_machine_id, \
                        result_owed_machine_id, withdrawn, command_line_reply, notify_failure, seen";
 
-/// Creates the messages table and its indexes. Keeps the unused `messages_undelivered` index to
-/// preserve the storage format.
+/// Creates the `messages` table and its indexes, along with the `send_routes` table. Keeps the
+/// unused `messages_undelivered` index to preserve the storage format.
 pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE messages (
@@ -68,63 +68,36 @@ pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
 			request_window_id TEXT,
 			human_windows TEXT,
 			from_machine_id TEXT,
-			reply_to_machine_id TEXT
+			reply_to_machine_id TEXT,
+			private_receipt INTEGER NOT NULL DEFAULT 0,
+			withdrawn INTEGER NOT NULL DEFAULT 0,
+			command_line_reply INTEGER NOT NULL DEFAULT 0,
+			notify_failure INTEGER NOT NULL DEFAULT 0,
+			paste_header INTEGER,
+			paste_draft BLOB
 		);
 		CREATE INDEX messages_inbox ON messages (\"to\", number);
 		CREATE INDEX messages_undelivered ON messages (\"to\", number) WHERE status != 'success';
 		CREATE INDEX messages_request ON messages
-		    (\"from\", from_machine_id, \"to\", request_window_id, request_id) WHERE request_id IS NOT NULL;",
+		    (\"from\", from_machine_id, \"to\", request_id, at) WHERE request_id IS NOT NULL;
+		CREATE TABLE send_routes (
+			sender TEXT NOT NULL,
+			request_id TEXT NOT NULL,
+			target TEXT NOT NULL,
+			machine_id TEXT NOT NULL,
+			agent_id TEXT NOT NULL,
+			reply_message_id TEXT,
+			reply_machine_id TEXT,
+			at TEXT NOT NULL,
+			PRIMARY KEY (sender, request_id, target)
+		);",
     )
-}
-
-pub(super) fn migrate_withdrawals(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "ALTER TABLE messages ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0;
-         DROP INDEX messages_request;
-         CREATE INDEX messages_request ON messages
-             (\"from\", from_machine_id, \"to\", request_id, at) WHERE request_id IS NOT NULL;",
-    )
-}
-
-pub(super) fn migrate_send_routes(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "ALTER TABLE messages ADD COLUMN private_receipt INTEGER NOT NULL DEFAULT 0;
-         CREATE TABLE send_routes (
-             sender TEXT NOT NULL,
-             request_id TEXT NOT NULL,
-             target TEXT NOT NULL,
-             machine_id TEXT NOT NULL,
-             agent_id TEXT NOT NULL,
-             reply_message_id TEXT,
-             reply_machine_id TEXT,
-             at TEXT NOT NULL,
-             PRIMARY KEY (sender, request_id, target)
-         );",
-    )
-}
-
-pub(super) fn migrate_command_line_replies(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "ALTER TABLE messages ADD COLUMN command_line_reply INTEGER NOT NULL DEFAULT 0;",
-    )
-}
-
-pub(super) fn migrate_failure_notices(connection: &Connection) -> rusqlite::Result<()> {
-    connection
-        .execute_batch("ALTER TABLE messages ADD COLUMN notify_failure INTEGER NOT NULL DEFAULT 0;")
 }
 
 /// MSG-54, STORE-5: what Facade Framework saw of the recipient's input, so that a replayed
 /// request gets the same delivery as the first.
 pub(super) fn migrate_delivery_seen(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch("ALTER TABLE messages ADD COLUMN seen TEXT;")
-}
-
-pub(super) fn migrate_paste_evidence(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "ALTER TABLE messages ADD COLUMN paste_header INTEGER;
-         ALTER TABLE messages ADD COLUMN paste_draft BLOB;",
-    )
 }
 
 /// MSG-11. Keep the 0.0.2 heading version for daemons that still reconstruct pastes.

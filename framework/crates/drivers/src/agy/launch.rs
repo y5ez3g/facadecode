@@ -177,10 +177,9 @@ struct Naming {
     skips: Option<(PathBuf, (String, String))>,
 }
 
-/// How the run's plugin is named beside what `project` holds. A project can hold a `facade` plugin of
-/// its own, such as the Facade Extension's or the one Facade Framework 0.0.1 placed. The run's plugin
-/// then takes another name, so that Antigravity loads it while a discovery manifest in its root skips
-/// the project's, which stays as it is.
+/// Chooses a name for the run's plugin. If `project` already contains a `facade` plugin, such as
+/// the one from Facade Extension, the run uses a different name. A discovery manifest in the run's
+/// private workspace tells Antigravity to skip the project plugin without changing it.
 fn naming(project: &Path) -> Naming {
     let theirs = project.join(PLUGIN_FOLDER);
     if !theirs.exists() {

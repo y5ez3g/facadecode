@@ -172,18 +172,11 @@ const ENCODED_POWERSHELL: &str = "powershell.exe -NoProfile -NonInteractive -Enc
 /// The characters outside quotes that make a command more than plain words to a POSIX shell.
 const POSIX_SYNTAX: &str = "\"$`;&|<>()*?[#~{";
 
-/// Parses a hook command that Facade Framework wrote as a POSIX shell command, a `cmd.exe` command
-/// or an encoded PowerShell script. Returns one `NAME=value` word per variable, followed by the
-/// program and its arguments. Returns `None` for unsupported shell syntax.
+/// Parses a POSIX shell command or an encoded PowerShell script that Facade Framework wrote for a
+/// hook. Returns one `NAME=value` word per variable, followed by the program and its arguments.
+/// Returns `None` for unsupported shell syntax.
 pub(super) fn hook_command_words(command: &str) -> Option<Vec<String>> {
-    if let Some(words) = powershell_words(command) {
-        return Some(words);
-    }
-    if command.starts_with("set \"") || command.starts_with('@') {
-        cmd_words(command)
-    } else {
-        posix_words(command)
-    }
+    powershell_words(command).or_else(|| posix_words(command))
 }
 
 /// Decodes the PowerShell script in `command`. Returns `None` if the command is not in the expected
@@ -249,51 +242,6 @@ fn posix_words(command: &str) -> Option<Vec<String>> {
         }
     }
     (!quoted && !escaped).then_some(words)
-}
-
-/// The words of a Facade Framework cmd.exe hook: `set "NAME=value" && ` prefixes, then `@` and the
-/// program in quotes, then plain or quoted words.
-fn cmd_words(command: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut rest = command;
-    while let Some(after) = rest.strip_prefix("set \"") {
-        let (variable, after) = after.split_once("\" && ")?;
-        words.push(variable.to_string());
-        rest = after;
-    }
-    let mut chars = rest.strip_prefix('@')?.chars().peekable();
-    loop {
-        while chars.next_if(|c| *c == ' ').is_some() {}
-        let Some(first) = chars.next() else {
-            return Some(words);
-        };
-        let mut word = String::new();
-        if first == '"' {
-            loop {
-                match chars.next()? {
-                    '"' => break,
-                    c => word.push(c),
-                }
-            }
-            if chars.peek().is_some_and(|c| *c != ' ') {
-                return None;
-            }
-        } else {
-            word.push(first);
-            while let Some(c) = chars.next_if(|c| *c != ' ') {
-                word.push(c);
-            }
-            if !word.chars().all(is_plain_for_cmd) {
-                return None;
-            }
-        }
-        words.push(word);
-    }
-}
-
-/// The characters a cmd.exe word may hold without quotes.
-fn is_plain_for_cmd(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "._:/\\-".contains(c)
 }
 
 /// Reads one single-quoted PowerShell literal; doubled apostrophes are literal apostrophes.

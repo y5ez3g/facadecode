@@ -99,66 +99,16 @@ function Write-DownloadFailure {
     }
 }
 
-function Get-LegacyInstall {
-    if (-not $env:LOCALAPPDATA) { return }
-    $legacy = Join-Path $env:LOCALAPPDATA 'Facade'
-    $legacyBin = Join-Path $legacy 'bin'
-    $legacyVersions = Join-Path $legacy 'versions'
-    $entry = Get-Item -LiteralPath $legacyBin -Force -ErrorAction SilentlyContinue
-    if (-not $entry) { return @{ Bin = $legacyBin } }
-    $selected = @($entry.Target)[0]
-    if ($entry.LinkType -ne 'Junction' -or -not $selected -or
-        (Split-Path -Parent $selected) -ne $legacyVersions -or
-        (Split-Path -Leaf $selected) -notmatch "\A$versionPattern\z") {
-        return
-    }
-
-    foreach ($parent in $legacy, $legacyVersions) {
-        $folder = Get-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
-        if (-not $folder -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
-    }
-    return @{ Bin = $legacyBin; Root = $legacy; Versions = $legacyVersions }
-}
-
-function Remove-LegacyInstall {
-    param([hashtable] $Legacy)
-
-    [IO.Directory]::Delete($Legacy.Bin)
-    foreach ($folder in Get-ChildItem -LiteralPath $Legacy.Versions -Directory -Force) {
-        if ($folder.Name -notmatch "\A$versionPattern\z" -or
-            ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-        $marker = Join-Path $folder.FullName 'VERSION'
-        if (-not [IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker).TrimEnd("`r", "`n") -ne $folder.Name) { continue }
-        foreach ($file in 'facade.exe', 'facade-mcp.exe', 'VERSION', 'LICENSE.txt') {
-            [IO.File]::Delete((Join-Path $folder.FullName $file))
-        }
-        $conpty = Get-Item -LiteralPath (Join-Path $folder.FullName 'conpty') -Force -ErrorAction SilentlyContinue
-        if ($conpty -and $conpty.PSIsContainer -and -not ($conpty.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            foreach ($file in 'conpty.dll', 'OpenConsole.exe', 'LICENSE') {
-                [IO.File]::Delete((Join-Path $conpty.FullName $file))
-            }
-            if (-not (Get-ChildItem -LiteralPath $conpty.FullName -Force)) { [IO.Directory]::Delete($conpty.FullName) }
-        }
-        if (-not (Get-ChildItem -LiteralPath $folder.FullName -Force)) { [IO.Directory]::Delete($folder.FullName) }
-    }
-    foreach ($folder in $Legacy.Versions, $Legacy.Root) {
-        if (-not (Get-ChildItem -LiteralPath $folder -Force)) { [IO.Directory]::Delete($folder) }
-    }
-}
-
-# What putting $Directory first in the user PATH, without $OldDirectory, does: Path is the new
-# value; Added says the user PATH lacked it; Reachable says a terminal opened earlier could already
-# find it, from the user or the machine PATH, so only an unreachable folder needs new terminals.
+# Computes the user PATH with $Directory first. Path holds the new value. Added is true if the user
+# PATH did not include $Directory. Reachable is true if either the user or machine PATH already
+# included it. A new terminal is needed only if Reachable is false.
 function Get-PathChange {
-    param([string] $UserPath, [string] $MachinePath, [string] $Directory, [string] $OldDirectory)
+    param([string] $UserPath, [string] $MachinePath, [string] $Directory)
 
     $user = @(if ($UserPath) { $UserPath -split ';' })
     $machine = @(if ($MachinePath) { $MachinePath -split ';' })
     $expand = { param([string[]] $Entries) @($Entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) }) }
-    $kept = @($user | Where-Object {
-        $expanded = [Environment]::ExpandEnvironmentVariables($_)
-        $expanded -ne $Directory -and (-not $OldDirectory -or $expanded -ne $OldDirectory)
-    })
+    $kept = @($user | Where-Object { [Environment]::ExpandEnvironmentVariables($_) -ne $Directory })
     $inUser = (& $expand $user) -contains $Directory
     return @{
         Path = (@($Directory) + $kept) -join ';'
@@ -212,27 +162,12 @@ namespace FacadeInstall {
 # Returns the change, as Get-PathChange says it. The caller keeps it: the installer may run as a
 # script block, where a variable set from here would not reach its summary.
 function Set-FacadePath {
-    param([string] $Directory, [string] $OldDirectory)
-
-    $userPath = Read-UserPath
-    $change = Get-PathChange $userPath (Read-MachinePath) $Directory $OldDirectory
-    if ($change.Path -cne $userPath) { Write-UserPath $change.Path }
-    $env:Path = (Get-PathChange $env:Path '' $Directory $OldDirectory).Path
-    return $change
-}
-
-function Update-StandalonePath {
     param([string] $Directory)
 
-    $legacy = Get-LegacyInstall
-    $change = Set-FacadePath $Directory $legacy.Bin
-    if ($legacy.Versions) {
-        try {
-            Remove-LegacyInstall $legacy
-        } catch [IO.IOException], [UnauthorizedAccessException] {
-            Write-Warning "Some files from the previous Facade Framework installation could not be removed. Please stop any facade commands still running from that installation. $($_.Exception.Message)"
-        }
-    }
+    $userPath = Read-UserPath
+    $change = Get-PathChange $userPath (Read-MachinePath) $Directory
+    if ($change.Path -cne $userPath) { Write-UserPath $change.Path }
+    $env:Path = (Get-PathChange $env:Path '' $Directory).Path
     return $change
 }
 
@@ -267,18 +202,8 @@ try {
             Write-Host "Installing Facade Framework $Version for Windows ($arch)..."
             Write-Host "Downloading $asset..."
         }
-        $pin = if ($ExpectedBuild) { $ExpectedBuild } else { $latestBuild }
-        $frameworkBuild = $pin -cmatch '\+framework\.'
-        $available = $false
-        if (!$pin -or $frameworkBuild) {
-            $available = (Get-ReleasePackage "$releases/download/framework%2F$Version") -or
-                (Get-ReleasePackage "$mirror/releases/framework/$Version")
-        }
-        if (!$available -and !$frameworkBuild) {
-            $available = (Get-ReleasePackage "$releases/download/extension%2F$Version") -or
-                (Get-ReleasePackage "$mirror/releases/$Version")
-        }
-        if (!$available) {
+        if (-not (Get-ReleasePackage "$releases/download/framework%2F$Version") -and
+            -not (Get-ReleasePackage "$mirror/releases/framework/$Version")) {
             Write-DownloadFailure
             $message = "Could not download $asset and its SHA256SUMS file for Facade Framework $Version from GitHub or facadecode.com. Please check your connection and try again."
             if ($ExpectedBuild -or $latestBuild) { $message += ' You can also pass a matching release package to -Package, with its SHA256SUMS file in the same folder.' }
@@ -329,7 +254,7 @@ try {
     $upToDate = $reported -ceq $before -or $selected -cne $build
 
     if (-not $upToDate -and -not $NoPath -and $env:FACADE_UPGRADE_REPORT -ne '1') {
-        $pathChange = Update-StandalonePath $bin
+        $pathChange = Set-FacadePath $bin
         if (-not $forPerson) { Write-Output 'Open a new terminal if your shell has an older PATH.' }
     }
 } finally {

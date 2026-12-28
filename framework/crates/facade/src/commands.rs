@@ -625,15 +625,10 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     let mut guests = Vec::new();
     for item in &result.items {
         match item.outcome {
-            StopAcceptance::Accepted | StopAcceptance::Ended { .. } => {
+            StopAcceptance::Accepted => {
                 let name = item.agent.as_ref().map(|agent| agent.name.as_str());
-                let action = if matches!(item.outcome, StopAcceptance::Accepted) {
-                    "Stopping"
-                } else {
-                    "Stopped"
-                };
                 println_or_end!(
-                    "{action} {}.",
+                    "Stopping {}.",
                     errors::agent_label(name, &stop_address(item))
                 );
                 succeeded = true;

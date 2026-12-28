@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use facade_base::api_v1::{self, ApiVersion, daemon as wire};
-use facade_base::process::ProcessIdentity;
 use facade_base::sockets::{DaemonListener, ServerReader, ServerWriter};
 use serde_json::Value;
 use tokio::io::BufReader;
@@ -27,7 +26,7 @@ use crate::bus::Bus;
 use crate::control::Control;
 use crate::network::{MachineStream, Network};
 use crate::records::api::{self, Cancel};
-use crate::records::{AgentHandle, Records, Work, WorkGuard};
+use crate::records::{Records, Work, WorkGuard};
 
 /// The daemon's interface for local clients, MCP relays and other machines.
 pub(crate) struct Access {
@@ -56,12 +55,6 @@ impl Access {
             bus,
             control,
         }
-    }
-
-    /// Indexes `agent` by its run's process identity, `process`, if a relay that predates relay
-    /// bindings may still serve the run (SEC-25).
-    pub(crate) fn remember_legacy_run(&self, agent: &AgentHandle, process: &ProcessIdentity) {
-        self.relay_bindings.remember_legacy_run(agent.id(), process);
     }
 
     /// Removes bindings for relays that have ended or belong to a different process scope.

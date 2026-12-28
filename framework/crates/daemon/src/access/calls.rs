@@ -16,7 +16,6 @@ use facade_base::model::message::Sender;
 use facade_base::model::terminal::DEFAULT_SCREEN_LINES;
 use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
-use facade_base::model::terminal::display_name;
 use facade_base::model::terminal::{InputInfo, InputState, ScreenBuffer};
 use facade_base::ssh::RemoteStart;
 use facade_base::task::blocking_in_place;
@@ -213,42 +212,12 @@ impl Access {
             }
             if let wire::DaemonCall::MachineRemove(args) = call {
                 require_person(caller).map_err(api::project_error)?;
-                // SEC-36, SEC-37: with a scope the result says what became of each side.
-                if let Some(scope) = args.scope {
-                    return self
-                        .network
-                        .remove_machine_with_scope(args, scope)
-                        .await
-                        .map(CallResult::serialized)
-                        .map_err(api::project_error);
-                }
-                let (removed, authorization) = self
+                return self
                     .network
-                    .remove_machine(args, false)
+                    .remove_machine(args)
                     .await
-                    .map_err(api::project_error)?;
-                let message = match authorization.status {
-                    wire::RemovalStatus::RequiresAdministrator => format!(
-                        "Could not revoke SSH authorization. Run 'facade machine remove --bidirectional {}' in an Administrator terminal.",
-                        removed.machine_id
-                    ),
-                    wire::RemovalStatus::Failed => {
-                        let name =
-                            display_name(removed.name.as_deref().unwrap_or(&removed.machine_id));
-                        format!("Could not revoke SSH authorization for {name} on this machine")
-                    }
-                    _ => return Ok(CallResult::serialized(removed)),
-                };
-                let mut error = api::error("unavailable", message);
-                // SEC-36, DAPI-38: only the local person can receive the saved route receipt.
-                if incoming.is_none() && caller.machine_id() == self.records.machine_id() {
-                    error
-                        .data
-                        .details
-                        .get_or_insert_default()
-                        .insert("removed".into(), api::value_of(removed));
-                }
-                return Err(error);
+                    .map(CallResult::serialized)
+                    .map_err(api::project_error);
             }
             let deadline = send.deadline.or_else(|| {
                 incoming

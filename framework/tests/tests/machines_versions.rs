@@ -2,8 +2,6 @@
 
 use std::path::Path;
 use std::process::Stdio;
-#[cfg(unix)]
-use std::time::Instant;
 
 #[cfg(unix)]
 use facade_scenarios::serde_json::Value;
@@ -734,7 +732,7 @@ fn dapi_44_net_13_50_ovr_7_a_start_behind_a_query_s_connection_still_upgrades_th
 /// NET-12, NET-46, NET-47, NET-53, NET-54 and NET-55. Uses the named build artifacts.
 #[cfg(unix)]
 #[test]
-#[ignore = "requires Facade Framework 0.0.1 and 0.0.2 binaries in FACADE_TEST_RELEASE_001 and FACADE_TEST_RELEASE_002"]
+#[ignore = "requires Facade Framework 0.1.0 and 0.1.1 programs in FACADE_TEST_RELEASE_010 and FACADE_TEST_RELEASE_011"]
 fn released_builds_keep_saved_cold_dials_compatible() {
     let release = |name| {
         let path = std::path::PathBuf::from(std::env::var_os(name).expect(name));
@@ -743,8 +741,8 @@ fn released_builds_keep_saved_cold_dials_compatible() {
     };
     let programs = test_binaries();
     let builds = [
-        release("FACADE_TEST_RELEASE_001"),
-        release("FACADE_TEST_RELEASE_002"),
+        release("FACADE_TEST_RELEASE_010"),
+        release("FACADE_TEST_RELEASE_011"),
         programs.facade.clone(),
     ];
     for (caller, peer) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
@@ -853,20 +851,6 @@ fn released_builds_keep_saved_cold_dials_compatible() {
     ignore = "uses a smaller startup limit in the test daemon"
 )]
 fn queued_start_progress_reaches_its_caller_through_a_machine() {
-    startup_progress_through(None);
-}
-
-/// START-63 and ENG-9: an actual prior build recognizes the start and replies to the new
-/// progress request with method_not_found. The original start still succeeds.
-#[cfg(unix)]
-#[test]
-#[ignore = "requires the 0.0.3 facade program in FACADE_TEST_RELEASE_003"]
-fn a_prior_intermediary_ignores_startup_progress_and_keeps_the_start() {
-    let path = std::env::var_os("FACADE_TEST_RELEASE_003").expect("FACADE_TEST_RELEASE_003");
-    startup_progress_through(Some(Path::new(&path)));
-}
-
-fn startup_progress_through(prior: Option<&Path>) {
     let first = TestHome::new("start-progress-origin");
     let middle = TestHome::new("start-progress-middle");
     let target = TestHome::new("start-progress-target");
@@ -877,17 +861,7 @@ fn startup_progress_through(prior: Option<&Path>) {
     )
     .unwrap();
     name_machine(&first, "source");
-    let middle_id = if let Some(program) = prior {
-        run_using_ok(&middle, program, &["daemon", "--detach"]);
-        let hello = middle.hello_result().unwrap();
-        assert!(
-            hello["build"].as_str().unwrap().contains("05c12ec94"),
-            "{hello}"
-        );
-        hello["machine_id"].as_str().unwrap().to_owned()
-    } else {
-        name_machine(&middle, "middle")
-    };
+    let middle_id = name_machine(&middle, "middle");
     target.start_facade_with(&[("FACADE_TEST_START_LIMIT", "2")]);
     let target_id = name_machine(&target, "target");
     let _origin = ObservedMachineLink::open(&first, &middle);
@@ -945,13 +919,9 @@ fn startup_progress_through(prior: Option<&Path>) {
     let progress_reply = observed_frame(&relay.from_front, "the reply to progress", |frame| {
         frame["id"] == notice["id"] && frame.get("method").is_none()
     });
-    if prior.is_some() {
-        assert_eq!(progress_reply["error"]["code"], -32601, "{progress_reply}");
-    } else {
-        assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
-        assert!(wait_until(secs(5), || client.start_notices()
-            == [json!({ "id": call, "limit": 2 })]));
-    }
+    assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
+    assert!(wait_until(secs(5), || client.start_notices()
+        == [json!({ "id": call, "limit": 2 })]));
     assert!(observer.call_ok("agent.list", json!({})).is_object());
     assert!(observer.start_notices().is_empty());
     assert!(target.listed_agent("waiting-for-target").is_none());
@@ -961,57 +931,16 @@ fn startup_progress_through(prior: Option<&Path>) {
         final_reply["result"]["agent"]["name"], "waiting-for-target",
         "{final_reply}"
     );
-    if prior.is_some() {
-        assert!(client.start_notices().is_empty());
-    }
 }
 
 /// DAPI-6 and DAPI-21: a routed stop reports the complete acceptance before its final reply.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
 fn stop_progress_reaches_its_caller_through_a_machine() {
-    stop_progress_through(None);
-}
-
-/// DAPI-6, DAPI-13 and DAPI-21: older machines keep their final stop receipt and actual list.
-#[cfg(unix)]
-#[test]
-#[ignore = "requires the 0.0.2 and 0.0.3 facade programs in FACADE_TEST_RELEASE_002 and FACADE_TEST_RELEASE_003"]
-fn prior_machines_keep_their_final_stop_receipt() {
-    for (release, revision) in [
-        ("FACADE_TEST_RELEASE_002", "6c0af2e00"),
-        ("FACADE_TEST_RELEASE_003", "05c12ec94"),
-    ] {
-        let prior = std::path::PathBuf::from(std::env::var_os(release).expect(release));
-        stop_progress_through(Some((&prior, revision)));
-        legacy_local_stops(&prior, revision);
-        println!(
-            "{release} {revision}: old holder, intermediary, list and Shell kept their respective receipts"
-        );
-    }
-}
-
-fn stop_progress_through(prior: Option<(&Path, &str)>) {
     let source = TestHome::new("stop-progress-source");
     let middle = TestHome::new("stop-progress-middle");
     let target = TestHome::new("stop-progress-target");
-    let middle_id = if let Some((program, revision)) = prior {
-        middle.add_custom_cli("probe", &test_binaries().fakecli);
-        run_using_ok(
-            &middle,
-            program,
-            &["start", "-d", "-n", "old-holder", "probe"],
-        );
-        let hello = middle.hello_result().unwrap();
-        assert!(
-            hello["build"].as_str().unwrap().contains(revision),
-            "{hello}"
-        );
-        hello["machine_id"].as_str().unwrap().to_owned()
-    } else {
-        name_machine(&middle, "middle")
-    };
-
+    let middle_id = name_machine(&middle, "middle");
     name_machine(&source, "source");
     target.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let target_id = name_machine(&target, "target");
@@ -1046,21 +975,9 @@ fn stop_progress_through(prior: Option<(&Path, &str)>) {
         });
     assert!(source.listed_agent("remote-worker").is_none());
     assert!(alive(&remote.process));
-    let remote_status = if prior.is_some() {
-        assert_eq!(progress_reply["error"]["code"], -32601, "{progress_reply}");
-        assert!(middle.listed_agent("remote-worker").is_some());
-        assert!(client.stop_notices().is_empty());
-        "ended"
-    } else {
-        assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
-        assert!(middle.listed_agent("remote-worker").is_none());
-        assert!(wait_until(LOADED_TIMEOUT, || client.stop_notices().len() == 1));
-        assert_eq!(
-            client.stop_notices()[0]["result"]["items"][1]["status"],
-            "accepted"
-        );
-        "accepted"
-    };
+    assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
+    assert!(middle.listed_agent("remote-worker").is_none());
+    assert!(wait_until(LOADED_TIMEOUT, || client.stop_notices().len() == 1));
 
     target.release_gate("before-keeper-stop");
     let reply = client.wait_for_response(call, LOADED_TIMEOUT).unwrap();
@@ -1075,194 +992,8 @@ fn stop_progress_through(prior: Option<(&Path, &str)>) {
     let items = receipts[0]["result"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["status"], "accepted");
-    assert_eq!(items[1]["status"], remote_status);
+    assert_eq!(items[1]["status"], "accepted");
     assert!(!alive(&remote.process));
-
-    if let Some((program, revision)) = prior {
-        let old_address = middle.listed_agent("old-holder").unwrap()["address"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(
-            source
-                .run_facade_ok(&["stop", &old_address])
-                .starts_with("Stopped old-holder ")
-        );
-        let caller = source.start_fake("mcp-caller");
-        run_using_ok(&middle, program, &["start", "-d", "-n", "old-mcp", "probe"]);
-        let listed = middle.listed_agent("old-mcp").unwrap();
-        let address = listed["address"].as_str().unwrap();
-        let mut mcp = McpTestClient::open(&source, &caller.id);
-        let stopped = mcp.call("stop_agent", json!({"agent": address}));
-        assert_eq!(stopped["status"], "success", "{stopped}");
-        assert_eq!(stopped["data"], json!({"id": address, "state": "ended"}));
-        middle.wait_for_agent_end("old-mcp");
-        drop(mcp);
-        let hello = middle.hello_result().unwrap();
-        assert!(
-            hello["build"].as_str().unwrap().contains(revision),
-            "{hello}"
-        );
-    }
-}
-
-#[cfg(unix)]
-fn legacy_local_stops(prior: &Path, revision: &str) {
-    use facade_base::api_v1::{daemon as wire, daemon_client::DaemonClient};
-    use facade_base::time::iso_now;
-
-    let newer = TestHome::new("old-shell-local-stop");
-    newer.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
-    let old_shell_version = run_using_ok(&newer, prior, &["--version"]);
-    assert!(old_shell_version.contains(revision), "{old_shell_version}");
-    let agent = newer.start_fake("old-shell-worker");
-    let started_at = iso_now();
-    let before = newer.hello_result().unwrap();
-    let mut old_shell = newer
-        .command(prior)
-        .args(["stop", &agent.address])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let source_pid = old_shell.id();
-    newer.wait_for_gate("before-keeper-stop");
-    let observed_at = iso_now();
-    let waiting = newer.hello_result().unwrap();
-    assert!(old_shell.try_wait().unwrap().is_none());
-    assert!(alive(&agent.process));
-    let mut terminal = connect(&newer);
-    let repeat = terminal.send(
-        "call",
-        json!({"op":"agent.stop", "args":{
-            "selection":{"kind":"targets", "targets":[&agent.address]}
-        }}),
-    );
-    assert!(wait_until(LOADED_TIMEOUT, || terminal.stop_notices().len() == 1));
-    let accepted = terminal.stop_notices()[0].clone();
-    assert_eq!(accepted["id"], repeat);
-    assert_eq!(
-        accepted["result"]["items"][0]["agent"]["name"],
-        "old-shell-worker"
-    );
-    newer.release_gate("before-keeper-stop");
-    let reply = old_shell.wait_with_output().unwrap();
-    assert!(reply.status.success(), "{}", stderr(&reply));
-    assert_eq!(
-        stdout(&reply).trim(),
-        format!("Stopped old-shell-worker ({}).", agent.address)
-    );
-    let final_reply = terminal.wait_for_response(repeat, LOADED_TIMEOUT).unwrap();
-    let item = &final_reply["result"]["items"][0];
-    assert_eq!(item["status"], "stopped", "{item}");
-    assert_eq!(item["agent"]["name"], "old-shell-worker", "{item}");
-    let ended = newer.inspect_agent(&agent.address);
-    assert_eq!(item["exit"], ended["agent"]["exit"], "{item}");
-    assert!(!alive(&agent.process));
-    let after = newer.hello_result().unwrap();
-    for hello in [&waiting, &after] {
-        assert_eq!(hello["build"], before["build"]);
-        assert_eq!(hello["pid"], before["pid"]);
-    }
-    println!(
-        "{}",
-        json!({ "direction": "old Shell to newer daemon", "source_build": old_shell_version.trim(),
-            "source_pid": source_pid, "admission": accepted, "final_dapi": item,
-            "started_at": started_at, "while_waiting_at": observed_at, "finished_at": iso_now(),
-            "before": {"build":before["build"],"pid":before["pid"]},
-            "while_waiting": {"build":waiting["build"],"pid":waiting["pid"]},
-            "after": {"build":after["build"],"pid":after["pid"]},
-            "receipt": stdout(&reply).trim() })
-    );
-
-    let older = TestHome::new("new-shell-local-stop");
-    older.add_custom_cli("probe", &test_binaries().fakecli);
-    run_using_ok(
-        &older,
-        prior,
-        &["start", "-d", "-n", "direct-client", "probe"],
-    );
-    let first = older.listed_agent("direct-client").unwrap();
-    let before = older.hello_result().unwrap();
-    assert!(
-        before["build"].as_str().unwrap().contains(revision),
-        "{before}"
-    );
-    let started_at = iso_now();
-    let mut direct = DaemonClient::connect(
-        &older.daemon_socket(),
-        Instant::now() + LOADED_TIMEOUT,
-        &mut |_| true,
-    )
-    .unwrap()
-    .expect("the old local daemon's v1 socket");
-    let receipt = direct
-        .call_stop(wire::StopArgs {
-            selection: wire::StopSelection::Targets {
-                targets: vec![wire::AgentTarget::Selector(
-                    first["address"].as_str().unwrap().into(),
-                )],
-            },
-        })
-        .unwrap();
-    assert!(matches!(
-        receipt.items[0].outcome,
-        wire::StopAcceptance::Ended { .. }
-    ));
-    older.wait_for_agent_end("direct-client");
-    let first_end = older.inspect_agent(first["address"].as_str().unwrap());
-    let wire::StopAcceptance::Ended { exit } = &receipt.items[0].outcome else {
-        unreachable!("a legacy local daemon only sends the final stop response");
-    };
-    assert_eq!(json!(exit), first_end["agent"]["exit"]);
-    let after = older.hello_result().unwrap();
-    assert_eq!(after["build"], before["build"]);
-    assert_eq!(after["pid"], before["pid"]);
-    println!(
-        "{}",
-        json!({ "direction": "candidate v1 client directly to old daemon", "source_build": facade_base::build::id(),
-            "source_pid": std::process::id(), "exit": exit,
-            "started_at": started_at, "finished_at": iso_now(),
-            "before": {"build":before["build"],"pid":before["pid"]},
-            "after": {"build":after["build"],"pid":after["pid"]}, "receipt": "ended" })
-    );
-    drop(direct);
-
-    run_using_ok(
-        &older,
-        prior,
-        &["start", "-d", "-n", "takeover-worker", "probe"],
-    );
-    let second = older.listed_agent("takeover-worker").unwrap();
-    let address = second["address"].as_str().unwrap();
-    let before = older.hello_result().unwrap();
-    let started_at = iso_now();
-    let shell = older
-        .command(&test_binaries().facade)
-        .args(["stop", address])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let source_pid = shell.id();
-    let output = shell.wait_with_output().unwrap();
-    assert!(output.status.success(), "{}", stderr(&output));
-    let reply = stdout(&output);
-    assert!(reply.starts_with("Stopping takeover-worker "), "{reply}");
-    let after = older.hello_result().unwrap();
-    assert_eq!(after["build"], facade_base::build::id());
-    assert_ne!(after["pid"], before["pid"]);
-    older.wait_for_agent_end("takeover-worker");
-    println!(
-        "{}",
-        json!({ "direction": "candidate Shell default local entry", "source_build": facade_base::build::id(),
-            "source_pid": source_pid,
-            "started_at": started_at, "finished_at": iso_now(),
-            "before": {"build":before["build"],"pid":before["pid"]},
-            "after": {"build":after["build"],"pid":after["pid"]}, "receipt": reply.trim() })
-    );
 }
 
 /// Each independently compiled Facade Framework build dials the other and forwards input.
@@ -1350,47 +1081,18 @@ fn two_framework_builds_cold_dial_each_other() {
 
 #[test]
 fn life_4_6_net_27_bare_agent_names_find_peers_over_a_saved_route() {
-    saved_route_agent_names(&test_binaries().facade);
-}
-
-#[test]
-#[ignore = "requires the separately built 146 Facade Framework CLI in FACADE_TEST_FRAMEWORK_PEER"]
-fn bare_agent_names_find_a_146_peer_over_a_saved_route() {
-    let peer = std::path::PathBuf::from(
-        std::env::var_os("FACADE_TEST_FRAMEWORK_PEER").expect("the 146 Facade Framework artifact"),
-    );
-    assert!(peer.is_absolute() && peer.is_file() && peer != test_binaries().facade);
-    assert!(
-        std::fs::read(&peer).unwrap() != std::fs::read(&test_binaries().facade).unwrap(),
-        "provide a separately built 146 program"
-    );
-    saved_route_agent_names(&peer);
-}
-
-/// An unqualified name uses the same passive reach as the roster. Automatic naming only looks
-/// at agents already visible, and a name containing "@" can match both ways.
-fn saved_route_agent_names(holder: &Path) {
     let caller = TestHome::new("saved-name-caller");
     let remote = TestHome::new("saved-name-holder");
-    let programs = test_binaries();
-    install_machine_ssh_with_programs(&[
-        ("caller", &caller, &programs.facade),
-        ("holder", &remote, holder),
-    ]);
+    install_machine_ssh(
+        &[("caller", &caller), ("holder", &remote)],
+        &test_binaries().facade,
+    );
     name_machine(&caller, "caller");
-    let caller_hello = caller.hello_result().unwrap();
+    name_machine(&remote, "holder");
+    let holder_pid = remote.hello_result().unwrap()["pid"].clone();
 
-    run_using_ok(&remote, holder, &["machine", "list"]);
-    let holder_hello = remote.hello_result().unwrap();
-    let holder_id = holder_hello["machine_id"].as_str().unwrap();
-    run_using_ok(&remote, holder, &["machine", "rename", holder_id, "holder"]);
-    assert_eq!(caller_hello["api_version"], 1);
-    assert_eq!(holder_hello["api_version"], 1);
-    let holder_pid = holder_hello["pid"].clone();
-
-    remote.add_custom_cli("qa-fake", &programs.fakecli);
     let start_remote = |name| {
-        let out = run_using_ok(&remote, holder, &["start", "-d", "-n", name, "qa-fake"]);
+        let out = remote.run_facade_ok(&["start", "-d", "-n", name, "fake"]);
         started_ref(&out).to_owned()
     };
     let worker = start_remote("PeerWorker");
@@ -1437,183 +1139,6 @@ fn saved_route_agent_names(holder: &Path) {
     assert!(candidates.contains(&json!(remote_pixel)), "{refused}");
     assert_eq!(ssh_serves(&remote), format!("{before}no-start\n"));
     assert_eq!(remote.hello_result().unwrap()["pid"], holder_pid);
-    println!(
-        "API v1 caller {} and holder {} resolved names over the passive saved route; holder daemon kept PID {holder_pid}",
-        programs.facade.display(),
-        holder.display(),
-    );
-}
-
-/// NET-4, STORE-2. A real older writer keeps both paths until the upgraded reader sees the proof.
-#[cfg(all(unix, debug_assertions))]
-#[test]
-#[ignore = "requires the released 0.0.3 Facade programs beside FACADE_TEST_RELEASE_003"]
-fn net_4_an_upgraded_home_retires_a_replaced_hop_from_a_released_store() {
-    let release = std::path::PathBuf::from(
-        std::env::var_os("FACADE_TEST_RELEASE_003").expect("the released Framework CLI"),
-    );
-    assert!(release.is_absolute() && release.is_file(), "{release:?}");
-    let source = TestHome::new("upgrade-stale-source");
-    let upgraded = TestHome::new("upgrade-stale-current");
-    let middle = TestHome::new("upgrade-stale-middle");
-    let previous = TestHome::new("upgrade-stale-previous");
-    let current = TestHome::new("upgrade-stale-workbench");
-    let behind = TestHome::new("upgrade-stale-behind");
-    let peers: [(&str, &TestHome, &Path); 4] = [
-        ("middle", &middle, &release),
-        ("previous", &previous, &release),
-        ("current", &current, &release),
-        ("behind", &behind, &release),
-    ];
-    let mut writer = peers.to_vec();
-    writer.push(("origin", &source, &release));
-    install_machine_ssh_with_programs(&writer);
-    let rename = |home: &TestHome, name: &str| {
-        run_using_ok(home, &release, &["machine", "list"]);
-        let hello = home.hello_result().unwrap();
-        let id = hello["machine_id"].as_str().unwrap().to_owned();
-        run_using_ok(
-            home,
-            &release,
-            &["machine", "rename", &id.replace('-', ""), name],
-        );
-        id
-    };
-    let source_id = rename(&source, "origin");
-    let middle_id = rename(&middle, "middle");
-    let previous_id = rename(&previous, "workbench");
-    let current_id = rename(&current, "workbench");
-    let behind_id = rename(&behind, "behind");
-    let add = |from: &TestHome, destination: &str, to: &TestHome| {
-        run_using_ok(
-            from,
-            &release,
-            &[
-                "machine",
-                "add",
-                "--home",
-                to.path.to_str().unwrap(),
-                destination,
-            ],
-        );
-    };
-    let kept = vec![middle_id.clone(), current_id.clone()];
-    let before = std::collections::BTreeMap::from([
-        (
-            previous_id.clone(),
-            vec![middle_id.clone(), previous_id.clone()],
-        ),
-        (
-            behind_id.clone(),
-            vec![middle_id.clone(), previous_id.clone(), behind_id.clone()],
-        ),
-        (current_id.clone(), kept.clone()),
-    ]);
-    add(&previous, "behind", &behind);
-    add(&middle, "previous", &previous);
-    add(&middle, "current", &current);
-    add(&source, "middle", &middle);
-    assert!(wait_until(LOADED_TIMEOUT, || remembered_paths(&source) == before));
-    let release_build = source.hello_result().unwrap()["build"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(release_build.starts_with("0.0.3+framework.") && !release_build.ends_with(".dev"));
-
-    run_using_ok(
-        &middle,
-        &release,
-        &["machine", "remove", &previous_id.replace('-', "")],
-    );
-    previous.kill_home_processes();
-    assert!(wait_until(LOADED_TIMEOUT, || {
-        let roster = run_using_ok(&source, &release, &["machine", "list"]);
-        !roster.contains(&previous_id[..8]) && !roster.contains(&behind_id[..8])
-    }));
-    let mut before_warnings = Vec::new();
-    for operation in ["list", "list", "list", "status"] {
-        let report = run_using(&source, &release, &[operation]);
-        assert!(report.status.success(), "{}", stderr(&report));
-        let output = format!("{}\n{}", stdout(&report), stderr(&report));
-        let warnings: Vec<_> = output
-            .lines()
-            .filter(|line| {
-                line.contains("Could not get results from machine")
-                    || line.contains("Could not list CLIs")
-            })
-            .collect();
-        assert_eq!(warnings.len(), 2, "{output}");
-        assert!(
-            warnings
-                .iter()
-                .all(|line| line.contains("no saved connection")),
-            "{warnings:?}"
-        );
-        before_warnings.push(warnings.len());
-    }
-    println!("released missing-connection warnings by query {before_warnings:?}");
-    assert_eq!(before_warnings, [2, 2, 2, 2]);
-    assert_eq!(remembered_paths(&source), before);
-    for home in [&source, &middle, &current, &behind] {
-        home.kill_home_processes();
-    }
-    let built = test_binaries();
-    let folder = upgraded.folder().join("candidate-build");
-    std::fs::create_dir(&folder).unwrap();
-    let rebuilt = folder.join("facade");
-    copy_executable(&built.facade, &rebuilt);
-    install_program(&folder, "facade-mcp", &built.mcp);
-    // The workspace keeps the released version until packaging. Use a newer build ID so the
-    // upgraded reader can wake an older installed peer.
-    let candidate_build = "0.0.4+framework.1.feed";
-    std::fs::write(
-        folder.join(format!(
-            "facade{}",
-            facade_base::test_support::TEST_BUILD_SUFFIX
-        )),
-        candidate_build,
-    )
-    .unwrap();
-    let mut reader = peers.to_vec();
-    reader.push(("origin", &upgraded, &rebuilt));
-    install_machine_ssh_with_programs(&reader);
-    let from = source.path.join("framework");
-    let to = upgraded.path.join("framework");
-    std::fs::create_dir_all(&to).unwrap();
-    for file in ["facade.db", "facade.db-wal"] {
-        if from.join(file).is_file() {
-            std::fs::copy(from.join(file), to.join(file)).unwrap();
-        }
-    }
-    // The reader starts with the real released database and a cold first hop.
-    assert_eq!(remembered_paths(&upgraded), before);
-    run_using_ok(&upgraded, &rebuilt, &["machine", "list"]);
-    assert_eq!(remembered_paths(&upgraded), before);
-    assert!(middle.hello_result().is_none() && current.hello_result().is_none());
-    let status = run_using(&upgraded, &rebuilt, &["status"]);
-    let output = format!("{}\n{}", stdout(&status), stderr(&status));
-    assert!(
-        status.status.success() && output.contains("workbench"),
-        "{output}"
-    );
-    assert!(!output.contains("Could not list CLIs"), "{output}");
-    let hello = upgraded.hello_result().unwrap();
-    assert_eq!(hello["machine_id"], source_id);
-    assert_eq!(hello["build"], candidate_build);
-    let remaining = std::collections::BTreeMap::from([(current_id.clone(), kept)]);
-    assert!(wait_until(LOADED_TIMEOUT, || remembered_paths(&upgraded) == remaining));
-    wait_for_route(&upgraded, &current_id, &[&middle_id, &current_id]);
-    assert!(middle.hello_result().is_some() && current.hello_result().is_some());
-    let roster = machines_json(&upgraded);
-    assert!(
-        machine_in(&roster, &previous_id).is_none() && machine_in(&roster, &behind_id).is_none()
-    );
-    run_using_ok(
-        &upgraded,
-        &rebuilt,
-        &["list", "--machine", &current_id.replace('-', "")],
-    );
-    println!("store from {release_build}: two obsolete paths retired, one cold wake retained");
 }
 
 #[test]
@@ -1697,12 +1222,13 @@ fn dapi_27_shell_command_reply_addresses_work_between_old_and_new_daemons() {
     }
 }
 
-/// SEC-13. An older hop's response is filtered before it becomes a machine query error.
+/// NET-15, SEC-13. A machine query reports a generic SSH failure when an intermediate machine
+/// returns raw SSH output. The private paths stay out of the results and the daemon log.
 #[test]
-fn sec_13_a_legacy_hop_cannot_publish_raw_ssh_details() {
-    let origin = TestHome::new("legacy-hop-origin");
-    let middle = TestHome::new("legacy-hop-middle");
-    let leaf = TestHome::new("legacy-hop-leaf");
+fn net_15_sec_13_a_hop_cannot_publish_raw_ssh_details() {
+    let origin = TestHome::new("raw-hop-origin");
+    let middle = TestHome::new("raw-hop-middle");
+    let leaf = TestHome::new("raw-hop-leaf");
     install_machine_ssh(
         &[("origin", &origin), ("middle", &middle), ("leaf", &leaf)],
         &test_binaries().facade,
@@ -1713,8 +1239,8 @@ fn sec_13_a_legacy_hop_cannot_publish_raw_ssh_details() {
     add_saved(&middle, "leaf", &leaf);
     wait_for_route(&middle, &leaf_id, &[&leaf_id]);
 
-    let key = "/test/legacy-private-identity";
-    let config = "/test/legacy-private-config";
+    let key = "/test/private-identity";
+    let config = "/test/private-config";
     let raw = format!(
         "ssh: connect to host leaf port 22: Connection refused\nPrivate options -i {key} -F {config}"
     );
@@ -1746,9 +1272,9 @@ fn sec_13_a_legacy_hop_cannot_publish_raw_ssh_details() {
     let listed = mcp.call("list_agents", json!({}));
     let leaf = machine_in(&listed["data"], &leaf_id).unwrap_or_else(|| panic!("{listed}"));
     assert_eq!(leaf["state"], "unreachable", "{leaf}");
-    let cause = "The SSH connection was refused.";
+    let cause = "The SSH connection failed.";
     assert_eq!(leaf["error"], cause, "{leaf}");
-    observed_frame(&bridge.from_peer, "the legacy route reply", |frame| {
+    observed_frame(&bridge.from_peer, "the hop's route reply", |frame| {
         frame["error"]["message"] == raw
     });
 

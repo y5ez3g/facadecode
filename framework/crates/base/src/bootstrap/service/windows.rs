@@ -98,29 +98,6 @@ fn try_service_lock(file: &File) -> io::Result<bool> {
     Ok(true)
 }
 
-pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Result<Option<File>> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-    };
-
-    let path = folder.join(service.lock_name());
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&path)?;
-    let meta = file.metadata()?;
-    anyhow::ensure!(
-        meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-        "cannot use {} as a service lock",
-        path.display()
-    );
-    Ok(try_service_lock(&file)?.then_some(file))
-}
-
 /// The identity in `service`'s lock file; None where the file is missing, empty or incomplete.
 pub(super) fn lock_record(
     framework: &Path,

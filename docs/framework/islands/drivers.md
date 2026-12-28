@@ -270,11 +270,9 @@ require no Rust code in the CLI's rule file. Release builds exclude test-only CL
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
 | | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
-| | `leave_run` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
-| | `end_run` | An earlier version placed a file in a project for one run. The driver knows its record in the run's folder. |
+| | `leave_run` | A child launch must inherit neither the path to a run's private folder nor the run's inline settings. Some CLIs combine settings for one run with the person's own settings in a single environment variable. |
 | [`Tools`](../../../framework/crates/kernel/src/interface/tools.rs) | `on_hook` | A CLI can report its session through a custom event. The same hook may also run for a subagent's session, a background job or another run. A tool approval must use the CLI's reply format. |
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
-| | `placed_projects`, `retire_placed` | An earlier version placed files in a project for the runs that share it. The driver knows its records and which files are still Facade Framework's. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
 | | `session_to_resume` | If a CLI cannot reopen an unsaved session, its driver decides whether to start a new session or refuse the resume. |
@@ -296,8 +294,8 @@ CLI's folder.
 
 | File | What it holds |
 | --- | --- |
-| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. It can also clean up shared files installed by earlier versions. `Reading` interprets the CLI's screen and status reports. |
-| `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can add shared entries to project files when a run starts and remove them when the last run of that CLI in the project ends. It can also restore configuration paths before a child run inherits them and remove temporary files when the run ends. |
+| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a wrapper and checks the CLI's version. `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. `Reading` interprets the CLI's screen and status reports. |
+| `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can add shared entries to project files when a run starts and remove them when the last run of that CLI in the project ends. Before a child run inherits the environment, `Launch` can remove settings specific to the parent run. |
 | `session.rs` | `Session` reads saved sessions, recognizes session IDs and decides whether to continue the last session, start a new one or refuse the resume. This file can also contain code that extracts session information from a hook's input. |
 | `tools.rs` | Grok Build and Muse Code each define their `Tools` implementation here, separately from `mod.rs`. For Devin, Grok Build and Kiro, this file also defines the entries that runs of the same CLI share in a project. |
 

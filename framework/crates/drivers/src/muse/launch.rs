@@ -690,11 +690,13 @@ fn uses_foreign_installation(
     let Some(configured_path) = configured_path else {
         return false;
     };
-    // The launchers in the Facade home are copies on Windows. On other systems they are links that
+    // The launcher in the Facade home is a copy on Windows. On other systems it is a link that
     // `same_path` follows.
     let is_copy = || {
-        let mut folders = ["framework/bin", "core/bin"].iter();
-        folders.any(|bin| same_path(&configured_path, &run_home.join(bin).join("facade-mcp.exe")))
+        same_path(
+            &configured_path,
+            &run_home.join("framework/bin/facade-mcp.exe"),
+        )
     };
     !same_path(&configured_path, Path::new(relay.program)) && !(cfg!(windows) && is_copy())
 }
@@ -818,8 +820,7 @@ mod tests {
     fn start_29_only_whole_groups_of_old_muse_hooks_are_removed() {
         let guest = json!({"command": "FACADE_HOME='/h' '/a b/facade' hook turn-end --cli muse"});
         let approve = json!({"command": "'/opt/facade' hook approve muse"});
-        let cmd = json!({"command": r#"set "FACADE_HOME=/h" && @"/new/facade" hook turn-end --cli muse"#});
-        assert!(guest_group(&json!({"hooks": [guest, approve, cmd]})));
+        assert!(guest_group(&json!({"hooks": [guest, approve]})));
         assert!(!guest_group(&json!({"hooks": []})));
         for other in [
             "/opt/facade hook prompt --cli claude",
@@ -1381,11 +1382,11 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Muse Code takes a `facade` server of the person's settings that runs a stable launcher of the
-    /// run's Facade home, `framework/bin` or `core/bin`, for the run's own installation on Windows,
-    /// where those are copies of the run's program, and on Unix for another installation's.
+    /// The person's `facade` server uses the stable launcher in `framework/bin` under the run's
+    /// Facade home. On Windows, the launcher is a copy of the run's program, so the driver reuses
+    /// that server. On Unix, the driver treats the server as belonging to another installation.
     #[test]
-    fn muse_code_takes_the_launchers_of_the_run_s_home_for_its_own_only_on_windows() {
+    fn muse_code_reuses_a_server_with_the_stable_launcher_only_on_windows() {
         let windows = facade_base::system::SYSTEM == facade_base::system::System::Windows;
         let root = scratch("muse-launchers");
         let env = [("XDG_CONFIG_HOME", root.to_str().unwrap())];
@@ -1394,14 +1395,12 @@ mod tests {
         } else {
             "facade-mcp"
         };
-        for folder in ["framework/bin", "core/bin"] {
-            let command = format!("/home/.facade/{folder}/{program}");
-            let settings = json!({ "mcpServers": { "facade": { "command": command } } });
-            write(root.join("muse/settings.json"), &settings.to_string());
-            let run = launch("muse", &["--model", "m"], &env);
-            let expected = (!windows).then_some("facade_managed");
-            assert_eq!(own_server(&run), expected, "{command}");
-        }
+        let command = format!("/home/.facade/framework/bin/{program}");
+        let settings = json!({ "mcpServers": { "facade": { "command": command } } });
+        write(root.join("muse/settings.json"), &settings.to_string());
+        let run = launch("muse", &["--model", "m"], &env);
+        let expected = (!windows).then_some("facade_managed");
+        assert_eq!(own_server(&run), expected);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

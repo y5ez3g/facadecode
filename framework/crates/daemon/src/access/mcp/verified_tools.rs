@@ -335,13 +335,6 @@ async fn stop(
             ] => envelope::success(json!({ "id": agent.address, "outcome": "accepted" })),
             [
                 StopAcceptedItem {
-                    agent: Some(agent),
-                    outcome: StopAcceptance::Ended { .. },
-                    ..
-                },
-            ] => envelope::success(json!({ "id": agent.address, "state": "ended" })),
-            [
-                StopAcceptedItem {
                     outcome: StopAcceptance::Failed { error },
                     ..
                 },

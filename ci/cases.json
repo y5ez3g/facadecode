@@ -126,7 +126,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -138,7 +138,7 @@
         "extension/vscode/src/test/integration/journey.it.ts",
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ],
       "test": {
@@ -156,7 +156,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -178,7 +178,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -189,7 +189,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -200,7 +200,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -211,7 +211,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -222,7 +222,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -233,7 +233,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -244,7 +244,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -255,7 +255,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:916",
         "framework/tests/tests/configuration.rs:1135",
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -530,7 +530,7 @@
       "assertion": "Send over the relay, cancel the request after its inbox receipt, and verify the recipient can read the accepted message once without typing over its draft. Confirm one later terminal submission. Framework MCP tests still cover cancellation before admission.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:774",
+        "framework/tests/tests/mcp_relay.rs:769",
         "extension/vscode/src/test/integration/mcp.it.ts:447"
       ],
       "test": {
@@ -665,8 +665,8 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp_runs.rs:1333",
-        "framework/tests/tests/prompts.rs:342",
+        "framework/tests/tests/mcp_runs.rs:1347",
+        "framework/tests/tests/prompts.rs:238",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
@@ -2336,8 +2336,8 @@
       "assertion": "Complete a compatible takeover while retaining the same Keeper and CLI; verify disjoint Daemon or Keeper offers are refused without replacing the installed build.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover.rs:854",
-        "framework/tests/tests/takeover.rs:963"
+        "framework/tests/tests/takeover.rs:708",
+        "framework/tests/tests/takeover.rs:817"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2743,7 +2743,7 @@
       "assertion": "Cancel a pending send over the relay using its requestId; verify the cancelled response and confirm nothing was typed or retained for later delivery.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_relay.rs:774",
+        "framework/tests/tests/mcp_relay.rs:769",
         "framework/tests/tests/mcp.rs"
       ],
       "test": {
@@ -2906,7 +2906,7 @@
       "assertion": "Create exactly one managed child from the caller's desired folder and CLI environment and compare the returned address with the actual new run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1333",
+        "framework/tests/tests/mcp_runs.rs:1347",
         "framework/tests/tests/mcp.rs:1093",
         "framework/tests/tests/guests.rs"
       ],
@@ -3052,7 +3052,7 @@
       "assertion": "Reject a mismatched machine identity and disambiguate equal agent names on different machines.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_add.rs:574"
+        "framework/tests/tests/machines_add.rs:580"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3354,7 +3354,7 @@
       "assertion": "Resolve an unqualified agent selector across a disconnected saved route, check literal names containing @ and ambiguity, and verify automatic name allocation does not probe that route.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_versions.rs:1352"
+        "framework/tests/tests/machines_versions.rs:1083"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3426,9 +3426,9 @@
       "assertion": "Launch each managed built-in beside the person's existing Facade Framework MCP entry and verify the run gets Facade Framework's tools without the retired skill.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1449",
+        "framework/tests/tests/mcp_runs.rs:1463",
         "framework/crates/drivers/src/claude/launch.rs:667",
-        "framework/crates/drivers/src/opencode/launch.rs:969"
+        "framework/crates/drivers/src/opencode/launch.rs:944"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3441,7 +3441,7 @@
       "assertion": "Show current Claude and Pi session labels in running and resumable lists, including renamed and unnamed sessions. Resume the same saved session using its original full ID.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/resume.rs:1571"
+        "framework/tests/tests/resume.rs:1452"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3612,7 +3612,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines_agents.rs:106",
-        "framework/tests/tests/machines_add.rs:874",
+        "framework/tests/tests/machines_add.rs:880",
         "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs"
       ],
@@ -3802,8 +3802,8 @@
       "assertion": "Select an explicit version through the controlled installer fixture and check that Shell uses and reports the matching asset receipt.",
       "stage": "release",
       "existing_tests": [
-        "framework/tests/tests/install.rs:406",
-        "framework/tests/tests/install.rs:725"
+        "framework/tests/tests/install.rs:321",
+        "framework/tests/tests/install.rs:553"
       ]
     },
     {
@@ -3917,7 +3917,7 @@
       "assertion": "Check the approval hook emits approval for Facade Framework's own recognized tools and leaves unrelated tool requests undecided.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1104"
+        "framework/tests/tests/mcp_runs.rs:1118"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3930,8 +3930,8 @@
       "assertion": "Send the CLI hook request and check its formatted response delivers the agent's saved instructions and folder context to the matching run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1040",
-        "framework/tests/tests/mcp_runs.rs:922"
+        "framework/tests/tests/mcp_runs.rs:1054",
+        "framework/tests/tests/mcp_runs.rs:936"
       ],
       "test": {
         "runner": "framework-scenario",

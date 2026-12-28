@@ -1,8 +1,5 @@
 //! Keeps a native relay with its original run across daemon replacement (SEC-25).
 
-use std::collections::HashMap;
-use std::sync::Mutex;
-
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{self, ProcessIdentity};
 
@@ -10,21 +7,13 @@ use crate::control::RelayProcess;
 use crate::records::NativeRelayTable;
 use facade_kernel::runtime::RunIdentity;
 
-/// Agent IDs for runs that predate relay bindings, grouped by the identity of each run's CLI
-/// process.
-type LegacyRuns = HashMap<ProcessIdentity, Vec<String>>;
-
 pub(in crate::access) struct Bindings {
     table: NativeRelayTable,
-    legacy: Mutex<LegacyRuns>,
 }
 
 impl Bindings {
     pub(in crate::access) fn new(table: NativeRelayTable) -> Self {
-        Self {
-            table,
-            legacy: Mutex::default(),
-        }
+        Self { table }
     }
 
     pub(super) fn table(&self) -> &NativeRelayTable {
@@ -53,41 +42,6 @@ impl Bindings {
         saved
             .then_some(())
             .ok_or_else(crate::access::relays::native_session_mismatch)
-    }
-
-    /// The keeper and the old committed run record already agreed on this process. Index it
-    /// before serving relays, so an old relay needs only to look up its observed ancestors.
-    pub(in crate::access) fn remember_legacy_run(&self, agent_id: &str, process: &ProcessIdentity) {
-        if self.predates_migration(process) {
-            let mut legacy = self.legacy.lock().unwrap();
-            let agents = legacy.entry(process.clone()).or_default();
-            agents.push(agent_id.to_owned());
-        }
-    }
-
-    pub(super) fn legacy_candidates(
-        &self,
-        ancestry: &mut Ancestry,
-    ) -> Vec<(String, ProcessIdentity)> {
-        if !self.predates_migration(&ancestry.relay) {
-            return Vec::new();
-        }
-        while ancestry.read_next() {}
-        let legacy = self.legacy.lock().unwrap();
-        ancestry
-            .parents
-            .iter()
-            .filter_map(|process| legacy.get(process).map(|agents| (process, agents)))
-            .flat_map(|(process, agents)| {
-                agents.iter().map(move |id| (id.clone(), process.clone()))
-            })
-            .collect()
-    }
-
-    fn predates_migration(&self, process: &ProcessIdentity) -> bool {
-        self.table
-            .cutoff()
-            .is_some_and(|cutoff| process::born_before(&process.birth, cutoff))
     }
 
     pub(in crate::access) fn sweep(&self) {

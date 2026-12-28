@@ -1,7 +1,6 @@
 //! Kiro.
 //!
-//! Its runs in one project share the `facade` agent, with the hook that reports their sessions. The
-//! agent files that earlier versions placed, one for each run, are retired.
+//! Kiro runs in the same project share the `facade` agent and the hook that reports their sessions.
 
 mod launch;
 mod session;
@@ -9,8 +8,7 @@ mod tools;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use facade_base::files::{ReadError, directory_entries, read_small};
 use facade_base::model::error::ErrorBody;
@@ -23,7 +21,6 @@ use facade_kernel::interface::reading::Reading;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,107 +65,6 @@ fn start_relay(images: &[Option<PathBuf>]) -> bool {
 
 /// The environment variable that identifies the run's folder for Kiro's shared hook (START-36).
 const RUN_FOLDER: &str = "FACADE_RUN";
-
-/// The record, in a run's folder, of the agent file that a version before the shared entry gave the
-/// run (START-36, SEC-42).
-const NOTE: &str = "workspace-file.json";
-
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-struct Note {
-    workspace: PathBuf,
-    relative: PathBuf,
-    digest: Vec<u8>,
-    bytes: u64,
-}
-
-/// Removes an agent file the run still owns, and the folders it leaves empty. User edits and
-/// substituted paths are left alone.
-fn retire(run: &Path) -> io::Result<()> {
-    let note_path = run.join(NOTE);
-    let data = match fs::read(&note_path) {
-        Ok(data) => data,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let note: Note = serde_json::from_slice(&data)?;
-    let path = match target(&note.workspace, &note.relative) {
-        Ok(path) => path,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
-            ) =>
-        {
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
-    for candidate in [&path.with_extension("json.tmp"), &path] {
-        remove_matching(candidate, &note)?;
-    }
-    let folders = note.relative.components().count() - 1;
-    for folder in path.ancestors().skip(1).take(folders) {
-        // Another file keeps its folder.
-        if fs::remove_dir(folder).is_err() {
-            break;
-        }
-    }
-    remove_if_present(&note_path)
-}
-
-fn remove_matching(path: &Path, note: &Note) -> io::Result<()> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if !meta.is_file() || meta.len() != note.bytes {
-        return Ok(());
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(note.bytes + 1)
-        .read_to_end(&mut bytes)?;
-    if Sha256::digest(&bytes).as_slice() == note.digest {
-        remove_if_present(path)?;
-    }
-    Ok(())
-}
-
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
-/// Every config parent must still be inside the same canonical workspace.
-fn target(workspace: &Path, relative: &Path) -> io::Result<PathBuf> {
-    if workspace.canonicalize()? != workspace {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "workspace path changed",
-        ));
-    }
-    let unsafe_path =
-        || io::Error::new(io::ErrorKind::InvalidInput, "unsafe workspace config path");
-    let mut path = workspace.to_path_buf();
-    let mut parts = relative.components().peekable();
-    while let Some(part) = parts.next() {
-        let Component::Normal(name) = part else {
-            return Err(unsafe_path());
-        };
-        path.push(name);
-        if parts.peek().is_none() {
-            return Ok(path);
-        }
-        if !fs::symlink_metadata(&path)?.is_dir() || path.canonicalize()? != path {
-            return Err(unsafe_path());
-        }
-    }
-    Err(unsafe_path())
-}
 
 /// The folder of the person's Kiro configuration and sessions: `KIRO_HOME`, or `.kiro` in `home`.
 fn config_dir(home: Option<&Path>, env: &BTreeMap<String, String>) -> Option<PathBuf> {
@@ -245,7 +141,6 @@ mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::launch::Launch;
     use facade_kernel::interface::reading::{CliState, Pattern, read_wait, startup};
     use facade_kernel::interface::session::SessionChange;
     use facade_screen::Screen;
@@ -311,51 +206,6 @@ mod tests {
         ] {
             assert!(!started_by(others), "{others:?}");
         }
-    }
-
-    #[test]
-    fn a_retired_agent_file_leaves_the_workspace_as_it_was() {
-        let folder = TestFolder::new("kiro-placed");
-        let (run, workspace) = (folder.join("run"), folder.join("workspace"));
-        fs::create_dir_all(&run).unwrap();
-        fs::create_dir_all(&workspace).unwrap();
-        let contents = b"{\"name\":\"facade-0123456789abcdef\"}";
-        let note = Note {
-            workspace: workspace.canonicalize().unwrap(),
-            relative: PathBuf::from(".kiro/agents/facade-0123456789abcdef-0000000000000001.json"),
-            digest: Sha256::digest(contents).to_vec(),
-            bytes: contents.len() as u64,
-        };
-        let file = workspace.join(&note.relative);
-        let place = || {
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(&file, contents).unwrap();
-            fs::write(run.join(NOTE), serde_json::to_vec(&note).unwrap()).unwrap();
-        };
-
-        place();
-        assert!(file.is_file());
-        retire(&run).unwrap();
-        assert!(!workspace.join(".kiro").exists());
-        assert!(workspace.is_dir());
-
-        let own = workspace.join(".kiro/agents/own.json");
-        fs::create_dir_all(own.parent().unwrap()).unwrap();
-        fs::write(&own, "{}").unwrap();
-        place();
-        retire(&run).unwrap();
-        assert!(own.is_file() && !file.exists());
-    }
-
-    #[test]
-    fn a_record_that_cannot_be_read_fails_the_end_of_its_run() {
-        let run = TestFolder::new("kiro-end-run");
-        assert_eq!(Driver {}.end_run(&run), Ok(()));
-        fs::write(run.join(NOTE), "{").unwrap();
-        let why = Driver {}.end_run(&run).unwrap_err();
-        let start = format!("could not retire the workspace file of {}: ", run.display());
-        assert!(why.starts_with(&start) && why.len() > start.len(), "{why}");
-        assert!(run.join(NOTE).is_file(), "kept for another try");
     }
 
     #[test]

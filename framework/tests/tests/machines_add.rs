@@ -450,7 +450,9 @@ fn a_guarded_removal_matches_the_exact_saved_id_even_when_a_name_matches() {
     let mut daemon = connect(&local);
     let absent = daemon.call(
         "machine.remove",
-        json!({ "machine": absent_id, "expected_machine_id": absent_id }),
+        json!({
+            "machine": absent_id, "expected_machine_id": absent_id, "keep_authorization": true,
+        }),
     );
     assert_eq!(error_reason(&absent), "not_found", "{absent}");
     let saved = machine_json(&local, &local_id).expect("the local roster row");
@@ -458,7 +460,9 @@ fn a_guarded_removal_matches_the_exact_saved_id_even_when_a_name_matches() {
 
     let removed = daemon.call_ok(
         "machine.remove",
-        json!({ "machine": remote_id, "expected_machine_id": remote_id }),
+        json!({
+            "machine": remote_id, "expected_machine_id": remote_id, "keep_authorization": true,
+        }),
     );
     assert_eq!(removed["machine_id"], remote_id);
     assert_eq!(ssh_attempts(&remote), attempts);
@@ -523,7 +527,9 @@ fn net_35_daemon_and_shell_remove_only_the_selected_saved_route() {
     let before = attempts();
     let removed = connect(&local).call_ok(
         "machine.remove",
-        json!({ "machine": "devbox", "expected_machine_id": selected_id }),
+        json!({
+            "machine": "devbox", "expected_machine_id": selected_id, "keep_authorization": true,
+        }),
     );
     assert_eq!(
         removed,
@@ -1023,29 +1029,62 @@ mod authorization {
         );
     }
 
-    /// SEC-36, SEC-37: a remove without a scope, as a protocol client can send it, revokes the
-    /// removed machine's key here. A `remove --bidirectional` from the
-    /// other end afterwards still succeeds: it says that the machine refusing its key could not be
-    /// checked, and cleans its own end without logging in again.
+    /// SEC-36. If `machine.remove` omits both `scope` and `keep_authorization`, the daemon refuses
+    /// the request and leaves the saved connection and SSH key intact. With `keep_authorization`
+    /// set to `true`, the daemon removes only the saved connection. The response to a repeat
+    /// request omits `transport`.
     #[test]
-    fn sec_36_37_a_remove_at_the_daemon_boundary_revokes_the_removed_machine_s_key() {
+    fn sec_36_removal_requires_a_scope_or_keep_authorization() {
+        let local = TestHome::new("unsaid-laptop");
+        let remote = TestHome::new("unsaid-devbox");
+        let (local_id, remote_id, _, remote_keys) = pair(&local, &remote);
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+
+        let reply = connect(&remote).call("machine.remove", json!({ "machine": local_id }));
+        assert_eq!(error_reason(&reply), "invalid_argument", "{reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            "machine.remove requires either a scope or keep_authorization set to true. The saved \
+             connection was not removed. If you ran 'facade machine remove', update Facade \
+             Framework and try again."
+        );
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+        // The connection saved on `laptop` stays in place, so check which machine saved each
+        // connection.
+        let is_saved = || {
+            let machine = machine_json(&remote, &remote_id).unwrap();
+            machine["connections"].as_array().is_some_and(|links| {
+                links.iter().any(|link| {
+                    link["kind"] == "saved" && link["initiator_machine_id"] == remote_id.as_str()
+                })
+            })
+        };
+        assert!(is_saved());
+
+        for was_saved in [true, false] {
+            let removed = connect(&remote).call_ok(
+                "machine.remove",
+                json!({ "machine": local_id, "keep_authorization": true }),
+            );
+            assert_eq!(removed.get("transport").is_some(), was_saved, "{removed}");
+            assert!(!is_saved());
+            kept_key(&local, &remote_keys, "laptop", &local_id);
+        }
+    }
+
+    /// SEC-37. If the remote machine rejects the local SSH key, `remove --bidirectional` reports
+    /// that it could not check the remote settings. It removes the local connection and
+    /// authorization without trying to log in again.
+    #[test]
+    fn sec_37_bidirectional_removal_cleans_up_locally_when_the_peer_rejects_the_key() {
         let local = TestHome::new("no-return-laptop");
         let remote = TestHome::new("no-return-devbox");
         let (local_id, _, local_keys, remote_keys) = pair(&local, &remote);
         let added = add_pair(&local, &remote);
         assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
         kept_key(&local, &remote_keys, "laptop", &local_id);
-
-        let removed = connect(&remote).call_ok(
-            "machine.remove",
-            json!({ "machine": local_id, "expected_machine_id": local_id }),
-        );
-        assert!(removed["transport"].is_object(), "{removed}");
-        assert_eq!(
-            fs::read_to_string(&remote_keys.authorized).unwrap(),
-            remote_keys.initial,
-            "the daemon revoked laptop's key on devbox"
-        );
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
 
         let removed = local.run_facade(&["machine", "remove", "--bidirectional", "devbox"]);
         assert_eq!(
@@ -1074,10 +1113,10 @@ mod authorization {
         );
     }
 
-    /// SEC-36, DAPI-38: a revocation error preserves the completed route result and the ID
-    /// the local Shell needs to retry.
+    /// SEC-37. A failed revocation leaves the authorization file unchanged. After the lock problem
+    /// is fixed, retrying the same command with the machine ID removes the key.
     #[test]
-    fn dapi_38_sec_36_37_remove_reports_a_failed_revocation_with_the_completed_route() {
+    fn sec_37_a_failed_revocation_can_be_retried_with_the_machine_s_id() {
         let local = TestHome::new("revoke-source");
         let remote = TestHome::new("revoke-receiver");
         let (local_id, _, _, remote_keys) = pair(&local, &remote);
@@ -1089,31 +1128,17 @@ mod authorization {
         fs::remove_file(&lock).unwrap();
         fs::create_dir(&lock).unwrap();
 
-        for (kind, had_route) in [("ide", true), ("terminal", false)] {
-            let mut wire = DaemonTestClient::open(&remote);
-            let welcome = wire.request(
-                "hello",
-                json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": kind }),
-            );
-            assert_eq!(welcome["result"]["api_version"], 1, "{welcome}");
-            let reply = wire.call("machine.remove", json!({ "machine": local_id }));
-            assert_eq!(error_reason(&reply), "unavailable", "{reply}");
-            assert_eq!(
-                reply["error"]["message"],
-                "Could not revoke SSH authorization for laptop on this machine"
-            );
-            let receipt = &reply["error"]["data"]["details"]["removed"];
-            assert_eq!(receipt["machine_id"], local_id, "{receipt}");
-            assert_eq!(receipt.get("transport").is_some(), had_route, "{receipt}");
-            assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
-        }
+        connect(&remote).call_ok(
+            "machine.remove",
+            json!({ "machine": local_id, "keep_authorization": true }),
+        );
 
-        let retry = remote.run_facade(&["machine", "remove", "--bidirectional", &local_id]);
-        assert_eq!(retry.status.code(), Some(1), "{}", stderr(&retry));
+        let failed = remote.run_facade(&["machine", "remove", "--bidirectional", &local_id]);
+        assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
         assert!(
-            stderr(&retry).starts_with("Error: Could not revoke SSH authorization for laptop on "),
+            stderr(&failed).starts_with("Error: Could not revoke SSH authorization for laptop on "),
             "{}",
-            stderr(&retry)
+            stderr(&failed)
         );
         assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
         fs::remove_dir(&lock).unwrap();

@@ -7,7 +7,7 @@ use std::process::{Child, Output, Stdio};
 
 use facade_base::process::ProcessIdentity;
 use facade_scenarios::resume::*;
-use facade_scenarios::serde_json::{Value, json};
+use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
 
 fn recorded_cli_args(file: &Path) -> Vec<String> {
@@ -444,125 +444,6 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
         &format!("session {FIRST}")
     ));
     check_resume(&attached);
-}
-
-/// The first open of a pre-snapshot store saves its configured choices for later resumes.
-#[test]
-fn store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume() {
-    const MACHINE: &str = "e88bc340-a0a3-4f5e-bc82-214042240469";
-    let home = TestHome::new("pre-snapshot-resume");
-    let folder = facade_base::files::real_path(&home.project).unwrap();
-    let folder = folder.to_str().unwrap();
-    let runtime = home.path.join("framework");
-    facade_base::files::create_private_folder_all(&runtime).unwrap();
-    let database = runtime.join("facade.db");
-    {
-        let db = rusqlite::Connection::open(&database).unwrap();
-        db.execute_batch(include_str!("fixtures/store-pre-snapshot.sql"))
-            .unwrap();
-        db.execute_batch("INSERT INTO numbers VALUES (2); INSERT INTO message_numbers VALUES (1);")
-            .unwrap();
-        db.execute(
-            "INSERT INTO machine VALUES (1, ?1, 'snapshot-host')",
-            [MACHINE],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO agents
-             (agent_id, name, cli, cwd, pid, created_at, exit_code, exit_at, rule, session,
-              start_machine_id, root, root_machine_id, yolo, location_id)
-             VALUES ('a1', 'ada', 'fake', ?1, 999999999, ?2, 0, ?2, 'fake', ?3,
-                     ?4, 'a1', ?4, 1, ?5)",
-            rusqlite::params![
-                folder,
-                facade_base::time::iso_now(),
-                FIRST,
-                MACHINE,
-                facade_base::model::machine::location_id(folder),
-            ],
-        )
-        .unwrap();
-        assert_eq!(
-            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        assert!(
-            db.prepare("SELECT launch_options FROM agents").is_err(),
-            "the fixture predates launch snapshots"
-        );
-    }
-    assert!(home.hello_result().is_none());
-
-    let set_choices = |model: &str, effort: &str| {
-        let settings = json!({ "clis": { "fake": {
-            "program": test_binaries().fakecli, "model": model, "effort": effort,
-            "args": ["--fixture-config-option"],
-        } } });
-        std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
-    };
-    let options = |agent: &Value| {
-        assert_eq!(agent["model"], "qa-at-open");
-        assert_eq!(agent["effort"], "low");
-        assert_eq!(agent["args"], json!([]));
-    };
-
-    set_choices("qa-at-open", "low");
-    let first_daemon = connect(&home);
-    let migrated = inspected_agent(&home, "a1");
-    let reference = json!({ "agent_id": "a1", "machine_id": MACHINE });
-    assert_eq!(migrated["reference"], reference);
-    assert_eq!(migrated["cwd"], folder);
-    assert_eq!(migrated["session"], FIRST);
-    assert_eq!(migrated["process"], "ended");
-    options(&migrated);
-    let before = home.lock_record("daemon").unwrap();
-    drop(first_daemon);
-
-    // Reopen with different settings before the first resume.
-    set_choices("qa-after-open", "high");
-    home.kill_home_processes();
-    let _reopened = connect(&home);
-    assert_ne!(home.lock_record("daemon").unwrap(), before);
-    let address = migrated["address"].as_str().unwrap();
-    options(&inspected_agent(&home, address));
-
-    let captured = home.folder().join("resumed-argv.json");
-    let resumed = home
-        .command(&test_binaries().facade)
-        .env("FAKECLI_ARGS", &captured)
-        .args(["resume", "-d", address])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(resumed.status.success(), "{}", stderr(&resumed));
-    assert_eq!(
-        stdout(&resumed),
-        format!("Resumed ada ({address}) in the background.\n")
-    );
-
-    let argv = recorded_cli_args(&captured);
-    for [flag, expected] in [
-        ["--model", "qa-at-open"],
-        ["--effort", "low"],
-        ["--resume", FIRST],
-    ] {
-        let values: Vec<_> = argv
-            .windows(2)
-            .filter(|pair| pair[0] == flag)
-            .map(|pair| pair[1].as_str())
-            .collect();
-        assert_eq!(values, [expected], "{flag} in {argv:?}");
-    }
-    assert!(
-        argv.iter().all(|word| word != "--fixture-config-option"),
-        "{argv:?}"
-    );
-    let public = inspected_agent(&home, address);
-    assert_eq!(public["reference"], reference);
-    assert_eq!(public["session"], FIRST);
-    assert_eq!(public["process"], "running");
-    options(&public);
 }
 
 #[test]

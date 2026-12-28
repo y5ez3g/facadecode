@@ -8,9 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use facade_base::address::{
-    AgentAddress, AgentKey, default_machine_name, format_message_address, parse_agent_address,
-};
+use facade_base::address::{default_machine_name, format_message_address};
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
     AgentLabel, MachineQuery, MachineState, MessageRef, QueryStatus, SendResult, SendWait,
@@ -458,7 +456,7 @@ fn agent_failure(
         return Problem::Operation(format!("Could not resume {target}. {message}")).into();
     }
     if let Some(agent) = agent
-        && let Some(problem) = agent_refusal(command, input, agent, &message, body)
+        && let Some(problem) = agent_refusal(command, agent, &message, body)
     {
         return problem.into();
     }
@@ -527,31 +525,11 @@ fn targets_to_choose(
 /// The service's refusal of `command` for `agent`, which its words name, with what to run next.
 fn agent_refusal(
     command: AgentCommand,
-    input: &str,
     agent: &AgentLabel,
     message: &str,
     error: &ErrorBody,
 ) -> Option<Problem> {
     let reason = error.data.reason.as_str();
-    if matches!(command, AgentCommand::Resume)
-        && reason == "unavailable"
-        && agent.kind == AgentKind::Managed
-        && agent.state != AgentState::Ended
-        && detail::<bool>(error, "stop_pending") == Some(true)
-        && let Ok(
-            AgentAddress::Local(AgentKey::Number(number))
-            | AgentAddress::Qualified {
-                agent: AgentKey::Number(number),
-                ..
-            },
-        ) = parse_agent_address(input)
-        && number == agent.reference.agent_id
-    {
-        return Some(Problem::Operation(format!(
-            "{} is stopping.\n  Tip: Wait until the CLI exits, then try again.",
-            label(agent)
-        )));
-    }
     if matches!(command, AgentCommand::Stop)
         && detail(error, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
     {
@@ -1238,33 +1216,6 @@ mod tests {
             "state": state, "resumable": resumable,
         }))
         .expect("a public agent label")
-    }
-
-    #[test]
-    fn shell_14_pending_stop_requires_a_resolved_number() {
-        let agent = agent_label("a3", "laptop", "Painter", "idle", true);
-        let busy = "Painter (a3@laptop) is already running.";
-        let render = |input: &str, pending: Option<bool>| {
-            let mut details = json!({ "agents": [agent] });
-            if let Some(pending) = pending {
-                details["stop_pending"] = json!(pending);
-            }
-            words(&agent_failed(
-                AgentCommand::Resume,
-                input,
-                refusal("unavailable", busy, details).into(),
-            ))
-        };
-        let stopping = "Error: Painter (a3@laptop) is stopping.\n  Tip: Wait until the CLI exits, then try again.";
-        for number in ["a3@laptop", "a3", "#a3"] {
-            assert_eq!(render(number, Some(true)), stopping);
-        }
-        let running = "Error: Painter (a3@laptop) is already running.\n  \
-                   Tip: Run 'facade attach a3@laptop' to open its terminal.";
-        assert_eq!(render("a3", None), running);
-        assert_eq!(render("a3", Some(false)), running);
-        assert_eq!(render("Painter", Some(true)), running);
-        assert_eq!(render("a7", Some(true)), running);
     }
 
     #[test]

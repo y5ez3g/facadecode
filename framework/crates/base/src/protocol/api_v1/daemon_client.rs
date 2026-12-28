@@ -159,7 +159,8 @@ impl DaemonClient {
         self.exchange(methods::CALL, &call_params::<O>(args)?)
     }
 
-    /// SHELL-13, DAPI-21: A complete acceptance ends the stop wait. Older peers send the exit.
+    /// SHELL-13, DAPI-21. Waits for a complete `stop_accepted` notice or the final response,
+    /// whichever arrives first.
     pub fn call_stop(&mut self, args: StopArgs) -> anyhow::Result<BatchStopAccepted> {
         let params = call_params::<AgentStop>(args)?;
         loop {
@@ -576,65 +577,6 @@ fn response_result<T: DeserializeOwned>(response: Response) -> anyhow::Result<T>
     }
 }
 
-/// Reads the roster from an already authenticated, pre-rename Core daemon. Core used `protocol`
-/// in hello and returned an array for the agents snapshot.
-pub(crate) fn core_active_agents(
-    mut writer: ClientSocket,
-    pid: u32,
-    until: Instant,
-) -> anyhow::Result<Vec<String>> {
-    use crate::model::process::ProcessState;
-    use crate::model::terminal::display_name;
-
-    #[derive(serde::Deserialize)]
-    struct CoreAgent {
-        agent_id: String,
-        name: String,
-        process: ProcessState,
-    }
-
-    let mut reader = BufReader::new(writer.try_clone()?);
-    let mut line = Vec::new();
-    let mut exchange = |id, method, params| {
-        let request = Request::new(Some(id), method, params);
-        write_frame(&mut writer, &encode_line(&request), Some(until))?;
-        let Some(ServerMessage::Response(response)) =
-            read_frame(&mut reader, &mut line, Some(until))?
-        else {
-            anyhow::bail!("Core closed or did not answer {method}");
-        };
-        anyhow::ensure!(response.id == Some(id), "Core did not answer {method}");
-        response_result::<Value>(response)
-    };
-
-    let hello = exchange(
-        HELLO_ID,
-        methods::HELLO,
-        serde_json::json!({ "protocol": [1, 1], "build": crate::platform::build::id(), "kind": "terminal" }),
-    )?;
-    anyhow::ensure!(
-        hello["pid"] == pid && hello["protocol"] == 1,
-        "unexpected Core hello"
-    );
-    let watch: WatchResult = serde_json::from_value(exchange(
-        HELLO_ID + 1,
-        methods::WATCH,
-        serde_json::json!({ "topic": "agents", "args": {} }),
-    )?)?;
-    let agents: Vec<CoreAgent> = serde_json::from_value(watch.snapshot)?;
-    Ok(agents
-        .into_iter()
-        .filter(|agent| agent.process != ProcessState::Ended)
-        .map(|agent| {
-            format!(
-                "{} ({})",
-                display_name(&agent.name),
-                display_name(&agent.agent_id)
-            )
-        })
-        .collect())
-}
-
 /// A refusal before the operation began, while a new daemon takes over.
 pub fn upgrading(error: &anyhow::Error) -> bool {
     error
@@ -701,43 +643,6 @@ mod tests {
     }
 
     #[test]
-    fn the_core_roster_reports_active_runs_and_skips_ended_records() {
-        let (client, mut peer) = UnixStream::pair().unwrap();
-        let server = std::thread::spawn(move || {
-            let mut reader = BufReader::new(peer.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["method"], "hello");
-            assert_eq!(request["params"]["protocol"], serde_json::json!([1, 1]));
-            peer.write_all(&encode_line(&Response::ok(
-                1,
-                serde_json::json!({"protocol": 1, "pid": 42}),
-            )))
-            .unwrap();
-
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(request["method"], "watch");
-            assert_eq!(request["params"]["topic"], "agents");
-            peer.write_all(&encode_line(&Response::ok(
-                2,
-                serde_json::json!({"watch": 1, "snapshot": [
-                    {"agent_id": "a1", "name": "finished", "process": "ended"},
-                    {"agent_id": "a2", "name": "working", "process": "running"},
-                    {"agent_id": "a3", "name": "unknown", "process": "future_state"},
-                ]}),
-            )))
-            .unwrap();
-        });
-
-        let active = core_active_agents(client, 42, Instant::now() + Duration::from_secs(2));
-        server.join().unwrap();
-        assert_eq!(active.unwrap(), ["working (a2)", "unknown (a3)"]);
-    }
-
-    #[test]
     fn a_deadline_read_drains_a_complete_reply_after_the_peer_closes() {
         let result = serde_json::json!({ "delivered": true });
         let mut reader = after_peer_closed(&encode_line(&Response::ok(2, result.clone())));
@@ -784,6 +689,74 @@ mod tests {
         let mut partial = after_peer_closed(br#"{"jsonrpc":"2.0","id":2,"result":"#);
         let error = read_frame(&mut partial, &mut line, Some(until)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    /// DAPI-21. When the target machine runs 0.0.3 or earlier, a daemon running 0.1.0 or 0.1.1 may
+    /// send a `stop_accepted` notice with status `ended`. The client ignores that notice and treats
+    /// the exit confirmed in the final response as an accepted stop.
+    #[test]
+    fn a_final_stop_response_counts_as_accepted_if_the_notice_cannot_be_read() {
+        let (writer, mut peer) = UnixStream::pair().unwrap();
+        let mut client = DaemonClient {
+            hello_result: HelloResult {
+                api_version: daemon::SUPPORTED_API_VERSIONS[0],
+                build: String::new(),
+                machine_id: String::new(),
+                pid: 0,
+                agent_count: 0,
+                ops: Vec::new(),
+                topics: Vec::new(),
+                keeper: None,
+                machine: None,
+            },
+            closing: None,
+            reader: BufReader::new(writer.try_clone().unwrap()),
+            writer,
+            line: Vec::new(),
+            next_id: HELLO_ID + 1,
+            unread: VecDeque::new(),
+            origin: None,
+        };
+        let id = client.next_id;
+        let result = |status: &str| {
+            let exit = serde_json::json!({ "code": 0, "at": "2026-12-01T00:00:00.000Z" });
+            serde_json::json!({ "items": [{ "target": "a1", "status": status, "exit": exit }] })
+        };
+        let notice = Notification::new(
+            methods::STOP_ACCEPTED,
+            serde_json::json!({ "id": id, "result": result("ended") }),
+        );
+        // Only the final response has an `agent` field, so the test can tell which result the
+        // client used.
+        let mut stopped = result("stopped");
+        stopped["items"][0]["agent"] = serde_json::json!({
+            "reference": { "machine_id": "fixture", "agent_id": "a1" },
+            "address": "a1@devbox",
+            "type": "managed",
+            "name": "Zed",
+            "cli": "codex",
+            "state": "ended",
+            "resumable": true
+        });
+        peer.write_all(&encode_line(&notice)).unwrap();
+        peer.write_all(&encode_line(&Response::ok(id, stopped)))
+            .unwrap();
+
+        let accepted = client
+            .call_stop(StopArgs {
+                selection: daemon::StopSelection::Targets {
+                    targets: vec![daemon::AgentTarget::Selector("a1".into())],
+                },
+            })
+            .unwrap();
+        assert!(matches!(
+            accepted.items.as_slice(),
+            [daemon::StopAcceptedItem {
+                agent: Some(_),
+                outcome: daemon::StopAcceptance::Accepted,
+                ..
+            }]
+        ));
     }
 
     #[test]

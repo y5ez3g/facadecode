@@ -1009,34 +1009,9 @@ fn known_hosts_context(context: &str) -> bool {
             .is_some_and(|path| !path.is_empty())
 }
 
-/// SEC-34: accept only the two old contexts or the complete new diagnostic with its own Tip.
+/// SEC-34. Returns the body of a recognized `known_hosts` diagnostic only if it ends with the
+/// expected tip.
 fn known_hosts_diagnostic(detail: &str) -> Option<String> {
-    const OLD_LOCATION: &str = "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry";
-    const OLD_UPDATE_END: &str = " for the SSH return connection. Verify the return host in your configured SSH trust and retry";
-    let old = if let Some(tail) = detail.strip_prefix(OLD_LOCATION) {
-        Some((KNOWN_HOSTS_LOCATION.to_string(), tail))
-    } else if let Some(rest) = detail.strip_prefix("cannot update ") {
-        rest.split_once(OLD_UPDATE_END)
-            .filter(|(path, _)| !path.is_empty())
-            .map(|(path, tail)| {
-                (
-                    format!("Could not update {path}{KNOWN_HOSTS_UPDATE_END}"),
-                    tail,
-                )
-            })
-    } else {
-        None
-    };
-    if let Some((head, tail)) = old {
-        return if tail.is_empty() {
-            Some(format!("{head}."))
-        } else if tail.starts_with(": ") {
-            Some(format!("{head}{tail}"))
-        } else {
-            None
-        };
-    }
-
     let body = detail.strip_suffix(RETURN_HOST_TRUST_TIP)?;
     let tail = body.strip_prefix(KNOWN_HOSTS_LOCATION).or_else(|| {
         body.strip_prefix("Could not update ")?
@@ -1143,8 +1118,7 @@ fn remove_exactly(
         {
             return Ok(None);
         }
-        // SEC-36, SEC-37: revocation is retried and reported separately from the route.
-        Err(error) => removed_route(&error).ok_or(error)?,
+        Err(error) => return Err(error),
     };
     ensure!(
         removed.machine_id == machine_id,
@@ -1315,16 +1289,6 @@ fn ask_for_permission(path: &Path) {
     );
 }
 
-/// SEC-36: the daemon finished the route operation before its Administrators file refused it.
-fn removed_route(error: &anyhow::Error) -> Option<MachineRemoveResult> {
-    let error = error.downcast_ref::<facade_base::api_v1::ErrorBody>()?;
-    if error.data.reason != "unavailable" {
-        return None;
-    }
-    let removed = error.data.details.as_ref()?.get("removed")?;
-    MachineRemoveResult::deserialize(removed).ok()
-}
-
 /// Says that without `--bidirectional` the other machine reaches this one only over an open
 /// connection, and how to keep one open.
 fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
@@ -1417,17 +1381,10 @@ mod tests {
             login_system: None,
             ssh_args: vec!["remote.example".into()],
         };
-        let contexts = [
-            (
-                "Could not update /fixture/.ssh/known: hosts for the SSH return connection",
-                "cannot update /fixture/.ssh/known: hosts for the SSH return connection. Verify the return host in your configured SSH trust and retry",
-            ),
-            (
-                "Could not find a safe user known_hosts file configured for the exact SSH return address",
-                "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry",
-            ),
-        ];
-        for (context, old_context) in contexts {
+        for context in [
+            "Could not update /fixture/.ssh/known: hosts for the SSH return connection",
+            "Could not find a safe user known_hosts file configured for the exact SSH return address",
+        ] {
             for cause in [
                 None,
                 Some("permission denied"),
@@ -1435,19 +1392,14 @@ mod tests {
                 Some("reason:"),
             ] {
                 // The update/no-cause row is a display contract, not a new append failure branch.
-                let (error, diagnostic, old) = match cause {
+                let (error, diagnostic) = match cause {
                     Some(cause) => (
                         anyhow::anyhow!(cause.to_string())
                             .context("inner operation")
                             .context(context.to_string()),
                         format!("{context}: inner operation: {cause}"),
-                        format!("{old_context}: inner operation: {cause}"),
                     ),
-                    None => (
-                        anyhow::anyhow!(context.to_string()),
-                        format!("{context}."),
-                        old_context.to_string(),
-                    ),
+                    None => (anyhow::anyhow!(context.to_string()), format!("{context}.")),
                 };
                 let generated = return_failure(error, None);
                 assert_eq!(
@@ -1460,37 +1412,35 @@ mod tests {
                 let Reply::ReturnFailed { detail, .. } = generated else {
                     panic!("the error must remain a return-failure reply");
                 };
-                for detail in [detail, old] {
-                    for cleanup in [false, true] {
-                        for rollback in [None, Some(ROLLBACK)] {
-                            let trust = if cleanup {
-                                TrustCleanup::Failed {
-                                    detail: "cleanup failed; record still present".into(),
-                                }
-                            } else {
-                                TrustCleanup::Confirmed
-                            };
-                            let failed = return_diagnostic(
-                                Ok(Reply::ReturnFailed {
-                                    detail: detail.clone(),
-                                    trust,
-                                }),
-                                "remote",
-                                "person@192.0.2.1\nport",
-                                &target,
-                                rollback,
-                            );
-                            let ReturnReceipt::Failed(said) = failed else {
-                                panic!("an unconfirmed return cannot be saved");
-                            };
-                            let expected = format!(
-                                "Could not connect from remote back to person@192.0.2.1 port over SSH: {diagnostic}{}{}{TIP}",
-                                if cleanup { CLEANUP } else { "" },
-                                rollback.unwrap_or_default(),
-                            );
-                            assert_eq!(said, expected);
-                            assert_eq!(said.matches(TIP).count(), 1);
-                        }
+                for cleanup in [false, true] {
+                    for rollback in [None, Some(ROLLBACK)] {
+                        let trust = if cleanup {
+                            TrustCleanup::Failed {
+                                detail: "cleanup failed; record still present".into(),
+                            }
+                        } else {
+                            TrustCleanup::Confirmed
+                        };
+                        let failed = return_diagnostic(
+                            Ok(Reply::ReturnFailed {
+                                detail: detail.clone(),
+                                trust,
+                            }),
+                            "remote",
+                            "person@192.0.2.1\nport",
+                            &target,
+                            rollback,
+                        );
+                        let ReturnReceipt::Failed(said) = failed else {
+                            panic!("an unconfirmed return cannot be saved");
+                        };
+                        let expected = format!(
+                            "Could not connect from remote back to person@192.0.2.1 port over SSH: {diagnostic}{}{}{TIP}",
+                            if cleanup { CLEANUP } else { "" },
+                            rollback.unwrap_or_default(),
+                        );
+                        assert_eq!(said, expected);
+                        assert_eq!(said.matches(TIP).count(), 1);
                     }
                 }
             }

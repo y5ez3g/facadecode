@@ -384,11 +384,6 @@ impl Catalog {
             .map(|cli| cli.name())
     }
 
-    /// Every CLI's driver.
-    fn drivers(&self) -> impl Iterator<Item = &dyn Driver> {
-        self.clis().iter().map(|cli| cli.driver())
-    }
-
     /// The CLI of the registration at `at`. It lives as long as the program.
     fn read(&self, at: usize) -> Result<&'static Cli, CatalogError> {
         let read = self.read.get_or_init(|| {

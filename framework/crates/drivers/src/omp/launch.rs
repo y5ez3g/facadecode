@@ -289,7 +289,7 @@ mod tests {
         let codex = home.join(".codex/config.toml");
         let other = "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n";
         let relay = home
-            .join(".facade/core/bin/facade-mcp")
+            .join(".facade/framework/bin/facade-mcp")
             .display()
             .to_string();
         // A facade server that is not Facade's relay, or one turned off, starts no Guest: the
@@ -316,7 +316,7 @@ mod tests {
 
         let facade = format!(
             "{other}\n[mcp_servers.facade]\ncommand = '{}'\n",
-            home.join(".facade/core/bin/facade-mcp").display()
+            home.join(".facade/framework/bin/facade-mcp").display()
         );
         write(codex, &facade);
         let launch = launch_in(&home, "omp", &[], &[]);

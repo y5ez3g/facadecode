@@ -48,8 +48,6 @@ use macos as os;
 #[cfg(windows)]
 use windows as os;
 #[cfg(windows)]
-pub(crate) use windows::terminate;
-#[cfg(windows)]
 pub use windows::{birth, monotonic_now, presence};
 
 // The exits of this process's children.
@@ -196,18 +194,6 @@ pub fn birth_scope() -> io::Result<String> {
     }
     #[cfg(not(target_os = "linux"))]
     Ok(std::env::consts::OS.to_owned())
-}
-
-/// Whether one kernel birth value strictly precedes another in the same scope. Linux can
-/// compare its ticks directly, without converting either value through the wall clock.
-pub fn born_before(birth: &str, cutoff: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    let at = |value: &str| value.parse::<u64>().ok();
-    #[cfg(not(target_os = "linux"))]
-    let at = os::started_at;
-    at(birth)
-        .zip(at(cutoff))
-        .is_some_and(|(birth, cut)| birth < cut)
 }
 
 /// Cumulative user and system CPU time for this process, with its birth checked.

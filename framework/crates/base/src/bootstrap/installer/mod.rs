@@ -5,7 +5,7 @@ mod releases;
 use std::path::Path;
 use std::process::Command;
 
-pub use releases::{UpgradeDownloadFailure, latest_stable, legacy_package_failure, release_build};
+pub use releases::{latest_stable, release_build};
 
 const RELEASES: &str = "https://github.com/y5ez3g/facadecode/releases";
 const WEBSITE: &str = "https://facadecode.com";
@@ -41,7 +41,7 @@ pub fn upgrade_command(
                 &format!("{curl}{UNIX_DOWNLOAD}{UNIX_UPGRADE}"),
                 "facade-install",
             ])
-            .args(script_urls(Some((version, expected_build)), "sh"))
+            .args(script_urls(Some(version), "sh"))
             .args(["--version", version, "--no-path", "--install-root"])
             .arg(home)
             .args(["--expected-build", expected_build]);
@@ -93,32 +93,21 @@ pub fn upgrade_command(
     }
 }
 
-pub(in crate::bootstrap) fn script_urls(
-    pinned: Option<(&str, &str)>,
-    extension: &str,
-) -> [String; 2] {
-    match pinned {
-        Some((version, build)) => tagged_asset_urls(
-            version,
-            &format!("install.{extension}"),
-            crate::platform::build::is_framework(build),
-        ),
+pub(in crate::bootstrap) fn script_urls(version: Option<&str>, extension: &str) -> [String; 2] {
+    let script = format!("install.{extension}");
+    match version {
+        Some(version) => tagged_asset_urls(version, &script),
         None => [
-            format!("{RELEASES}/latest/download/install.{extension}"),
-            format!("{WEBSITE}/install.{extension}"),
+            format!("{RELEASES}/latest/download/{script}"),
+            format!("{WEBSITE}/{script}"),
         ],
     }
 }
 
-fn tagged_asset_urls(version: &str, asset: &str, framework: bool) -> [String; 2] {
-    let (product, prefix) = if framework {
-        ("framework", "framework/")
-    } else {
-        ("extension", "")
-    };
+fn tagged_asset_urls(version: &str, asset: &str) -> [String; 2] {
     [
-        format!("{RELEASES}/download/{product}%2F{version}/{asset}"),
-        format!("{WEBSITE}/releases/{prefix}{version}/{asset}"),
+        format!("{RELEASES}/download/framework%2F{version}/{asset}"),
+        format!("{WEBSITE}/releases/framework/{version}/{asset}"),
     ]
 }
 
@@ -199,7 +188,7 @@ fn powershell_install_using(
     curl: &str,
     pin_check: &str,
 ) -> String {
-    let [github, website] = script_urls(options.version.zip(options.expected_build), "ps1");
+    let [github, website] = script_urls(options.version, "ps1");
     let mut arguments = String::new();
     for (option, value) in [
         ("-Version", options.version),
@@ -253,27 +242,4 @@ $installer = [ScriptBlock]::Create($script)
 if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}
 "#
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_framework_pin_and_a_legacy_pin_of_the_same_version_use_their_own_origins() {
-        assert_eq!(
-            script_urls(Some(("0.1.6", "0.1.6+framework.dev")), "sh"),
-            [
-                format!("{RELEASES}/download/framework%2F0.1.6/install.sh"),
-                format!("{WEBSITE}/releases/framework/0.1.6/install.sh"),
-            ],
-        );
-        assert_eq!(
-            script_urls(Some(("0.1.6", "0.1.6+framework")), "ps1"),
-            [
-                format!("{RELEASES}/download/extension%2F0.1.6/install.ps1"),
-                format!("{WEBSITE}/releases/0.1.6/install.ps1"),
-            ],
-        );
-    }
 }

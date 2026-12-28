@@ -49,22 +49,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     let keygen = crate::git_install().join("usr/bin/ssh-keygen.exe");
     let keygen = shell_path(&keygen);
     let login_command = shell_literal(REMOTE_UNIX_LOGIN_COMMAND);
-    // Framework 0.0.1 used the same Unix reader before it discarded the client's LC_ALL.
-    let first_release_login_command = shell_literal(
-        &REMOTE_UNIX_LOGIN_COMMAND
-            .replace(r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#, ""),
-    );
     let cold_login_prefix = shell_literal(REMOTE_COLD_UNIX_LOGIN_COMMAND);
-    // The 0.0.3 caller sends the bootstrap itself in stdin before the v1 frames.
-    let release_cold_login = shell_literal(concat!(
-        "exec /bin/sh -c '",
-        r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
-        r#"IFS= read -r bootstrap || exit 1; "#,
-        r#"case "${SHELL##*/}" in csh|tcsh) "#,
-        r#"IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
-        r#"printf "\n%s\n" facade-csh-login; exec "$SHELL" -l ;; esac; "#,
-        r#"command=$(printf "%b" "$bootstrap") || exit 1; exec "$SHELL" -l -c "$command"'"#,
-    ));
     let unix_probe = shell_literal(
         std::str::from_utf8(remote_platform_probe(RemoteSystem::Unix))
             .unwrap()
@@ -318,14 +303,13 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$#" -ge 1 ] || exit 64
 cold_login_prefix={cold_login_prefix}
-release_cold_login={release_cold_login}
 entrypoint=command
 if [ "$#" -eq 1 ]; then
   entrypoint=login
 elif [ "$#" -eq 2 ]; then
   case "$2" in
-    {login_command}|{first_release_login_command}) entrypoint=login ;;
-    "$cold_login_prefix"*|"$release_cold_login") entrypoint=cold ;;
+    {login_command}) entrypoint=login ;;
+    "$cold_login_prefix"*) entrypoint=cold ;;
   esac
 fi
 case "$1" in
@@ -345,7 +329,6 @@ fi
 # The cold reader decodes the bootstrap and leaves stdin positioned at the prefetched input.
 if [ "$entrypoint" = cold ]; then
   case "$1" in
-    "$release_cold_login") IFS= read -r bootstrap || exit 64 ;;
     "$cold_login_prefix"\'*\')
       bootstrap=${{1#"$cold_login_prefix"}}
       bootstrap=${{bootstrap#\'}}

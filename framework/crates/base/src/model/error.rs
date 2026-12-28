@@ -83,9 +83,6 @@ pub struct ErrorData {
     /// Reachable matches or the reachable agent whose operation failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<AgentLabel>,
-    /// An authorized numeric Shell resume found this live run's accepted stop.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stop_pending: bool,
     /// Matching machines or the selected machine whose connection failed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<MachineQueryResult>,
@@ -204,7 +201,6 @@ impl ErrorBody {
             unreached: None,
             candidates: Vec::new(),
             agents: Vec::new(),
-            stop_pending: false,
             machines: Vec::new(),
             sessions: Vec::new(),
             available_clis: None,

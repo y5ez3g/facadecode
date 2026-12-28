@@ -449,7 +449,7 @@
 								"interface::tools::NativeRelay", "interface::tools::RelayOwner",
 								"interface::tools::Tools"
 							],
-							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions.",
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. The shared functions compute results from the data the caller supplies. They can also check whether two paths refer to the same folder. They do not read file contents or change a CLI's settings or saved sessions.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path."
 						},
 						{
@@ -479,14 +479,14 @@
 						},
 						{
 							"to": ["kernel/runtime/runs"],
-							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports and identify what needs cleanup when the run ends.",
+							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports.",
 							"names": [
 								"interface::entries::Entry", "interface::entries::LaunchOptions",
 								"interface::environment", "interface::launch", "interface::mcp::Relay",
-								"interface::session", "interface::tools"
+								"interface::session"
 							],
-							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end`, `end_run`, `retire_placed` and `write_session_file` can change files.",
-							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. If `Cli::on_start` cannot add the tools, it returns the reason. The caller then plans the launch again without the tools. If `Cli::on_end` cannot remove all the shared entries, it returns the reason. `end_run` returns all cleanup errors. If `retire_placed` fails, it returns the reason and keeps the record for a retry. If `write_session_file` fails, it leaves the session file unchanged."
+							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end` and `write_session_file` can change files.",
+							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. If `Cli::on_start` cannot add the tools, it returns the reason. The caller then plans the launch again without the tools. If `Cli::on_end` cannot remove all the shared entries, it returns the reason. If `write_session_file` fails, it leaves the session file unchanged."
 						}
 					],
 					"islands": {
@@ -684,7 +684,7 @@
 						},
 						"install": {
 							"does": "Installs each build of Facade Framework in its own folder and selects the build the launchers run.",
-							"uses": ["base/model", "base/platform", "base/bootstrap/service"],
+							"uses": ["base/platform", "base/bootstrap/service"],
 							"gives": [
 								{
 									"to": ["base/bootstrap/start"],

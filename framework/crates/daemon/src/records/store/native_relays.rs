@@ -7,10 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::records::store::Store;
 
-pub(super) fn add_table(
-    connection: &Connection,
-    legacy_relays: Option<(&str, &str)>,
-) -> rusqlite::Result<()> {
+pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE native_relay_bindings (
             scope TEXT NOT NULL,
@@ -23,26 +20,6 @@ pub(super) fn add_table(
         ) WITHOUT ROWID;
         ALTER TABLE machine ADD COLUMN legacy_relay_scope TEXT;
         ALTER TABLE machine ADD COLUMN legacy_relay_cutoff TEXT;",
-    )?;
-    if let Some((scope, cutoff)) = legacy_relays {
-        connection.execute(
-            "UPDATE machine SET legacy_relay_scope = ?1, legacy_relay_cutoff = ?2
-             WHERE singleton = 1",
-            params![scope, cutoff],
-        )?;
-    }
-    Ok(())
-}
-
-pub(super) fn legacy_cutoff(
-    connection: &Connection,
-    scope: &str,
-) -> rusqlite::Result<Option<String>> {
-    connection.query_row(
-        "SELECT CASE WHEN legacy_relay_scope = ?1 THEN legacy_relay_cutoff END
-         FROM machine WHERE singleton = 1",
-        [scope],
-        |row| row.get(0),
     )
 }
 
@@ -58,10 +35,6 @@ pub(crate) struct NativeRelayTable(Arc<Store>);
 impl NativeRelayTable {
     pub(super) fn new(store: Arc<Store>) -> Self {
         Self(store)
-    }
-
-    pub(crate) fn cutoff(&self) -> Option<&str> {
-        self.0.legacy_relay_cutoff.as_deref()
     }
 
     fn scope(&self) -> anyhow::Result<&str> {

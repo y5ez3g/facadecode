@@ -1,10 +1,8 @@
-//! Prepares a run without calling the keeper or the actor. Separate modules manage run files,
-//! project files installed by earlier versions and shared project entries. Code that holds a lock
-//! in one module never acquires a lock in another.
+//! Prepares a run without calling the keeper or the actor. Separate modules manage run files and
+//! shared project entries.
 
 mod environment;
 mod folder;
-mod placed;
 mod program;
 mod projects;
 mod session;
@@ -38,7 +36,6 @@ pub(crate) struct Preparation {
     own: BTreeMap<String, String>,
     folders: PathBuf,
     held: Arc<HeldPrograms>,
-    placed: placed::Placed,
     projects: projects::Projects,
 }
 
@@ -48,8 +45,6 @@ impl Preparation {
     pub(crate) fn new(home: PathBuf, held: Arc<HeldPrograms>) -> Preparation {
         let framework = home.join("framework");
         Self {
-            // Facade Framework 0.0.1 wrote its records in a folder of this name.
-            placed: placed::Placed::new(framework.join("plugin-claims")),
             projects: projects::Projects::new(home.clone(), held.clone()),
             folders: framework.join("runs"),
             own: environment::own(),
@@ -255,22 +250,18 @@ impl Preparation {
     /// files in `cwd`.
     pub(crate) fn recover_project_files(&self, id: &str, rule: Option<&str>, cwd: &Path) {
         if let Some(cli) = catalog::cli_if_valid(rule) {
-            self.placed.used(id, cli, cwd);
             self.projects.recovered(id, cli, cwd);
         }
     }
 
-    /// Releases the claim that agent `id` has on the project files. Removes files installed by
-    /// earlier versions when no other run uses them, then tells the driver that the run has ended.
-    /// File operations block and hold only the lock for the group of files being updated.
+    /// Releases the claim on the project files for agent `id` and tells the driver that the run has
+    /// ended. This call blocks and holds the CLI's lock while the driver updates the files.
     pub(crate) fn release_project_files(&self, id: &str) {
-        self.placed.released(id);
         self.projects.released(id);
     }
 
-    /// Deletes the files of the agent's ended run, or of its resume that did not start, but for its
-    /// session and launch notes (START-56), and what an earlier version placed in the project for
-    /// that run alone (START-55). Blocking; takes no lock.
+    /// Deletes all files except the session file and launch notes after a run ends or a resume
+    /// fails to start (START-56). Blocks without taking a lock.
     pub(crate) fn retire_run_files(&self, id: &str) {
         if let Some(run) = folder::find(&self.folders, id) {
             folder::retire(&run);
@@ -299,11 +290,10 @@ impl Preparation {
         }
     }
 
-    /// Removes files installed by earlier versions and shared entries that no recovered run uses.
-    /// Each item in `known` identifies a CLI and a project folder. This call blocks and holds the
-    /// corresponding lock while updating each group of files.
+    /// Removes the shared entries that no recovered run uses. Each item in `known` identifies a CLI
+    /// and a project folder. This call blocks and holds the CLI's lock while the driver updates the
+    /// files.
     pub(crate) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
-        self.placed.unused(catalog::catalog());
         self.projects.unused(known);
     }
 

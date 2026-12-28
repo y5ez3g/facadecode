@@ -132,14 +132,6 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         if let Some((asset, Some(status))) = asset_error {
             return Err(asset_http_error(version, asset, status));
         }
-        if asset_error.is_none()
-            && blockers.is_empty()
-            && let Some(failure) =
-                install::legacy_package_failure(version, &String::from_utf8_lossy(&output.stderr))
-            && let Some(status) = failure.http_status
-        {
-            return Err(asset_http_error(version, &failure.asset, status));
-        }
     }
 
     let _ = io::stderr().write_all(&output.stderr);
@@ -225,10 +217,7 @@ fn receipt_parts(line: &str) -> Option<(bool, &str, &str)> {
         Some(rest) => (true, rest, " in "),
         None => (false, line, " is already up to date in "),
     };
-    let (build, bin) = receipt
-        .strip_prefix("Facade Code Framework ")
-        .or_else(|| receipt.strip_prefix("Facade "))?
-        .split_once(separator)?;
+    let (build, bin) = receipt.strip_prefix("Facade ")?.split_once(separator)?;
     (facade_base::build::compare(build, build).is_some() && !bin.is_empty())
         .then_some((installed, build, bin))
 }
@@ -316,15 +305,13 @@ mod tests {
         );
         assert_eq!(build_note("0.1.6"), "");
         let bin = "/home/a/.facade/framework/bin";
-        for product in ["Facade Code Framework", "Facade"] {
-            assert_eq!(
-                receipt_parts(&format!("Installed {product} {NEW} in {bin}.")),
-                Some((true, NEW, bin))
-            );
-            assert_eq!(
-                receipt_parts(&format!("{product} {NEW} is already up to date in {bin}.")),
-                Some((false, NEW, bin))
-            );
-        }
+        assert_eq!(
+            receipt_parts(&format!("Installed Facade {NEW} in {bin}.")),
+            Some((true, NEW, bin))
+        );
+        assert_eq!(
+            receipt_parts(&format!("Facade {NEW} is already up to date in {bin}.")),
+            Some((false, NEW, bin))
+        );
     }
 }

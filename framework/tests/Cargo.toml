@@ -25,7 +25,6 @@ toml.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
-facade-daemon = { workspace = true, features = ["test-support"] }
 tokio.workspace = true
 
 [target.'cfg(unix)'.dependencies]

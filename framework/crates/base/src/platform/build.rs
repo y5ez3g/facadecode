@@ -6,8 +6,6 @@
 
 use std::{cmp::Ordering, path::PathBuf};
 
-use sha2::{Digest, Sha256};
-
 /// The package version of every Facade Framework program in this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -50,30 +48,6 @@ pub fn is_framework(build: &str) -> bool {
 /// The source commit time in a valid dated build, regardless of its version line.
 pub fn commit_time(build: &str) -> Option<u64> {
     build_order(build)?.2
-}
-
-/// A name a pre-split 0.1.x installation can order ahead of its current build. Use it only
-/// to hand the actual Framework binaries to pre-split code for installation or takeover.
-/// The replacement daemon installs and reports its marked Framework identity.
-pub fn legacy_takeover_build(framework: &str, legacy: &str) -> Option<String> {
-    if !is_framework(framework) {
-        return None;
-    }
-    let (false, [0, 1, _], time) = build_order(legacy)? else {
-        return None;
-    };
-    let hash = format!(
-        "frameworkhandover{:x}",
-        Sha256::digest(framework.as_bytes())
-    );
-    if legacy
-        .rsplit_once('.')
-        .is_some_and(|(_, suffix)| suffix == hash)
-    {
-        return Some(legacy.to_owned());
-    }
-    let time = time.map_or(Some(0), |time| time.checked_add(1))?;
-    Some(format!("{}+{time}.{hash}", version_text(legacy)))
 }
 
 /// Whether a running Facade Framework of build `running` can hand over to the newer build
@@ -297,20 +271,5 @@ mod tests {
         for invalid in ["0.0.1+framework.2", "0.0.1-rc1+framework.1.a"] {
             assert_eq!(compare(invalid, invalid), None);
         }
-    }
-
-    #[test]
-    fn the_legacy_install_name_sorts_between_the_old_and_actual_build() {
-        let old = "0.1.6+1795920106.28030b7d7";
-        let new = "0.0.1+framework.1795925000.a";
-        let handover = legacy_takeover_build(new, old).unwrap();
-        assert_eq!(version_numbers(&handover), Some([0, 1, 6]));
-        assert_eq!(commit_time(&handover), Some(1795920107));
-        assert!(!is_framework(&handover));
-        assert!(takes_over(&handover, old));
-        assert!(takes_over(new, &handover));
-        assert_eq!(legacy_takeover_build(new, &handover), Some(handover));
-        assert_eq!(legacy_takeover_build(old, old), None);
-        assert_eq!(legacy_takeover_build(new, new), None);
     }
 }

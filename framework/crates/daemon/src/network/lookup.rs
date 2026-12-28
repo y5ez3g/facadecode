@@ -321,11 +321,7 @@ pub(crate) fn lookup_matches<'a>(
 }
 
 /// The shared Shell, MCP and Go to Agent row for a record with its canonical address filled in.
-/// Projects the record with the session name supplied by its holder.
-pub(super) fn list_row_with_session(
-    info: wire::AgentInfo,
-    session_name: Option<String>,
-) -> wire::AgentListEntry {
+pub(super) fn list_row(info: wire::AgentInfo) -> wire::AgentListEntry {
     wire::AgentListEntry {
         reference: info.reference,
         address: info.address,
@@ -334,7 +330,7 @@ pub(super) fn list_row_with_session(
         state: info.state,
         cli: info.cli,
         title: info.title,
-        session_name,
+        session_name: info.session_name,
         folder: info.cwd,
         started_at: info.started_at,
     }

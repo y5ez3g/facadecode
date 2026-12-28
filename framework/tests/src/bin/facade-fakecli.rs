@@ -136,11 +136,12 @@
 //! `FAKECLI_LOOK` naming one of `Native` makes it stand in for that CLI: its input, the marks it
 //! shows for long pastes, the server its run's own configuration names, its resume option, and the
 //! session reports and files it makes, saved under `FAKECLI_TRANSCRIPTS` where it names its file.
-//! It fails its start when that configuration is not what the CLI reads. `FAKECLI_MCP_INITIALIZE=<file>`
-//! keeps the server's MCP initialize response. `FAKECLI_MCP_TAKEOVER=<folder>` records Devin's
-//! relay PID and catalog and roster replies. Its `read-roster` and `read-catalog` files release the
-//! corresponding requests on the same connection. In Grok Build's look `/fake menu <tool>` draws its
-//! card asking to allow the tool.
+//! It fails to start if the configuration differs from what the CLI expects.
+//! `FAKECLI_MCP_INITIALIZE=<file>` saves the server's MCP `initialize` response.
+//! `FAKECLI_MCP_TAKEOVER=<folder>` records the relay's PID and replies in that folder. The fake CLI
+//! waits for `read-roster`, `read-catalog` and `read-messages` there, in that order. Each file
+//! triggers the corresponding request over the same connection. When emulating Grok Build,
+//! `/fake menu <tool>` displays a request for permission to use the tool.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -2277,7 +2278,7 @@ fn start_server(
             }
             if let Some((file, text)) = &mut receipt
                 && serde_json::from_str::<serde_json::Value>(&line)
-                    .is_ok_and(|reply| matches!(reply["id"].as_u64(), Some(2..=4)))
+                    .is_ok_and(|reply| matches!(reply["id"].as_u64(), Some(2..=5)))
             {
                 text.push_str(&line);
                 text.push('\n');
@@ -2326,6 +2327,10 @@ fn probe_takeover(folder: PathBuf, mut input: std::fs::File) -> std::io::Result<
         (
             "read-catalog",
             r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+        ),
+        (
+            "read-messages",
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_messages","arguments":{"last":5}}}"#,
         ),
     ] {
         let gate = folder.join(gate);

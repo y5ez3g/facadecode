@@ -177,15 +177,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 **The keeper and the daemon** (services)
 
 - `service::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
-  home. `service::start_daemon(framework, attempt)` starts the selected daemon build and records
-  each attempted image path in the supplied startup attempt.
+  home. `service::start_daemon(framework, attempt)` starts the selected daemon build.
   `service::start_keeper_for_daemon(home)` starts a keeper for the daemon already running in
   `home`.
-- A pre-split daemon can only rank the build names it already understands. To use its
-  normal takeover and drain, Shell offers the Framework pair under a name ranked after that
-  daemon's build. The replacement publishes its actual marked build after starting with the
-  keeper. A migrated Core launcher uses a name the archived extension can still order, and
-  executes the selected Framework pair.
 - `service::mark_clean_end(framework)` records the departing daemon's build ID.
   `service::take_clean_end(framework)` consumes the note and reports whether it removed it.
   On Windows, the keeper uses `service::clean_end_left_newer_build(framework)` to check for a
@@ -589,5 +583,3 @@ Read the code in this order:
   [FW-84](../changes/0.0.2.md#fw-84--keep-the-remote-accounts-locale-in-remote-agents).
 - **Windows services and SSH jobs.** Services woken over SSH ended with the session's job until they started with
   `CREATE_BREAKAWAY_FROM_JOB` (#124 `aa9cd5ad0`).
-- **Build order across the product split.** A legacy daemon compared numeric versions only and refused the first
-  independent Framework build; base now offers a name the older daemon can order (#123 `77bb607c2`).

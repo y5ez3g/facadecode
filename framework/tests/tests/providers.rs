@@ -1894,7 +1894,7 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
     let own = stand.place.user.join(".config");
     let printed = stand.home.folder().join("child.env");
     let script = format!(
-        "env | awk '/^(XDG_CONFIG_HOME|FACADE_DEVIN_ORIGINAL_CONFIG_HOME)=/' > '{0}.part'; mv '{0}.part' '{0}'; sleep 60",
+        "env | awk '/^XDG_CONFIG_HOME=/' > '{0}.part'; mv '{0}.part' '{0}'; sleep 60",
         printed.display()
     );
     stand

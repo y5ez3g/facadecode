@@ -39,20 +39,16 @@ pub(super) fn add_tables(connection: &Connection) -> rusqlite::Result<()> {
         "CREATE TABLE saved_connections (
             machine_id TEXT PRIMARY KEY,
             ssh_destination TEXT NOT NULL,
-            remote_home TEXT
+            remote_home TEXT,
+            ssh_args TEXT
         );
         CREATE TABLE known_machines (
             machine_id TEXT PRIMARY KEY,
-            name TEXT NOT NULL
-        );",
-    )
-}
-
-/// Captures machines that may hold old workspace members before v3 discovers any new peers.
-pub(super) fn snapshot_legacy_machines(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE legacy_machines (machine_id TEXT PRIMARY KEY, name TEXT NOT NULL);
-         INSERT INTO legacy_machines (machine_id, name) SELECT machine_id, name FROM known_machines;",
+            name TEXT NOT NULL,
+            last_seen TEXT
+        );
+        CREATE TABLE remembered_routes (machine_id TEXT PRIMARY KEY, route TEXT NOT NULL);
+        CREATE TABLE legacy_machines (machine_id TEXT PRIMARY KEY, name TEXT NOT NULL);",
     )
 }
 
@@ -62,14 +58,6 @@ fn read_connection(row: &Row<'_>) -> rusqlite::Result<SavedConnection> {
         ssh_destination: row.get(1)?,
         remote_home: row.get(2)?,
     })
-}
-
-pub(super) fn migrate_routes(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "ALTER TABLE saved_connections ADD COLUMN ssh_args TEXT;
-         ALTER TABLE known_machines ADD COLUMN last_seen TEXT;
-         CREATE TABLE remembered_routes (machine_id TEXT PRIMARY KEY, route TEXT NOT NULL);",
-    )
 }
 
 pub(super) fn add_saved_ssh_reader(connection: &Connection) -> rusqlite::Result<()> {
@@ -465,7 +453,7 @@ mod tests {
         )
         .unwrap();
         // NET-54 and STORE-4. The saved default home continues to use discovery.
-        crate::records::store::migrate(&mut db, None, Default::default).unwrap();
+        crate::records::store::migrate(&mut db).unwrap();
         assert_eq!(
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),

@@ -422,7 +422,8 @@ pub enum StopOutcome {
     Skipped,
 }
 
-/// DAPI-21: The complete admission result, including exits already confirmed by older peers.
+/// DAPI-21. The admission result for every target of a stop request. If another machine has already
+/// confirmed that a target exited, its stop counts as accepted.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct BatchStopAccepted {
     pub items: Vec<StopAcceptedItem>,
@@ -445,7 +446,6 @@ pub struct StopAcceptedItem {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum StopAcceptance {
     Accepted,
-    Ended { exit: ProcessExit },
     Failed { error: ErrorBody },
     Skipped,
 }
@@ -456,7 +456,7 @@ impl From<StopItem> for StopAcceptedItem {
             target: item.target,
             agent: item.agent,
             outcome: match item.outcome {
-                StopOutcome::Stopped { exit } => StopAcceptance::Ended { exit },
+                StopOutcome::Stopped { .. } => StopAcceptance::Accepted,
                 StopOutcome::Failed { error } => StopAcceptance::Failed { error },
                 StopOutcome::Skipped => StopAcceptance::Skipped,
             },

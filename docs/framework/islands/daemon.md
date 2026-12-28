@@ -325,9 +325,8 @@ The extension keeps current members, hidden members and Pins in
 `$FACADE_HOME/extension/workspaces/<key>/orchestrator-workspace.json`. SQLite preserves the earlier
 window descriptions in `windows` by logical window ID, and the `legacy_machines` import snapshot.
 `agent_windows` stays empty, because 0.1.0 and 0.1.1 read it with every agent record. SQLite also retains
-the older `integration_files` table keyed by `(cli, file)`. The prior workspace import used
-`legacy_machines`. The current code still creates and populates that table during old-format
-migration, including fresh initialization, and has no production reader for it.
+the older `integration_files` table keyed by `(cli, file)`. The daemon still creates `legacy_machines` in new stores
+but no longer reads or writes its rows.
 [Workspace file](../../../extension/vscode/src/host/framework/workspace.ts) (`openFrameworkWorkspace`) ·
 [Workspace path](../../../extension/vscode/src/record/workspace.ts) (`workspaceRecord`) ·
 [Roster v1 reader and invalid format refusal](../../../extension/vscode/src/host/framework/workspace.ts) (`readRoster`) ·
@@ -359,42 +358,30 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/records
 The current database schema is `user_version = 10`. SQLite reserves this number for the application.
 The daemon and Keeper negotiate their API versions independently.
 
-Fresh stores initialize in their own transaction. The open path first refuses a nonempty development
-schema missing `saved_connections` before normal WAL setup. It disables checkpoint-on-close for that
-connection to preserve the existing database and WAL.
+Before setting up WAL, the daemon checks whether the database contains any tables and reads `user_version`. If the
+database has tables and its schema version is below 7, the daemon refuses to open it. The daemon disables
+checkpointing on close during the check so the database and its WAL stay unchanged if the check fails (STORE-6).
 
-The daemon migrates stores with a schema version below 10 in a single transaction. For a version below 3, the daemon
-first snapshots known machine names, adds normalized SSH arguments and last-seen timestamps, and creates the
-remembered-route and send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the
-message withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
-removal fields. For agents missing launch choices it snapshots configured model and effort where available, with empty
-original arguments.
+If the database has no tables, the daemon creates the version 7 tables, applies subsequent migrations and sets
+`user_version` to 10 in a single transaction. For an existing store at version 7, 8 or 9, the daemon applies the
+remaining migrations in a single transaction (STORE-4).
 
-Below 4 it adds nullable `agents.launch_command`. Below 5 it adds `messages.command_line_reply` with
-default false. Below 6 it adds `messages.notify_failure` with default false. Below 7 it adds nullable
-`agents.creator_stop`, `messages.paste_header` and `messages.paste_draft`. `creator_stop` stays empty,
-because the Keeper records a creator's stop in the run folder (KAPI-9). When recovery adopts an
-uncommitted resume, it saves the Keeper's process ID and birth together so a later recovery can
+`agents.creator_stop` stays empty, because the Keeper records a creator's stop in the run folder (KAPI-9). When
+recovery adopts an uncommitted resume, it saves the Keeper's process ID and birth together so a later recovery can
 match that run's stop receipt. Relay credentials continue to require their own evidence.
-Version 6 reads and writes its known columns and can reopen a stopped version 7 home. It uses
-version 6 notice behavior.
 
-Below 8 the migration adds nullable `saved_connections.remote_reader`. The daemon writes the reader
-of an admitted saved SSH session and consults it as a hint on the next dial. A null value leaves reader
-discovery to that dial. Facade Framework 0.0.1 and 0.0.2 skip migration when `user_version` is at or
-above their own version and use named route columns, so they can reopen a stopped version 8 home.
-(NET-54, STORE-3, STORE-4, STORE-15)
+The migration from version 7 to 8 adds two nullable columns. `agents.session_name` holds the last session name Facade
+Framework read from the CLI. `saved_connections.remote_reader` identifies the reader used to establish a saved SSH
+session. The daemon uses it as a hint on the next connection. If the value is `NULL`, the daemon discovers the reader
+when it connects (NET-54, DAPI-17, DAPI-22, STORE-3, STORE-4, STORE-15).
 
-Below 9 the migration creates `native_relay_bindings`. A schema 8 home with a CLI still held by the
-keeper also records the process birth of the migrating daemon. This cutoff is kept with its process scope
-so a relay can still prove its original run if the first new daemon dies before that relay reconnects.
-The current daemon checks that the prior run record and the keeper agree before indexing it for that proof.
-(SEC-25, STORE-4)
+The migration from version 8 to 9 creates `native_relay_bindings`. It also adds the nullable columns
+`machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. The daemon no longer reads or writes either column
+(SEC-25, STORE-4).
 
 For schema versions below 10, the migration adds the nullable `messages.seen` column. The daemon leaves this column
-`NULL` for new delivery failures and still displays values saved by earlier versions. Facade Framework 0.0.4 can reopen
-a home with schema version 10 after the daemon stops. It skips migration for that version and neither reads nor writes
-this column. (MSG-54, STORE-5)
+`NULL` for new delivery failures and still displays values saved by earlier versions. Facade Framework 0.1.0 and 0.1.1
+also use version 10. (MSG-54, STORE-5)
 
 The migration writes `user_version` in the same transaction. A failed migration rolls back and open fails.
 For schema version 10 or later, the daemon skips migration and reads the store as usual. A newer layout may reach the
@@ -405,12 +392,16 @@ code has no general rollback guarantee. Use the backup if the change's approved 
 [Migration SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`migrate`) ·
 [Agent row reads](../../../framework/crates/daemon/src/records/store/mod.rs) (`a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`)
 
-Existing fixtures cover [development DB and WAL preservation](../../../framework/crates/daemon/src/records/store/mod.rs) (`an_old_development_store_is_rejected_without_updating_it`),
-[pre-snapshot launch choices](../../../framework/tests/tests/resume.rs) (`store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`),
-[v4 saved routes, sessions and receipts](../../../framework/tests/tests/takeover.rs) (`store_4_a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`),
-[send replay after restart](../../../framework/tests/tests/reliability.rs) (`a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once`) and
-[repeated starts](../../../framework/tests/tests/reliability.rs) (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`). The pre-snapshot and v4
-scenarios open their fixture in the Facade Framework directory with the current executable.
+Tests cover the following cases.
+
+- [Preserving the database and WAL on rejection](../../../framework/crates/daemon/src/records/store/mod.rs)
+  (`a_store_older_than_version_seven_is_rejected_without_changing_its_files`)
+- [Preserving rows during migration](../../../framework/crates/daemon/src/records/store/mod.rs)
+  (`a_migrated_store_keeps_every_row`)
+- [Replaying a send after a restart](../../../framework/tests/tests/reliability.rs)
+  (`a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once`)
+- [Replaying a start after a restart](../../../framework/tests/tests/reliability.rs)
+  (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`)
 
 Changes to the stored contract follow the [compatibility review](engineering.md#compatibility-contracts).
 

@@ -1,6 +1,6 @@
 //! Defines how a driver handles the CLI's hooks and determines whether a relay belongs to a run.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::ProcessIdentity;
@@ -8,8 +8,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::interface::Cli;
 use crate::interface::hooks::{Hook, HookOutcome, session_start};
-use crate::interface::{Catalog, Cli};
 
 /// How the CLI receives Facade Framework's tools and managed instructions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -39,19 +39,6 @@ pub trait Tools {
     /// run.
     fn relay_owner(&self, _relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
         Ok(RelayOwner::Other)
-    }
-
-    /// The projects that hold what an earlier version placed for every run there, by their records
-    /// among `records`.
-    fn placed_projects(&self, _records: &Path) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
-    /// Takes what an earlier version placed for every run out of `project`, with its record.
-    /// Returns why files stay that anyone changed since. An error keeps the record, for another
-    /// try.
-    fn retire_placed(&self, _records: &Path, _project: &Path) -> Result<Option<String>, String> {
-        Ok(None)
     }
 }
 
@@ -109,65 +96,12 @@ impl Cli {
     }
 }
 
-/// Each project with a record, and the CLI whose record it is ([`Tools::placed_projects`]).
-pub fn placed_projects<'a>(catalog: &'a Catalog, records: &Path) -> Vec<(&'a Cli, PathBuf)> {
-    (catalog.clis().iter().copied())
-        .flat_map(|cli| {
-            let projects = cli.driver().placed_projects(records).into_iter();
-            projects.map(move |project| (cli, project))
-        })
-        .collect()
-}
-
-/// See [`Tools::retire_placed`].
-pub fn retire_placed(cli: &Cli, records: &Path, project: &Path) -> Result<Option<String>, String> {
-    cli.driver().retire_placed(records, project)
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::interface::history::{History, SavedSession};
-    use crate::interface::launch::{Launch, LaunchPlan, Run};
-    use crate::interface::reading::Reading;
-    use crate::interface::session::Session;
-    use crate::interface::{Program, Registration};
-    use crate::test_support::{catalog, profile_json, rule_only};
-
-    /// Fails to retire anything, in its own name.
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Failing {
-        name: String,
-    }
-
-    impl Program for Failing {}
-
-    impl Session for Failing {
-        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-            Ok(Vec::new())
-        }
-    }
-
-    impl Reading for Failing {}
-
-    impl Launch for Failing {
-        fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
-            Ok(())
-        }
-    }
-
-    impl Tools for Failing {
-        fn placed_projects(&self, records: &Path) -> Vec<PathBuf> {
-            vec![records.join(&self.name)]
-        }
-
-        fn retire_placed(&self, _: &Path, _: &Path) -> Result<Option<String>, String> {
-            Err(format!("{} project", self.name))
-        }
-    }
+    use crate::test_support::catalog;
 
     /// Checks that, by default, a relay without a run credential does not belong to the run even if
     /// the CLI starts it directly (SEC-25).
@@ -188,38 +122,5 @@ mod tests {
         let catalog = catalog(&[("plain", json!({}))]);
         let owner = catalog.get("plain").unwrap().unwrap().relay_owner(&relay);
         assert_eq!(owner, Ok(RelayOwner::Other));
-    }
-
-    #[test]
-    fn one_cli_s_failure_leaves_the_others_their_turn() {
-        let more = |order: u32| json!({ "catalog": { "order": order } });
-        let failing = |name: &'static str, order: u32| {
-            let mut json = profile_json(name, &more(order));
-            json["own"] = json!({ "name": name });
-            Registration::new::<Failing>(name, json.to_string().leak())
-        };
-        let plain = profile_json("plain", &more(2)).to_string().leak();
-        let registrations = vec![
-            failing("one", 1),
-            rule_only("plain", plain),
-            failing("two", 3),
-        ];
-        let catalog = Catalog::new(registrations.leak());
-        let cli = |name| catalog.get(name).unwrap().unwrap();
-        let (run, records) = (Path::new("run"), Path::new("records"));
-
-        let projects: Vec<_> = placed_projects(&catalog, records)
-            .into_iter()
-            .map(|(cli, project)| (cli.name(), project))
-            .collect();
-        assert_eq!(
-            projects,
-            [("one", records.join("one")), ("two", records.join("two"))]
-        );
-        assert_eq!(
-            retire_placed(cli("two"), records, run),
-            Err("two project".into())
-        );
-        assert_eq!(retire_placed(cli("plain"), records, run), Ok(None));
     }
 }

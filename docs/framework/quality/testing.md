@@ -183,7 +183,7 @@ including any module names. First use `--list` and check that the log lists exac
 misspelled name can yield a successful run with no tests.
 
 ```sh
-name=authorization::dapi_38_sec_36_37_remove_reports_a_failed_revocation_with_the_completed_route
+name=authorization::dapi_38_sec_36_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
 scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact --list
 grep ': test$' target/one.log.full
 scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact
@@ -247,18 +247,17 @@ each on arm64 and x64, using `test-all.sh` on macOS and Linux and `test-all.ps1`
 The Linux x64 runner also runs `cargo fmt --check`, `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs`,
 `ssh-check.sh` and `check-each-commit.sh`.
 
-For Windows SEC-33, SEC-36 and DAPI-38, test the protected authorization file in an isolated
-test tree. A non-elevated daemon must report the SSH revocation failure and the exact completed
-route operation to Terminal and IDE clients. From an Administrator terminal, repeat the removal
-for that ID with the same test home. Check both a saved route and a machine whose route is already
-absent. The elevated Shell must remove only that machine's marked lines. The test uses process-local
-paths and leaves the machine's OpenSSH configuration untouched.
+On Windows, test SEC-33 and SEC-37 with a protected SSH authorization file in an isolated test folder. For a removal
+with `bidirectional` scope, a daemon running without administrator privileges must remove the saved connection and set
+`authorization.status` to `requires_administrator`. Repeat the removal by machine ID from an Administrator terminal
+using the same test home. Check both cases, with and without a saved connection. The elevated Shell must remove only
+the lines marked for that machine. Set the test paths only for the test process and leave the machine's OpenSSH
+configuration untouched.
 
-On Unix, the `machines_add` scenario
-`authorization::dapi_38_sec_36_37_remove_reports_a_failed_revocation_with_the_completed_route` simulates a revocation
-I/O error by creating a directory at the authorization lock path (SEC-36, DAPI-38). It checks the error receipt for
-an IDE client with a saved route and a Terminal client after the route is gone. It retries the removal from Shell
-with the same full machine ID before and after repairing the lock, checking the authorization file each time.
+On Unix, the `machines_add` scenario `authorization::sec_37_a_failed_revocation_can_be_retried_with_the_machine_s_id`
+creates a directory where the authorization lock file should be. It runs `facade machine remove --bidirectional <ID>`
+and checks that revocation fails without changing the authorization file. It then removes the directory, repeats the
+command and checks that the key has been removed.
 
 The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
 screen repeated output. The earlier request gets the slot and publishes without further output.
@@ -299,16 +298,21 @@ resume with a verified relay, five-second renewals, and expiry with stalled and 
 CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
 daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
 machine to assess startup latency and the concurrency limit.
-For the v1 route and Shell checks on Unix, set `FACADE_TEST_RELEASE_003` to the absolute path of the verified 0.0.3
-`facade` program. Keep its relay beside it. Use an isolated home as described in the
-[other real-build checks](../islands/engineering.md#compatibility-checks). Run each ignored startup queue scenario
-in `machines_versions` or `prompts` by its full name with
-`cargo test --locked -p facade-scenarios --test <target> <case> -- --ignored --exact`. Run Cargo directly because
-`test-all.sh` clears all inherited `FACADE_` variables, including `FACADE_TEST_RELEASE_003`.
 
-The old Shell scenario stamps the candidate with the workspace version and a dated build. It checks the daemon PID and
-build before and after filling the slot and again after the prior Shell receives its reply. The previous intermediary's
-method refusal must leave the final start reply intact.
+Two Unix scenarios use released builds and are skipped by default. Set `FACADE_TEST_RELEASE_010` to the absolute path
+of the verified `facade` executable from 0.1.0 and `FACADE_TEST_RELEASE_011` to the corresponding path for 0.1.1. Keep
+each release's `facade-mcp` beside its `facade` executable. Both scenarios use isolated Facade homes, as do the
+[other compatibility checks](../islands/engineering.md#compatibility-checks).
+
+| Target | Scenario | What it checks |
+| --- | --- | --- |
+| `machines_versions` | `released_builds_keep_saved_cold_dials_compatible` | For each pair of builds, the newer build can open a saved connection to the older one. The older build can reuse that connection but cannot open it. The current build can reopen stores created by either release, and each release can reopen a store created by the current build. |
+| `takeover` | `an_agent_started_by_0_1_1_keeps_its_process_relay_and_session_through_an_upgrade` | An agent started by 0.1.1 keeps its CLI process, terminal and relay through the upgrade. After a stop, the agent resumes the same session. |
+
+From `framework/`, run each scenario with its target and full name from the table. Use Cargo directly because
+`test-all.sh` clears all inherited `FACADE_` variables, including both release paths.
+
+`cargo test --locked -p facade-scenarios --test <target> <scenario> -- --ignored --exact`
 
 ### How to add a test
 

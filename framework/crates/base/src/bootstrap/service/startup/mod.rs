@@ -101,13 +101,6 @@ struct DaemonRecord {
     at: u64,
 }
 
-#[derive(Serialize, Deserialize)]
-struct LaunchImage {
-    build: String,
-    path: String,
-    may_drop_lease: bool,
-}
-
 /// A record of a failed attempt to start a service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
@@ -433,39 +426,11 @@ impl Attempt {
         {
             return Ok(true);
         }
-        let lease_held = match open_lease(&self.directory.join("launch"), false) {
-            Ok(None) => true,
-            Ok(Some(_)) => false,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(error),
-        };
-        // A legacy Unix keeper can close a descriptor it does not recognize before it locks.
-        // In that window only observation is safe until the original budget is exhausted.
-        Ok(lease_held
-            || (candidate.is_none()
-                && load::<LaunchImage>(&self.directory.join("image-keeper"))
-                    .is_some_and(|image| image.may_drop_lease)
-                && self.can_continue()))
-    }
-
-    /// Records the actual published image before asking the system to create it.
-    pub(in crate::bootstrap) fn image(
-        &self,
-        service: Service,
-        build: &str,
-        image: &Path,
-    ) -> io::Result<()> {
-        let image = LaunchImage {
-            build: build.to_owned(),
-            path: image.to_string_lossy().into_owned(),
-            may_drop_lease: cfg!(unix)
-                && service == Service::Keeper
-                && build != crate::platform::build::id(),
-        };
-        save(
-            &self.directory.join(format!("image-{}", service.command())),
-            &image,
-        )
+        match open_lease(&self.directory.join("launch"), false) {
+            Ok(lease) => Ok(lease.is_none()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Records this process as the candidate keeper for this startup attempt.

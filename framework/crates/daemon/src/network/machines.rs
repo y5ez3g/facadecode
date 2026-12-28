@@ -477,11 +477,28 @@ impl Network {
         error
     }
 
+    /// Removes a machine according to the requested scope (SEC-36, SEC-37). If the request
+    /// specifies a scope, the result reports the outcome on each machine.
+    pub(crate) async fn remove_machine(
+        &self,
+        args: wire::MachineRemoveArgs,
+    ) -> Result<wire::MachineRemoveResult, ErrorBody> {
+        match args.scope {
+            Some(scope) => self.remove_machine_with_scope(args, scope).await,
+            None if args.keep_authorization => Ok(self.remove_here(args, false).await?.0),
+            None => Err(ErrorBody::invalid_argument(
+                "machine.remove requires either a scope or keep_authorization set to true. The \
+                 saved connection was not removed. If you ran 'facade machine remove', update \
+                 Facade Framework and try again.",
+            )),
+        }
+    }
+
     /// SEC-36, SEC-37: a removal with a scope. The other machine is asked over the saved
     /// connection first, then the connection here goes whatever it answered, and with
     /// `bidirectional` its SSH authorization here. Once begun it runs to its end, also where the
     /// caller leaves: the other machine cannot be unasked.
-    pub(crate) async fn remove_machine_with_scope(
+    async fn remove_machine_with_scope(
         &self,
         mut args: wire::MachineRemoveArgs,
         scope: wire::RemovalScope,
@@ -527,7 +544,7 @@ impl Network {
         args.expected_machine_id = Some(id);
         args.keep_authorization = scope == wire::RemovalScope::Plain;
         let unseen_too = scope == wire::RemovalScope::Bidirectional;
-        let (mut removed, authorization) = self.remove_machine(args, unseen_too).await?;
+        let (mut removed, authorization) = self.remove_here(args, unseen_too).await?;
         removed.there = there;
         removed.authorization =
             (scope == wire::RemovalScope::Bidirectional).then_some(authorization);
@@ -566,7 +583,7 @@ impl Network {
     /// authorized_keys. A machine known here that has no saved connection still has its lines
     /// revoked, and the result then carries no transport; a machine never seen here is refused
     /// unless `unseen_too`.
-    pub(crate) async fn remove_machine(
+    async fn remove_here(
         &self,
         args: wire::MachineRemoveArgs,
         unseen_too: bool,

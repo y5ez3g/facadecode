@@ -12,7 +12,7 @@ use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use serde_json::Value;
 
 use super::tools::{AGENT, add, take_out};
-use super::{Driver, RUN_FOLDER, config_dir, retire, saved_profile};
+use super::{Driver, RUN_FOLDER, config_dir, saved_profile};
 
 impl Launch for Driver {
     /// START-36. Selects the project's shared `facade` agent when the run can use it. This also
@@ -54,15 +54,6 @@ impl Launch for Driver {
             return Ok(());
         }
         take_out(project)
-    }
-
-    fn end_run(&self, run: &Path) -> Result<(), String> {
-        retire(run).map_err(|error| {
-            format!(
-                "could not retire the workspace file of {}: {error}",
-                run.display()
-            )
-        })
     }
 }
 

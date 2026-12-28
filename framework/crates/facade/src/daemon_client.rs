@@ -231,17 +231,16 @@ fn connect_with_takeover(
     )?;
     let running = &client.hello_result.build;
     install::refuse_over_release(&ours, running).map_err(permanent)?;
-    let selected = install::selected_build();
     if !facade_base::build::takes_over(&ours, running)
-        || selected.as_deref().is_some_and(|selected| {
-            selected != ours && !facade_base::build::takes_over(&ours, selected)
+        || install::selected_build().is_some_and(|selected| {
+            selected != ours && !facade_base::build::takes_over(&ours, &selected)
         })
     {
         return Ok(client);
     }
 
     let asked = Instant::now();
-    let handed = ask_to_take_over(&mut client, &ours, selected.as_deref(), purpose, cancelled)?;
+    let handed = ask_to_take_over(&mut client, &ours, purpose, cancelled)?;
     let timeout = takeover_timeout();
     let until = Instant::now() + timeout;
     let until = purpose
@@ -306,26 +305,14 @@ impl std::error::Error for TakeoverRefusal {}
 fn ask_to_take_over(
     client: &mut DaemonClient,
     ours: &str,
-    selected: Option<&str>,
     purpose: Purpose,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DaemonUpgradeResult, ConnectFailure> {
     let running = client.hello_result.build.clone();
     let program = facade_base::build::this_program().map_err(permanent)?;
-    // A pre-split daemon must order the offer before it can drain its runs. Give
-    // it a legacy install name for these same binaries. The next daemon publishes
-    // and reports the real Framework build when it starts.
-    let legacy_floor = selected
-        .filter(|build| {
-            !facade_base::build::is_framework(build)
-                && facade_base::build::takes_over(build, &running)
-        })
-        .unwrap_or(&running);
-    let build = facade_base::build::legacy_takeover_build(ours, legacy_floor)
-        .unwrap_or_else(|| ours.to_owned());
     let upgrade = DaemonUpgradeArgs {
         program: program.display().to_string(),
-        build,
+        build: ours.to_owned(),
         daemon_api_versions: takeover_versions(daemon::SUPPORTED_API_VERSIONS),
         keeper_api_versions: takeover_versions(keeper::SUPPORTED_API_VERSIONS),
     };
@@ -1070,7 +1057,6 @@ pub(super) fn takeover() -> anyhow::Result<i32> {
         }
         return Err(report_editor_startup(error));
     }
-    repair_legacy_launchers()?;
     Ok(0)
 }
 
@@ -1080,36 +1066,7 @@ pub(super) fn install_only() -> anyhow::Result<i32> {
         "Services for {} are still running.\n  Tip: Run 'facade daemon --takeover' with the version you want to install, or stop the services before installing.",
         install::launcher("facade")?.display()
     );
-    repair_legacy_launchers()?;
     Ok(0)
-}
-
-fn repair_legacy_launchers() -> anyhow::Result<()> {
-    if let Some(notice) = install::repair_legacy_launchers()?
-        .as_ref()
-        .and_then(legacy_notice)
-    {
-        eprintln!("{notice}");
-    }
-    Ok(())
-}
-
-/// What the person hears about the launchers an earlier Facade left in `core/bin`: nothing once
-/// they start this one, else why they still start the earlier one and what to do about it.
-fn legacy_notice(upgrade: &install::LegacyUpgrade) -> Option<String> {
-    let reason = match &upgrade.status {
-        install::LegacyStatus::Migrated => return None,
-        install::LegacyStatus::Active(agents) => format!(
-            "The previous version of Facade Framework still has running agents: {}.",
-            agents.join(", ")
-        ),
-        install::LegacyStatus::Deferred(reason) => reason.clone(),
-    };
-    Some(format!(
-        "{reason} The launchers in {} still start that version.\n  \
-         Tip: Let its agents finish or stop them, then run the installer again.",
-        upgrade.bin.display()
-    ))
 }
 
 /// Reports typed daemon refusals separately from human diagnostics for editor startup.
@@ -1154,7 +1111,7 @@ mod tests {
         let mut client = client_of_a_closed_daemon("takeover");
         let purpose = Purpose::Attachment(until);
         let Err(ConnectFailure::Permanent(refused)) =
-            ask_to_take_over(&mut client, "0.1.0", None, purpose, &|| false)
+            ask_to_take_over(&mut client, "0.1.0", purpose, &|| false)
         else {
             panic!("a closed daemon takes no request");
         };
@@ -1165,36 +1122,6 @@ mod tests {
         if let Err(ConnectFailure::Permanent(error)) = closing {
             panic!("a closed connection has closed: {error}");
         }
-    }
-
-    #[test]
-    fn only_launchers_left_on_the_earlier_facade_are_reported() {
-        let bin = PathBuf::from("/home/me/.facade/core/bin");
-        let notice = |status| {
-            legacy_notice(&install::LegacyUpgrade {
-                bin: bin.clone(),
-                status,
-            })
-        };
-        assert_eq!(notice(install::LegacyStatus::Migrated), None);
-        let advice = "The launchers in /home/me/.facade/core/bin still start that version.\n  \
-                      Tip: Let its agents finish or stop them, then run the installer again.";
-        assert_eq!(
-            notice(install::LegacyStatus::Active(vec![
-                "a1".into(),
-                "a4".into()
-            ]))
-            .unwrap(),
-            format!(
-                "The previous version of Facade Framework still has running agents: a1, a4. {advice}"
-            )
-        );
-        let reason = "Could not stop the idle daemon for the previous version of Facade Framework: \
-                      Operation not permitted.";
-        assert_eq!(
-            notice(install::LegacyStatus::Deferred(reason.into())).unwrap(),
-            format!("{reason} {advice}")
-        );
     }
 
     #[test]

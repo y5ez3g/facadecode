@@ -43,21 +43,11 @@ pub mod install {
     #[cfg(windows)]
     pub use crate::bootstrap::install::conpty_folder;
     pub use crate::bootstrap::install::{
-        HeldPrograms, LegacyStatus, LegacyUpgrade, check_this_build, install_this_build, launcher,
-        point_launchers_at, refuse_over_release, run_in_selected_home, select_for_takeover,
-        select_if_idle, selected_build, stage_for_takeover,
+        HeldPrograms, check_this_build, install_this_build, launcher, point_launchers_at,
+        refuse_over_release, run_in_selected_home, select_for_takeover, select_if_idle,
+        selected_build, stage_for_takeover,
     };
-    pub use crate::bootstrap::installer::{
-        UpgradeDownloadFailure, latest_stable, legacy_package_failure, release_build,
-        upgrade_command,
-    };
-
-    /// Keeps the pre-rename launcher paths working after a successful install or upgrade.
-    pub fn repair_legacy_launchers() -> anyhow::Result<Option<LegacyUpgrade>> {
-        crate::bootstrap::install::repair_legacy_launchers(
-            crate::api_v1::daemon_client::core_active_agents,
-        )
-    }
+    pub use crate::bootstrap::installer::{latest_stable, release_build, upgrade_command};
 }
 
 /// Manages locks, startup and shutdown for the keeper and the daemon in a Facade home.

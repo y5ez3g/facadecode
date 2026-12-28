@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use facade_base::model::message::{Message, MessageRef};
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
-use facade_base::{files, process, settings};
-use facade_kernel::interface::entries::{self, LaunchOptions};
+use facade_base::{files, process};
+use facade_kernel::interface::entries::LaunchOptions;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
 
@@ -49,6 +49,8 @@ pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 
 /// The schema version written to SQLite's `user_version` after migration.
 pub(crate) const SCHEMA_VERSION: i64 = 10;
+/// The oldest schema version used by a released build. New stores start with this version's tables.
+const OLDEST_VERSION: i64 = 7;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -80,8 +82,17 @@ const SCHEMA: &str = "
 		result_message_machine_id TEXT,
 		location_id TEXT NOT NULL,
 		location_machine_id TEXT,
-		location_window_id TEXT
+		location_window_id TEXT,
+		started_at TEXT,
+		run_auth_version INTEGER,
+		run_auth_birth TEXT,
+		run_credential_digest BLOB,
+		creation_source TEXT,
+		launch_options TEXT,
+		launch_command TEXT,
+		creator_stop TEXT
 	);
+	CREATE TABLE agent_removals (agent_id TEXT PRIMARY KEY, expired INTEGER NOT NULL);
 	CREATE TABLE machine (
 		singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
 		machine_id TEXT NOT NULL,
@@ -254,7 +265,6 @@ pub(crate) struct OpenedStore {
 pub(crate) struct Store {
     connection: Mutex<Connection>,
     native_relay_scope: Option<String>,
-    legacy_relay_cutoff: Option<String>,
     #[cfg(test)]
     connection_locks: AtomicUsize,
 }
@@ -275,20 +285,19 @@ impl Store {
         connection
             .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
             .map_err(unreadable)?;
-        let (has_tables, has_saved_connections): (bool, bool) = connection
+        let (has_tables, version): (bool, i64) = connection
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table'),
-                        EXISTS (SELECT 1 FROM sqlite_schema
-                                WHERE type = 'table' AND name = 'saved_connections')",
+                        (SELECT user_version FROM pragma_user_version)",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(unreadable)?;
         anyhow::ensure!(
-            !has_tables || has_saved_connections,
-            "{} belongs to an older development build. Remove {} before restarting Facade.",
-            path.display(),
-            framework.display()
+            !has_tables || version >= OLDEST_VERSION,
+            "Facade Framework cannot open {}. The database uses an unsupported format from an early \
+             development build.",
+            path.display()
         );
         connection
             .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)
@@ -318,31 +327,13 @@ impl Store {
         connection
             .pragma_update(None, "cache_size", -cache_kib)
             .map_err(unreadable)?;
-        if !has_tables {
+        if has_tables {
+            migrate(&mut connection)
+                .map_err(|err| anyhow::anyhow!("could not migrate {}: {err}", path.display()))?;
+        } else {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
         }
-        let native_relay_scope = process::birth_scope().ok();
-        let cutoff = (!held.is_empty())
-            .then(process::own_identity)
-            .and_then(Result::ok);
-        let legacy_relays = native_relay_scope
-            .as_deref()
-            .zip(cutoff.as_ref().map(|process| process.birth.as_str()));
-        migrate(&mut connection, legacy_relays, || {
-            settings::read().unwrap_or_else(|error| {
-                log(
-                    "warn",
-                    &format!("could not read settings to migrate launch options: {error}"),
-                );
-                settings::Settings::default()
-            })
-        })
-        .map_err(|err| anyhow::anyhow!("could not migrate {}: {err}", path.display()))?;
-        let legacy_relay_cutoff = match &native_relay_scope {
-            Some(scope) => native_relays::legacy_cutoff(&connection, scope).map_err(unreadable)?,
-            None => None,
-        };
         let (machine_id, machine_name) = connection
             .query_row(
                 "SELECT machine_id, name FROM machine WHERE singleton = 1",
@@ -354,8 +345,7 @@ impl Store {
         Ok(OpenedStore {
             store: Arc::new(Store {
                 connection: Mutex::new(connection),
-                native_relay_scope,
-                legacy_relay_cutoff,
+                native_relay_scope: process::birth_scope().ok(),
                 #[cfg(test)]
                 connection_locks: AtomicUsize::new(0),
             }),
@@ -855,11 +845,9 @@ impl Store {
     pub(crate) fn in_memory() -> Arc<Store> {
         let mut connection = Connection::open_in_memory().unwrap();
         initialize(&mut connection, &[]).unwrap();
-        migrate(&mut connection, None, settings::Settings::default).unwrap();
         Arc::new(Store {
             connection: Mutex::new(connection),
             native_relay_scope: process::birth_scope().ok(),
-            legacy_relay_cutoff: None,
             connection_locks: AtomicUsize::new(0),
         })
     }
@@ -1031,7 +1019,8 @@ fn write_launch(
     Ok(())
 }
 
-/// Creates the schema and counters in one transaction. No number the keeper holds goes out again.
+/// Creates the tables, initializes the counters and sets the schema version in one transaction
+/// (STORE-4). The first available agent number exceeds every number held by the keeper.
 fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<()> {
     let next = held
         .iter()
@@ -1053,109 +1042,37 @@ fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<
         "INSERT INTO machine (singleton, machine_id, name) VALUES (1, ?1, ?2)",
         params![facade_base::system::random_uuid(), machine_name],
     )?;
+    apply_migrations(&transaction, OLDEST_VERSION)?;
     transaction.commit()
 }
 
-/// Preserves the v2 machine sources for workspace import. Window descriptions and memberships
-/// already live in their own tables and remain the source for the legacy lookup.
-fn migrate(
-    connection: &mut Connection,
-    legacy_relays: Option<(&str, &str)>,
-    read_settings: impl FnOnce() -> settings::Settings,
-) -> anyhow::Result<()> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+/// Migrates an older store to `SCHEMA_VERSION` in one transaction (STORE-4).
+fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
+    let version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version >= SCHEMA_VERSION {
         return Ok(());
     }
     let transaction = connection.transaction()?;
-    if version < 3 {
-        machines::snapshot_legacy_machines(&transaction)?;
-        machines::migrate_routes(&transaction)?;
-        messages::migrate_send_routes(&transaction)?;
-        if version == 0 {
-            transaction.execute("ALTER TABLE guests ADD COLUMN yolo INTEGER", [])?;
-        }
-        if version < 2 {
-            messages::migrate_withdrawals(&transaction)?;
-        }
-        transaction.execute_batch(
-            "ALTER TABLE agents ADD COLUMN started_at TEXT;
-             ALTER TABLE agents ADD COLUMN run_auth_version INTEGER;
-             ALTER TABLE agents ADD COLUMN run_auth_birth TEXT;
-             ALTER TABLE agents ADD COLUMN run_credential_digest BLOB;
-             ALTER TABLE agents ADD COLUMN creation_source TEXT;
-             ALTER TABLE agents ADD COLUMN launch_options TEXT;
-             CREATE TABLE agent_removals (agent_id TEXT PRIMARY KEY, expired INTEGER NOT NULL);",
-        )?;
-        snapshot_launch_options(&transaction, read_settings)?;
-    }
-    if version < 4 {
-        transaction.execute("ALTER TABLE agents ADD COLUMN launch_command TEXT", [])?;
-    }
-    if version < 5 {
-        messages::migrate_command_line_replies(&transaction)?;
-    }
-    if version < 6 {
-        messages::migrate_failure_notices(&transaction)?;
-    }
-    if version < 7 {
-        transaction.execute("ALTER TABLE agents ADD COLUMN creator_stop TEXT", [])?;
-        messages::migrate_paste_evidence(&transaction)?;
-    }
-    if version < 8 {
-        // NET-54, STORE-4: 0.0.1 and 0.0.2 skip migration at higher user_version
-        // and use named saved-connection columns, so they can still open this store.
-        machines::add_saved_ssh_reader(&transaction)?;
-        // DAPI-17, DAPI-22: the native session name Facade last read. A new store runs this
-        // step too, after `initialize`, so new and migrated stores have the same table.
-        transaction.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])?;
-    }
-    if version < 9 {
-        // STORE-4, SEC-25: 0.0.3 used schema 8 and kept native bindings in memory. Only that
-        // migration can open the compatibility window, in the same transaction as the schema.
-        native_relays::add_table(&transaction, legacy_relays.filter(|_| version == 8))?;
-    }
-    if version < 10 {
-        // STORE-5, MSG-54: 0.0.4 used schema 9 and reads and writes messages by named columns, so
-        // it keeps a store with this column and leaves it empty in the rows it writes.
-        messages::migrate_delivery_seen(&transaction)?;
-    }
-    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    transaction.commit()?;
-    Ok(())
+    apply_migrations(&transaction, version)?;
+    transaction.commit()
 }
 
-/// Old records take their configured choices once. Their original CLI arguments are unknown.
-fn snapshot_launch_options(
-    connection: &Connection,
-    read_settings: impl FnOnce() -> settings::Settings,
-) -> anyhow::Result<()> {
-    let missing: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM agents WHERE launch_options IS NULL)",
-        [],
-        |row| row.get(0),
-    )?;
-    if !missing {
-        return Ok(());
+/// Applies all migrations after `version`. New stores use the same migrations so that their tables
+/// match those of upgraded stores.
+fn apply_migrations(connection: &Connection, version: i64) -> rusqlite::Result<()> {
+    if version < 8 {
+        // NET-54, DAPI-17, DAPI-22. Remember the SSH reader for the next connection and the last
+        // session name reported by the CLI.
+        machines::add_saved_ssh_reader(connection)?;
+        connection.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])?;
     }
-    let mut set_options = connection.prepare(
-        "UPDATE agents SET launch_options = ?2 WHERE cli = ?1 AND launch_options IS NULL",
-    )?;
-    for entry in entries::read(crate::records::catalog::catalog(), &read_settings()) {
-        if entry.model.is_some() || entry.effort.is_some() {
-            let options = LaunchOptions {
-                args: Vec::new(),
-                model: entry.model,
-                effort: entry.effort,
-            };
-            set_options.execute(params![entry.name, serde_json::to_string(&options)?])?;
-        }
+    if version < 9 {
+        native_relays::add_table(connection)?;
     }
-    connection.execute(
-        "UPDATE agents SET launch_options = ?1 WHERE launch_options IS NULL",
-        [serde_json::to_string(&LaunchOptions::default())?],
-    )?;
-    Ok(())
+    if version < 10 {
+        messages::migrate_delivery_seen(connection)?;
+    }
+    connection.pragma_update(None, "user_version", SCHEMA_VERSION)
 }
 
 /// Every record this build can read, and every agent ID in the table.
@@ -1348,8 +1265,12 @@ mod tests {
         );
     }
 
+    /// STORE-6. If a store has tables and a schema version below 7, the daemon must refuse to open
+    /// it and leave the contents of both the database and its WAL unchanged. Development builds
+    /// used these versions. An interrupted first start of 0.1.1 or an earlier release can also
+    /// leave a store at version 0.
     #[test]
-    fn an_old_development_store_is_rejected_without_updating_it() {
+    fn a_store_older_than_version_seven_is_rejected_without_changing_its_files() {
         let framework = framework("old-development");
         let database = framework.join("facade.db");
         let wal = framework.join("facade.db-wal");
@@ -1360,6 +1281,7 @@ mod tests {
         connection
             .execute_batch(
                 "PRAGMA journal_mode = WAL;
+                 PRAGMA user_version = 6;
                  CREATE TABLE numbers (next INTEGER NOT NULL);
                  INSERT INTO numbers VALUES (3);
                  PRAGMA wal_checkpoint(TRUNCATE);
@@ -1376,9 +1298,9 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "{} belongs to an older development build. Remove {} before restarting Facade.",
-                database.display(),
-                framework.display()
+                "Facade Framework cannot open {}. The database uses an unsupported format from an \
+                 early development build.",
+                database.display()
             )
         );
         assert!(
@@ -1516,45 +1438,15 @@ mod tests {
     fn a_resume_s_commit_sets_the_process_and_clears_the_exit_and_a_session_never_brings_a_record_back()
      {
         let framework = framework("restart");
-        let mut connection = Connection::open(framework.join("facade.db")).unwrap();
-        initialize(&mut connection, &[]).unwrap();
-        let old = record("a1");
-        connection
-            .execute(
-                "INSERT INTO agents (agent_id, name, cli, cwd, pid, created_at, rule, \
-                 start_machine_id, root, root_machine_id, yolo, location_id, exit_code, exit_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, 't')",
-                params![
-                    old.agent_id,
-                    old.name,
-                    old.cli,
-                    old.cwd,
-                    old.pid,
-                    old.created_at,
-                    old.rule,
-                    old.start_machine_id,
-                    old.root,
-                    old.root_machine_id,
-                    old.yolo,
-                    old.location_id,
-                ],
-            )
-            .unwrap();
-        migrate(&mut connection, None, || {
-            settings::parse(
-                r#"{"clis":{"claude":{"model":"sonnet","effort":"high","args":["--verbose"]}}}"#,
-                "facade.json",
-            )
-            .unwrap()
-        })
-        .unwrap();
-        migrate(&mut connection, None, || {
-            panic!("a migrated store must keep its saved options")
-        })
-        .unwrap();
-        drop(connection);
-
         let store = Store::open(&framework, &[]).unwrap().store;
+        store.insert(&record("a1")).unwrap();
+        let exit = ProcessExit {
+            code: Some(1),
+            signal: None,
+            reason: None,
+            at: "2026-11-09T17:25:40.017Z".into(),
+        };
+        store.record_exit("a1", &exit, None).unwrap();
         store
             .record_session("a1", Some("86da4482-2bae-4a45-b193-a5664c19826a"))
             .unwrap();
@@ -1582,14 +1474,6 @@ mod tests {
             ..record("a1")
         };
         assert_eq!(opened.records, [resumed]);
-        assert_eq!(
-            opened.store.launch_details("a1").unwrap().options,
-            Some(LaunchOptions {
-                args: Vec::new(),
-                model: Some("sonnet".into()),
-                effort: Some("high".into()),
-            })
-        );
         opened.store.delete("a1", None).unwrap();
         opened.store.record_session("a1", None).unwrap();
         opened
@@ -1841,6 +1725,80 @@ mod tests {
             "{migrated:#?}"
         );
         assert_eq!(migrated, layout(&new.join(FILE_NAME)));
+    }
+
+    /// STORE-4. Migration preserves all rows from schema versions 7, 8 and 9, used by releases
+    /// 0.0.2, 0.0.3 and 0.0.4 respectively.
+    #[test]
+    fn a_migrated_store_keeps_every_row() {
+        let rows = |db: &Connection| -> Vec<String> {
+            let tables: Vec<String> = db
+                .prepare(
+                    "SELECT name FROM sqlite_schema WHERE type = 'table'
+                     AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                )
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let mut rows = Vec::new();
+            for table in tables {
+                let mut statement = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+                let names: Vec<String> = statement.column_names().map(String::from).collect();
+                let mut found = statement.query([]).unwrap();
+                while let Some(row) = found.next().unwrap() {
+                    let mut line = table.clone();
+                    for (at, name) in names.iter().enumerate() {
+                        let value: rusqlite::types::Value = row.get(at).unwrap();
+                        // Ignore `NULL` values so that columns added by later migrations do not
+                        // affect the comparison.
+                        if value != rusqlite::types::Value::Null {
+                            line.push_str(&format!(" {name}={value:?}"));
+                        }
+                    }
+                    rows.push(line);
+                }
+            }
+            rows
+        };
+        for version in OLDEST_VERSION..SCHEMA_VERSION {
+            let framework = framework(&format!("keeps-rows-{version}"));
+            let database = framework.join(FILE_NAME);
+            let before = {
+                let db = Connection::open(&database).unwrap();
+                db.execute_batch(include_str!(
+                    "../../../../../tests/tests/fixtures/store-v7.sql"
+                ))
+                .unwrap();
+                db.execute_batch(
+                    r#"INSERT INTO messages (number, "from", "to", text, at, status, text_written)
+                       VALUES (1, 'a1', 'a2', 'hello', '2026-11-09T17:22:06.123Z', 'success', 'full');
+                       INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '["lab"]');
+                       INSERT INTO known_machines VALUES ('peer', 'lab', '2026-11-09T17:22:07.123Z');
+                       INSERT INTO remembered_routes VALUES ('leaf', '["peer","leaf"]');"#,
+                )
+                .unwrap();
+                if version > 7 {
+                    machines::add_saved_ssh_reader(&db).unwrap();
+                    db.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])
+                        .unwrap();
+                }
+                if version > 8 {
+                    native_relays::add_table(&db).unwrap();
+                }
+                db.pragma_update(None, "user_version", version).unwrap();
+                rows(&db)
+            };
+            assert!(!before.is_empty());
+            drop(Store::open(&framework, &[]).unwrap());
+            let db = Connection::open(&database).unwrap();
+            assert_eq!(rows(&db), before, "version {version}");
+            let migrated: i64 = db
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(migrated, SCHEMA_VERSION, "version {version}");
+        }
     }
 
     /// DAPI-17, DAPI-22: the session name Facade read is kept with the record across a reopen,

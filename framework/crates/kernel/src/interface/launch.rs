@@ -20,7 +20,7 @@ use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
 use crate::interface::mcp::{RUN_TOKEN, Relay};
 use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::session;
-use crate::interface::{Catalog, Cli, Env, Profile};
+use crate::interface::{Cli, Env, Profile};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
@@ -125,13 +125,6 @@ pub trait Launch {
     /// each project folder it can resolve from its records for this CLI. Repeated calls must be
     /// safe. `Err` explains what the driver could not undo.
     fn on_end(&self, _project: &Project<'_>, _other_runs: usize) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Removes what an ended run of this CLI left outside its folder `run`, whose files say what
-    /// that is. Every driver is asked about every run, and most have nothing to remove. The folder's
-    /// own files are the caller's to delete once this is done.
-    fn end_run(&self, _run: &Path) -> Result<(), String> {
         Ok(())
     }
 }
@@ -551,13 +544,6 @@ impl Cli {
     }
 }
 
-/// Has every driver remove what the ended run of the folder `run` left outside it
-/// ([`Launch::end_run`]). Returns all failures.
-pub fn end_run(catalog: &Catalog, run: &Path) -> Vec<String> {
-    let results = catalog.drivers().map(|driver| driver.end_run(run));
-    results.filter_map(Result::err).collect()
-}
-
 /// SEC-23: `command`, a launch in the platform's command-line syntax, as people see it: without
 /// the run's `credential`.
 pub fn shown_command(command: String, credential: Option<&str>) -> String {
@@ -700,7 +686,7 @@ mod tests {
     use crate::interface::reading::Reading;
     use crate::interface::session::Session;
     use crate::interface::tools::Tools;
-    use crate::interface::{Program, Registration};
+    use crate::interface::{Catalog, Program, Registration};
     use crate::test_support::{profile_json, rule_only};
 
     /// Gives the tools and reports its session, or cannot, as its fields say.
@@ -742,34 +728,6 @@ mod tests {
             plan.args.report.extend(report);
             plan.captures = run.session_file.is_some();
             Ok(())
-        }
-    }
-
-    /// A test driver whose `end_run` method returns an error naming the CLI.
-    #[derive(Deserialize)]
-    struct Failing {
-        name: String,
-    }
-
-    impl Program for Failing {}
-
-    impl Tools for Failing {}
-
-    impl Session for Failing {
-        fn history(&self, _: &History) -> Result<Vec<SavedSession>, ErrorBody> {
-            Ok(Vec::new())
-        }
-    }
-
-    impl Reading for Failing {}
-
-    impl Launch for Failing {
-        fn prepare(&self, _: &Run, _: &mut LaunchPlan) -> Result<(), ErrorBody> {
-            Ok(())
-        }
-
-        fn end_run(&self, _: &Path) -> Result<(), String> {
-            Err(format!("{} end", self.name))
         }
     }
 
@@ -976,22 +934,6 @@ mod tests {
         let resumed = started(&[], Some(ID));
         assert_eq!(resumed.new_session, None);
         assert_eq!(resumed.command, ["sample", "-r", ID]);
-    }
-
-    #[test]
-    fn one_cli_that_cannot_end_a_run_leaves_the_others_their_turn() {
-        let failing = |name: &'static str, order: u32| {
-            let more = json!({ "catalog": { "order": order }, "own": { "name": name } });
-            Registration::new::<Failing>(name, profile_json(name, &more).to_string().leak())
-        };
-        let plain = profile_json("plain", &json!({ "catalog": { "order": 2 } }));
-        let registrations = vec![
-            failing("one", 1),
-            rule_only("plain", plain.to_string().leak()),
-            failing("two", 3),
-        ];
-        let catalog = Catalog::new(registrations.leak());
-        assert_eq!(end_run(&catalog, Path::new("run")), ["one end", "two end"]);
     }
 
     #[test]

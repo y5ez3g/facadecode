@@ -167,15 +167,6 @@ pub fn responsible_for(pid: u32) -> Option<u32> {
     crate::bootstrap::service::responsible_for(pid)
 }
 
-/// Tries to acquire the keeper's lock without changing its ownership record. Returns `None` if
-/// another process holds it.
-#[cfg(unix)]
-pub fn lock_keeper_if_unowned(
-    framework: &Path,
-) -> anyhow::Result<Option<nix::fcntl::Flock<std::fs::File>>> {
-    crate::bootstrap::service::lock_keeper_if_unowned(framework)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -609,8 +609,8 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// Removes unused files installed by earlier versions and shared entries that no recovered run
-    /// of the same CLI uses in the projects listed in `known`. This call blocks.
+    /// For each CLI and project folder in `known`, removes any shared entries that no recovered run
+    /// of that CLI uses in that folder. This call blocks.
     pub(crate) fn release_unused_project_files(&self, known: Vec<(&'static Cli, PathBuf)>) {
         self.preparation.release_unused_project_files(known);
     }

@@ -784,7 +784,7 @@
       "required": [
         "items"
       ],
-      "description": "DAPI-21: The complete admission result, including exits already confirmed by older peers."
+      "description": "DAPI-21. The admission result for every target of a stop request. If another machine has already\nconfirmed that a target exited, its stop counts as accepted."
     },
     "BatchStopResult": {
       "type": "object",
@@ -3984,7 +3984,7 @@
         },
         "scope": {
           "$ref": "#/$defs/RemovalScope",
-          "description": "Takes the other machine's side too, over the saved connection. Without it, no SSH is used."
+          "description": "The scope of the removal. If specified, the daemon contacts the other machine over the saved\nconnection, if one exists. If omitted, the request must set `keep_authorization` to `true`\nand the daemon does not use SSH."
         }
       },
       "required": [
@@ -6516,22 +6516,6 @@
           },
           "required": [
             "status"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "ended"
-            },
-            "exit": {
-              "$ref": "#/$defs/ProcessExit"
-            }
-          },
-          "required": [
-            "status",
-            "exit"
           ]
         },
         {

@@ -625,11 +625,7 @@ impl Access {
         }
         if evidence.reconnect && credential.is_none() {
             facade_base::perf_count!(
-                if needs_binding {
-                    "relay.native.legacy_reconnect_ns"
-                } else {
-                    "relay.native.saved_reconnect_ns"
-                },
+                "relay.native.saved_reconnect_ns",
                 facade_base::perf::now_ns().saturating_sub(began)
             );
         }
@@ -655,8 +651,8 @@ impl Access {
         keeper.is_none_or(|keeper| Ancestry::new(relay).may_include(keeper.pid))
     }
 
-    /// A saved binding names the only possible run. A relay from the pre-binding store may
-    /// establish its original run once, after the same live proof as a newly opened connection.
+    /// SEC-25. Checks the native relay against the run named in its saved binding. If the relay
+    /// reconnects without a binding, the daemon refuses its calls.
     fn prove_native_relay(
         &self,
         evidence: &RelayEvidence,
@@ -682,25 +678,7 @@ impl Access {
             return Ok((proof, false));
         }
         if evidence.reconnect {
-            let candidates = self.relay_bindings.legacy_candidates(&mut ancestry);
-            let proof = self.native_relay_run(
-                meta,
-                candidates
-                    .iter()
-                    .filter_map(|(id, _)| self.records.agent(id)),
-                &mut ancestry,
-            )?;
-            return Ok(match proof {
-                RelayRole::Managed(run)
-                    if candidates
-                        .iter()
-                        .any(|(id, process)| *id == run.agent_id && *process == run.process) =>
-                {
-                    (RelayRole::Managed(run), true)
-                }
-                RelayRole::AwaitingSession => (RelayRole::AwaitingSession, false),
-                _ => (RelayRole::MissingNativeBinding, false),
-            });
+            return Ok((RelayRole::MissingNativeBinding, false));
         }
         self.native_relay_run(meta, self.records.agents(), &mut ancestry)
             .map(|proof| (proof, true))

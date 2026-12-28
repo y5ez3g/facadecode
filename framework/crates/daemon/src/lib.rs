@@ -43,10 +43,6 @@ use crate::records::{Records, Store, log, time_limits};
 
 pub use crate::records::saved;
 
-/// The store schema version used by the scenario tests.
-#[cfg(feature = "test-support")]
-pub const STORE_SCHEMA_VERSION: i64 = crate::records::SCHEMA_VERSION;
-
 /// How often a running daemon removes what it no longer keeps.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
@@ -269,9 +265,6 @@ async fn start_and_serve(
     control.restore_guests()?;
     bus.take_up_messages(&recovered_prompts).await?;
     for back in recovered {
-        if let Some(process) = &back.legacy_relay {
-            access.remember_legacy_run(&back.agent, process);
-        }
         control.follow_run(back.agent, back.events, back.draining);
     }
     control

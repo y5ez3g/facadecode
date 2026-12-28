@@ -569,8 +569,22 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     assert!(!workspace.exists());
 
     // A `facade` plugin of another installation stays as it is, and the run skips it.
+    const OTHER_PLUGIN: [(&str, &str); 3] = [
+        (
+            "plugin.json",
+            r#"{"name":"facade","description":"Start agents."}"#,
+        ),
+        (
+            "mcp_config.json",
+            r#"{"mcpServers":{"facade":{"command":"other/bin/facade-mcp","args":[]}}}"#,
+        ),
+        (
+            "hooks.json",
+            r#"{"facade":{"PreInvocation":[{"type":"command","command":"other/bin/facade hook instructions agy"}]}}"#,
+        ),
+    ];
     std::fs::create_dir_all(&plugin).unwrap();
-    for (name, text) in AGY_PLUGIN_0_0_1 {
+    for (name, text) in OTHER_PLUGIN {
         std::fs::write(plugin.join(name), text).unwrap();
     }
     start("busy");
@@ -627,7 +641,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         wait_until(secs(10), || !root.exists()),
         "the run's private plugin goes with the run"
     );
-    for (name, text) in AGY_PLUGIN_0_0_1 {
+    for (name, text) in OTHER_PLUGIN {
         assert_eq!(
             std::fs::read_to_string(plugin.join(name)).unwrap(),
             text,

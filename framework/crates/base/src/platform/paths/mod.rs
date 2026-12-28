@@ -81,15 +81,6 @@ pub fn daemon_socket_for(home: &Path) -> anyhow::Result<PathBuf> {
     socket_for(home, "daemon")
 }
 
-/// The endpoint used by the daemon from before the Core-to-Framework rename.
-pub(crate) fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
-    let key = home_key(home);
-    #[cfg(unix)]
-    return PathBuf::from(format!("/tmp/facade-core-{}/daemon-{key}.sock", uid()));
-    #[cfg(windows)]
-    return PathBuf::from(format!(r"\\.\pipe\facade-core-daemon-{key}"));
-}
-
 /// `<service>-<home key>.sock` in the socket folder.
 #[cfg(unix)]
 fn socket_for(home: &Path, service: &str) -> anyhow::Result<PathBuf> {

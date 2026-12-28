@@ -33,7 +33,8 @@ pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
 			session TEXT NOT NULL,
 			cwd TEXT NOT NULL,
 			created_at TEXT NOT NULL,
-			heard_at TEXT NOT NULL
+			heard_at TEXT NOT NULL,
+			yolo INTEGER
 		);",
     )
 }

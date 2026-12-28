@@ -6,10 +6,7 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use facade_kernel::interface::launch;
 use facade_kernel::interface::session::SESSION_FILE;
-
-use crate::runtime::catalog::catalog;
 
 const LAUNCH_NOTES: &str = "launch-notes.json";
 /// Where versions before 0.1.2 noted why the run's project entry could not be added.
@@ -93,7 +90,6 @@ pub(super) fn retire(run: &Path) {
     if !std::fs::symlink_metadata(run).is_ok_and(|found| found.is_dir()) {
         return;
     }
-    end_run(run);
     let entries = match std::fs::read_dir(run) {
         Ok(entries) => entries,
         Err(error) => return warn(&format!("could not read {}: {error}", run.display())),
@@ -108,13 +104,6 @@ pub(super) fn retire(run: &Path) {
                 entry.path().display()
             ));
         }
-    }
-}
-
-/// Has the drivers remove what a run left outside its folder, whose files say what that is.
-fn end_run(run: &Path) {
-    for failure in launch::end_run(catalog(), run) {
-        warn(&failure);
     }
 }
 
@@ -161,16 +150,7 @@ pub(super) fn launch_notes(run: &Path) -> Vec<String> {
 }
 
 pub(super) fn remove(runs: &Path, id: &str) -> io::Result<()> {
-    let folder = runs.join(id);
-    if let Ok(children) = std::fs::read_dir(&folder) {
-        for child in children
-            .flatten()
-            .filter(|child| child.file_type().is_ok_and(|kind| kind.is_dir()))
-        {
-            end_run(&child.path());
-        }
-    }
-    if let Err(error) = std::fs::remove_dir_all(folder)
+    if let Err(error) = std::fs::remove_dir_all(runs.join(id))
         && error.kind() != io::ErrorKind::NotFound
     {
         return Err(error);
@@ -215,23 +195,20 @@ mod tests {
         names
     }
 
-    /// START-55, START-56. When a run ends, it keeps its session and launch notes, including any
-    /// warning an earlier version stored separately in `entry-refused`. The rest goes, even where a
-    /// driver cannot read its own record there. A link goes and what it leads to stays, as does
-    /// what the keeper noted of the run beside its folder.
+    /// START-56. An ended run keeps its session file and launch notes, including any warning that
+    /// an earlier version stored separately in `entry-refused`. Cleanup removes symbolic links
+    /// without touching their targets. It leaves the keeper's stop receipt beside the run folder.
     #[test]
     fn an_ended_run_keeps_only_its_session_and_launch_notes() {
         let folder = TestFolder::new("run-ended");
         let (run, theirs) = (folder.join("a1/run"), folder.join("theirs"));
         std::fs::create_dir_all(run.join("plugin/hooks")).unwrap();
         std::fs::create_dir(&theirs).unwrap();
-        // The last is Kiro's record of the agent file that an earlier version placed in the project.
         let own = [
             "mcp.json",
             "plugin/hooks/hooks.json",
             ".session.7.0",
             "automatic-trust",
-            "workspace-file.json",
         ];
         for name in own.iter().chain(&[SESSION_FILE]) {
             std::fs::write(run.join(name), "").unwrap();
@@ -245,7 +222,6 @@ mod tests {
             std::os::unix::fs::symlink(to, run.join(link)).unwrap();
         }
 
-        assert_eq!(launch::end_run(catalog(), &run).len(), 1);
         retire(&run);
 
         let mut kept = KEPT.to_vec();

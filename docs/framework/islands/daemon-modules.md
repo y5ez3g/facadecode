@@ -114,9 +114,8 @@ caller's reach.
   connection lock cover the projection, and an empty selection skips that read. Every row in
   the projection uses its own committed details from that statement, including the session name.
   All rows of a holder use the same machine selector. (DAPI-11, DAPI-13, DAPI-17, DAPI-22)
-- `list_row_with_session` projects the shared `AgentListEntry`. Its public row contains the canonical
-  address, name, kind, state, CLI, title, session name, folder and latest start time. Shell, MCP
-  and the editor use that row.
+- `list_row` builds the `AgentListEntry` shared by the Shell, MCP and the editor. It includes the canonical address,
+  name, kind, state, CLI, title, session name, folder and latest start time.
 
 ### locations
 
@@ -224,12 +223,9 @@ agent ID and CLI process identity across daemon replacements. Reconnect reads on
 verifies the original run. On an established connection the relay verifies the live run directly
 without looking up its binding again (SEC-25, MCP-4).
 
-After a migration from schema version 8, `control/runs.rs` identifies committed native runs whose recorded process
-identities match those reported by the keeper. During recovery, `access/relays/bindings.rs` indexes those runs that
-started before the saved migration cutoff. An unknown reconnect from before that cutoff checks the index by its live
-ancestor identities. Its rule still determines the exact parent, host executables and session evidence. After proof the
-daemon commits the same durable binding used for new native relays. The sweep releases rows for ended relay processes
-without retiring a live relay's binding when its managed run ends (STORE-13).
+If a native relay reconnects without a saved binding, the daemon refuses its calls and tells the person to reload the
+MCP server (MCP-6). The sweep in `access/relays/bindings.rs` deletes a binding once the relay process exits. If the
+managed run ends while the relay is still running, the binding stays in place (STORE-13).
 
 ### lifecycle
 

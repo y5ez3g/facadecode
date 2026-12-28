@@ -555,8 +555,7 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
     tools with deferred exposure. The person's Pi configuration governs exposure for their own entries.
   - Facade Framework reads and changes only entries it wrote. A server is Facade Framework's when its program is
     `facade-mcp`, whatever its arguments; a hook when its command is `facade hook …` for that CLI; a whole file when it
-    starts with Facade Framework's marker line. An Antigravity workspace plugin Facade Framework 0.0.1 placed has a
-    private ownership record, by which `runtime` still removes it.
+    starts with Facade Framework's marker line.
   - If a server named `facade` runs a different program, the kernel leaves it in place and returns
     `GivenTools::NotGiven(reason)`. Codex checks its base configuration, the selected profile, and
     the `.codex/config.toml` of each folder from the Git checkout's root down to the launch
@@ -600,13 +599,12 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
     or `tui.json`, then appends the run's session plugin. The CLI's child processes inherit this
     overlay with the environment. Facade Framework removes the run's session plugin when it uses that
     environment to start another agent.
-  - Each Antigravity run reads its plugin, `facade`, from a private workspace root in the run's folder
-    that `--add-dir` names, and uses the `facade_facade` MCP server: Antigravity reads MCP servers only
-    from plugins and its global configuration, and names a plugin's server after the plugin. Facade
-    Framework writes nothing in the workspace. Where the workspace has a `facade` plugin, such as one
-    Facade Framework 0.0.1 placed or the Facade Extension's, the run's plugin is `facaderun`, with the
-    `facaderun_facade` server and the run's `facade_facade` permission rules applied to it, and that
-    root also holds a discovery manifest that excludes the workspace's.
+  - Antigravity reads MCP servers only from plugins and its global configuration. Facade Framework uses `--add-dir` to
+    give Antigravity a private workspace root in the run's folder. Antigravity names the server after the plugin. By
+    default the plugin is `facade` and its MCP server is `facade_facade`. Facade Framework writes nothing in the
+    project's workspace. If that workspace already has a `facade` plugin, such as the one from Facade Extension, the
+    run's plugin is named `facaderun`. Its server, `facaderun_facade`, gets the same permissions as `facade_facade`. A
+    discovery manifest in the private root excludes the workspace plugin for this run.
   - Two kinds of server entry hold no run's identity, Antigravity's plugin and the project entry of
     Devin, Grok Build and Kiro. Their launcher and its credential follow SEC-21, SEC-42 and SEC-43 in
     [security](../spec/security.md). A process that inherits `FACADE_RUN_TOKEN` and starts the entry,
@@ -615,16 +613,14 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
   - Settings of the person's that Facade Framework cannot read stay as they are, for the CLI to report; Facade Framework then adds nothing
     to them, and the run reports no session that way.
   - `runtime` writes managed settings into the run's folder and deletes them once the run has ended (START-56).
-    Under the plugin lock, it removes a workspace plugin Facade Framework 0.0.1 placed after the last run that uses it.
   - Each driver uses `Launch::leave_run` to remove entries for the run's tools and session reporting from the
     environment a new agent inherits. OpenCode's driver checks the session plugin's full path so it can keep plugins
     with the same name elsewhere.
   - When an OpenCode run replaces the inline configuration, the driver saves the original value and a fingerprint of
     the replacement in the private run folder. For a child launch, it searches the daemon's run folders for the
     fingerprint of the inherited value. If it finds a match, it restores the original. Otherwise, it removes the run's
-    server entry, including the run credential, and any old Facade Framework skill path the driver can trace to a run
-    (SEC-22). It removes `facade_*` from the `permission` map only if the value is `allow` and there is no
-    `permissions` list. It leaves the list intact.
+    server entry, including the run credential (SEC-22). It removes `facade_*` from the `permission` map only if the
+    value is `allow` and there is no `permissions` list. It leaves the list intact.
   - The driver also records the run folder and fingerprint in `FACADE_LAUNCH_ENV` so versions 0.1.0 and 0.1.1 can find
     the original configuration. This record contains no run credential.
   - Codex's session-start hook is trusted under its synthetic session-flags layer: `/<session-flags>/config.toml`
@@ -661,11 +657,7 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
     without the relay and records why (START-18). The driver sets `captures` when it configures session reporting. The
     kernel also sets it when the launch determines the new session's ID. The kernel orders the arguments.
   - `runtime` supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed. At
-    the end of the run, `launch::end_run` asks every driver to remove what the run left outside its folder. `runtime`
-    then deletes the files that only the running CLI needed (START-55, START-56). For shared files installed by
-    earlier versions, `runtime` uses `tools::placed_projects` to find recorded projects and counts every recovered run
-    of the CLI there as a user. Once no run of that CLI in the project still uses the files, `runtime` calls
-    `tools::retire_placed`. It logs each failure and continues cleanup.
+    the end of the run, it deletes the files that only the running CLI needed (START-55, START-56).
   - For each of Devin, Grok Build and Kiro, runs of the same CLI in a project share entries in its files (SEC-42). In
     `prepare`, the driver calls `LaunchPlan::share_tools` if the run gets its tools from a shared entry. Just before the
     CLI starts, `runtime` calls `Cli::on_start`. Its `shared_tools` argument indicates whether the run needs that entry
@@ -722,10 +714,8 @@ expose another conflict, the run keeps the original configuration and the diagno
 source and the conflict that prevents skipping it. An effective different server or a disabled entry
 prevents Facade Framework from giving the run its tools, and the launch diagnostic names the
 source. Devin 3000 stores its sessions in `devin/cli/sessions.db` under its data folder. The driver looks
-there first and falls back to `devin/sessions.db`. A child Facade Framework agent keeps the person's own
-configuration folder. If an earlier build redirected the parent run to a different configuration
-folder, Devin's `leave_run` restores the original path for the child.
-Oh My Pi takes a local plugin, a settings overlay for the managed tool approvals,
+there first and falls back to `devin/sessions.db`. A child agent inherits Devin's configuration folder. Oh My Pi takes
+a local plugin, a settings overlay for the managed tool approvals,
 and an extension that reports session changes. The extension quiets successful connection
 notices for the managed server. OMP keeps its own tool command notifications and shows connection
 failures. The overlay runs MCP servers inside the managed OMP process with `mcp.shared: false`

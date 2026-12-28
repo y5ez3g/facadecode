@@ -54,7 +54,7 @@ impl Launch for Driver {
                 Some(previous) => set_env_var(env, CONFIG_VARIABLE, previous),
                 None => remove_env_var(env, CONFIG_VARIABLE),
             },
-            None => unwire(env, runs),
+            None => unwire(env),
         }
     }
 }
@@ -77,10 +77,6 @@ struct WiringInput {
 
 /// The permission pattern covering every tool of the server.
 const TOOL_ACTION: &str = "facade_*";
-
-/// The skill file that runs of an older Facade Framework listed in OpenCode's instructions, which
-/// the removal of a run's configuration still takes out.
-const SKILL_FILE: &str = "skills/facade/SKILL.md";
 
 /// OpenCode: the run's server takes precedence in the inline configuration, with its tools
 /// allowed after the person's own rules. Returns the configuration.
@@ -178,7 +174,7 @@ fn has_run_server(value: &str) -> bool {
 /// `permissions` list. Preserves the list because the person may have added the same rule. Removes
 /// only objects that become empty during cleanup. Unsets the variable if the entire configuration
 /// becomes empty.
-fn unwire(env: &mut BTreeMap<String, String>, runs: &Path) {
+fn unwire(env: &mut BTreeMap<String, String>) {
     let config = env_var(env, CONFIG_VARIABLE).and_then(|text| jsonc::parse(text).ok());
     let Some(Value::Object(mut config)) = config else {
         return;
@@ -201,18 +197,6 @@ fn unwire(env: &mut BTreeMap<String, String>, runs: &Path) {
         rules.shift_remove(TOOL_ACTION);
         if rules.is_empty() {
             config.shift_remove("permission");
-        }
-    }
-    if let Some(Value::Array(instructions)) = config.get_mut("instructions") {
-        let count = instructions.len();
-        let agent = env_var(env, "FACADE_AGENT");
-        let ours = |entry: &Value| {
-            let path = entry.as_str().map(Path::new);
-            path.is_some_and(|path| added_by_run(path, SKILL_FILE, runs, agent))
-        };
-        instructions.retain(|entry| !ours(entry));
-        if count > 0 && instructions.is_empty() {
-            config.shift_remove("instructions");
         }
     }
     match config.is_empty() {
@@ -621,41 +605,6 @@ mod tests {
         assert_eq!(child[CONFIG_VARIABLE], original);
     }
 
-    /// Checks that a child launch removes the path to the run's old Facade Framework skill from the
-    /// inherited `instructions` list. A path that points to the person's own file through a
-    /// symbolic link in the run folder stays on the list.
-    #[cfg(unix)]
-    #[test]
-    fn a_linked_skill_in_a_run_s_folder_stays_in_the_instructions() {
-        let folder = scratch("opencode-linked-skill");
-        let (runs, mine) = (folder.join("runs"), folder.join("mine"));
-        write(mine.join(SKILL_FILE), "mine");
-        write(runs.join("a1/2f").join(SKILL_FILE), "ours");
-        let mut run = run_in(&runs, "a1", None);
-        run.insert("FACADE_AGENT".into(), "a1".into());
-        let left = |skill: &Path| {
-            let mut child = run.clone();
-            let mut config = json_of(&run[CONFIG_VARIABLE]);
-            config["instructions"] = json!([skill]);
-            child.insert(CONFIG_VARIABLE.into(), config.to_string());
-            built_in("opencode").leave_run(&mut child, &runs);
-            child.remove(CONFIG_VARIABLE)
-        };
-        assert_eq!(left(&runs.join("a1/2f").join(SKILL_FILE)), None);
-        for (name, linked) in [
-            ("3f", "skills"),
-            ("4f", "skills/facade"),
-            ("5f", SKILL_FILE),
-        ] {
-            let link = runs.join("a1").join(name).join(linked);
-            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-            std::os::unix::fs::symlink(mine.join(linked), &link).unwrap();
-            let skill = runs.join("a1").join(name).join(SKILL_FILE);
-            let kept = json!({ "instructions": [skill] }).to_string();
-            assert_eq!(left(&skill), Some(kept), "{linked} is a link");
-        }
-    }
-
     /// Checks that a child launch removes every copy of the run's server entry from inline
     /// configurations edited in a shell (SEC-22, START-57). One edit adds a comment and a trailing
     /// comma. The other puts the entry in both `mcp` and `mcp.servers`.
@@ -801,6 +750,33 @@ mod tests {
                 r#"{"plugins":["/mine/facade-session"]}"#
             );
         }
+    }
+
+    /// Checks that a child launch removes the path to the run's session plugin from the list
+    /// (START-57). The path to a symbolic link in the run's folder stays on the list if the link
+    /// points to the person's own plugin.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_plugin_in_a_run_s_folder_stays_in_the_list() {
+        let folder = scratch("opencode-linked-plugin");
+        let (runs, mine) = (folder.join("runs"), folder.join("mine"));
+        let [ours, linked] = ["a1/1f", "a1/2f"].map(|run| runs.join(run).join(PLUGIN_FOLDER));
+        write(ours.join("package.json"), "{}");
+        write(mine.join("package.json"), "{}");
+        std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&mine, &linked).unwrap();
+        let mut child = BTreeMap::from([
+            ("FACADE_AGENT".to_owned(), "a1".to_owned()),
+            (
+                CLI_CONFIG_VARIABLE.to_owned(),
+                json!({ "plugins": [ours, linked] }).to_string(),
+            ),
+        ]);
+        built_in("opencode").leave_run(&mut child, &runs);
+        assert_eq!(
+            json_of(&child[CLI_CONFIG_VARIABLE]),
+            json!({ "plugins": [linked] })
+        );
     }
 
     #[test]
@@ -963,10 +939,9 @@ mod tests {
         }
     }
 
-    /// OpenCode keeps the person's instructions and removes Facade Framework's old run skill from inherited
-    /// configuration.
+    /// OpenCode keeps the person's instructions both for this run and for any agent it starts.
     #[test]
-    fn opencode_keeps_the_person_s_instructions_and_unwires_the_old_skill() {
+    fn opencode_keeps_the_person_s_instructions() {
         let opencode = launch(
             "opencode",
             &[],
@@ -978,17 +953,12 @@ mod tests {
             .into_iter()
             .chain(run_variables())
             .collect();
-        let inline = &child["OPENCODE_CONFIG_CONTENT"];
-        let mut config: Value = serde_json::from_str(inline).unwrap();
+        let config: Value = serde_json::from_str(&child["OPENCODE_CONFIG_CONTENT"]).unwrap();
         assert_eq!(config["instructions"], json!(["mine.md"]));
-        let theirs = "/home/.facade/framework/runs/../mine/skills/facade/SKILL.md";
-        let ours = in_run("skills/facade/SKILL.md");
-        config["instructions"] = json!(["mine.md", theirs, ours]);
-        child.insert("OPENCODE_CONFIG_CONTENT".into(), config.to_string());
         leave_run("opencode", &mut child);
         assert_eq!(
             child["OPENCODE_CONFIG_CONTENT"],
-            json!({ "instructions": ["mine.md", theirs] }).to_string(),
+            json!({ "instructions": ["mine.md"] }).to_string(),
             "an agent it starts gets the person's alone"
         );
     }

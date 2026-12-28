@@ -1617,8 +1617,8 @@ impl SshCause {
     }
 }
 
-/// NET-15, SEC-13. An older relay can put raw SSH text in an internal route reply.
-/// Decode its cause and keep only the structured route outcome before handing it to a caller.
+/// NET-15, SEC-13. Filters a route error before returning it to the caller. Keeps the structured
+/// outcome and reports the cause using only predefined messages.
 fn project_route_failure(error: &mut ErrorBody, target: &MachineIdentity) {
     let mut details = error.data.details.take().unwrap_or_default();
     let execution = details
@@ -1650,17 +1650,7 @@ fn project_route_failure(error: &mut ErrorBody, target: &MachineIdentity) {
             "There is no saved connection to this machine.".into()
         }
         _ if !sleeping.is_empty() => "The machine is sleeping.".into(),
-        _ => {
-            let reported = if error.data.reason == "ssh_interaction_required" {
-                details
-                    .get("message")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or(&error.message)
-            } else {
-                &error.message
-            };
-            peer_failure_cause(reported).into()
-        }
+        _ => peer_failure_cause(&error.message).into(),
     };
     if !matches!(
         error.data.reason.as_str(),
@@ -1688,10 +1678,11 @@ fn project_route_failure(error: &mut ErrorBody, target: &MachineIdentity) {
     }
 }
 
-/// SEC-13. A peer may have sent an older OpenSSH diagnostic or a fixed cause from this build.
+/// SEC-13. Matches the end of the peer's message against known causes. Returns a generic SSH
+/// failure if none matches.
 fn peer_failure_cause(message: &str) -> &'static str {
     let message = message.trim_end();
-    // NET-12. Legacy peers give this fixed instruction after the address and build.
+    // NET-12. Map both versions of the upgrade message to the same instruction for the caller.
     if message.ends_with(UPGRADE_DIALER)
         || (message.contains(" is newer than local build ") && message.ends_with(UPGRADE_LOCAL))
     {
@@ -1701,7 +1692,6 @@ fn peer_failure_cause(message: &str) -> &'static str {
         .iter()
         .map(|(cause, _)| *cause)
         .find(|cause| message.ends_with(cause.message()))
-        .or_else(|| SshCause::classify_native(message))
         .unwrap_or(SshCause::Other)
         .message()
 }
@@ -2307,7 +2297,7 @@ mod tests {
         assert_eq!(work.available_permits(), 1, "the closed session is no work");
     }
 
-    /// NET-15, SEC-13. Legacy errors supply evidence for the common causes, never output text.
+    /// NET-15, SEC-13. The route reply reports a predefined cause and omits raw SSH output.
     #[test]
     fn a_route_reply_keeps_only_the_recognized_cause() {
         let target = MachineIdentity {
@@ -2325,7 +2315,7 @@ mod tests {
                 "ssh_interaction_required",
                 "SSH needs interaction.",
                 "Warning: Identity file /test/private-key-7 is not accessible.\n+                 user@lab-peer: Permission denied (publickey).",
-                "SSH authentication failed.",
+                "The SSH connection failed.",
             ),
             (
                 "unavailable",

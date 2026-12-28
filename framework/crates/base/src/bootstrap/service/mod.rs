@@ -193,8 +193,8 @@ impl LockFile {
     }
 
     /// Takes the lock without waiting, making the file where it is missing and never emptying it.
-    /// None where another process holds it. A failure says the lock was taken to `doing`.
-    fn try_lock(&self, doing: &str) -> anyhow::Result<Option<Flock<File>>> {
+    /// None where another process holds it.
+    fn try_lock(&self) -> anyhow::Result<Option<Flock<File>>> {
         let mut options = OpenOptions::new();
         options
             .read(true)
@@ -206,7 +206,7 @@ impl LockFile {
         let lock = match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
             Ok(lock) => lock,
             Err((_, Errno::EWOULDBLOCK)) => return Ok(None),
-            Err((_, err)) => anyhow::bail!("could not {doing} {}: {err}", self.0.display()),
+            Err((_, err)) => anyhow::bail!("could not lock {}: {err}", self.0.display()),
         };
         lock.set_permissions(Permissions::from_mode(0o600))?;
         Ok(Some(lock))
@@ -228,7 +228,7 @@ impl LockFile {
 /// identity into the lock file as one JSON line, and holds the lock until this process exits.
 #[cfg(unix)]
 pub fn lock_home(framework: &Path, service: Service) -> anyhow::Result<Locked> {
-    let Some(mut lock) = LockFile::of(framework, service).try_lock("lock")? else {
+    let Some(mut lock) = LockFile::of(framework, service).try_lock()? else {
         return Ok(Locked::Contended);
     };
     let mut record = serde_json::to_vec(&own_identity()?)?;
@@ -253,20 +253,6 @@ fn lock_record(framework: &Path, service: Service) -> io::Result<Option<ProcessI
 pub fn live_holder(framework: &Path, service: Service) -> io::Result<Option<ProcessIdentity>> {
     let ended = |holder: &ProcessIdentity| matches!(presence(holder), Ok(Presence::Ended));
     Ok(lock_record(framework, service)?.filter(|holder| !ended(holder)))
-}
-
-/// Reserves an unowned service lock without changing its record.
-#[cfg(unix)]
-pub(super) fn try_lock_unowned(
-    folder: &Path,
-    service: Service,
-) -> anyhow::Result<Option<Flock<File>>> {
-    LockFile::of(folder, service).try_lock("check")
-}
-
-#[cfg(windows)]
-pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Result<Option<File>> {
-    windows::try_lock_unowned(folder, service)
 }
 
 /// Finds the socket named by a live daemon that spells the path of `home` another way, as through a
@@ -308,7 +294,7 @@ fn running_daemon_home(home: &Path) -> io::Result<Option<(PathBuf, ProcessIdenti
     Ok(daemon_home(&holder).map(|home| (home, holder)))
 }
 
-pub(super) fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
+fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
     let environment = crate::platform::process::environment(daemon)
         .ok()
         .flatten()?;
@@ -316,14 +302,6 @@ pub(super) fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
         crate::platform::system::env_var(&environment, name).map(Into::into)
     })
     .ok()
-}
-
-/// At the daemon's start, while the keeper's lock file names no keeper: the keeper's lock, where no
-/// process holds it. The daemon keeps it through its recovery, so that no keeper starts meanwhile.
-/// None where another process holds it.
-#[cfg(all(unix, any(test, feature = "test-support")))]
-pub(crate) fn lock_keeper_if_unowned(framework: &Path) -> anyhow::Result<Option<Flock<File>>> {
-    try_lock_unowned(framework, Service::Keeper)
 }
 
 /// Checks that the process at the other end of `stream` is this user's and holds `service`'s
@@ -915,20 +893,10 @@ mod tests {
             inode,
             "the lock file keeps its inode"
         );
-    }
-
-    #[test]
-    fn an_unowned_keeper_lock_can_be_held_and_an_owned_one_cannot() {
-        let framework = framework("unowned");
-        let held = lock_keeper_if_unowned(&framework)
-            .unwrap()
-            .expect("no keeper holds the lock");
-        assert!(
-            lock_keeper_if_unowned(&framework).unwrap().is_none(),
-            "a held lock is not unowned"
-        );
-        drop(held);
-        assert!(lock_keeper_if_unowned(&framework).unwrap().is_some());
+        assert!(matches!(
+            lock_home(&framework, Service::Daemon).unwrap(),
+            Locked::Contended
+        ));
     }
 
     #[test]

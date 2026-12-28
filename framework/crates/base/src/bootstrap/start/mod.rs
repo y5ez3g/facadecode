@@ -118,7 +118,6 @@ fn launch_selected(
     let home = paths::facade_home()?;
     let launch = |build: &str| {
         let start = |image: &Path| {
-            attempt.image(service, build, image)?;
             service::launch(service, &home, image, Some(attempt), lease).with_context(|| {
                 format!(
                     "Could not start {} from {}",

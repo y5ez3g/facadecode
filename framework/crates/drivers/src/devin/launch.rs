@@ -1,8 +1,7 @@
-//! Devin takes the run's settings, with its session hook and tool approval, from a file of the run's
-//! that `--config` names. It reads MCP servers only from its own user file and the project's files:
-//! `--config` carries none, and on Windows no variable selects its configuration folder. The run's
-//! server is the entry the runs in a folder share. A child of a run that an earlier build started
-//! gets back the configuration folder that run replaced.
+//! Devin reads the run's settings, including the session hook and tool approval, from the file
+//! named by `--config`. It reads MCP servers only from its user and project files. On Windows, no
+//! environment variable selects its configuration folder. Runs in the same project folder share a
+//! server entry.
 //!
 //! Devin can find a `facade` server of the person's own in the project's files, in those it imports
 //! from Claude Code, Cursor, OpenCode and Zed, and in its user MCP file. A run uses it, turns its
@@ -18,8 +17,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::{
     encoded_powershell, on_path, powershell_word, program_name, program_of, shell_word,
 };
-use facade_base::system::{SYSTEM, System, env_var, remove_env_var, same_variable, set_env_var};
-use facade_kernel::interface::Env;
+use facade_base::system::{SYSTEM, System, env_var, same_variable};
 use facade_kernel::interface::launch::{Launch, LaunchPlan, Project, Run};
 use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
 use serde_json::{Value, json};
@@ -73,10 +71,6 @@ impl Launch for Driver {
         }
         take_out(project)
     }
-
-    fn leave_run(&self, env: &mut Env, _: &Path) {
-        restore_config_home(self.config_home_variable(), env);
-    }
 }
 
 /// Builds the command that reports the run's session to `file`. The command names the CLI and the
@@ -123,9 +117,6 @@ fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools,
     Ok(Tools { settings, source })
 }
 
-/// Where a run started by an earlier build kept the configuration folder it replaced.
-const ORIGINAL_HOME: &str = "FACADE_DEVIN_ORIGINAL_CONFIG_HOME";
-
 /// The run's settings file, which --config names.
 const RUN_SETTINGS: &str = "devin-settings.json";
 
@@ -155,25 +146,6 @@ fn hooks(settings: &mut Value) -> Result<&mut Vec<Value>, String> {
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .ok_or_else(|| "SessionStart hooks in the user configuration are not an array".into())
-}
-
-/// A child launch from a run an earlier build started gets back the configuration folder that run
-/// replaced, even if it was unset. Runs now leave it as it is. `variable` names that folder.
-fn restore_config_home(variable: &str, environment: &mut BTreeMap<String, String>) {
-    let Some(original) = environment.remove(ORIGINAL_HOME) else {
-        return;
-    };
-    let Ok((overlay, original)) = serde_json::from_str::<(String, Option<String>)>(&original)
-    else {
-        return;
-    };
-    if env_var(environment, variable) != Some(&overlay) {
-        return;
-    }
-    match original {
-        Some(original) => set_env_var(environment, variable, original),
-        None => remove_env_var(environment, variable),
-    }
 }
 
 /// The person's settings and MCP configuration in Devin's configuration folder, `config_dir`. The
@@ -514,11 +486,7 @@ fn foreign_relay<'a>(
     } else {
         PathBuf::from(resolved)
     };
-    // On Windows, Facade Framework 0.0.1 copied the launcher into the Facade home.
-    let copy = run_home.join("core/bin/facade-mcp.exe");
-    let ours = same_path(&resolved, Path::new(relay.program))
-        || (cfg!(windows) && same_path(&resolved, &copy));
-    (!ours).then_some(command)
+    (!same_path(&resolved, Path::new(relay.program))).then_some(command)
 }
 
 /// The text of the variable `name` in a server's `env`, its name compared as the system does.
@@ -652,7 +620,8 @@ mod tests {
         let cwd = root.join("home");
         let user_config = root.join("config");
         let cursor = cwd.join(".cursor/mcp.json");
-        let old = r#"{ "mcpServers": { "facade": { "command": "/legacy/core/bin/facade-mcp" } } }"#;
+        let old =
+            r#"{ "mcpServers": { "facade": { "command": "/other/framework/bin/facade-mcp" } } }"#;
         write(cursor.clone(), old);
         write(
             user_config.join("devin/config.json"),
@@ -702,9 +671,9 @@ mod tests {
         assert!(adds_to_environment("devin", &[("PATH", "/bin")]));
     }
 
-    /// A `facade` entry is this installation's where its program is the run's relay, by any path
-    /// that leads to it. On Windows so is the separate copy in the run's home at `core/bin`, and
-    /// nowhere is one at `framework/bin`. An entry for another home is another installation's.
+    /// A `facade` entry belongs to this installation if its program resolves to the run's relay and
+    /// it does not specify a different Facade home. A separate copy of the relay counts as a
+    /// different program, even in the same home.
     #[test]
     fn an_entry_is_this_installation_s_by_its_program_and_home() {
         let folder = TestFolder::new("rules-devin-installation");
@@ -720,8 +689,7 @@ mod tests {
             file.to_string_lossy().into_owned()
         };
         let program = copy("installed");
-        let (core, framework) = (copy("home/core/bin"), copy("home/framework/bin"));
-        let other_core = copy("other-home/core/bin");
+        let (stable, other_stable) = (copy("home/framework/bin"), copy("other-home/framework/bin"));
         let around = folder.join("installed/../installed").join(name);
         let around = around.to_string_lossy();
 
@@ -739,9 +707,8 @@ mod tests {
         };
         assert!(!is_foreign(&program, Value::Null));
         assert!(!is_foreign(&around, Value::Null));
-        assert_eq!(is_foreign(&core, Value::Null), cfg!(not(windows)));
-        assert!(is_foreign(&framework, Value::Null));
-        assert!(is_foreign(&other_core, Value::Null));
+        assert!(is_foreign(&stable, Value::Null));
+        assert!(is_foreign(&other_stable, Value::Null));
 
         let around_home = folder.join("other-home/../home");
         assert!(!is_foreign(&program, json!({ "FACADE_HOME": home })));
@@ -753,7 +720,7 @@ mod tests {
 
     #[test]
     fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() {
-        let relay = "/legacy/core/bin/facade-mcp";
+        let relay = "/other/framework/bin/facade-mcp";
         for (source, key, label, servers, entry) in [
             (
                 ".cursor/mcp.json",

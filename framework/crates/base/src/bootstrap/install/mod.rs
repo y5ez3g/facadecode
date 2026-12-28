@@ -10,7 +10,6 @@
 //! A build's folder is removed when the launchers move to another build, unless it is the build
 //! they moved from, a service still runs from it, or it changed in the last ten minutes.
 
-mod legacy;
 #[cfg(windows)]
 mod windows;
 
@@ -19,7 +18,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail, ensure};
 
@@ -30,7 +29,6 @@ use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
 #[cfg(unix)]
 use crate::platform::files::check_owned_folder;
-use crate::platform::sockets::ClientSocket;
 
 #[cfg(windows)]
 use windows::{copy_from_start, place};
@@ -138,36 +136,6 @@ pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
 /// Checks the invoked build before a daemon command can take service locks.
 pub fn check_this_build() -> anyhow::Result<()> {
     Bin::here()?.validate_build(&crate::platform::build::id())
-}
-
-/// The location and repair status of the old launchers in `core/bin`. These predate the change of
-/// name from Core to Framework.
-pub struct LegacyUpgrade {
-    /// The folder containing the old launchers.
-    pub bin: PathBuf,
-    /// The outcome of the repair attempt.
-    pub status: LegacyStatus,
-}
-
-/// The outcome of an attempt to repair the launchers in `core/bin`.
-pub enum LegacyStatus {
-    /// The launchers now start the selected build.
-    Migrated,
-    /// The launchers still start the earlier version because its daemon has running agents. Each
-    /// string gives one agent's name and ID as shown to the person.
-    Active(Vec<String>),
-    /// The launchers still start the earlier version for another reason. The string explains to the
-    /// person why the repair was deferred.
-    Deferred(String),
-}
-
-/// Keeps the pre-rename launcher paths working after a successful install or upgrade.
-/// `active_agents` queries the old daemon over the supplied socket for a list of running agents. It
-/// checks the daemon's process ID and uses the caller's deadline.
-pub(crate) fn repair_legacy_launchers(
-    active_agents: impl FnOnce(ClientSocket, u32, Instant) -> anyhow::Result<Vec<String>>,
-) -> anyhow::Result<Option<LegacyUpgrade>> {
-    legacy::repair(&Bin::here()?, active_agents)
 }
 
 /// Switches the home's launchers to this build only if neither service is running or starting.

@@ -503,7 +503,6 @@ dependencies = [
  "anyhow",
  "crossterm",
  "facade-base",
- "facade-daemon",
  "facade-drivers",
  "facade-kernel",
  "facade-screen",

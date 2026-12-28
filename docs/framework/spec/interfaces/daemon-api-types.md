@@ -123,7 +123,7 @@ guide says.
 | | `kind` | `AttachmentKind` | yes |  |
 | | `machine_id` | `string` | yes |  |
 | <a id="attachmentkind"></a>`AttachmentKind` | | `'shell' \| 'vs_code'` | |  |
-| <a id="batchstopaccepted"></a>`BatchStopAccepted` | | object | | DAPI-21: The complete admission result, including exits already confirmed by older peers. |
+| <a id="batchstopaccepted"></a>`BatchStopAccepted` | | object | | DAPI-21. The admission result for every target of a stop request. If another machine has already confirmed that a target exited, its stop counts as accepted. |
 | | `items` | `StopAcceptedItem[]` | yes |  |
 | | `machines` | `MachineQuery[]` | no |  |
 | <a id="batchstopresult"></a>`BatchStopResult` | | object | |  |
@@ -341,7 +341,7 @@ guide says.
 | | `machine` | `string` | yes |  |
 | | `expected_machine_id` | `string` | no |  |
 | | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-36). |
-| | `scope` | `RemovalScope` | no | Takes the other machine's side too, over the saved connection. Without it, no SSH is used. |
+| | `scope` | `RemovalScope` | no | The scope of the removal. If specified, the daemon contacts the other machine over the saved connection, if one exists. If omitted, the request must set `keep_authorization` to `true` and the daemon does not use SSH. |
 | <a id="machineremoveresult"></a>`MachineRemoveResult` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `reachable` | `boolean` | yes |  |
@@ -566,7 +566,7 @@ guide says.
 | | `keeper_pid` | `number` | no |  |
 | | `agent_count` | `number` | yes |  |
 | | `machines` | `MachineQuery[]` | yes |  |
-| <a id="stopaccepteditem"></a>`StopAcceptedItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } \| { readonly status: 'ended'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
+| <a id="stopaccepteditem"></a>`StopAcceptedItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
 | <a id="stopacceptedparams"></a>`StopAcceptedParams` | | object | | DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. |
 | | `id` | `number` | yes | The original stop's ID on this connection. |
 | | `result` | `BatchStopAccepted` | yes |  |

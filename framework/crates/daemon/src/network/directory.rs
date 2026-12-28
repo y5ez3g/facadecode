@@ -75,31 +75,18 @@ impl Query {
     }
 }
 
-type SessionNames = BTreeMap<wire::AgentRef, String>;
-
 #[derive(Default)]
 pub(crate) struct QueriedAgents {
     pub(crate) agents: Vec<LookupCandidate>,
     pub(crate) machines: Vec<MachineQueryResult>,
-    remote_session_names: SessionNames,
 }
 
 impl QueriedAgents {
-    fn add_peer_records(
-        &mut self,
-        holder: &str,
-        records: Vec<wire::AgentLookupCandidate>,
-        active: bool,
-    ) {
+    fn add_peer_records(&mut self, holder: &str, records: Vec<wire::AgentLookupCandidate>) {
         for record in records
             .into_iter()
             .filter(|record| record.agent.reference.machine_id == holder)
         {
-            // A released peer may send the session name only on the outer record (DAPI-17).
-            if active && let Some(name) = record.session_name {
-                self.remote_session_names
-                    .insert(record.agent.reference.clone(), name);
-            }
             let renews = crate::records::renews_unsaved_session(Some(&record.agent.cli));
             self.agents.push(LookupCandidate {
                 info: record.agent,
@@ -469,7 +456,7 @@ impl Network {
             let row = machines.get_mut(&id).expect("each active query has a row");
             match reply {
                 Ok((value, received_at)) => match observe_agent_reply(row, value, received_at) {
-                    Ok(records) => queried.add_peer_records(&id, records, active),
+                    Ok(records) => queried.add_peer_records(&id, records),
                     Err(error) if strict => return Err(self.machine_failure(&id, error)),
                     Err(error) => row.error = Some(error.message),
                 },
@@ -542,7 +529,7 @@ impl Network {
         if !matches!(caller, Caller::Ide { .. }) {
             records.agents.retain(|candidate| !candidate.stop_pending);
         }
-        Ok(agent_list_result(self.records.machine_id(), records))
+        Ok(agent_list_result(records))
     }
 
     pub(crate) fn machine_for(&self, selector: Option<&str>) -> Result<Option<String>, ErrorBody> {
@@ -908,25 +895,9 @@ fn relabeled(message: &str, name: &str, theirs: &str, ours: &str) -> String {
     }
 }
 
-fn agent_list_result(
-    local_machine: &str,
-    QueriedAgents {
-        agents,
-        machines,
-        mut remote_session_names,
-    }: QueriedAgents,
-) -> wire::AgentListResult {
-    let mut agents: Vec<_> = agents
-        .into_iter()
-        .map(|agent| {
-            let mut info = agent.info;
-            let session_name = if info.reference.machine_id == local_machine {
-                info.session_name.take()
-            } else {
-                remote_session_names.remove(&info.reference)
-            };
-            lookup::list_row_with_session(info, session_name)
-        })
+fn agent_list_result(queried: QueriedAgents) -> wire::AgentListResult {
+    let mut agents: Vec<_> = (queried.agents.into_iter())
+        .map(|agent| lookup::list_row(agent.info))
         .collect();
     agents.sort_by(|a, b| {
         b.started_at
@@ -935,7 +906,9 @@ fn agent_list_result(
     });
     wire::AgentListResult {
         agents,
-        machines: machines.into_iter().map(api::machine_query).collect(),
+        machines: (queried.machines.into_iter())
+            .map(api::machine_query)
+            .collect(),
     }
 }
 
@@ -1186,7 +1159,7 @@ mod tests {
                 .read_agent_records(&person, local_scope(), true, false, None)
                 .await
                 .unwrap();
-            let list = agent_list_result(MACHINE, roster).agents;
+            let list = agent_list_result(roster).agents;
             assert_reads("local roster", before);
             assert_eq!(list.len(), count);
             if count > 0 {
@@ -1274,27 +1247,6 @@ mod tests {
                 assert_eq!(record.session_name, name);
             }
         }
-    }
-
-    /// DAPI-17. The active roster accepts a v1 peer that only knows the outer session name field.
-    #[test]
-    fn a_roster_accepts_a_released_peers_outer_session_name() {
-        let (_, network) = holder_with_records(1);
-        let caller = Caller::Terminal {
-            machine_id: MACHINE.into(),
-        };
-        let records = network.local_agent_records(&caller, true).unwrap();
-        let mut reply = serde_json::to_value(records).unwrap();
-        let record = &mut reply[0];
-        assert_eq!(record["session_name"], "Conversation 1");
-        let agent = record["agent"].as_object_mut().unwrap();
-        agent.remove("session_name");
-        agent.get_mut("reference").unwrap()["machine_id"] = json!("older");
-        let mut queried = QueriedAgents::default();
-        queried.add_peer_records("older", decode_value(reply).unwrap(), true);
-        let rows = agent_list_result(MACHINE, queried).agents;
-        assert_eq!(rows[0].reference.machine_id, "older");
-        assert_eq!(rows[0].session_name.as_deref(), Some("Conversation 1"));
     }
 
     #[test]

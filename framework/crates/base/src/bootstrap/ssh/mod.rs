@@ -719,7 +719,7 @@ fn unix_pinned_command(
     version: &str,
     build: &str,
 ) -> String {
-    let [github, website] = installer::script_urls(Some((version, build)), "sh");
+    let [github, website] = installer::script_urls(Some(version), "sh");
     sh_command(
         script,
         &[
@@ -1330,7 +1330,7 @@ mod tests {
     #[test]
     fn ssh_install_routes_by_version_and_pins_the_complete_build() {
         let version = "0.1.6";
-        let build = format!("{version}+1700000000.{}", "d".repeat(40));
+        let build = format!("{version}+framework.1700000000.{}", "d".repeat(40));
         let unix = bootstrap_command(
             RemoteLoginShell::Unix,
             Some("/qa/selected home"),
@@ -1345,7 +1345,7 @@ mod tests {
             "{unix}"
         );
         assert!(
-            unix.contains("'/qa/selected home'") && unix.contains("/releases/0.1.6/"),
+            unix.contains("'/qa/selected home'") && unix.contains("/releases/framework/0.1.6/"),
             "{unix}"
         );
         assert!(unix.ends_with(&format!("'{version}' '{build}'")), "{unix}");
@@ -1367,7 +1367,7 @@ mod tests {
             .0;
         let script = String::from_utf8(crate::protocol::base64::decode(encoded).unwrap()).unwrap();
         for expected in [
-            "/releases/0.1.6/",
+            "/releases/framework/0.1.6/",
             "ExpectedBuild",
             "InstallRoot",
             "NoPath",

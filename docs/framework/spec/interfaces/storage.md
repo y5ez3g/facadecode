@@ -34,12 +34,13 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
    and birth identity through the daemon library; it neither migrates nor writes the database. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
 3. **STORE-3** The store's format version is SQLite's `user_version`, now 10. It is independent of the daemon and
    keeper API versions.
-4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
-   migration rolls back and the store does not open.
+4. **STORE-4** The daemon migrates a store at version 7, 8 or 9 to version 10 and updates `user_version` in a single
+   transaction. If migration fails, the daemon rolls back the transaction and leaves the store closed. For a new store,
+   it creates the tables and sets `user_version` in a single transaction.
 5. **STORE-5** A store at version 10 or later opens without migration. A row this build cannot read stays as it is,
    and its agent ID stays reserved. Earlier releases read the tables and columns they understand.
-6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
-   its database and WAL are left as they were.
+6. **STORE-6** The daemon refuses to open a store that contains tables and has a schema version below 7. It leaves the
+   database and WAL unchanged.
 7. **STORE-7** Numbers only go up: an agent number or a message number is never handed out twice in a home, and a
    new store starts above the agent numbers its keeper still holds.
 8. **STORE-8** An agent's start writes its record and first message before the agent is published; a message takes
@@ -79,7 +80,6 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` including `input_box` |
 | `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, launch notes and, until the run ends, its settings and tool files |
 | `framework/runs/<agent>/creator-stop` | Keeper | The keeper's receipt for a stop by the agent's creator |
-| `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
 | `framework/project-entries/` | Daemon runs | Records of changes that 0.1.0 and 0.1.1 made to project files. At startup, the daemon deletes all files here except `.original` files (STORE-16) |
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log`, `hook.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
@@ -94,13 +94,13 @@ the control sockets for shared SSH connections (NET-58).
 
 | Tables | Key | Keeps |
 | --- | --- | --- |
-| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID, name and optional native-relay migration cutoff. The next agent and message numbers. |
+| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID and name. The next agent and message numbers. |
 | `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (birth, credential digest, and `run_auth_version`, always 3); removals marked expired or removed |
 | `guests` | `agent_id` | Guests: relay process, when it joined, YOLO read when it joined |
 | `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The original agent ID and CLI process identity of a native MCP relay (SEC-25). The scope includes the boot ID and PID namespace on Linux, where process births are boot-relative. |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
 | `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
-| `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds. 0.1.0 and 0.1.1 read `agent_windows` with every agent record. `legacy_machines` is filled during old-format migration and has no current reader |
+| `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Tables retained from earlier builds. 0.1.0 and 0.1.1 read `agent_windows` with every agent record. Facade Framework no longer reads or writes rows in `legacy_machines`. |
 
 Each route publication writes the observed peers' names, last contact times and remembered paths and deletes
 the paths disproved by that publication in one transaction (NET-4, STORE-2). Last contact advances for each
@@ -126,13 +126,8 @@ authenticated table for the hop in question.
 
 | From `user_version` | Adds |
 | --- | --- |
-| below 3 | Snapshots machine names into `legacy_machines`; normalized SSH arguments and last-seen times with remembered routes; send routes and the private receipt field; Guest `yolo` (from 0 only); message withdrawal and the request index (below 2 only); agent `started_at`, run authentication, `creation_source`, `launch_options` and `agent_removals`; the launch choices of agents without them, from the configured model and effort, with empty original arguments |
-| below 4 | `agents.launch_command` |
-| below 5 | `messages.command_line_reply`, default false |
-| below 6 | `messages.notify_failure`, default false |
-| below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
 | below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
-| below 9 | `native_relay_bindings` and the nullable `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. A version 8 home with a surviving keeper run saves the new daemon's process-birth cutoff for old relays (SEC-25). |
+| below 9 | The `native_relay_bindings` table and two nullable columns, `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. Facade Framework no longer reads or writes either column. |
 | below 10 | `messages.seen`, nullable: what Facade Framework saw of the recipient's input, which a delivery's `seen` gives |
 
 Delivery keeps schema 10, including the `paste_draft` column, and daemon protocol version 1.
@@ -154,27 +149,20 @@ still read and shown as before.
 CLI rule files ship with their reader. The current reader rejects the retired
 `input` and `paste.bracketed` fields.
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 10.
-A new store creates the first tables and then runs the same steps, so a new store and a migrated
-one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
-null until the daemon reads the name again.
-Facade Framework 0.0.1 through 0.0.3 skip that transaction for a store at or above their own
-`user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
-name the columns they use, and they read agent rows by column name. Use a backup of the stopped home for
-rollback. A native relay binding serves a daemon that understands schema 9. Facade Framework 0.0.4 also
-skips the transaction at a higher `user_version`; its statements on `messages` name the columns they use, so it
-neither reads nor writes `messages.seen`. When 0.0.4 starts, it rewrites the `state` file of each ended agent without
-`stopped_by`, so `facade status` shows those agents as `Ended (stopped)` once 0.0.5 runs again. (NET-54, DAPI-17,
-STORE-4, STORE-5, STORE-15, LIFE-15)
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 10. For a new store, the
+daemon creates the version 7 tables and applies the same migrations in a single transaction. New and migrated stores
+have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts null until the daemon reads
+the name again. Facade Framework 0.1.0 and 0.1.1 also use version 10 and can open stores written by this release. To
+roll back to an earlier version, use a backup of the Facade home made while Facade Framework was stopped. (STORE-4,
+STORE-5, STORE-15)
 
 ### Scenarios
 
-- You upgrade from a build whose store is version 4. One transaction migrates it to 9 and preserves your saved
-  machines, sessions and message receipts.
 - You upgrade from Facade Framework 0.0.2 (version 7). Your ended agents keep their records; their session names
   stay empty until each is read again, at its resume's capture, a turn end or its end.
-- You upgrade a live Facade Framework 0.0.3 home (version 8). A surviving native relay can prove its original
-  run once. The next daemon uses the saved binding and verifies the same run again (SEC-25).
+- You upgrade a live Facade Framework 0.0.3 home (version 8). A CLI that uses a `facade` MCP server you configured
+  yourself keeps running. The daemon refuses the next tool call through that server and tells you to reload it (SEC-25,
+  MCP-6).
 - You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
   expired.
 - Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good
@@ -195,6 +183,19 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 - No record in the home of a project shared entry (Devin's and Grok Build's `facade` server in a project file): the
   daemon keeps what the file held in memory, so after a daemon restart a run's end takes out only Facade's entry.
 
+Known limit after an interrupted first start (STORE-6):
+
+- On the first start of version 0.1.1 or earlier, the daemon creates the store's tables in one transaction and sets the
+  schema version in another. If the daemon stops between the two, for example during a power failure, the schema version
+  remains 0. The store contains no agents, messages or saved machines yet. This release refuses to open the store and
+  incorrectly reports that an early development build created it.
+  - If you have not yet upgraded, start the same release again to finish creating the store before you upgrade.
+  - If you have already upgraded and see this error after an interrupted first start, move the database named in the
+    error to another folder. Move any `facade.db-wal` and `facade.db-shm` files beside it to the same folder. Then
+    start Facade Framework again.
+
+  We reproduced this with versions 0.1.0 and 0.1.1 but have not seen it in normal use.
+
 ## Reference
 
 ### Rules
@@ -204,9 +205,9 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 | STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/platform/paths/mod.rs` `framework_folder`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
 | STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. A shared native session hook MAY read the existing active run identity read-only and MUST NOT migrate or write the store. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
 | STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/records/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/records/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/takeover.rs` `store_4_a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`; `framework/crates/daemon/src/records/store/mod.rs` `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
+| STORE-4 | WHEN the store's schema version is at least 7 but less than `SCHEMA_VERSION`, THE daemon MUST migrate the store and update `user_version` in a single transaction. IF the migration fails, THEN THE daemon MUST roll back the transaction and MUST NOT open the store. WHEN creating a store, THE daemon MUST create the tables and set `user_version` in a single transaction. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `initialize`, `migrate`, `apply_migrations` | `framework/crates/daemon/src/records/store/mod.rs` `a_migrated_store_keeps_every_row`, `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
-| STORE-6 | IF a nonempty store lacks `saved_connections`, THEN THE daemon MUST refuse it before WAL setup and leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `an_old_development_store_is_rejected_without_updating_it` | implemented |
+| STORE-6 | IF a store contains tables and its schema version is below 7, THEN THE daemon MUST refuse it before WAL setup and MUST leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_store_older_than_version_seven_is_rejected_without_changing_its_files` | implemented |
 | STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
 | STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/records/store/messages.rs`; `framework/crates/daemon/src/control/stop.rs` `remove` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
 | STORE-9 | WHEN a published checkpoint is damaged, THE daemon MUST recover from the generation before it; IF a crash cut the last log record, THEN only that record MUST be lost. | `framework/crates/kernel/src/runtime/agent/screen/disk.rs`; `framework/crates/kernel/src/runtime/agent/screen/codec.rs` | `framework/crates/kernel/src/runtime/agent/screen/recovery.rs` `a_damaged_published_checkpoint_falls_back_to_the_generation_before_it`, `a_crash_inside_the_last_record_drops_only_that_record`, `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
@@ -239,7 +240,7 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 
 - A home must be backed up whole while stopped before a format change: the store, its WAL and the screens belong
   together.
-- `legacy_machines` is still created and filled during old-format migration though nothing reads it.
+- The daemon still creates `legacy_machines` but no longer reads or writes its rows.
 
 ### Inconsistencies and open questions
 

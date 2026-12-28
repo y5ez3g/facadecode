@@ -584,152 +584,6 @@ fn an_agent_that_goes_quiet_too_late_leaves_no_clean_end() {
     );
 }
 
-/// The Antigravity plugin Facade Framework 0.0.1 placed in `project` for a run, with the ownership
-/// record it wrote under `framework/plugin-claims`. Returns each plugin file and its bytes.
-fn place_0_0_1_plugin(home: &TestHome, project: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    use sha2::{Digest, Sha256};
-
-    let project = facade_base::files::real_path(project).unwrap();
-    let folder = project.join(AGY_PLUGIN);
-    std::fs::create_dir_all(&folder).unwrap();
-    let stamp = |path: &Path| {
-        let metadata = std::fs::symlink_metadata(path).unwrap();
-        json!({
-            "modified": metadata.modified().unwrap(),
-            "created": metadata.created().ok(),
-            "size": metadata.len(),
-        })
-    };
-    let mut files = Vec::new();
-    let mut members = Vec::new();
-    for (name, text) in AGY_PLUGIN_0_0_1 {
-        let file = folder.join(name);
-        std::fs::write(&file, text).unwrap();
-        let digest: [u8; 32] = Sha256::digest(text).into();
-        members.push(json!({ "name": name, "stamp": stamp(&file), "digest": digest }));
-        files.push((file, text.into()));
-    }
-    let claim = json!({
-        "project": project, "parents": 2, "folder": stamp(&folder), "members": members,
-    });
-    let claims = home.path.join("framework/plugin-claims");
-    std::fs::create_dir_all(&claims).unwrap();
-    let key = Sha256::digest(project.as_os_str().as_encoded_bytes());
-    std::fs::write(
-        claims.join(format!("{key:x}.json")),
-        serde_json::to_vec(&claim).unwrap(),
-    )
-    .unwrap();
-    files
-}
-
-/// The plugin Facade Framework 0.0.1 placed in the folder of an Antigravity run stays as the run has
-/// it through a takeover and through a start beside it, which reads its own plugin from its private
-/// folder and skips that one. The plugin goes with the last run that uses it.
-#[test]
-fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_ends() {
-    let home = TestHome::new("takeoverplugin");
-    let old = &test_binaries().facade;
-    let programs = home.folder().join("programs");
-    std::fs::create_dir_all(&programs).unwrap();
-    install_program(&programs, "agy", &test_binaries().fakecli);
-    let path = format!(
-        "{}{PATH_SEPARATOR}{}",
-        programs.display(),
-        home.path_with_test_programs()
-    );
-    let program = program_of_build(&home, &newer());
-    // Starts Antigravity by `facade`, one build's program, in a home with none of the person's
-    // settings.
-    let own = home.project.parent().unwrap().join("home");
-    std::fs::create_dir_all(&own).unwrap();
-    let start = |facade: &Path, name: &str| {
-        let mut command = home.command(facade);
-        command
-            .env("HOME", &own)
-            .env("XDG_CONFIG_HOME", own.join(".config"))
-            .env("PATH", &path)
-            .env("FAKECLI_LOOK", "agy");
-        let started = command
-            .args(["start", "-d", "--name", name, "agy"])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(started.status.success(), "{name}: {}", stderr(&started));
-    };
-    let stop = |name: &str| {
-        let stopped = home
-            .command(&program)
-            .args(["stop", name])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(stopped.status.success(), "{name}: {}", stderr(&stopped));
-    };
-    let run_folder = |name: &str| {
-        let address = home.agent_from_watch(name).unwrap()["address"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let (id, _) = address.split_once('@').unwrap();
-        facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), id)
-            .unwrap()
-    };
-    let unchanged = |files: &[(PathBuf, Vec<u8>)]| {
-        files
-            .iter()
-            .all(|(file, bytes)| std::fs::read(file).ok().as_ref() == Some(bytes))
-    };
-    start(old, "ada");
-    // Ada's run as 0.0.1 left it: no private plugin, and the workspace plugin with its record.
-    std::fs::remove_dir_all(run_folder("ada").join(AGY_PLUGIN_ROOT)).unwrap();
-    let original = place_0_0_1_plugin(&home, &home.project);
-    let listed = home
-        .command(&program)
-        .arg("list")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(
-        listed.status.success() && stderr(&listed).contains("Updated Facade Framework from "),
-        "{}",
-        stderr(&listed)
-    );
-    assert!(unchanged(&original), "the run keeps its plugin");
-    start(&program, "bea");
-    assert!(unchanged(&original), "a start beside the run leaves it");
-    let private = run_folder("bea").join(AGY_PLUGIN_ROOT);
-    assert!(
-        private
-            .join(".agents/plugins/facaderun/plugin.json")
-            .is_file()
-    );
-    let discovery: Value =
-        serde_json::from_slice(&std::fs::read(private.join(".agents/plugins.json")).unwrap())
-            .unwrap();
-    assert_eq!(discovery, json!({"exclude": ["facade"]}));
-    assert!(
-        wait_until(LOADED_TIMEOUT, || home
-            .agent_from_watch("bea")
-            .is_some_and(|agent| agent["tools_state"] == "available")),
-        "{}",
-        home.screen("bea")
-    );
-    stop("ada");
-    assert!(
-        wait_until(secs(15), || !home.project.join(".agents").exists()),
-        "the plugin goes with its last run: {}",
-        home.daemon_log()
-    );
-    assert!(private.is_dir(), "bea keeps its own plugin");
-    stop("bea");
-    assert!(
-        wait_until(secs(15), || !private.exists()),
-        "and it goes with its run: {}",
-        home.daemon_log()
-    );
-}
-
 /// The daemon keeps the running installation when an equal or older build offers a takeover.
 #[test]
 fn life_43_net_36_the_daemon_refuses_a_takeover_by_an_equal_or_older_build() {
@@ -1094,173 +948,137 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     );
 }
 
-/// Reopening a schema-4 store keeps its saved connection, ended run, and delivered receipt.
+/// An agent started by 0.1.1 keeps its CLI process, terminal and relay through the upgrade. After a
+/// stop, it resumes the same session.
+#[cfg(unix)]
 #[test]
-fn store_4_a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened() {
-    use rusqlite::{Connection, OpenFlags, params};
-
-    const MACHINE: &str = "677b89e7-ded3-487e-a10c-36f54f1712ce";
-    const PEER: &str = "350dd1b0-67e6-4ddf-b59e-95257a4b60db";
-    const SESSION: &str = "065e033f-12fe-4bac-9870-dc4e3d4971af";
-    const TEXT: &str = "A delivered v4 message";
-    let local = TestHome::new("v4-local");
-    let peer = TestHome::new("v4-peer");
-    install_machine_ssh(
-        &[("v4-local", &local), ("v4-peer", &peer)],
-        &test_binaries().facade,
+#[ignore = "requires the released 0.1.1 facade program in FACADE_TEST_RELEASE_011, with facade-mcp beside it"]
+fn an_agent_started_by_0_1_1_keeps_its_process_relay_and_session_through_an_upgrade() {
+    const SESSION: &str = "5b0e6c1a-7d52-4c0e-9f3b-2a6d8e41c7f9";
+    let release = PathBuf::from(
+        std::env::var_os("FACADE_TEST_RELEASE_011").expect("the released 0.1.1 program"),
     );
-    let folder = facade_base::files::real_path(&local.project).unwrap();
-    let folder = folder.to_str().unwrap();
-    let runtime = local.path.join("framework");
-    facade_base::files::create_private_folder_all(&runtime).unwrap();
-    let database = runtime.join("facade.db");
-    let at = facade_base::time::iso_now();
-    let ssh_args = json!(["-p", "2222", "v4-peer"]);
-    let schema = |db: &Connection| -> i64 {
-        db.pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap()
-    };
-    let migrated_columns = |db: &Connection| -> i64 {
-        db.query_row(
-            "SELECT count(*) FROM pragma_table_info('messages') WHERE name IN ('command_line_reply', 'notify_failure')",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap()
-    };
-    {
-        let db = Connection::open(&database).unwrap();
-        db.execute_batch(include_str!("fixtures/store-pre-snapshot.sql"))
-            .unwrap();
-        db.execute_batch(include_str!("fixtures/store-v4.sql"))
-            .unwrap();
-        db.execute_batch("INSERT INTO numbers VALUES (2); INSERT INTO message_numbers VALUES (8);")
-            .unwrap();
-        db.execute("INSERT INTO machine VALUES (1, ?1, 'v4-local')", [MACHINE])
-            .unwrap();
-        db.execute(
-            "INSERT INTO known_machines (machine_id, name, last_seen) VALUES (?1, 'v4-peer', ?2)",
-            params![PEER, at],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO saved_connections (machine_id, ssh_destination, remote_home, ssh_args)
-             VALUES (?1, 'v4-peer', ?2, ?3)",
-            params![PEER, peer.path.to_str().unwrap(), ssh_args.to_string()],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO remembered_routes VALUES (?1, ?2)",
-            params![PEER, json!([PEER]).to_string()],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO agents
-             (agent_id, name, cli, cwd, pid, created_at, started_at, exit_code, exit_at,
-              rule, session, start_machine_id, root, root_machine_id, yolo, location_id,
-              launch_options)
-             VALUES ('a1', 'historical', 'fake', ?1, 999999999, ?2, ?2, 3, ?2,
-                     'fake', ?3, ?4, 'a1', ?4, 1, ?5, ?6)",
-            params![
-                folder,
-                at,
-                SESSION,
-                MACHINE,
-                facade_base::model::machine::location_id(folder),
-                json!({ "args": [], "model": null, "effort": null }).to_string()
-            ],
-        )
-        .unwrap();
-        db.execute(
-            r#"INSERT INTO messages
-               (number, "from", "to", text, at, status, text_written, enter_written,
-                delivered_via, delivered_at, request_id)
-               VALUES (7, 'command_line', 'a1', ?1, ?2, 'success', 'full', 1,
-                       'terminal', ?2, 'qa-v4-receipt')"#,
-            params![TEXT, at],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO send_routes (sender, request_id, target, machine_id, agent_id, at)
-             VALUES ('command_line', 'qa-v4-receipt', ?1, ?2, 'a1', ?3)",
-            params!["#a1@id:677b89e7ded3487ea10c36f54f1712ce", MACHINE, at],
-        )
-        .unwrap();
-        assert_eq!(schema(&db), 4);
-        assert_eq!(migrated_columns(&db), 0);
+    assert!(release.is_absolute() && release.is_file(), "{release:?}");
+    let home = TestHome::new("upgrade-from-0-1-1");
+    let programs = home.folder().join("programs");
+    install_program(&programs, "qoder", &test_binaries().fakecli);
+    let path = format!(
+        "{}{PATH_SEPARATOR}{}",
+        programs.display(),
+        home.path_with_test_programs()
+    );
+    let probe = home.path.join("relay-probe");
+    let transcripts = home.folder().join("transcripts");
+    for folder in [&probe, &transcripts] {
+        std::fs::create_dir(folder).unwrap();
     }
-    assert!(local.hello_result().is_none());
+    let run = |program: &Path, args: &[&str], more: &[(&str, &str)]| {
+        let output = home
+            .command(program)
+            .env("PATH", &path)
+            .env("FAKECLI_LOOK", "qoder")
+            .env("FAKECLI_MCP_TAKEOVER", &probe)
+            .env("FAKECLI_TRANSCRIPTS", &transcripts)
+            .envs(more.iter().copied())
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        stdout(&output)
+    };
+    let held = || home.inspect_agent("held")["agent"].clone();
 
-    let mut wire = connect(&local);
-    assert_eq!(local.hello_result().unwrap()["machine_id"], MACHINE);
-    let reference = json!({ "machine_id": MACHINE, "agent_id": "a1" });
-    let inspected = wire.call_ok("agent.inspect", json!({ "target": reference }));
-    let historical = &inspected["agent"];
-    assert_eq!(historical["reference"], reference);
-    assert_eq!(historical["address"], "a1@v4-local");
-    assert_eq!(historical["name"], "historical");
-    assert_eq!(historical["cli"], "fake");
-    assert_eq!(historical["cwd"], folder);
-    assert_eq!(historical["process"], "ended");
-    assert_eq!(historical["session"], SESSION);
-    assert_eq!(historical["exit"], json!({ "code": 3, "at": at }));
+    run(
+        &release,
+        &["start", "-d", "--name", "held", "qoder"],
+        &[("FAKECLI_SESSION", SESSION)],
+    );
+    assert!(
+        wait_until(LOADED_TIMEOUT, || held()["tools_state"] == "available"),
+        "{}",
+        held()
+    );
+    run(&release, &["send", "held", "before the upgrade"], &[]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || held()["session"] == SESSION),
+        "{}",
+        held()
+    );
+    let before = held();
+    let address = before["address"].as_str().unwrap();
+    let process = process_identity(before["pid"].as_i64().unwrap() as i32);
+    let (relay, _) = takeover_responses(&probe, &[2]);
+    let (daemon, keeper_before) = (home.lock_record("daemon").unwrap(), keeper(&home));
 
-    let roster = wire.call_ok("machine.list", json!({}));
-    let route = roster["machines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["machine_id"] == MACHINE)
-        .and_then(|row| row["connections"].as_array())
-        .and_then(|rows| {
-            rows.iter()
-                .find(|row| row["kind"] == "saved" && row["machine_id"] == PEER)
-        })
-        .unwrap_or_else(|| panic!("missing v4-peer route: {roster}"));
-    assert_eq!(
-        route["transport"],
-        json!({ "kind": "ssh", "ssh_destination": "v4-peer", "ssh_args": ssh_args, "remote_home": peer.path })
+    // Use a dated build because a development build cannot take over from a release (NET-36).
+    let build = format!(
+        "{}+framework.1800000000.{}",
+        newer_version(),
+        "a".repeat(40)
     );
+    let program = program_of_build(&home, &build);
+    let listed = run(&program, &["list"], &[]);
+    assert_eq!(Table::parse(&listed).column("Name"), ["held"], "{listed}");
+    assert_eq!(home.hello_result().unwrap()["build"], build);
+    assert_ne!(home.lock_record("daemon").unwrap(), daemon);
+    assert_eq!(keeper(&home), keeper_before);
+    let after = held();
+    for key in ["reference", "address", "pid", "session"] {
+        assert_eq!(after[key], before[key], "{key}: {after}");
+    }
+    assert!(alive(&process));
 
-    let repeated = wire.call_ok(
-        "agent.send",
-        json!({ "to": reference, "text": TEXT, "request_id": "qa-v4-receipt" }),
+    run(&program, &["send", "held", "after the upgrade"], &[]);
+    type_raw(&mut connect(&home), address, "typed after the upgrade");
+    assert!(wait_for_screen_text(
+        &home,
+        address,
+        "typed after the upgrade"
+    ));
+    let mut replies = Vec::new();
+    for (request, answered) in [
+        ("read-roster", &[2, 3][..]),
+        ("read-catalog", &[2, 3, 4]),
+        ("read-messages", &[2, 3, 4, 5]),
+    ] {
+        std::fs::write(probe.join(request), "").unwrap();
+        let (same, received) = takeover_responses(&probe, answered);
+        assert_eq!(same, relay);
+        replies = received;
+    }
+    let agents = &replies[1]["result"]["structuredContent"]["data"]["agents"];
+    assert!(
+        agents
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["id"] == address && agent["type"] == "managed"),
+        "{}",
+        replies[1]
     );
-    assert_eq!(repeated["repeated"], true, "{repeated}");
-    assert_eq!(repeated["id"], "m7@v4-local", "{repeated}");
-    assert_eq!(
-        repeated["message"],
-        json!({
-            "message_id": "m7",
-            "from": "command_line", "from_name": "command line",
-            "to": "a1", "text": TEXT, "at": at,
-            "delivery": {
-                "status": "success", "text_written": "full", "enter_written": true,
-                "delivered_via": "terminal", "delivered_at": at,
-            },
-        })
-    );
-    assert!(local.submitted_messages().is_empty());
+    let messages = &replies[3]["result"]["structuredContent"]["data"]["messages"];
+    for text in ["before the upgrade", "after the upgrade"] {
+        assert!(
+            messages
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["text"] == text),
+            "{text}: {}",
+            replies[3]
+        );
+    }
 
-    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    assert_eq!(schema(&db), facade_daemon::STORE_SCHEMA_VERSION);
-    assert_eq!(migrated_columns(&db), 2);
-    let saved: (i64, i64, String) = db
-        .query_row(
-            "SELECT command_line_reply, notify_failure, status
-             FROM messages WHERE request_id = 'qa-v4-receipt'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(saved, (0, 0, "success".to_string()));
-    assert_eq!(
-        db.query_row("SELECT next FROM message_numbers", [], |row| row
-            .get::<_, i64>(0))
-            .unwrap(),
-        8,
-        "replaying the receipt allocates no message"
-    );
+    run(&program, &["stop", "held"], &[]);
+    home.wait_for_agent_end("held");
+    run(&program, &["resume", "-d", "held"], &[]);
+    assert!(wait_for_screen_text(
+        &home,
+        address,
+        &format!("session {SESSION}")
+    ));
+    assert_eq!(held()["session"], SESSION);
 }
 
 /// An attached terminal reconnects through a takeover. Each connected input reaches the agent once.
@@ -1488,7 +1306,8 @@ fn life_43_net_39_a_start_a_stop_and_a_type_under_way_finish_before_the_takeover
     );
 }
 
-/// Reads the response IDs in order, including duplicates, from Devin's original stdio server.
+/// Checks the response IDs from the fake CLI's original stdio connection in order, including
+/// duplicates. Returns the live relay's process identity and the responses.
 fn takeover_responses(
     folder: &Path,
     expected: &[u64],
@@ -1503,7 +1322,7 @@ fn takeover_responses(
     };
     assert!(
         wait_until(LOADED_TIMEOUT, || read().len() > expected.len()),
-        "waiting for Devin's MCP responses {expected:?}: {:?}",
+        "waiting for the MCP responses {expected:?}: {:?}",
         read()
     );
     let rows = read();
@@ -1514,10 +1333,7 @@ fn takeover_responses(
         .collect();
     assert_eq!(ids, expected, "{replies:?}");
     let pid = process_identity(rows[0]["relay_pid"].as_i64().unwrap() as i32);
-    assert!(
-        !pid.birth.is_empty() && alive(&pid),
-        "Devin's relay: {pid:?}"
-    );
+    assert!(!pid.birth.is_empty() && alive(&pid), "the relay: {pid:?}");
     (pid, replies)
 }
 

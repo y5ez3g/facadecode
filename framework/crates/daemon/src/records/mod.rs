@@ -30,8 +30,6 @@ pub(crate) use store::{
     SavedReader, SavedSsh, SendRoute, SendRouteBinding, Settlement, StartKey, Store, Withdrawal,
 };
 
-#[cfg(feature = "test-support")]
-pub(crate) use store::SCHEMA_VERSION;
 pub use store::saved;
 
 /// The local machine's ID, store, agent list and lifecycle state.

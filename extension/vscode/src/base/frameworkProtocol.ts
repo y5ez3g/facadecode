@@ -155,7 +155,8 @@ export interface AttachmentInfo {
 
 export type AttachmentKind = 'shell' | 'vs_code';
 
-/** DAPI-21: The complete admission result, including exits already confirmed by older peers. */
+/** DAPI-21. The admission result for every target of a stop request. If another machine has already
+ * confirmed that a target exited, its stop counts as accepted. */
 export interface BatchStopAccepted {
 	readonly items: StopAcceptedItem[];
 	readonly machines?: MachineQuery[];
@@ -837,7 +838,7 @@ export interface StatusResult {
 	readonly machines: MachineQuery[];
 }
 
-export type StopAcceptedItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } | { readonly status: 'ended'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
+export type StopAcceptedItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
 
 /** DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. */
 export interface StopAcceptedParams {

@@ -24,7 +24,8 @@ impl StartupWait {
         }
     }
 
-    /// Retests occasionally for an exit without a report or a legacy service without progress.
+    /// Limits the wait until the next check because a service can exit without updating its startup
+    /// records.
     pub fn wait(&mut self, deadline: Instant, poll: Duration) {
         #[cfg(windows)]
         if let Some(changes) = &mut self.changes {

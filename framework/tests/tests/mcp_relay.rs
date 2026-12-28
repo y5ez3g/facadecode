@@ -12,24 +12,27 @@ use facade_scenarios::*;
 #[cfg(unix)]
 #[test]
 fn mcp_4_sec_25_start_4_a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
+    native_relay_reconnects(true);
+}
+
+/// Keeps the CLI open while a new daemon migrates the store from version 8, which had no relay
+/// bindings. The daemon refuses calls from the reconnecting relay. Reloading the MCP server in the
+/// CLI restores access for the same agent.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn mcp_6_sec_25_a_reconnecting_native_relay_needs_a_saved_binding_to_make_calls() {
     native_relay_reconnects(false);
 }
 
 #[cfg(unix)]
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn mcp_4_6_sec_25_only_a_proved_native_relay_from_schema_eight_recovers_without_a_saved_binding() {
-    native_relay_reconnects(true);
-}
-
-#[cfg(unix)]
-fn native_relay_reconnects(from_legacy_store: bool) {
+fn native_relay_reconnects(binding_is_saved: bool) {
     use std::os::unix::fs::MetadataExt;
 
     let home = TestHome::new("mcp-native-parent");
     let database = home.path.join("framework/facade.db");
     let startup_gate = "after-daemon-lock";
-    if from_legacy_store {
+    if !binding_is_saved {
         home.fault(&format!("release-{startup_gate}"), "");
         home.start_facade_with(&[("FACADE_TEST_GATES", startup_gate)]);
     }
@@ -71,8 +74,8 @@ probe native
 "$0" --nested-probe 3>&- 4<&- &
 while [ ! -f "$QA_PROBE/reconnect" ]; do sleep 0.05; done
 list_agents after-reconnect 4
-while [ ! -f "$QA_PROBE/reconnect-again" ]; do sleep 0.05; done
-list_agents after-crash 5
+while [ ! -f "$QA_PROBE/reconnect-again" ] && [ ! -f "$QA_PROBE/reload" ]; do sleep 0.05; done
+if [ -f "$QA_PROBE/reload" ]; then probe reloaded; else list_agents after-crash 5; fi
 sleep 120
 "#,
     );
@@ -98,7 +101,7 @@ sleep 120
     assert!(started.status.success(), "{}", stderr(&started));
     std::fs::write(home.folder().join("listed"), "").unwrap();
 
-    let read = |name| {
+    let answer = |name| {
         let output = home.folder().join(format!("{name}.json"));
         assert!(
             wait_until(LOADED_TIMEOUT, || output.is_file()),
@@ -108,7 +111,10 @@ sleep 120
         );
         let frame: Value =
             facade_scenarios::serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
-        let result = frame["result"]["structuredContent"].clone();
+        frame["result"]["structuredContent"].clone()
+    };
+    let read = |name| {
+        let result = answer(name);
         assert_eq!(result["status"], "success", "{result}");
         result
     };
@@ -145,13 +151,12 @@ sleep 120
         .as_i64()
         .unwrap() as i32;
     let cli = process_identity(cli_pid);
-    let relay_pid = std::fs::read_to_string(home.folder().join("native.pid"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let relay = process_identity(relay_pid);
-    let check_binding = || {
+    let relay_of = |probe: &str| {
+        let pid = std::fs::read_to_string(home.folder().join(format!("{probe}.pid"))).unwrap();
+        process_identity(pid.trim().parse().unwrap())
+    };
+    let relay = relay_of("native");
+    let check_binding = |relay: &facade_base::process::ProcessIdentity| {
         let db = rusqlite::Connection::open(&database).unwrap();
         let kept: (String, u32, String) = db
             .query_row(
@@ -163,18 +168,18 @@ sleep 120
             .unwrap();
         assert_eq!(kept, ("a1".into(), cli.pid, cli.birth.clone()));
     };
-    check_binding();
+    check_binding(&relay);
 
-    if from_legacy_store {
-        send_signal(relay_pid, libc::SIGSTOP);
+    if !binding_is_saved {
         for marker in ["reached", "release"] {
             std::fs::remove_file(home.path.join(format!("framework/{marker}-{startup_gate}")))
                 .unwrap();
         }
     }
     let old = home.kill_daemon();
-    if from_legacy_store {
-        // Recreate the v8 schema while the replacement waits before opening the store (STORE-4).
+    if !binding_is_saved {
+        // The replacement daemon pauses here so the test can restore the version 8 schema before
+        // the daemon opens the store.
         home.wait_for_gate(startup_gate);
         let db = rusqlite::Connection::open(&database).unwrap();
         let version: i64 = db
@@ -182,8 +187,7 @@ sleep 120
             .unwrap();
         assert_eq!(
             version, 10,
-            "this turns a schema 10 store back into schema 8; when the schema moves on, undo here \
-             what each newer version adds"
+            "the SQL below reverses only migrations 9 and 10. Update it for each new schema version."
         );
         db.execute_batch(
             "DROP TABLE native_relay_bindings;
@@ -199,25 +203,15 @@ sleep 120
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("a replacement daemon");
 
-    if from_legacy_store {
-        // STORE-4: the first new daemon committed the migration before this relay could reprove.
-        // Another crash must preserve the cutoff while the original relay is still alive.
-        let db = rusqlite::Connection::open(&database).unwrap();
-        let migrated: (i64, bool, i64) = db.query_row(
-            "SELECT (SELECT user_version FROM pragma_user_version), legacy_relay_cutoff IS NOT NULL,
-                    (SELECT count(*) FROM native_relay_bindings) FROM machine",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).unwrap();
-        assert_eq!(migrated, (facade_daemon::STORE_SCHEMA_VERSION, true, 0));
-        drop(db);
-        let old = home.kill_daemon();
-        home.wait_for_daemon_after(old, LOADED_TIMEOUT)
-            .expect("a daemon after migration and before relay proof");
-        assert_eq!(process_identity(relay_pid), relay);
-        send_signal(relay_pid, libc::SIGCONT);
-    }
-
+    let check_refusal = |refused: &Value| {
+        assert_eq!(refused["reason"], "refused", "{refused}");
+        assert_eq!(
+            refused["message"],
+            "request refused because Facade Framework no longer recognizes this MCP connection. \
+             Reload the Facade Framework MCP server in your CLI. Or run 'facade stop AGENT' and \
+             then 'facade resume -d AGENT'"
+        );
+    };
     // SEC-25: a same-user peer that names the exact run in its hello cannot prove its ancestry.
     let refuse_impostor = || {
         let mut impostor = DaemonTestClient::open(&home);
@@ -234,17 +228,8 @@ sleep 120
             json!({"name": "list_agents", "arguments": {}}),
         );
         assert_eq!(reply["result"]["isError"], true, "{reply}");
-        assert_eq!(
-            reply["result"]["structuredContent"]["reason"], "refused",
-            "{reply}"
-        );
         let refused = &reply["result"]["structuredContent"];
-        assert_eq!(
-            refused["message"],
-            "request refused because Facade Framework no longer recognizes this MCP connection. \
-             Reload the Facade Framework MCP server in your CLI. Or run 'facade stop AGENT' and \
-             then 'facade resume -d AGENT'"
-        );
+        check_refusal(refused);
         assert_eq!(
             facade_scenarios::serde_json::from_str::<Value>(
                 reply["result"]["content"][0]["text"].as_str().unwrap()
@@ -255,18 +240,28 @@ sleep 120
     };
     refuse_impostor();
     std::fs::write(home.folder().join("reconnect"), "").unwrap();
+    if !binding_is_saved {
+        check_refusal(&answer("after-reconnect"));
+        // Only the nested CLI joins as a Guest. After a reload, the new relay binds to the original
+        // managed run.
+        std::fs::write(home.folder().join("reload"), "").unwrap();
+        assert_eq!(kinds(&read("reloaded")), ["guest", "managed"]);
+        check_binding(&relay_of("reloaded"));
+        assert_eq!(process_identity(cli_pid), cli);
+        return;
+    }
     assert_eq!(kinds(&read("after-reconnect")), ["guest", "managed"]);
-    check_binding();
+    check_binding(&relay);
 
     let old = home.kill_daemon();
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("a daemon after the crash");
     std::fs::write(home.folder().join("reconnect-again"), "").unwrap();
     assert_eq!(kinds(&read("after-crash")), ["guest", "managed"]);
-    check_binding();
+    check_binding(&relay);
     assert_eq!(home.lock_record("keeper"), keeper);
     assert_eq!(process_identity(cli_pid), cli);
-    assert_eq!(process_identity(relay_pid), relay);
+    assert!(alive(&relay));
 }
 
 /// START-4. A relay without a credential asks for instructions before its agent is listed. The
