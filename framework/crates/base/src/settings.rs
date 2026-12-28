@@ -200,36 +200,29 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
     // Editors read a JSON file without its byte order mark.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let place = |at| location_in(text, shown, at);
-    let document = Cursor { text, at: 0 }.document();
-    let mut problems = Vec::new();
     // Past the first place the text stops being JSON with comments, it reads wrong: that place is
-    // said alone. A key twice in one object is said wherever it is, as the editor's reader says it.
-    if let Err(at) = document {
-        problems.push(format!("{}: Invalid JSON with comments", place(at)));
-    }
-    problems.extend(duplicate_keys(text).into_iter().map(|(key, at)| {
-        format!(
-            "{}: Duplicate key {} in the same object",
-            place(at),
-            quoted(&key)
-        )
-    }));
-    let root = match document {
-        Ok(root) if problems.is_empty() => root,
-        _ => return Err(problems),
+    // said alone.
+    let document = Cursor { text, at: 0 }.document();
+    let root = document.map_err(|at| vec![format!("{}: Invalid JSON with comments", place(at))])?;
+    let Some(root) = root else {
+        return Ok(Settings::default());
     };
-    let members = match root {
-        None => return Ok(Settings::default()),
-        Some(Node {
-            json: Json::Object(members),
-            ..
-        }) => members,
-        Some(other) => {
-            return Err(vec![format!(
-                "{shown} must contain a JSON object, such as {{}}; received {}",
-                other.json.shown()
-            )]);
-        }
+    let mut problems = Vec::new();
+    for_each_repeated_key(&root, &mut |member| {
+        problems.push(format!(
+            "{}: Duplicate key {} in the same object",
+            place(member.at),
+            quoted(&member.key)
+        ));
+    });
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let Json::Object(members) = root.json else {
+        return Err(vec![format!(
+            "{shown} must contain a JSON object, such as {{}}; received {}",
+            root.json.shown()
+        )]);
     };
     let mut settings = Settings::default();
     for Member { key, at, value } in members {
@@ -327,84 +320,26 @@ pub fn location_in<'a>(text: &str, file: &'a str, at: usize) -> SourceLocation<'
     }
 }
 
-/// Each key a second time in the same object of `text`, with the byte where that key begins.
-/// The text is scanned loosely, as the editor's reader scans it, so that this holds whether or not
-/// the text is valid: a string that a colon follows is a key of the innermost object open there.
-fn duplicate_keys(text: &str) -> Vec<(String, usize)> {
-    let bytes = text.as_bytes();
-    // The objects and arrays open, innermost last: an object with its keys so far, an array with
-    // None.
-    let mut open: Vec<Option<HashSet<String>>> = Vec::new();
-    // The string just read, and where it begins: a key if a colon comes next.
-    let mut string: Option<(String, usize)> = None;
-    let mut twice = Vec::new();
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let next = bytes.get(at + 1).copied();
-        match (byte, next) {
-            (b' ' | b'\t' | b'\n' | b'\r', _) => {
-                at += 1;
-                continue;
-            }
-            (b'/', Some(b'/')) => {
-                at += bytes[at..]
-                    .iter()
-                    .position(|byte| matches!(byte, b'\n' | b'\r'))
-                    .unwrap_or(bytes.len() - at);
-                continue;
-            }
-            (b'/', Some(b'*')) => {
-                at = bytes[at + 2..]
-                    .windows(2)
-                    .position(|pair| pair == b"*/")
-                    .map_or(bytes.len(), |end| at + 2 + end + 2);
-                continue;
-            }
-            (b'"', _) => {
-                let (key, after) = loose_string(bytes, at);
-                string = Some((key, at));
-                at = after;
-                continue;
-            }
-            (b':', _) => {
-                if let (Some((key, begins)), Some(Some(keys))) = (string.take(), open.last_mut())
-                    && !keys.insert(key.clone())
-                {
-                    twice.push((key, begins));
+/// Gives `found` each member of `node` whose key its object already has, at any depth, in file
+/// order.
+fn for_each_repeated_key(node: &Node, found: &mut impl FnMut(&Member)) {
+    match &node.json {
+        Json::Object(members) => {
+            let mut keys = HashSet::new();
+            for member in members {
+                if !keys.insert(&member.key) {
+                    found(member);
                 }
+                for_each_repeated_key(&member.value, found);
             }
-            (b'{', _) => open.push(Some(HashSet::new())),
-            (b'[', _) => open.push(None),
-            (b'}' | b']', _) => {
-                open.pop();
-            }
-            _ => {}
         }
-        string = None;
-        at += 1;
+        Json::Array(items) => {
+            for item in items {
+                for_each_repeated_key(item, found);
+            }
+        }
+        _ => {}
     }
-    twice
-}
-
-/// The string whose quote is at `begins`, read loosely: it ends at its closing quote, or, left
-/// open, at its line's end, and a backslash takes the byte after it along. Gives its value, decoded
-/// where it is valid JSON and otherwise as written, and the byte after its end.
-fn loose_string(bytes: &[u8], begins: usize) -> (String, usize) {
-    let mut at = begins + 1;
-    while let Some(&byte) = bytes.get(at)
-        && !matches!(byte, b'"' | b'\n' | b'\r')
-    {
-        at += if byte == b'\\' { 2 } else { 1 };
-    }
-    let end = at.min(bytes.len());
-    let written = &bytes[begins + 1..end];
-    let mut quoted = Vec::with_capacity(written.len() + 2);
-    quoted.push(b'"');
-    quoted.extend_from_slice(written);
-    quoted.push(b'"');
-    let value = serde_json::from_slice::<String>(&quoted)
-        .unwrap_or_else(|_| String::from_utf8_lossy(written).into_owned());
-    (value, end + 1)
 }
 
 /// A JSON value, as far as the settings read it.
@@ -613,7 +548,8 @@ impl Cursor<'_> {
     }
 
     /// The character the escape at the backslash next stands for: None where JSON has no such
-    /// escape. A `\u` escape that is no character stands for the replacement character.
+    /// escape. Two `\u` escapes that form a surrogate pair stand for one character. An unpaired
+    /// surrogate stands for the replacement character.
     fn escape(&mut self) -> Option<char> {
         let (char, length) = match self.peek_after(1)? {
             b'"' => ('"', 2),
@@ -625,17 +561,28 @@ impl Cursor<'_> {
             b'r' => ('\r', 2),
             b't' => ('\t', 2),
             b'u' => {
-                let hex = self.text.get(self.at + 2..self.at + 6)?;
-                let unit = u32::from_str_radix(hex, 16).ok()?;
-                (
-                    char::from_u32(unit).unwrap_or(char::REPLACEMENT_CHARACTER),
-                    6,
-                )
+                let first = self.utf16_escape(self.at)?;
+                let second = self.utf16_escape(self.at + 6);
+                let char = char::decode_utf16(std::iter::once(first).chain(second))
+                    .next()?
+                    .unwrap_or(char::REPLACEMENT_CHARACTER);
+                (char, 6 * char.len_utf16())
             }
             _ => return None,
         };
         self.at += length;
         Some(char)
+    }
+
+    /// Returns the UTF-16 code unit encoded by the `\u` escape at byte offset `at`, or `None` if
+    /// `at` does not point to `\u` followed by four hexadecimal digits.
+    fn utf16_escape(&self, at: usize) -> Option<u16> {
+        let hex = self.text.get(at..at + 6)?.strip_prefix("\\u")?;
+        // `from_str_radix` accepts a leading plus sign, which JSON forbids in a `\u` escape.
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        u16::from_str_radix(hex, 16).ok()
     }
 
     /// A number as JSON writes one: an optional minus, an integer with no leading zero, a fraction
@@ -747,6 +694,15 @@ mod tests {
         assert_eq!(
             names(r#"{"names": ["\u0085", "\u0085Ada", "\ufeffBo"]}"#),
             Ok(vec!["\u{85}".into(), "\u{85}Ada".into(), "Bo".into()])
+        );
+        assert_eq!(
+            names(r#"{"names": ["\uD83D\uDE00 Bo", "\ud83d", "\ude00\ud83dx"]}"#),
+            Ok(vec![
+                "😀 Bo".into(),
+                "\u{fffd}".into(),
+                "\u{fffd}\u{fffd}x".into()
+            ]),
+            "a surrogate pair is one character"
         );
         assert!(
             names(r#"{"names": ["\ufeff"]}"#).unwrap_err()[0]
@@ -923,10 +879,9 @@ mod tests {
         );
     }
 
-    /// The problems are placed as the editor's reader places them: a string
-    /// that is not one, with a control character, a line break or an escape JSON does not have, at
-    /// its opening quote; and a key twice in one object is said also after the text stopped being
-    /// JSON with comments.
+    /// The problems are placed as an editor places them: a string that is not one, with a control
+    /// character, a line break or an escape JSON does not have, at its opening quote. Where the text
+    /// stops being JSON with comments is said alone, and a key counts as decoded.
     #[test]
     fn problems_are_placed_as_the_editor_places_them() {
         let at_quote = [format!("{FILE}:1:10: Invalid JSON with comments")];
@@ -935,15 +890,15 @@ mod tests {
             "{\"yolo\": \"a\nb\"}",
             r#"{"yolo": "\q"}"#,
             r#"{"yolo": "\u12"}"#,
+            r#"{"yolo": "\u+061"}"#,
+            r#"{"yolo": "\ud83d\u+e00"}"#,
         ] {
             assert_eq!(read(text).unwrap_err(), at_quote, "{text:?}");
         }
         assert_eq!(
             read(r#"{"yolo": tru, "yolo": true}"#).unwrap_err(),
-            [
-                format!("{FILE}:1:10: Invalid JSON with comments"),
-                format!(r#"{FILE}:1:15: Duplicate key "yolo" in the same object"#)
-            ]
+            at_quote,
+            "the repeated key is not said yet"
         );
         assert_eq!(
             read(r#"{"a\u0062": 1, "ab": 2}"#).unwrap_err(),
@@ -951,6 +906,37 @@ mod tests {
                 r#"{FILE}:1:16: Duplicate key "ab" in the same object"#
             )],
             "as decoded"
+        );
+        assert_eq!(
+            read(r#"{"clis": {"😀": 1, "\uD83D\uDE00": 2}}"#).unwrap_err(),
+            [format!(
+                r#"{FILE}:1:20: Duplicate key "😀" in the same object"#
+            )]
+        );
+        let keys = |text: &str| -> Vec<String> {
+            let clis = read(text).unwrap().clis;
+            clis.into_iter().map(|member| member.key).collect()
+        };
+        assert_eq!(
+            keys(r#"{"clis": {"\uD83D\uDE00": 1, "\uD83D\uDE01": 2}}"#),
+            ["😀", "😁"]
+        );
+        // The parser decodes an unpaired surrogate as U+FFFD before comparing keys.
+        // A double backslash decodes to a single literal backslash.
+        assert_eq!(
+            read(r#"{"clis": {"x\ud800": 1, "x\ufffd": 2}}"#).unwrap_err(),
+            [format!(
+                "{FILE}:1:25: Duplicate key \"x\u{fffd}\" in the same object"
+            )]
+        );
+        assert_eq!(
+            keys(r#"{"clis": {"x\ud800": 1, "x\\ud800": 2}}"#),
+            ["x\u{fffd}", r"x\ud800"]
+        );
+        // The `+` in `\u+061` is a syntax error, so the parser never compares these keys.
+        assert_eq!(
+            read(r#"{"clis": {"x\u+061": 1, "x\\u+061": 2}}"#).unwrap_err(),
+            [format!("{FILE}:1:11: Invalid JSON with comments")]
         );
     }
 
