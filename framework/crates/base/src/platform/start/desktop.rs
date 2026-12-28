@@ -159,7 +159,7 @@ mod imp {
 
     use super::{OutsideDesktop, Session, SessionState, chosen, task_definition, task_name};
     use crate::platform::install::Bin;
-    use crate::platform::service::startup::{Attempt, Reservation};
+    use crate::platform::service::startup::{Attempt, Claim, Reservation};
     use crate::platform::windows_token::TokenUserSid;
 
     /// How long the desktop session has to take a start before the command starts the services
@@ -187,6 +187,7 @@ mod imp {
         bin: &Bin,
         framework: &Path,
         reservation: Reservation,
+        failed_since: u64,
     ) -> anyhow::Result<Option<(Reservation, Option<String>)>> {
         if !without_desktop() || own_desktop_session().is_none() {
             return Ok(Some((reservation, None)));
@@ -215,9 +216,9 @@ mod imp {
                 "the scheduled task did not start Facade Framework within 10 seconds".to_owned()
             }
         };
-        match Attempt::reserve(framework)? {
-            Some(reservation) => failed(reservation, why),
-            None => Ok(None),
+        match Attempt::reserve(framework, failed_since)? {
+            Claim::Start(reservation) => failed(reservation, why),
+            Claim::Underway | Claim::Failed(_) => Ok(None),
         }
     }
 

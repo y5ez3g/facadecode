@@ -10,33 +10,43 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use super::install::Bin;
-use super::service::startup::{self, Attempt};
+use super::service::startup::{self, Attempt, Claim, Failure};
 use super::service::{self, Candidate, Service};
 use super::{paths, test_points};
 
 pub use desktop::outside_desktop;
 
-/// What starting the keeper for a sleeping home did.
-#[derive(Default)]
-pub struct KeeperStart {
-    /// The keeper this command started, if it started one.
-    pub candidate: Option<Candidate>,
-    /// Why the account's desktop session could not start the services, which this command then
-    /// started in its own login (NET-56).
-    pub desktop_failure: Option<String>,
+/// What a request to start the keeper of a sleeping home did.
+pub enum KeeperStart {
+    /// This command started it.
+    Started {
+        /// The keeper.
+        candidate: Candidate,
+        /// Why the account's desktop session could not start the services, which this command then
+        /// started in its own login (NET-56).
+        desktop_failure: Option<String>,
+    },
+    /// The services are running, or another command is starting them.
+    Underway,
+    /// The last start failed, and the caller asked to be told of that failure instead.
+    Failed(Failure),
 }
 
-/// Selects the installed programs and commits one keeper candidate for a sleeping home. On Windows,
-/// a command in a login without a desktop has the account's desktop session start it (NET-56).
-pub fn start_keeper() -> anyhow::Result<KeeperStart> {
+/// Selects the installed programs and commits one keeper candidate for a sleeping home. Starts
+/// nothing if the last start failed at or after `failed_since`, a time on the clock of
+/// [`startup::now`]. On Windows, a command in a login without a desktop has the account's desktop
+/// session start it (NET-56).
+pub fn start_keeper(failed_since: u64) -> anyhow::Result<KeeperStart> {
     let bin = Bin::here()?;
     let framework = paths::framework_folder()?;
-    let Some(reservation) = Attempt::reserve(&framework)? else {
-        return Ok(KeeperStart::default());
+    let reservation = match Attempt::reserve(&framework, failed_since)? {
+        Claim::Start(reservation) => reservation,
+        Claim::Underway => return Ok(KeeperStart::Underway),
+        Claim::Failed(failure) => return Ok(KeeperStart::Failed(failure)),
     };
     let attempt = &reservation.attempt;
     let Some(lock) = bin.try_lock()? else {
-        return Ok(KeeperStart::default());
+        return Ok(KeeperStart::Underway);
     };
 
     let selected = (|| -> anyhow::Result<()> {
@@ -58,14 +68,14 @@ pub fn start_keeper() -> anyhow::Result<KeeperStart> {
     }
 
     if startup::live(&framework)? {
-        return Ok(KeeperStart::default());
+        return Ok(KeeperStart::Underway);
     }
     attempt.record("launcher", "programs selected")?;
     #[cfg(windows)]
     let (reservation, desktop_failure) =
-        match desktop::start_in_desktop(&bin, &framework, reservation)? {
+        match desktop::start_in_desktop(&bin, &framework, reservation, failed_since)? {
             Some(kept) => kept,
-            None => return Ok(KeeperStart::default()),
+            None => return Ok(KeeperStart::Underway),
         };
     #[cfg(unix)]
     let desktop_failure = None;
@@ -82,8 +92,8 @@ pub fn start_keeper() -> anyhow::Result<KeeperStart> {
     test_points::mark_for_test(&format!("keeper-created-{}", candidate.pid()));
     test_points::gate_for_test("startup-after-keeper-create");
     attempt.candidate(candidate.pid())?;
-    Ok(KeeperStart {
-        candidate: Some(candidate),
+    Ok(KeeperStart::Started {
+        candidate,
         desktop_failure,
     })
 }

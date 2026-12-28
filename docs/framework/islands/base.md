@@ -390,11 +390,11 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 - Waking callers, the startup Keeper link and the Keeper's initial supervision use the same local monotonic
   budget. Base publishes one window per generation. Verified progress survives changes of service identity.
   Only a completed stage renews the 75-second progress window, within the original 180-second limit.
-  Base seals an accepted candidate and its generation when both reporting services and the creation
-  reference are gone. A caller following a candidate reads that candidate's outcome. A new caller
-  seeking readiness takes queued accepted failures in order, then general startup failures, before
-  another claim. A busy startup-order lock leaves the waiter's deadline and cancellation checks active.
-  Each outcome remains readable. Reporting it acknowledges only that dispatch.
+  When both services exit without reporting an outcome, the next caller to claim startup records the failed
+  attempt. Callers waiting for that attempt receive its error. Later callers can retry immediately, with one
+  exception. The installed relay retries when a different daemon process acquires the lock. A failed start can
+  itself trigger a retry. To prevent a loop, a request from that relay within 10 seconds of a failure returns
+  the previous error without starting the services again.
 - Each endpoint follows its own formal compatibility window. See [Daemon takeover](../spec/interfaces/daemon-api.md).
 - The files in `framework/protocol/` are exactly what the types generate; the `protocol_files` test
   fails on any difference.

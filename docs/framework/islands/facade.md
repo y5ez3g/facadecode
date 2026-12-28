@@ -157,8 +157,10 @@ temporary file, so the observer gives the rename up to 50 ms to arrive with it. 
 poll interval if the notification fails. The startup deadline bounds both paths, and the final transport
 probes use the shared 25 ms retry interval. [Shell observation](../../../framework/crates/facade/src/daemon_client.rs) · [Windows notification](../../../framework/crates/base/src/platform/service/startup/wait/windows.rs) · [Win32 notification API](https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-findfirstchangenotificationw)
 
-An exit before readiness preserves its startup stage, reason and service log for the next command seeking
-readiness. Lock-only detach can return for a living successor while that earlier diagnosis is pending.
+If the services exit before they are ready, commands waiting for that attempt report the last startup stage, the
+reason for the failure and the service log. A later command can retry immediately. If the installed relay runs
+`facade daemon --detach` within 10 seconds of a failure, the command reports that failure without starting the
+services again.
 The installer's `facade daemon --takeover` entry selects an eligible program set in a sleeping home and leaves
 services asleep. For a running service, it applies the build order and the existing daemon and Keeper admission,
 then waits for a compatible hello from the installed build. `--install-only` can select while the services sleep.

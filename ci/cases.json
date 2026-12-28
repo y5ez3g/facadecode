@@ -2580,7 +2580,7 @@
       "assertion": "Open the selected agent's dedicated watch on a fresh Terminal connection. Refuse an IDE or previously used Terminal connection. Verify that exit closes the unread transport and both services exit naturally.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/lifecycle.rs:401"
+        "framework/tests/tests/lifecycle.rs:404"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3556,7 +3556,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_relay.rs:14",
-        "framework/tests/tests/lifecycle.rs:1324"
+        "framework/tests/tests/lifecycle.rs:1214"
       ]
     },
     {
@@ -3564,7 +3564,7 @@
       "assertion": "Connect the installed relay to the isolated daemon and verify the matching hello result selects the relay contract before MCP input is served.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/lifecycle.rs:1324",
+        "framework/tests/tests/lifecycle.rs:1214",
         "framework/crates/daemon/src/access/mcp/mod.rs:593"
       ]
     },
@@ -3890,7 +3890,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/takeover.rs:48",
-        "framework/tests/tests/lifecycle.rs:56",
+        "framework/tests/tests/lifecycle.rs:59",
         "framework/tests/tests/takeover.rs"
       ],
       "test": {
@@ -3988,7 +3988,7 @@
         "framework/tests/tests/attach.rs",
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/commands.rs:647",
-        "framework/tests/tests/lifecycle.rs:56",
+        "framework/tests/tests/lifecycle.rs:59",
         "framework/tests/tests/keeper.rs:108"
       ]
     },

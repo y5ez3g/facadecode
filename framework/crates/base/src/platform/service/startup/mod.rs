@@ -51,6 +51,16 @@ pub(in crate::platform) struct Reservation {
     pub(in crate::platform) lease: File,
 }
 
+/// The answer to a caller that wants to start the services.
+pub(in crate::platform) enum Claim {
+    /// The caller starts them.
+    Start(Reservation),
+    /// They are running, or another caller is starting them.
+    Underway,
+    /// The last attempt failed, and the caller counts that failure as its answer.
+    Failed(Failure),
+}
+
 /// The daemon's identity and startup deadlines. On request, the Shell prints the ticket as JSON for
 /// the relay and Facade Extension.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,22 +121,10 @@ pub struct Failure {
     pub reason: String,
     /// The log file to check for details.
     pub log: PathBuf,
-}
-
-/// A queued failure assigned to one process for reporting.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DispatchedFailure {
-    /// The failure to report.
-    pub failure: Failure,
-    serial: u64,
-}
-
-/// A failure returned by [`next_failure`].
-pub enum StartupFailure {
-    /// The failure of the daemon whose startup the caller is following.
-    Followed(Failure),
-    /// A queued failure for the caller to report. Call [`acknowledge`] after reporting it.
-    Dispatched(DispatchedFailure),
+    /// When it failed, in nanoseconds on the monotonic clock used by [`now`]. 0 in a record written
+    /// by version 0.1.1 or earlier.
+    #[serde(default)]
+    at: u64,
 }
 
 /// The start time and latest progress time of a startup attempt. Both are in nanoseconds on the
@@ -313,15 +311,6 @@ fn startup_order(root: &Path) -> io::Result<StartupOrder> {
     Ok(StartupOrder(file))
 }
 
-fn try_startup_order(root: &Path) -> io::Result<StartupOrder> {
-    let file = order_file(root)?;
-    match file.try_lock() {
-        Ok(()) => Ok(StartupOrder(file)),
-        Err(fs::TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
-        Err(fs::TryLockError::Error(error)) => Err(error),
-    }
-}
-
 impl Attempt {
     /// Reads the announced attempt. The record is an observation, not a service admission.
     pub fn current(framework: &Path) -> Option<Self> {
@@ -373,23 +362,30 @@ impl Attempt {
         &self.generation
     }
 
-    /// Orders the previous result and a new claim before selecting programs.
-    pub(in crate::platform) fn reserve(framework: &Path) -> anyhow::Result<Option<Reservation>> {
+    /// Claims the next start, or says why the caller gets none. A failure of the last attempt at or
+    /// after `failed_since`, a time on the clock of [`now`], is the caller's answer. After an earlier
+    /// failure the caller starts again.
+    pub(in crate::platform) fn reserve(
+        framework: &Path,
+        failed_since: u64,
+    ) -> anyhow::Result<Claim> {
         let root = directory(framework);
         let _ordering = startup_order(&root)?;
         if live(framework)? {
-            return Ok(None);
+            return Ok(Claim::Underway);
         }
         let current = Self::current(framework);
-        if let Some(previous) = &current
-            && previous.launching()?
-        {
-            return Ok(None);
-        }
-        seal_unreported(framework, current.as_ref())?;
-        if !pending_failures(&root)?.is_empty() {
-            // The next active caller takes the old outcome before another Shell launch.
-            return Ok(None);
+        if let Some(previous) = &current {
+            if previous.launching()? {
+                return Ok(Claim::Underway);
+            }
+            previous.seal(framework)?;
+            // The clock restarts with the system. A time after now is from before that.
+            if let Some(failure) = previous.failure()
+                && (failed_since..=now()).contains(&failure.at)
+            {
+                return Ok(Claim::Failed(failure));
+            }
         }
         let attempt = match current.filter(Self::can_continue) {
             Some(attempt) => attempt,
@@ -397,14 +393,16 @@ impl Attempt {
         };
         let lease = open_lease(&attempt.directory.join("launch"), true)?
             .context("a launcher still holds this startup attempt")?;
-        Ok(Some(Reservation { attempt, lease }))
+        Ok(Claim::Start(Reservation { attempt, lease }))
     }
 
     /// Starts a generation in a keeper that is replacing a previously ready daemon.
     pub fn begin(framework: &Path) -> io::Result<Self> {
         let root = directory(framework);
         let _ordering = startup_order(&root)?;
-        seal_unreported(framework, Self::current(framework).as_ref())?;
+        if let Some(previous) = Self::current(framework) {
+            previous.seal(framework)?;
+        }
         Self::begin_locked(framework)
     }
 
@@ -720,22 +718,6 @@ impl Attempt {
         }
     }
 
-    #[cfg(test)]
-    fn remember_detach(&self, identity: &ProcessIdentity) -> io::Result<()> {
-        let _ordering = startup_order(self.root())?;
-        self.remember_detach_locked(identity)
-    }
-
-    fn remember_detach_locked(&self, identity: &ProcessIdentity) -> io::Result<()> {
-        if !self.daemon_ready(identity) && valid_birth(&identity.birth) {
-            self.remember_daemon("accepted", identity)?;
-            if let Some(failure) = self.candidate_failure(identity) {
-                self.enqueue_failure(&failure)?;
-            }
-        }
-        Ok(())
-    }
-
     fn remember_daemon(&self, role: &str, identity: &ProcessIdentity) -> io::Result<()> {
         if valid_birth(&identity.birth) {
             let path = self
@@ -770,18 +752,15 @@ impl Attempt {
             let entry = entry?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let record = self
-                .daemon_record(name, "accepted-")
-                .or_else(|| self.daemon_record(name, "created-daemon-"))
-                .or_else(|| {
-                    let encoded = name.strip_prefix("daemon-")?;
-                    let stage = self.progress(name)?;
-                    (valid_birth(&stage.writer.birth) && encoded == process_file(&stage.writer))
-                        .then_some(DaemonRecord {
-                            process: stage.writer,
-                            at: stage.at,
-                        })
-                });
+            let record = self.daemon_record(name, "created-daemon-").or_else(|| {
+                let encoded = name.strip_prefix("daemon-")?;
+                let stage = self.progress(name)?;
+                (valid_birth(&stage.writer.birth) && encoded == process_file(&stage.writer))
+                    .then_some(DaemonRecord {
+                        process: stage.writer,
+                        at: stage.at,
+                    })
+            });
             if let Some(record) = record {
                 known
                     .entry(record.process)
@@ -816,7 +795,7 @@ impl Attempt {
         reason: &str,
     ) -> io::Result<()> {
         let _ordering = startup_order(self.root())?;
-        self.fail_daemon_locked(identity, log, reason)
+        self.fail_daemon_locked(identity, log, reason, now())
     }
 
     fn fail_daemon_locked(
@@ -824,12 +803,13 @@ impl Attempt {
         identity: &ProcessIdentity,
         log: PathBuf,
         reason: &str,
+        at: u64,
     ) -> io::Result<()> {
         if !valid_birth(&identity.birth) || self.daemon_ready(identity) {
             return Ok(());
         }
         let progress = self.daemon_progress_read(identity);
-        let at = progress
+        let advanced = progress
             .as_ref()
             .map_or(self.origin.started, |stage| stage.at);
         let outcome = match self.candidate_failure(identity) {
@@ -841,6 +821,7 @@ impl Attempt {
                     stage: progress.map_or_else(|| "starting the daemon".to_owned(), |p| p.stage),
                     reason: reason.chars().take(1024).collect(),
                     log,
+                    at,
                 };
                 save(&self.failure_path(identity), &outcome)?;
                 outcome
@@ -848,7 +829,7 @@ impl Attempt {
         };
         self.write_view(
             identity,
-            at,
+            advanced,
             "failed",
             &format!(
                 "{}: {}\n{}",
@@ -856,15 +837,7 @@ impl Attempt {
                 outcome.reason,
                 outcome.log.display()
             ),
-        )?;
-        if self
-            .directory
-            .join(format!("accepted-{}", process_file(identity)))
-            .is_file()
-        {
-            self.enqueue_failure(&outcome)?;
-        }
-        Ok(())
+        )
     }
 
     /// Ends the startup attempt if the daemon identified by `identity` exited before reporting that
@@ -880,11 +853,43 @@ impl Attempt {
             return Ok(());
         }
         save(&self.directory.join("ended"), identity)?;
-        self.fail_daemon_locked(identity, framework.join("logs/daemon.log"), fallback)?;
-        if let Some(failure) = self.candidate_failure(identity) {
-            self.enqueue_failure(&failure)?;
+        self.fail_daemon_locked(identity, framework.join("logs/daemon.log"), fallback, now())
+    }
+
+    /// Ends the attempt if both services ended without reporting its outcome, so that nobody waits
+    /// for it. The caller holds the startup lock.
+    fn seal(&self, framework: &Path) -> io::Result<()> {
+        if !self.in_progress() || self.launching()? {
+            return Ok(());
         }
-        Ok(())
+        let ended = |process: &ProcessIdentity| matches!(presence(process), Ok(Presence::Ended));
+        let keeper = self
+            .progress("keeper")
+            .or_else(|| self.progress("candidate"));
+        let keeper_ended = match keeper {
+            Some(progress) => ended(&progress.writer),
+            None => service::live_holder(framework, Service::Keeper)?.is_none(),
+        };
+        let daemons = self.known_daemons()?;
+        if !keeper_ended || !daemons.iter().all(|(daemon, _)| ended(daemon)) {
+            return Ok(());
+        }
+        for (daemon, known_at) in &daemons {
+            // Nobody saw it end. Its last progress is the last time it is known to have run.
+            let at = self
+                .daemon_progress_read(daemon)
+                .map_or(*known_at, |progress| progress.at);
+            self.fail_daemon_locked(
+                daemon,
+                framework.join("logs/daemon.log"),
+                &format!("daemon {} exited before reporting startup", daemon.pid),
+                at,
+            )?;
+        }
+        match daemons.last() {
+            Some((last, _)) => save(&self.directory.join("ended"), last),
+            None => Ok(()),
+        }
     }
 
     /// Ends the attempt and records why this process could not start a service.
@@ -896,28 +901,17 @@ impl Attempt {
             stage: stage.to_owned(),
             reason: why.chars().take(1024).collect(),
             log: framework.join("logs/keeper.log"),
+            at: now(),
         };
-        save(&self.directory.join("launch-failed"), &failed)?;
-        self.enqueue_failure(&failed)
+        save(&self.directory.join("launch-failed"), &failed)
     }
 
-    fn enqueue_failure(&self, failure: &Failure) -> io::Result<()> {
-        let dispatched = self
-            .directory
-            .join(format!("dispatched-{}", process_file(&failure.process)));
-        if dispatched.is_file() {
-            return Ok(());
-        }
-        let pending = pending_failures(self.root())?;
-        if pending.iter().any(|(_, _, queued)| queued == failure) {
-            return Ok(());
-        }
-        let serial = pending
-            .last()
-            .map_or(1, |(serial, _, _)| serial.saturating_add(1));
-        let folder = self.root().join("pending");
-        files::create_private_folder_all(&folder)?;
-        save(&folder.join(format!("{serial:016x}")), failure)
+    /// Returns why the attempt ended without a ready daemon, if it did.
+    pub fn failure(&self) -> Option<Failure> {
+        load(&self.directory.join("launch-failed")).or_else(|| {
+            let last = load(&self.directory.join("ended"))?;
+            self.candidate_failure(&last)
+        })
     }
 
     fn write_view(
@@ -978,225 +972,38 @@ impl DaemonProgress {
         self.attempt.status().0
     }
 }
-type QueuedFailure = (u64, PathBuf, Failure);
 
-fn pending_failures(root: &Path) -> io::Result<Vec<QueuedFailure>> {
-    let entries = match fs::read_dir(root.join("pending")) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(err),
-    };
-    let mut pending: Vec<_> = entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let serial = u64::from_str_radix(entry.file_name().to_str()?, 16).ok()?;
-            let failure = load::<Failure>(&entry.path())?;
-            Some((serial, entry.path(), failure))
-        })
-        .collect();
-    pending.sort_unstable_by_key(|(serial, _, _)| *serial);
-    Ok(pending)
-}
-
-/// Preserves proven candidates before an ordered claim can replace their generation.
-fn seal_unreported(framework: &Path, attempt: Option<&Attempt>) -> io::Result<()> {
-    let Some(attempt) = attempt else {
-        return Ok(());
-    };
-    let keeper = attempt
-        .progress("keeper")
-        .or_else(|| attempt.progress("candidate"));
-    let keeper_ended = match keeper {
-        Some(previous) => matches!(presence(&previous.writer), Ok(Presence::Ended)),
-        None => service::live_holder(framework, Service::Keeper)?.is_none(),
-    };
-    let candidates = attempt.known_daemons()?;
-    let final_generation = keeper_ended
-        && !attempt.launching()?
-        && candidates
-            .iter()
-            .all(|(daemon, _)| matches!(presence(daemon), Ok(Presence::Ended)));
-    let mut last_failed = None;
-    for (daemon, _) in candidates {
-        if attempt.daemon_ready(&daemon) {
-            continue;
-        }
-        if final_generation && attempt.candidate_failure(&daemon).is_none() {
-            attempt.fail_daemon_locked(
-                &daemon,
-                framework.join("logs/daemon.log"),
-                &format!("daemon {} exited before reporting startup", daemon.pid),
-            )?;
-        }
-        if let Some(failure) = attempt.candidate_failure(&daemon) {
-            if attempt
-                .daemon_record(&format!("accepted-{}", process_file(&daemon)), "accepted-")
-                .is_some()
-            {
-                attempt.enqueue_failure(&failure)?;
-            }
-            last_failed = Some(failure);
-        }
-    }
-    if final_generation
-        && !attempt.directory.join("succeeded").is_file()
-        && !attempt.directory.join("launch-failed").is_file()
-        && let Some(terminal) = last_failed
-    {
-        save(&attempt.directory.join("ended"), &terminal.process)?;
-        attempt.enqueue_failure(&terminal)?;
-    }
-    Ok(())
-}
-
-fn failures_by_priority(root: &Path) -> io::Result<Vec<QueuedFailure>> {
-    let mut failures = pending_failures(root)?;
-    failures.sort_by_cached_key(|(serial, _, failure)| {
-        let accepted = valid_generation(&failure.generation)
-            && valid_birth(&failure.process.birth)
-            && root
-                .join(&failure.generation)
-                .join(format!("accepted-{}", process_file(&failure.process)))
-                .is_file();
-        (!accepted, *serial)
-    });
-    Ok(failures)
-}
-
-/// A lock-only invocation may show a queued failure without taking its dispatch.
-pub fn peek_failure(framework: &Path) -> io::Result<Option<Failure>> {
-    let root = directory(framework);
-    if !root.join("pending").is_dir() {
-        return Ok(None);
-    }
-    let _ordering = try_startup_order(&root)?;
-    if service::live_holder(framework, Service::Daemon)?.is_some() {
-        return Ok(None);
-    }
-    Ok(failures_by_priority(&root)?
-        .into_iter()
-        .next()
-        .map(|(_, _, failure)| failure))
-}
-
-/// Orders the first handoff before the next Shell claim. The original outcome stays readable.
-fn take_failure(
-    framework: &Path,
-    deadline: Option<Instant>,
-) -> io::Result<Option<DispatchedFailure>> {
-    let root = directory(framework);
-    let waiting = root.join("pending");
-    if !waiting.is_dir() {
-        return Ok(None);
-    }
-    let _ordering = try_startup_order(&root)?;
-    for (_, path, failure) in failures_by_priority(&root)? {
-        if deadline.is_some_and(|until| Instant::now() >= until) {
-            return Ok(None);
-        }
-        let Some(attempt) = Attempt::of(framework, &failure.generation) else {
-            fs::remove_file(&path)?;
-            continue;
-        };
-        let sent = attempt
-            .directory
-            .join(format!("dispatched-{}", process_file(&failure.process)));
-        if valid_birth(&failure.process.birth) && !sent.is_file() {
-            if deadline.is_some_and(|until| Instant::now() >= until) {
-                return Ok(None);
-            }
-            let dispatch = DispatchedFailure {
-                failure,
-                serial: crate::platform::system::random_u64(),
-            };
-            save(&sent, &dispatch)?;
-            fs::remove_file(&path)?;
-            let _ = fs::remove_dir(&waiting);
-            return Ok(Some(dispatch));
-        }
-        fs::remove_file(&path)?;
-    }
-    let _ = fs::remove_dir(&waiting);
-    Ok(None)
-}
-
-/// Bound callers only receive their own candidate's result.
-pub fn next_failure(
-    framework: &Path,
-    followed: Option<(&Attempt, &ProcessIdentity)>,
-    deadline: Option<Instant>,
-) -> io::Result<Option<StartupFailure>> {
-    if deadline.is_some_and(|until| Instant::now() >= until) {
-        return Ok(None);
-    }
-    match followed {
-        Some((attempt, daemon)) => Ok(attempt
-            .candidate_failure(daemon)
-            .map(StartupFailure::Followed)),
-        None => Ok(take_failure(framework, deadline)?.map(StartupFailure::Dispatched)),
-    }
-}
-
-/// The running daemon that [`accept_detach`] verified.
+/// The running daemon that [`accept_detach`] found.
 pub struct AcceptedDaemon {
     /// A ticket for following the daemon's startup, or `None` if the daemon is ready or has no
     /// matching startup record.
     pub ticket: Option<Ticket>,
 }
 
-/// Verifies and registers the actual lock holder before allowing detach to return.
+/// Finds the running daemon that holds its lock, which is all `facade daemon --detach` waits for.
 pub fn accept_detach(framework: &Path) -> io::Result<Option<AcceptedDaemon>> {
-    let Some(daemon) = service::lock_record(framework, Service::Daemon)? else {
+    let Some(daemon) = service::lock_record(framework, Service::Daemon)?
+        .filter(|daemon| matches!(presence(daemon), Ok(Presence::Running)))
+    else {
         return Ok(None);
     };
-    let running = || matches!(presence(&daemon), Ok(Presence::Running));
-    let root = directory(framework);
-    if !root.is_dir() {
-        return Ok(running().then_some(AcceptedDaemon { ticket: None }));
-    }
-    let _ordering = try_startup_order(&root)?;
-    if service::lock_record(framework, Service::Daemon)?.as_ref() != Some(&daemon) || !running() {
-        return Ok(None);
-    }
     let keeper = service::live_holder(framework, Service::Keeper)?;
-    let attempt = Attempt::current(framework).filter(|attempt| {
-        attempt.follows(&daemon)
-            || keeper
-                .as_ref()
-                .is_some_and(|keeper| attempt.in_progress() && attempt.belongs_to_keeper(keeper))
-    });
-    let ticket = if let Some(attempt) = attempt {
-        attempt.remember_detach_locked(&daemon)?;
-        (!attempt.daemon_ready(&daemon)).then(|| attempt.ticket(&daemon))
-    } else {
-        None
-    };
+    let ticket = Attempt::current(framework)
+        .filter(|attempt| {
+            attempt.follows(&daemon)
+                || keeper.as_ref().is_some_and(|keeper| {
+                    attempt.in_progress() && attempt.belongs_to_keeper(keeper)
+                })
+        })
+        .filter(|attempt| !attempt.daemon_ready(&daemon))
+        .map(|attempt| attempt.ticket(&daemon));
     Ok(Some(AcceptedDaemon { ticket }))
 }
 
-/// A late report can only acknowledge the exact dispatch, in its original generation.
-pub fn acknowledge(framework: &Path, dispatch: &DispatchedFailure) -> io::Result<()> {
-    let failure = &dispatch.failure;
-    let Some(attempt) = Attempt::of(framework, &failure.generation) else {
-        return Ok(());
-    };
-    if valid_birth(&failure.process.birth) {
-        let process = process_file(&failure.process);
-        let dispatched = attempt.directory.join(format!("dispatched-{process}"));
-        if load::<DispatchedFailure>(&dispatched).as_ref() == Some(dispatch) {
-            save(
-                &attempt.directory.join(format!("reported-{process}")),
-                dispatch,
-            )?;
-        }
-    }
-    Ok(())
-}
-
 /// Deletes obsolete startup folders (LIFE-49). Keeps the folders for the attempt that started this
-/// process, the current attempt, unreported failures and attempts that began within the last 10
-/// minutes. Invalid timestamps, including ones in the future after a reboot, do not count as
-/// recent. Continues after a deletion fails and returns the first error.
+/// process, the current attempt and attempts that began within the last 10 minutes. Invalid
+/// timestamps, including ones in the future after a reboot, do not count as recent. Continues after
+/// a deletion fails and returns the first error.
 pub fn delete_old_attempts(framework: &Path) -> io::Result<()> {
     delete_old_attempts_at(framework, now())
 }
@@ -1209,12 +1016,12 @@ fn delete_old_attempts_at(framework: &Path, at: u64) -> io::Result<()> {
         let _ordering = startup_order(&root)?;
         let attempts = fs::read_dir(&root)?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| valid_generation(name))
+            // Version 0.1.1 and earlier kept failures in `pending` for the next command to report.
+            .filter(|name| valid_generation(name) || name == "pending")
             .collect::<Vec<_>>();
-        let needed = pending_failures(&root)?
+        let needed = read(&root.join("current"))
+            .map(|current| current.trim().to_owned())
             .into_iter()
-            .map(|(_, _, failure)| failure.generation)
-            .chain(read(&root.join("current")).map(|current| current.trim().to_owned()))
             .chain(std::env::var(GENERATION_ENV))
             .collect::<HashSet<_>>();
         (attempts, needed)
@@ -1304,12 +1111,10 @@ mod tests {
         let home = Home::new();
         let order = startup_order(&home.0).unwrap();
         let inherited = order.0.try_clone().unwrap();
-        assert!(matches!(
-            try_startup_order(&home.0),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock
-        ));
+        let free = || order_file(&home.0).unwrap().try_lock().is_ok();
+        assert!(!free());
         drop(order);
-        assert!(try_startup_order(&home.0).is_ok());
+        assert!(free());
         drop(inherited);
     }
 
@@ -1325,16 +1130,12 @@ mod tests {
             ..from_an_earlier_boot.origin.clone()
         };
         save(&from_an_earlier_boot.directory.join("origin"), &origin).unwrap();
-        let unreported = begin();
-        unreported
-            .enqueue_failure(&Failure {
-                generation: unreported.generation.clone(),
-                process: own_identity().unwrap(),
-                stage: "opening the store".into(),
-                reason: "file is not a database".into(),
-                log: framework.join("logs/daemon.log"),
-            })
+        let failed = begin();
+        failed
+            .launch_failed(framework, "starting the keeper", "failed creation")
             .unwrap();
+        let queue = directory(framework).join("pending");
+        fs::create_dir(&queue).unwrap();
         let current = begin();
         // The clock counts from the system's start, which can be less than 10 minutes ago. The
         // cleanups therefore run at later times instead of the attempts beginning earlier.
@@ -1347,146 +1148,67 @@ mod tests {
         };
 
         delete_after(FOLLOWED_FOR / 2).unwrap();
-        assert_kept(&[&old, &unreported, &current]);
-        assert!(!from_an_earlier_boot.directory.exists());
+        assert_kept(&[&old, &failed, &current]);
+        assert!(!from_an_earlier_boot.directory.exists() && !queue.exists());
 
         delete_after(FOLLOWED_FOR + Duration::from_secs(1)).unwrap();
-        assert_kept(&[&unreported, &current]);
-        assert!(!old.directory.exists());
+        assert_kept(&[&current]);
+        assert!(!old.directory.exists() && !failed.directory.exists());
         assert_eq!(
             Attempt::current(framework).unwrap().generation,
             current.generation
         );
-        assert_eq!(pending_failures(&directory(framework)).unwrap().len(), 1);
     }
 
     #[test]
-    fn two_accepted_failures_are_dispatched_in_order() {
+    fn a_failure_answers_the_callers_that_count_it_and_the_others_start_again() {
         let home = Home::new();
         let attempt = Attempt::begin(&home.0).unwrap();
-        let make = |pid| ProcessIdentity {
-            pid,
-            birth: format!("candidate-{pid}"),
-        };
-        let first = make(10_000_001);
-        let second = make(10_000_002);
-        attempt.remember_detach(&first).unwrap();
+        assert_eq!(attempt.failure(), None);
         attempt
-            .fail_daemon(&first, home.0.join("daemon.log"), "first startup")
-            .unwrap();
-        attempt.remember_detach(&second).unwrap();
-        attempt
-            .fail_daemon(&second, home.0.join("daemon.log"), "second startup")
-            .unwrap();
-        assert_eq!(peek_failure(&home.0).unwrap().unwrap().process, first);
-        let a = take_failure(&home.0, None).unwrap().unwrap();
-        let b = take_failure(&home.0, None).unwrap().unwrap();
-        assert_eq!(
-            (a.failure.process.clone(), b.failure.process.clone()),
-            (first, second)
-        );
-        acknowledge(&home.0, &a).unwrap();
-        assert!(take_failure(&home.0, None).unwrap().is_none());
-        assert_eq!(
-            attempt.candidate_failure(&b.failure.process),
-            Some(b.failure)
-        );
-    }
-
-    #[test]
-    fn an_accepted_candidate_precedes_an_earlier_generic_failure() {
-        let home = Home::new();
-        let first = Attempt::begin(&home.0).unwrap();
-        first
             .launch_failed(&home.0, "starting the keeper", "failed creation")
             .unwrap();
-        let second = Attempt::begin(&home.0).unwrap();
-        let accepted = ProcessIdentity {
-            pid: 10_000_001,
-            birth: "accepted".into(),
+        let failure = attempt.failure().unwrap();
+        assert_eq!(failure.reason, "failed creation");
+        let claim = |failed_since| Attempt::reserve(&home.0, failed_since).unwrap();
+        assert!(matches!(claim(failure.at), Claim::Failed(answer) if answer == failure));
+        let Claim::Start(next) = claim(failure.at + 1) else {
+            panic!("an earlier failure stopped the next start")
         };
-        second.remember_detach(&accepted).unwrap();
-        second
-            .fail_daemon(&accepted, home.0.join("daemon.log"), "after detach")
-            .unwrap();
-        let first_dispatched = take_failure(&home.0, None).unwrap().unwrap();
-        let second_dispatched = take_failure(&home.0, None).unwrap().unwrap();
-        assert_eq!(first_dispatched.failure.process, accepted);
-        assert_eq!(first_dispatched.failure.reason, "after detach");
-        assert_eq!(second_dispatched.failure.reason, "failed creation");
+        assert_ne!(next.attempt.generation(), attempt.generation());
     }
 
     #[test]
-    fn a_paused_follower_retains_its_result_after_the_global_dispatch_moves_on() {
-        let home = Home::new();
-        let attempt = Attempt::begin(&home.0).unwrap();
-        let first = ProcessIdentity {
-            pid: 10_000_001,
-            birth: "old".into(),
-        };
-        let later = ProcessIdentity {
-            pid: 10_000_002,
-            birth: "later".into(),
-        };
-        attempt.remember_detach(&first).unwrap();
-        attempt
-            .fail_daemon(&first, home.0.join("daemon.log"), "original failure")
-            .unwrap();
-        assert_eq!(
-            take_failure(&home.0, None)
-                .unwrap()
-                .unwrap()
-                .failure
-                .process,
-            first
-        );
-        attempt.remember_detach(&later).unwrap();
-        attempt
-            .fail_daemon(&later, home.0.join("daemon.log"), "later failure")
-            .unwrap();
-        let Some(StartupFailure::Followed(failure)) =
-            next_failure(&home.0, Some((&attempt, &first)), None).unwrap()
-        else {
-            panic!("the follower did not receive its own result")
-        };
-        assert_eq!(failure.reason, "original failure");
-        assert_eq!(
-            take_failure(&home.0, None)
-                .unwrap()
-                .unwrap()
-                .failure
-                .process,
-            later
-        );
-    }
-
-    #[test]
-    fn failure_observation_returns_while_startup_order_is_held() {
+    fn a_failure_without_a_time_does_not_stop_the_next_start() {
         let home = Home::new();
         let attempt = Attempt::begin(&home.0).unwrap();
         attempt
             .launch_failed(&home.0, "starting the keeper", "failed creation")
             .unwrap();
-        let order = startup_order(&directory(&home.0)).unwrap();
-        let (send, receive) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let peek = peek_failure(&home.0).unwrap_err().kind();
-                let take = take_failure(&home.0, None).unwrap_err().kind();
-                let _ = send.send((peek, take));
-            });
-            let result = receive.recv_timeout(Duration::from_secs(2));
-            drop(order);
-            assert_eq!(
-                result.unwrap(),
-                (io::ErrorKind::WouldBlock, io::ErrorKind::WouldBlock)
-            );
-        });
-        assert!(take_failure(&home.0, None).unwrap().is_some());
+        let path = attempt.directory.join("launch-failed");
+        let mut record: serde_json::Value = load(&path).unwrap();
+        // As version 0.1.1 wrote it, and as a time from before the system last started reads.
+        for at in [None, Some(u64::MAX)] {
+            match at {
+                None => drop(record.as_object_mut().unwrap().remove("at")),
+                Some(at) => record["at"] = at.into(),
+            }
+            save(&path, &record).unwrap();
+            replace(
+                &directory(&home.0).join("current"),
+                attempt.generation().as_bytes(),
+            )
+            .unwrap();
+            assert!(attempt.failure().is_some());
+            assert!(matches!(
+                Attempt::reserve(&home.0, attempt.origin.started).unwrap(),
+                Claim::Start(_)
+            ));
+        }
     }
 
     #[test]
-    fn reserve_seals_a_proven_creation_that_never_took_the_daemon_lock() {
+    fn a_daemon_that_ended_without_a_word_fails_the_attempt_of_its_followers() {
         let home = Home::new();
         let attempt = Attempt::begin(&home.0).unwrap();
         let daemon = ProcessIdentity {
@@ -1494,12 +1216,16 @@ mod tests {
             birth: "created".into(),
         };
         attempt.daemon_created(&daemon).unwrap();
-        assert!(Attempt::reserve(&home.0).unwrap().is_none());
+        let Claim::Failed(failure) = Attempt::reserve(&home.0, attempt.origin.started).unwrap()
+        else {
+            panic!("a follower of the attempt did not get its failure")
+        };
+        assert_eq!(failure.process, daemon);
+        assert_eq!(attempt.failure(), Some(failure));
         assert!(!attempt.in_progress());
-        let outcome = take_failure(&home.0, None).unwrap().unwrap().failure;
-        assert_eq!(outcome.process, daemon);
-        assert_eq!(attempt.candidate_failure(&daemon), Some(outcome));
-        let next = Attempt::reserve(&home.0).unwrap().unwrap();
+        let Claim::Start(next) = Attempt::reserve(&home.0, now()).unwrap() else {
+            panic!("a later caller did not start again")
+        };
         assert_ne!(next.attempt.generation(), attempt.generation());
     }
 

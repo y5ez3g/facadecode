@@ -16,7 +16,7 @@ use facade_base::api_v1::{
     read_server_message,
 };
 use facade_base::process::{Presence, presence};
-use facade_base::service::{self, Candidate, Report, Service};
+use facade_base::service::{self, Candidate, KeeperStart, Report, Service};
 use facade_base::sockets::{ClientSocket, allow_timeout_on_hangup};
 use facade_base::test_points;
 use facade_base::{install, startup};
@@ -32,6 +32,8 @@ const RUNNING_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 /// The observation cadence while a cold attempt may still be installing or recovering.
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How long after a failed start the installed relay gets that failure instead of another start.
+const COOL_DOWN: Duration = Duration::from_secs(10);
 
 /// Why one attempt to reach the daemon failed.
 #[derive(Debug)]
@@ -447,13 +449,15 @@ fn takeover_versions(supported: &[ApiVersion]) -> ApiVersions {
 /// The keeper one attempt started, if any, and its startup report.
 #[derive(Default)]
 struct StartedKeeper {
-    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<service::KeeperStart>>>,
+    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<KeeperStart>>>,
     candidate: Option<Candidate>,
     retry: Option<Instant>,
 }
 
 impl StartedKeeper {
-    fn start(&mut self) -> anyhow::Result<()> {
+    /// Asks for a start, unless this command already did. A failure of the last start at or after
+    /// `failed_since` is the answer to it.
+    fn start(&mut self, failed_since: u64) -> anyhow::Result<()> {
         if self.worker.is_some()
             || self.candidate.is_some()
             || self.retry.is_some_and(|when| Instant::now() < when)
@@ -466,10 +470,9 @@ impl StartedKeeper {
         std::thread::Builder::new()
             .name("start-keeper".into())
             .spawn(move || {
-                if let Err(std::sync::mpsc::SendError(Ok(service::KeeperStart {
-                    candidate: Some(candidate),
-                    ..
-                }))) = project.send(service::start_keeper())
+                if let Err(std::sync::mpsc::SendError(Ok(KeeperStart::Started {
+                    candidate, ..
+                }))) = project.send(service::start_keeper(failed_since))
                 {
                     candidate.into_process().reap_in_background();
                 }
@@ -479,11 +482,21 @@ impl StartedKeeper {
         Ok(())
     }
 
-    fn take(&mut self, launch: service::KeeperStart) {
-        if let Some(why) = launch.desktop_failure {
-            let _ = DESKTOP_FAILURE.set(why);
+    fn take(&mut self, launch: KeeperStart) -> Result<(), ConnectFailure> {
+        match launch {
+            KeeperStart::Started {
+                candidate,
+                desktop_failure,
+            } => {
+                if let Some(why) = desktop_failure {
+                    let _ = DESKTOP_FAILURE.set(why);
+                }
+                self.candidate = Some(candidate);
+                Ok(())
+            }
+            KeeperStart::Underway => Ok(()),
+            KeeperStart::Failed(failure) => Err(startup_error(failure)),
         }
-        self.candidate = launch.candidate;
     }
 
     /// Waits until `until` for a launch still under way. A daemon can answer before the launch
@@ -493,7 +506,7 @@ impl StartedKeeper {
             && let Ok(Ok(launch)) =
                 worker.recv_timeout(until.saturating_duration_since(Instant::now()))
         {
-            self.take(launch);
+            let _ = self.take(launch);
         }
     }
 
@@ -502,7 +515,7 @@ impl StartedKeeper {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    self.take(result.map_err(permanent)?);
+                    self.take(result.map_err(permanent)?)?;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -587,24 +600,42 @@ pub(super) fn machine_socket(wake: bool) -> anyhow::Result<Option<ClientSocket>>
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WaitMode {
     Active,
-    Locked,
+    Locked(AfterFailure),
     Existing,
     Passive,
     Replacement,
 }
 
+/// What `facade daemon --detach` does when the last start has just failed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterFailure {
+    StartAgain,
+    /// Reports that failure for [`COOL_DOWN`]. The installed relay asks for a start each time the
+    /// daemon lock changes hands, which a failed start does too, so it would start without end.
+    CoolDown,
+}
+
 impl WaitMode {
     fn starts(self) -> bool {
-        matches!(self, Self::Active | Self::Locked | Self::Replacement)
+        matches!(self, Self::Active | Self::Locked(_) | Self::Replacement)
     }
 
     fn observes(self) -> bool {
-        matches!(self, Self::Active | Self::Locked | Self::Existing)
+        matches!(self, Self::Active | Self::Locked(_) | Self::Existing)
+    }
+
+    /// The time from which a failed start answers this caller, which has waited since `waiting`.
+    fn failed_since(self, waiting: u64) -> u64 {
+        match self {
+            Self::Locked(AfterFailure::CoolDown) => {
+                waiting.saturating_sub(COOL_DOWN.as_nanos() as u64)
+            }
+            _ => waiting,
+        }
     }
 }
 
 fn startup_error(failure: startup::Failure) -> ConnectFailure {
-    test_points::gate_for_test("startup-before-failure-report");
     let why = format!("{}: {}", failure.stage, failure.reason);
     permanent(Unstarted {
         hidden: errors::see_log(&why, &failure.log),
@@ -624,21 +655,10 @@ fn startup_timeout(logs: &Path, why: String) -> ConnectFailure {
     )
 }
 
-static DISPATCHED_FAILURE: OnceLock<startup::DispatchedFailure> = OnceLock::new();
-
 /// Why the desktop did not start the services that this command then started in its own login
 /// (NET-56). Only the commands a person reads print it: what `machine serve` and SSH
 /// administration write to stderr goes to the machine that dialed.
 static DESKTOP_FAILURE: OnceLock<String> = OnceLock::new();
-
-/// Records a completed diagnostic after the command has written it to stderr.
-pub(super) fn acknowledge_startup_failure() {
-    if let Some(dispatch) = DISPATCHED_FAILURE.get()
-        && let Ok(home) = facade_base::paths::framework_folder()
-    {
-        let _ = startup::acknowledge(&home, dispatch);
-    }
-}
 
 fn should_probe_daemon(may_serve: bool, deadline: Instant, now: Instant) -> bool {
     let left = deadline.saturating_duration_since(now);
@@ -698,26 +718,6 @@ fn reach_daemon<T>(
         if mode.observes() && caller_expired() {
             return Err(startup_timeout(&logs, caller_timeout.to_owned()));
         }
-        let mut handoff_busy = false;
-        if mode != WaitMode::Locked && (mode.observes() || mode == WaitMode::Replacement) {
-            match startup::next_failure(
-                &home,
-                following.as_ref().zip(followed_daemon.as_ref()),
-                overall_deadline,
-            ) {
-                Ok(Some(startup::StartupFailure::Followed(failure))) => {
-                    return Err(startup_error(failure));
-                }
-                Ok(Some(startup::StartupFailure::Dispatched(dispatch))) => {
-                    let failure = dispatch.failure.clone();
-                    let _ = DISPATCHED_FAILURE.set(dispatch);
-                    return Err(startup_error(failure));
-                }
-                Ok(None) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => handoff_busy = true,
-                Err(error) => return Err(permanent(error)),
-            }
-        }
         let mut stage = "starting the keeper".to_owned();
         let mut launched = false;
         let mut budget = fallback;
@@ -745,7 +745,7 @@ fn reach_daemon<T>(
                 holders = Some((daemon, holding_keeper));
             }
             if let Some(attempt) = &following {
-                if !handoff_busy && followed_daemon.is_none() {
+                if followed_daemon.is_none() {
                     let daemon = match &holders {
                         Some((daemon, _)) => daemon.clone(),
                         None => service::live_holder(&home, Service::Daemon).map_err(permanent)?,
@@ -761,12 +761,15 @@ fn reach_daemon<T>(
         }
 
         let followed_failure = || {
-            following
+            let attempt = following.as_ref()?;
+            followed_daemon
                 .as_ref()
-                .zip(followed_daemon.as_ref())
-                .and_then(|(attempt, daemon)| attempt.candidate_failure(daemon))
+                .and_then(|daemon| attempt.candidate_failure(daemon))
+                .or_else(|| attempt.failure())
         };
-        if mode != WaitMode::Locked
+        // A lock-only caller is served by any living daemon, whatever happened to the followed one.
+        let lock_only = matches!(mode, WaitMode::Locked(_));
+        if !lock_only
             && !caller_expired()
             && let Some(failure) = followed_failure()
         {
@@ -774,24 +777,12 @@ fn reach_daemon<T>(
         }
         test_points::gate_for_test("startup-before-daemon-probe");
         let may_serve = holders.as_ref().is_none_or(|(daemon, _)| daemon.is_some());
-        if !handoff_busy && should_probe_daemon(may_serve, deadline, Instant::now()) {
-            let connected = match open(&socket, deadline) {
-                Ok(connected) => connected,
-                Err(error)
-                    if mode == WaitMode::Locked
-                        && error.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                            error.kind() == std::io::ErrorKind::WouldBlock
-                        }) =>
-                {
-                    handoff_busy = true;
-                    None
-                }
-                Err(error) => return Err(permanent(error)),
-            };
+        if should_probe_daemon(may_serve, deadline, Instant::now()) {
+            let connected = open(&socket, deadline).map_err(permanent)?;
             if cancelled() {
                 return Err(ConnectFailure::Cancelled);
             }
-            if mode != WaitMode::Locked
+            if !lock_only
                 && !caller_expired()
                 && let Some(failure) = followed_failure()
             {
@@ -805,21 +796,17 @@ fn reach_daemon<T>(
             }
         }
         test_points::gate_for_test("startup-after-daemon-probe");
-        if mode == WaitMode::Locked && !handoff_busy {
-            match startup::peek_failure(&home) {
-                Ok(Some(failure)) => return Err(startup_error(failure)),
-                Ok(None) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => handoff_busy = true,
-                Err(error) => return Err(permanent(error)),
-            }
-            if let Some(failure) = followed_failure() {
-                return Err(startup_error(failure));
-            }
+        if lock_only && let Some(failure) = followed_failure() {
+            return Err(startup_error(failure));
         }
         if mode.observes() && caller_expired() {
             return Err(startup_timeout(&logs, caller_timeout.to_owned()));
         }
         keeper.check(&logs)?;
+        if following.is_none() && keeper.candidate.is_some() {
+            // The attempt that this command started can end between two observations.
+            following = startup::Attempt::current(&home);
+        }
         let (daemon, holding_keeper) = match holders {
             Some(holders) => holders,
             None => {
@@ -839,7 +826,9 @@ fn reach_daemon<T>(
         let now = Instant::now();
         if now >= deadline {
             // The followed generation can advance between any two startup observations.
-            if let Some(attempt) = &following {
+            if mode.observes()
+                && let Some(attempt) = &following
+            {
                 (budget, stage) = attempt.status();
                 deadline = within_call(budget.deadline());
                 if Instant::now() < deadline {
@@ -870,17 +859,20 @@ fn reach_daemon<T>(
         if wait_for_startup && startup_wait.is_none() {
             startup_wait = Some(startup::StartupWait::open(&home));
         }
-        if mode.starts()
-            && !handoff_busy
-            && !launched
-            && daemon.is_none()
-            && holding_keeper.is_none()
-        {
-            keeper.start().map_err(permanent)?;
+        if !launched && daemon.is_none() && holding_keeper.is_none() {
+            if mode.starts() {
+                keeper
+                    .start(mode.failed_since(budget.started))
+                    .map_err(permanent)?;
+            } else if mode == WaitMode::Existing
+                && let Some(failure) =
+                    startup::Attempt::current(&home).and_then(|attempt| attempt.failure())
+            {
+                return Err(startup_error(failure));
+            }
         }
         let (next, interval) = next_observation(mode.observes(), deadline, Instant::now());
         if let Some(wait) = &mut startup_wait
-            && !handoff_busy
             && interval == STARTUP_POLL_INTERVAL
         {
             wait.wait(next.min(notice_at), interval);
@@ -894,16 +886,17 @@ fn reach_daemon<T>(
 pub(super) fn detach(installed_relay: bool) -> anyhow::Result<i32> {
     install::check_this_build()?;
     let home = facade_base::paths::framework_folder()?;
+    let after_failure = if installed_relay {
+        AfterFailure::CoolDown
+    } else {
+        AfterFailure::StartAgain
+    };
     let accepted = reach_daemon(
-        WaitMode::Locked,
+        WaitMode::Locked(after_failure),
         &|| false,
         DAEMON_CONNECT_TIMEOUT,
         None,
-        |_, _| {
-            let accepted = startup::accept_detach(&home);
-            test_points::gate_for_test("startup-after-detach-probe");
-            Ok(accepted?)
-        },
+        |_, _| Ok(startup::accept_detach(&home)?),
     )
     .map_err(|failure| report_editor_startup(failure.into()))?;
     if let Some(ticket) = accepted.ticket

@@ -128,7 +128,6 @@ fn main() {
             errors::report(&error)
         }
     });
-    daemon_client::acknowledge_startup_failure();
     facade_base::perf::finish();
     std::process::exit(code)
 }
