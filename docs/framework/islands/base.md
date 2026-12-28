@@ -223,7 +223,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Unix `send_line` and `DescriptorLines` associate a descriptor with its frame.
   On Windows the authenticated link carries the resource in the `terminal` member.
   `take_terminal` extracts one owned resource and passes the stripped bytes to the protocol
-  decoder. `InvalidTerminalEnvelope::request_id()` exposes a proved request ID if available.
+  decoder. If `terminal` is malformed, `take_terminal` closes any handles it acquired and returns an error.
   `add_terminal` prepares target-process copies. Its guard transfers ownership after delivery of
   the full line and reclaims the copies when dropped before commit.
 - `sockets::{DaemonListener, ServerSocket, ServerReader, ServerWriter, ServerPeer, pair}`: the

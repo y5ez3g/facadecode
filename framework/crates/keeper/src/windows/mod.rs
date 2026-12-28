@@ -20,7 +20,6 @@ use facade_base::api_v1::keeper::{AgentChange, methods, project_error};
 use facade_base::api_v1::{ErrorBody, Notification, Response};
 use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
 use facade_base::process::ProcessExit;
-use facade_base::terminal_lines::InvalidTerminalEnvelope;
 use serde::Serialize;
 
 use self::cli::Cli;
@@ -168,19 +167,6 @@ impl Keeper {
         for inbound in link.drain() {
             match inbound {
                 Inbound::Line(text, terminal) => self.serve_line(&text, terminal),
-                Inbound::InvalidTerminal(error) => {
-                    let id = error
-                        .get_ref()
-                        .and_then(|cause| cause.downcast_ref::<InvalidTerminalEnvelope>())
-                        .and_then(InvalidTerminalEnvelope::request_id);
-                    if let Some(id) = id {
-                        self.post(&Response::failed(
-                            Some(id),
-                            ErrorBody::invalid_argument(error.to_string()),
-                        ));
-                    }
-                    self.link = None;
-                }
                 Inbound::Overlong => {
                     self.post(&Response::failed(None, ErrorBody::line_too_long()));
                     self.link = None;

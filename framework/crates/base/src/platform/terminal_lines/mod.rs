@@ -28,9 +28,7 @@ use windows as imp;
 #[cfg(unix)]
 pub use descriptors::{DescriptorLines, send_line};
 #[cfg(windows)]
-pub use windows::{
-    InvalidTerminalEnvelope, PeerProcess, PreparedTerminal, add_terminal, take_terminal,
-};
+pub use windows::{PeerProcess, PreparedTerminal, add_terminal, take_terminal};
 
 /// Writes lines, each with the terminal it carries, to the process `receiver` at the other end.
 pub struct LineSender(imp::Sender);

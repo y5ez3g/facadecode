@@ -251,6 +251,17 @@ impl KeeperTestClient {
         id
     }
 
+    /// Sends `message` as one line, just as it is.
+    pub fn send_line(&mut self, message: &Value) {
+        let line = format!("{message}\n");
+        self.writer.send(line.as_bytes(), None).unwrap();
+    }
+
+    /// Whether the keeper closes the connection before it sends another line.
+    pub fn is_closed(&mut self) -> bool {
+        matches!(self.reader.next_line(), Ok(None))
+    }
+
     pub fn receive(&mut self) -> (Value, Option<PtyMaster>) {
         let (line, terminal) = self
             .reader

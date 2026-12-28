@@ -104,11 +104,9 @@ pub(super) struct Link {
 pub(super) enum Inbound {
     /// A message line with its terminal, if any, owned separately.
     Line(Vec<u8>, Option<PtyMaster>),
-    /// A malformed terminal member, with any acquired copies already closed.
-    InvalidTerminal(io::Error),
     /// The daemon sent a line over the protocol's size limit.
     Overlong,
-    /// End of stream, or a read error.
+    /// End of stream, a read error, or a line whose terminal member is malformed.
     Closed,
 }
 
@@ -186,15 +184,11 @@ impl Link {
         let mut taken = 0;
         while let Some(newline) = self.inbox[taken..].iter().position(|&byte| byte == b'\n') {
             let frame = terminal_lines::take_terminal(&self.inbox[taken..taken + newline]);
-            let inbound = if newline >= MAX_LINE_BYTES {
-                Inbound::Overlong
-            } else {
-                match frame {
-                    Ok((line, terminal)) => Inbound::Line(line.into_owned(), terminal),
-                    Err(error) => Inbound::InvalidTerminal(error),
-                }
-            };
-            got.push(inbound);
+            match frame {
+                _ if newline >= MAX_LINE_BYTES => got.push(Inbound::Overlong),
+                Ok((line, terminal)) => got.push(Inbound::Line(line.into_owned(), terminal)),
+                Err(error) => closed(&mut got, error),
+            }
             taken += newline + 1;
         }
         self.inbox.drain(..taken);

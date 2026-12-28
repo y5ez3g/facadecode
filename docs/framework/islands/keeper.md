@@ -75,7 +75,7 @@ It never does these:
     - `system::raise_open_files`, `paths`, `service::start_daemon`;
   - `log` (writes a line and prunes the service's own log), `time`.
 - **On Windows:** `sockets::server_pipe`, `service::authenticate_client`,
-  `terminal_lines::{PeerProcess, add_terminal, take_terminal, PreparedTerminal, InvalidTerminalEnvelope}`,
+  `terminal_lines::{PeerProcess, add_terminal, take_terminal, PreparedTerminal}`,
   `terminal::PtyMaster`,
   `process::WaitPacket`, `programs::quoted_command`, `install::conpty_folder`,
   `service::clean_end_left_newer_build`.
@@ -227,8 +227,8 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
   read. The link keeps one overlapped read under way and cancels and waits for it when it closes.
   `take_terminal` strips the top-level member as each complete line is assembled. Each assembled
   line owns its copies until it is handled or dropped. If the read completes as the link closes,
-  the keeper closes the duplicate handles from its complete frames. A malformed member closes
-  the link after an `invalid_argument` response if the request ID can be verified.
+  the keeper closes the duplicate handles from its complete frames. If `terminal` is malformed, the keeper
+  closes the handles listed in that member, logs a warning and closes the link without replying.
 - **Writes with a terminal** use `add_terminal` in `link.rs` to prepare duplicates in the daemon process.
   After `SEND_TIMEOUT` the link cancels an outstanding write and checks its final completion. The
   receiver owns the duplicates once the complete line, including the newline, has been written.

@@ -320,6 +320,21 @@ fn keeper_v1_native_fixture() {
     assert_eq!(changed["params"]["agent_id"], "a1", "{changed}");
     assert!(resource.is_none());
     assert!(wait_until(LOADED_TIMEOUT, || !alive(&agent)));
+    // The keeper gives no answer to a line whose terminal it cannot read. It closes the connection
+    // and takes the next one.
+    #[cfg(windows)]
+    {
+        stage("sending a malformed terminal");
+        wire.send_line(&json!({
+            "jsonrpc": "2.0", "id": 100, "method": "call",
+            "params": { "op": "daemon.ping", "args": {} }, "terminal": {},
+        }));
+        assert!(wire.is_closed(), "{}", home.keeper_log());
+        let mut wire = KeeperTestClient::open(&home);
+        let (hello, resource) = wire.request("hello", json!({ "api_versions": [1] }), None);
+        assert_eq!(hello["result"]["agents"], json!([]), "{hello}");
+        assert!(resource.is_none());
+    }
     println!("proved daemon {daemon:?}, keeper {before:?} -> {after:?}, adopted CLI {agent:?}");
     keeper.kill().unwrap();
     keeper.wait().unwrap();

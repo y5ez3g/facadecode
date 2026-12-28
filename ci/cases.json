@@ -2566,7 +2566,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/watches.rs:162",
-        "framework/tests/tests/keeper.rs:462",
+        "framework/tests/tests/keeper.rs:477",
         "framework/tests/tests/watches.rs"
       ],
       "test": {
@@ -2649,7 +2649,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:462"
+        "framework/tests/tests/keeper.rs:477"
       ]
     },
     {
@@ -2659,7 +2659,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:462"
+        "framework/tests/tests/keeper.rs:477"
       ]
     },
     {
@@ -2692,7 +2692,7 @@
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
         "framework/tests/tests/keeper.rs:108",
-        "framework/tests/tests/keeper.rs:462"
+        "framework/tests/tests/keeper.rs:477"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2706,7 +2706,7 @@
       "stage": "native",
       "existing_tests": [
         "framework/tests/tests/keeper.rs:41",
-        "framework/tests/tests/keeper.rs:820",
+        "framework/tests/tests/keeper.rs:835",
         "framework/tests/tests/recovery.rs:142"
       ]
     },
@@ -3382,7 +3382,7 @@
       "assertion": "Exercise the supported failure and recovery path for Keeper and verify terminal ownership and process cleanup.",
       "stage": "native",
       "existing_tests": [
-        "framework/tests/tests/keeper.rs:462",
+        "framework/tests/tests/keeper.rs:477",
         "framework/tests/tests/keeper.rs"
       ],
       "test": {
