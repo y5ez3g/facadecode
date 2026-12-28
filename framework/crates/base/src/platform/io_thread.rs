@@ -110,7 +110,7 @@ impl Completion {
         self.notify.notify_waiters();
     }
 
-    pub(super) fn is_done(&self) -> bool {
+    fn is_done(&self) -> bool {
         lock(&self.result).is_some()
     }
 

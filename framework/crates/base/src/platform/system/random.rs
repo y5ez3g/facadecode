@@ -55,7 +55,11 @@ pub fn random_uuid() -> String {
 }
 
 #[cfg(test)]
-#[test]
-fn two_random_numbers_differ() {
-    assert_ne!(random_u64(), random_u64());
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_random_numbers_differ() {
+        assert_ne!(random_u64(), random_u64());
+    }
 }

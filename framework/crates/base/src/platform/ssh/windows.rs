@@ -1,3 +1,6 @@
+//! Locates the account's SSH files on Windows and checks and sets their permissions. Runs key edits
+//! with administrator permission when needed (SEC-47).
+
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;

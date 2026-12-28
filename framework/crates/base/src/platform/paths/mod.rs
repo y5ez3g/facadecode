@@ -1,6 +1,8 @@
 //! Paths for the Facade home, its folders and the daemon and keeper sockets. On Unix, the sockets
 //! are files in the user's socket folder. On Windows, they are named pipes.
 
+mod installation;
+
 use std::ffi::OsString;
 use std::fmt::Write;
 #[cfg(unix)]
@@ -9,9 +11,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-mod installation;
-
-pub(crate) use installation::{home as installation_home, installed_bin};
+pub(super) use installation::{home as installation_home, installed_bin};
 
 /// The Facade home. `FACADE_HOME` names it as an absolute path. The installed Shell supplies
 /// its own home there when unset. Otherwise the default is `.facade` in `HOME` or `USERPROFILE`.
@@ -20,7 +20,7 @@ pub fn facade_home() -> anyhow::Result<PathBuf> {
     home_from(|name| std::env::var_os(name))
 }
 
-pub(crate) fn home_from(
+pub(super) fn home_from(
     mut variable: impl FnMut(&str) -> Option<OsString>,
 ) -> anyhow::Result<PathBuf> {
     match variable("FACADE_HOME").map(PathBuf::from) {
@@ -82,7 +82,7 @@ pub fn daemon_socket_for(home: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// The endpoint used by the daemon from before the Core-to-Framework rename.
-pub(crate) fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
+pub(super) fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
     let key = home_key(home);
     #[cfg(unix)]
     return PathBuf::from(format!("/tmp/facade-core-{}/daemon-{key}.sock", uid()));
@@ -118,7 +118,7 @@ fn uid() -> u32 {
 /// The folder is what keeps other users' processes from the daemon's socket: the daemon checks no
 /// peer's user itself (DAPI-3, SEC-14).
 #[cfg(unix)]
-pub(crate) fn socket_dir() -> anyhow::Result<PathBuf> {
+pub(super) fn socket_dir() -> anyhow::Result<PathBuf> {
     user_socket_dir(Path::new("/tmp"), uid())
 }
 

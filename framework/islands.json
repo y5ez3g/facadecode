@@ -492,7 +492,113 @@
 							"promises": "On macOS and Linux, only the current user can access the private files and folders these functions create. On Windows, each inherits the access control list of its parent folder.",
 							"on_error": "`paths::facade_home` returns an error if `FACADE_HOME` is a relative path or if it needs the user's home folder and cannot locate it. File operations return I/O errors."
 						}
-					]
+					],
+					"islands": {
+						"start": {
+							"does": "Starts the keeper and the daemon using the installed programs. On Windows, it can start these services in the user's desktop session.",
+							"uses": [
+								"base/model", "base/platform/install", "base/platform/service",
+								"base/platform/ssh"
+							]
+						},
+						"ssh": {
+							"does": "Builds commands to connect to another machine over SSH and install Facade Framework there. Manages the keys for these connections.",
+							"uses": ["base/platform/install"],
+							"gives": [
+								{
+									"to": ["base/platform/start"],
+									"for": "Encode the path to the Facade home so it can appear on a command line without quotes.",
+									"names": ["platform::ssh::home_hex"],
+									"promises": "`decode_home_hex` recovers the original path from the output of `home_hex`.",
+									"on_error": "`home_hex` returns `SshArgumentError::Home` if the path is empty or contains a NUL character."
+								}
+							]
+						},
+						"install": {
+							"does": "Installs each build of Facade Framework in its own folder and selects the build the launchers run. Builds commands to run the published installer.",
+							"uses": ["base/model", "base/platform/service"],
+							"gives": [
+								{
+									"to": ["base/platform/start"],
+									"for": "Select this build if it is newer and locate the programs that start the keeper and the daemon.",
+									"names": ["platform::install::Bin"],
+									"promises": "`Bin` represents the `framework/bin/` folder in a Facade home and is private to `platform`. The selected build's programs stay in their folder until the launchers switch to another build.",
+									"on_error": "`Bin` methods return an error if they cannot install or open a program. `current` returns `None` if no build is selected."
+								},
+								{
+									"to": ["base/platform/ssh"],
+									"for": "Build the commands that install Facade Framework on another machine.",
+									"names": ["platform::install::installer"],
+									"promises": "The commands use the same published installer as a local upgrade.",
+									"on_error": "Building the commands cannot fail."
+								}
+							]
+						},
+						"service": {
+							"does": "Manages the keeper and daemon locks for each Facade home, starts the service processes and records each startup attempt.",
+							"uses": ["base/model"],
+							"gives": [
+								{
+									"to": ["base/platform/install", "base/platform/start"],
+									"for": "Identify running services, reserve locks and start service processes.",
+									"names": ["platform::service"],
+									"promises": "Each service holds its lock until it exits, so a Facade home has at most one keeper and one daemon.",
+									"on_error": "The functions return an error if they cannot read a lock or start a service."
+								}
+							]
+						},
+						"terminal_lines": {
+							"does": "Sends and receives keeper protocol lines that can carry a terminal.",
+							"uses": ["base/model"]
+						},
+						"console": {
+							"does": "Reads keystrokes, mouse events and window size changes from the person's terminal while it displays an agent.",
+							"uses": []
+						},
+						"clipboard": {
+							"does": "Copies text to the clipboard on the person's computer.",
+							"uses": []
+						},
+						"terminal": {
+							"does": "Reads from and writes to an agent's terminal."
+						},
+						"sockets": {
+							"does": "Provides the client and server ends of connections to the keeper and the daemon."
+						},
+						"programs": {
+							"does": "Locates programs, builds commands to run them and formats those commands for display."
+						},
+						"process": {
+							"does": "Identifies processes, reads their details, reports when they end and signals process groups."
+						},
+						"system": {
+							"does": "Identifies the operating system and provides access to the login environment, environment variables, resource limits and random numbers."
+						},
+						"paths": {
+							"does": "Locates the Facade home, its folders and the sockets for the keeper and the daemon."
+						},
+						"files": {
+							"does": "Creates private files and folders, compares paths and saves changes to disk."
+						},
+						"log": {
+							"does": "Writes log entries and removes entries older than 30 days from service logs."
+						},
+						"perf": {
+							"does": "Records performance measurements in builds that enable them."
+						},
+						"task": {
+							"does": "Runs blocking work on the current thread."
+						},
+						"test_points": {
+							"does": "Lets scenario tests pause a debug build, record when it reaches a given point or simulate a failure."
+						},
+						"io_thread": {
+							"does": "Handles terminal reads and writes on Windows and reports when a process exits."
+						},
+						"windows_token": {
+							"does": "Identifies the Windows accounts at both ends of a connection."
+						}
+					}
 				},
 				"model": {
 					"does": "Defines the shared data types for agents, machines, messages, processes and terminals.",

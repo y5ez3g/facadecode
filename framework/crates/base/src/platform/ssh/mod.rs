@@ -1,5 +1,16 @@
 //! Shared arguments for a foreground or saved machine connection.
 
+mod authorization;
+mod files;
+mod keys;
+mod login_probe;
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod os;
+
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
@@ -10,18 +21,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use tokio::process as async_process;
 
-use super::install;
-
-mod authorization;
-mod files;
-mod keys;
-mod login_probe;
-#[cfg(unix)]
-#[path = "ssh/unix.rs"]
-mod os;
-#[cfg(windows)]
-#[path = "ssh/windows.rs"]
-mod os;
+use super::install::installer;
 
 pub use authorization::{
     AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, KEY_EDIT_UNCHANGED,
@@ -94,7 +94,7 @@ impl fmt::Display for SshArgumentError {
 impl std::error::Error for SshArgumentError {}
 
 /// Native Windows OpenSSH does not support ControlMaster.
-pub(crate) const fn ssh_supports_control_master() -> bool {
+const fn ssh_supports_control_master() -> bool {
     cfg!(not(windows))
 }
 
@@ -538,7 +538,7 @@ impl RemoteLoginShell {
     }
 }
 
-pub(crate) const REMOTE_PLATFORM_PROBE: &[u8] = b"echo \"facade-platform-%OS%-$PSHOME\"\n";
+const REMOTE_PLATFORM_PROBE: &[u8] = b"echo \"facade-platform-%OS%-$PSHOME\"\n";
 
 /// Probes the authenticated stream. On Unix, switch from the login shell to a
 /// POSIX reader before sending the multiline bootstrap.
@@ -692,7 +692,7 @@ fn unix_pinned_command(
     version: &str,
     build: &str,
 ) -> String {
-    let [github, website] = install::script_urls(Some((version, build)), "sh");
+    let [github, website] = installer::script_urls(Some((version, build)), "sh");
     sh_command(
         script,
         &[
@@ -708,7 +708,7 @@ fn unix_pinned_command(
 pub const INSTALLER_DOWNLOAD_FAILED: &str = "Could not download Facade Framework installer.";
 
 fn unix_install_script() -> String {
-    let download = install::UNIX_DOWNLOAD;
+    let download = installer::UNIX_DOWNLOAD;
     format!(
         r#"{download}fetch_installer "$2" "$3" || {{
     printf '%s\n' '{INSTALLER_DOWNLOAD_FAILED}' >&2
@@ -719,8 +719,8 @@ sh -c "$script" -- --version "$4" --expected-build "$5" --install-root "$FACADE_
 }
 
 fn windows_install_script(version: &str, build: &str, prefix: &str) -> String {
-    install::powershell_install_with_options(
-        install::InstallerOptions {
+    installer::powershell_install_with_options(
+        installer::InstallerOptions {
             version: Some(version),
             expected_build: Some(build),
             no_path: true,
@@ -1001,7 +1001,7 @@ fn bootstrap_command(
             }
         }
         RemoteSystem::Windows => {
-            let read_decision = include_str!("ssh/windows-bootstrap-input.ps1");
+            let read_decision = include_str!("windows-bootstrap-input.ps1");
             let begin = if login_shell.is_some() {
                 format!("[Console]::WriteLine(); [Console]::WriteLine('{LOGIN_BEGIN}'); ")
             } else {
@@ -1091,7 +1091,7 @@ fn powershell_payload(payload: &str, setup: &str) -> String {
     format!(
         "powershell.exe {} -Command \
          \"{setup}. ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String({payload}))))\"",
-        install::POWERSHELL_OPTIONS.join(" "),
+        installer::POWERSHELL_OPTIONS.join(" "),
     )
 }
 
@@ -1133,7 +1133,7 @@ fn check_home(home: &str) -> Result<(), SshArgumentError> {
 }
 
 #[cfg(windows)]
-pub(crate) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
+pub(super) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
     check_home(home)?;
     Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
 }

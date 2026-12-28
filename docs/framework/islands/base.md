@@ -96,7 +96,7 @@ Windows.
 - The daemon uses up to 64 KiB for one terminal read or write on all three platforms. Base also caps a Windows
   overlapped terminal operation at 64 KiB. A Unix write that would block waits 5 ms because a full PTY can
   still be reported as writable. A Windows read waits 1 ms if the zero-byte readiness operation completes
-  and the pipe has no bytes to read. [Unix terminal](../../../framework/crates/base/src/platform/terminal/unix.rs) · [Windows terminal](../../../framework/crates/base/src/platform/terminal/windows.rs)
+  and the pipe has no bytes to read. [Unix terminal](../../../framework/crates/base/src/platform/terminal/unix.rs) · [Windows terminal](../../../framework/crates/base/src/platform/terminal/windows/mod.rs)
 - An established Unix socket reports peer closure as a readiness event. When waiting for peer closure on a
   Windows server pipe, Base checks its state every 100 ms and leaves the input bytes for the reader. Windows
   requests 64 KiB per direction for these pipes, while the kernel supplies the Unix socket queues.
@@ -106,20 +106,20 @@ Windows.
   For a startup report, Unix waits for readiness on the report pipe. Windows checks its inherited anonymous
   pipe for data or EOF at 10 ms intervals, capped by the caller's deadline. A background reaper waits for a
   Unix service child to exit. Windows releases the process handle.
-  [Client sockets](../../../framework/crates/base/src/platform/sockets/client.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
+  [Client sockets](../../../framework/crates/base/src/platform/sockets/client/mod.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service/mod.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
 - Keeper link lines use 64 KiB read chunks on all three platforms. The Unix ancillary receive buffer holds
   up to 253 descriptors on Linux and 512 on macOS, sized by the respective kernel's rights limits. This
   gives Base room to close excess descriptors. Windows transfers duplicates of the terminal's native handles.
   The Unix open-file limit attempts are 65,536, 10,240 and 4,096, bounded by the hard limit.
-  [Descriptor receiver](../../../framework/crates/base/src/platform/terminal_lines/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/limits.rs)
+  [Descriptor receiver](../../../framework/crates/base/src/platform/terminal_lines/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/system/limits/mod.rs)
 - Base's process observation helpers share a 250 ms check interval. A Unix helper checks process state
   between descriptor waits or checks the process record when Linux has no pidfd. Keeper uses its own native
-  exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/process.rs) · [Windows process observation](../../../framework/crates/base/src/platform/process/windows.rs) · [Keeper loop](keeper.md#the-loop)
+  exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/process/mod.rs) · [Windows process observation](../../../framework/crates/base/src/platform/process/windows.rs) · [Keeper loop](keeper.md#the-loop)
 - Local startup deadlines use `CLOCK_MONOTONIC_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and
   `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
   Darwin clock gives startup records the editor's time base. Performance records use `CLOCK_UPTIME_RAW`
   on macOS to match Rust's `Instant` and keep the same Linux and Windows clocks.
-  [Startup clock](../../../framework/crates/base/src/platform/startup.rs) · [Performance clock](../../../framework/crates/base/src/platform/perf.rs)
+  [Startup clock](../../../framework/crates/base/src/platform/service/startup/mod.rs) · [Performance clock](../../../framework/crates/base/src/platform/perf.rs)
 
 ## Reference
 
@@ -264,7 +264,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   bytes before the newline, and leaves the following frames to the program that owns them. CMD's line limit
   is 8,191 characters including the exit suffix. CMD receives a longer bootstrap in 4,000-byte Base64
   parts, which PowerShell joins and clears from its environment.
-  [Windows bootstrap reader](../../../framework/crates/base/src/platform/ssh/windows-bootstrap-input.ps1) · [CMD bootstrap assembly](../../../framework/crates/base/src/platform/ssh.rs) · [CMD line limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation)
+  [Windows bootstrap reader](../../../framework/crates/base/src/platform/ssh/windows-bootstrap-input.ps1) · [CMD bootstrap assembly](../../../framework/crates/base/src/platform/ssh/mod.rs) · [CMD line limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation)
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.
@@ -420,18 +420,21 @@ The daemon and keeper types and framing, and a blocking daemon client.
 #### platform
 
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
-- **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the home, its key and the socket paths
-  (`paths.rs`); service logs (`log.rs`) and performance marks (`perf.rs`); the client's socket
-  (`sockets/client.rs`) and the daemon's listener (`sockets.rs`); the services' locks, logs and start
-  (`service.rs`); on macOS, starting the keeper as its own responsible process and checking that
-  it is (`responsibility.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
-  `FORK_LOCK` (`process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
-  thread, its completion port and wait completion packets (`io_thread.rs`); keeper lines that
-  carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`terminal_lines/descriptors.rs`);
-  the person's console (`console.rs`); private files
-  and folder keys (`files.rs`); SSH arguments and subprocess I/O (`ssh.rs`); the published
-  installer commands (`install.rs`); the open-file limit and Linux inotify capacity (`limits.rs`);
-  random bytes (`random.rs`).
+- **Owns** operating system detection, the login shell and the files it reads (`system/`), the limit on open
+  files and Linux inotify capacity (`system/limits/`), and random bytes (`system/random.rs`). It locates the
+  Facade home, derives its key and determines the socket paths (`paths/`). It provides client sockets
+  (`sockets/client/`) and the daemon's listener (`sockets/`). It manages service locks, log files and
+  startup attempts (`service/`, `service/startup/`), writes service logs (`log.rs`) and records
+  performance measurements (`perf.rs`). On macOS, it starts the keeper as its own responsible process and
+  checks that macOS assigned it that role (`service/responsibility.rs`). It manages `framework/bin/`
+  (`install/`), builds commands to run the published installer (`install/installer/`), starts the keeper
+  and the daemon from the installed programs (`start/`) and locates the programs that commands name
+  (`programs/`). It handles process monitoring, process groups, environments and `FORK_LOCK` (`process/`),
+  terminals (`terminal/`) and the person's console (`console/`). On Windows, it manages the terminal I/O
+  thread, its completion port and wait completion packets (`io_thread.rs`). It handles keeper protocol lines
+  that carry a terminal (`terminal_lines/`) and passes file descriptors over Unix sockets
+  (`terminal_lines/descriptors.rs`). It also manages private files and folder keys (`files/`), SSH arguments
+  and subprocess I/O (`ssh/`).
 - **Keeps:** every branch by system in the crate is here: Linux, macOS and Windows. Each module's
   file is its face, the same on every system; each system's code is beside it, in
   `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
@@ -453,8 +456,7 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   arrivals leave the selected files and launchers in place.
   `HeldPrograms` puts back what the person deleted in the `framework/bin/` it opened the build from, never in
   another home's.
-- **Never does:** uses protocol, settings or texts. The lock record is written with `serde_json`
-  directly, not through the protocol's framing.
+- **Never** uses protocol framing for lock records. It writes them directly with `serde_json`.
 - **Interface:** the `system`, `service`, `process`, `terminal`, `terminal_lines`, `sockets`,
   `programs`, `files`, `ssh`, `install` and `console` modules above, and the socket paths through
   `paths`.
@@ -535,15 +537,15 @@ Read the code in this order:
 1. `framework/crates/base/src/lib.rs`: the parts and the public modules.
 2. `src/protocol/api_v1/daemon/registry.rs` and `src/protocol/api_v1/keeper.rs` show each
    endpoint's typed registration and the operations it visits.
-3. A local client resolves [its Facade home](../../../framework/crates/base/src/platform/paths.rs) (`facade_home`) and
-   [daemon endpoint](../../../framework/crates/base/src/platform/paths.rs) (`daemon_socket`).
+3. A local client resolves [its Facade home](../../../framework/crates/base/src/platform/paths/mod.rs) (`facade_home`) and
+   [daemon endpoint](../../../framework/crates/base/src/platform/paths/mod.rs) (`daemon_socket`).
    [The v1 client](../../../framework/crates/base/src/protocol/api_v1/daemon_client.rs) (`DaemonClient::connect`) sends the hello and
    checks the selected version before admitting the connection. The
    [out-of-offer test](../../../framework/crates/base/tests/daemon_client.rs) (`api_v1_client_refuses_a_selected_version_outside_its_offer`) verifies the refusal.
    `src/protocol/api_v1/frame.rs` defines the shared error envelope and bounded framing.
-4. `src/platform/service.rs`: `lock_home`, `launch`, `StartupChannel`; then `programs.rs`:
-   `point_launchers_at`, `HeldPrograms`.
-5. `src/platform/process.rs`: `ProcessObservation`, `signal_group`.
+4. `src/platform/service/mod.rs`: `lock_home`, `launch`, `StartupChannel`; then `install/mod.rs`:
+   `point_launchers_at`, `HeldPrograms`; then `start/mod.rs`: `start_keeper`.
+5. `src/platform/process/mod.rs`: `ProcessObservation`, `signal_group`.
 6. `src/texts/instructions.rs`: `for_connection`; `tests/protocol_files.rs` for how `framework/protocol/`
    is made.
 

@@ -229,7 +229,10 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/base/src/texts/` | MCP tool texts and the instructions a CLI reads |
 | `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
 | `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
-| `framework/crates/base/src/platform/paths.rs` | Errors locating the Facade home |
+| `framework/crates/base/src/platform/paths/mod.rs` | Errors locating the Facade home |
+| `framework/crates/base/src/platform/install/` | Installation, version, upgrade and launcher errors |
+| `framework/crates/base/src/platform/start/mod.rs` | Startup stage names and errors for the keeper and daemon |
+| `framework/crates/base/src/platform/system/mod.rs` | Errors locating the Windows system folder |
 | `framework/crates/facade/src/help.rs` | Shell help |
 | `framework/crates/facade/src/cli.rs` | Shell arguments and usage |
 | `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |

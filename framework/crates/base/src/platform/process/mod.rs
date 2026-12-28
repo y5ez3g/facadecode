@@ -9,6 +9,9 @@
 //! - **Its group**: a group is signalled only while a process recorded in it shows it is the same
 //!   group.
 
+#[cfg(windows)]
+mod windows;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
@@ -32,15 +35,12 @@ use nix::unistd::Pid;
 use tokio::io::AsyncReadExt;
 
 #[cfg(windows)]
-mod windows;
-
-#[cfg(windows)]
 pub use super::io_thread::WaitPacket;
 pub use crate::model::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
 #[cfg(windows)]
 use windows as os;
 #[cfg(windows)]
-pub(crate) use windows::terminate;
+pub(super) use windows::terminate;
 #[cfg(windows)]
 pub use windows::{birth, monotonic_now, presence};
 
@@ -49,7 +49,7 @@ pub use windows::{birth, monotonic_now, presence};
 /// The exit `status` reports, where it reports one: by its code, or by its signal, named alike on
 /// every system.
 #[cfg(unix)]
-pub(crate) fn exit_from_status(status: WaitStatus) -> Option<ProcessExit> {
+fn exit_from_status(status: WaitStatus) -> Option<ProcessExit> {
     let (code, signal) = match status {
         WaitStatus::Exited(_, code) => (Some(code), None),
         WaitStatus::Signaled(_, signal, _) => (None, Some(signal.as_str().to_string())),
@@ -228,7 +228,7 @@ pub fn presence(identity: &ProcessIdentity) -> io::Result<Presence> {
 
 /// How often `/proc/<pid>/stat` is read while a process is watched without a process descriptor.
 #[cfg(unix)]
-pub(crate) const PROC_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const PROC_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// How the system lets a process be watched, or that it has ended already.
 #[cfg(unix)]
@@ -238,7 +238,10 @@ enum Watch {
     Event(OwnedFd),
     /// No descriptor: the process's record is read every [`PROC_POLL_INTERVAL`]. Only Linux,
     /// without process descriptors, watches so.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "Used only to poll `/proc`")
+    )]
     Proc,
 }
 
@@ -384,7 +387,7 @@ pub enum GroupSignal {
 
 /// The processes in process group `group`.
 #[cfg(unix)]
-pub(crate) fn group_members(group: i32) -> io::Result<Vec<ProcessIdentity>> {
+fn group_members(group: i32) -> io::Result<Vec<ProcessIdentity>> {
     os::group_members(group)
 }
 
@@ -684,7 +687,7 @@ pub fn boot_time() -> Option<SystemTime> {
 
 /// The process at the other end of a Unix socket; None where the kernel does not say.
 #[cfg(unix)]
-pub(crate) fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
+pub(super) fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
     use nix::sys::socket::getsockopt;
     #[cfg(target_os = "linux")]
     let pid = getsockopt(&socket, nix::sys::socket::sockopt::PeerCredentials)
@@ -697,10 +700,10 @@ pub(crate) fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
 
 /// Held by every fork in this process. Where received descriptors cannot be made close-on-exec
 /// atomically, receiving them holds it too, so no child inherits one in between.
-pub(crate) static FORK_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static FORK_LOCK: Mutex<()> = Mutex::new(());
 
 /// Takes [`FORK_LOCK`], also after a thread panicked holding it.
-pub(crate) fn fork_lock() -> MutexGuard<'static, ()> {
+pub(super) fn fork_lock() -> MutexGuard<'static, ()> {
     FORK_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -1945,7 +1948,7 @@ mod tests {
     /// The fixture preserves the observed layout, with every path and value synthetic.
     #[test]
     fn a_cli_that_sets_its_process_title_keeps_its_launch_environment() {
-        let buffer = include_bytes!("../../tests/fixtures/procargs2-retitled-cli.bin");
+        let buffer = include_bytes!("../../../tests/fixtures/procargs2-retitled-cli.bin");
         let entries =
             procargs_environment(buffer).expect("the retitled CLI's procargs buffer is readable");
         let env: BTreeMap<_, _> = entries.into_iter().filter_map(variable).collect();

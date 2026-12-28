@@ -6,15 +6,16 @@
 //! CLI's job. The daemon reads and writes every Windows terminal on one thread of its own, the
 //! terminal I/O thread, around a completion port; it starts on first use.
 
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
 use std::io;
 use std::sync::OnceLock;
 
 #[cfg(unix)]
-mod unix;
-#[cfg(unix)]
 use unix as imp;
-#[cfg(windows)]
-mod windows;
 #[cfg(windows)]
 use windows as imp;
 
@@ -84,7 +85,7 @@ impl PtyMaster {
     }
 
     /// Every handle of it, borrowed: for duplicating them into another process.
-    pub(crate) fn handles(&self) -> imp::Handles<'_> {
+    pub(super) fn handles(&self) -> imp::Handles<'_> {
         self.0.handles()
     }
 }
@@ -255,7 +256,7 @@ impl KeyRecord {
     }
 
     /// Appends the key going down.
-    pub(crate) fn write_down(self, bytes: &mut Vec<u8>) {
+    fn write_down(self, bytes: &mut Vec<u8>) {
         self.write(true, bytes);
     }
 

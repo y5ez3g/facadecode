@@ -1,3 +1,6 @@
+//! Reports the account's inotify instance limit when Linux refuses another instance. Counts the
+//! account's visible inotify file descriptors.
+
 use std::fs;
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd};

@@ -1,10 +1,10 @@
 //! Waits for changes to startup records between Shell observations.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
-
 #[cfg(windows)]
 mod windows;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 pub struct StartupWait {
     #[cfg(windows)]

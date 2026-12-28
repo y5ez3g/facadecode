@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod inotify;
+
 #[cfg(target_os = "linux")]
 pub use inotify::{exhausted_inotify_limit, visible_inotify_descriptors};
 

@@ -7,6 +7,13 @@
 //! absent where the sender had let go of its copy for a stop. The sender retains ownership until
 //! the whole line is delivered. The receiver authenticates the peer before reading its handles.
 
+#[cfg(unix)]
+mod descriptors;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
 use std::io;
 
 use super::sockets::ClientSocket;
@@ -14,13 +21,7 @@ use super::terminal::PtyMaster;
 use crate::model::process::ProcessIdentity;
 
 #[cfg(unix)]
-mod descriptors;
-#[cfg(unix)]
-mod unix;
-#[cfg(unix)]
 use unix as imp;
-#[cfg(windows)]
-mod windows;
 #[cfg(windows)]
 use windows as imp;
 

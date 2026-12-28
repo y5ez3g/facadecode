@@ -13,6 +13,12 @@
 //! started, another process holds the lock, or it failed and why. On Unix the lock is `flock`'s,
 //! on Windows `LockFileEx`'s.
 
+#[cfg(target_os = "macos")]
+mod responsibility;
+pub mod startup;
+#[cfg(windows)]
+mod windows;
+
 use std::fs::File;
 use std::io::{self, PipeReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -41,16 +47,17 @@ use super::process::{Presence, presence};
 #[cfg(unix)]
 use super::process::{birth, fork_lock, own_identity};
 use super::sockets::ClientSocket;
-#[cfg(unix)]
-use super::startup::{self, Attempt};
 use crate::model::process::{ProcessExit, ProcessIdentity};
 
-#[cfg(windows)]
-mod windows;
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub(crate) use responsibility::responsible_for;
 #[cfg(windows)]
 pub use windows::*;
 #[cfg(windows)]
 use windows::{Child, readable_by};
+
+#[cfg(unix)]
+use startup::Attempt;
 
 /// The environment variable that names a started service's startup channel.
 const STARTUP_CHANNEL: &str = "FACADE_STARTUP_CHANNEL";
@@ -81,12 +88,12 @@ impl Service {
     }
 
     /// The `facade` command that runs the service.
-    pub(crate) fn command(self) -> &'static str {
+    pub(super) fn command(self) -> &'static str {
         self.names()[0]
     }
 
     /// The service's lock file in `framework/`.
-    pub(crate) fn lock_name(self) -> &'static str {
+    fn lock_name(self) -> &'static str {
         self.names()[1]
     }
 
@@ -247,10 +254,7 @@ pub fn lock_home(framework: &Path, service: Service) -> anyhow::Result<Locked> {
 
 /// The identity in `service`'s lock file; None where the file is missing, empty or incomplete.
 #[cfg(unix)]
-pub(crate) fn lock_record(
-    framework: &Path,
-    service: Service,
-) -> io::Result<Option<ProcessIdentity>> {
+fn lock_record(framework: &Path, service: Service) -> io::Result<Option<ProcessIdentity>> {
     LockFile::of(framework, service).record()
 }
 
@@ -354,14 +358,14 @@ pub fn authenticate_client(
 /// The process at the other end of a Unix socket, as the kernel tells it.
 #[derive(Clone, Copy, Debug)]
 #[cfg(unix)]
-pub(crate) struct Peer {
+pub(super) struct Peer {
     pub uid: u32,
     pub pid: u32,
 }
 
 /// The user and process at the other end of `stream`, from the kernel.
 #[cfg(unix)]
-pub(crate) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
+pub(super) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
     use nix::sys::socket::getsockopt;
     #[cfg(target_os = "linux")]
     let (uid, pid) = {
@@ -387,7 +391,7 @@ pub(crate) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
 /// that home, with a startup channel. Its `FACADE_HOME` is `home` as written, which its sockets are
 /// named after.
 #[cfg(unix)]
-pub(crate) fn launch(
+pub(super) fn launch(
     service: Service,
     home: &Path,
     program: &Path,
@@ -397,7 +401,7 @@ pub(crate) fn launch(
 }
 
 #[cfg(unix)]
-pub(crate) fn launch_with_startup(
+pub(super) fn launch_with_startup(
     service: Service,
     home: &Path,
     program: &Path,
@@ -425,14 +429,17 @@ pub(crate) fn launch_with_startup(
         },
         1
     );
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(unused_mut, reason = "May call `kill` on macOS")
+    )]
     let mut child = command.spawn()?;
     drop(their_end);
     // A keeper that macOS did not make responsible for itself would pass on its starter's folder
     // access unnoticed (START-66).
     #[cfg(target_os = "macos")]
     if service == Service::Keeper
-        && let Err(error) = super::responsibility::check_own(child.id())
+        && let Err(error) = crate::platform::service::responsibility::check_own(child.id())
     {
         let _ = child.kill();
         let _ = child.wait();
@@ -450,7 +457,10 @@ pub(crate) fn launch_with_startup(
 /// The command that starts `service` for `home`, given `channel` to report on and `log` for its
 /// output.
 #[cfg(unix)]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "An argument struct would serve only one call site"
+)]
 fn service_command(
     service: Service,
     home: &Path,
@@ -488,7 +498,9 @@ fn service_command(
     // On macOS the keeper is started as its own responsible process (START-66).
     #[cfg(target_os = "macos")]
     let own = match service {
-        Service::Keeper => Some(super::responsibility::OwnStart::new(program, &args, &env)?),
+        Service::Keeper => Some(crate::platform::service::responsibility::OwnStart::new(
+            program, &args, &env,
+        )?),
         Service::Daemon => None,
     };
     let mut command = Command::new(program);
@@ -646,7 +658,7 @@ impl StartupChannel {
     }
 
     #[cfg(unix)]
-    pub(crate) fn raw_fd(&self) -> RawFd {
+    fn raw_fd(&self) -> RawFd {
         self.0.as_raw_fd()
     }
 
@@ -679,10 +691,10 @@ pub struct RestartBackoff {
 }
 
 impl RestartBackoff {
-    pub(crate) const FIRST_DELAY: Duration = Duration::from_millis(500);
-    pub(crate) const MAX_DELAY: Duration = Duration::from_secs(30);
+    const FIRST_DELAY: Duration = Duration::from_millis(500);
+    const MAX_DELAY: Duration = Duration::from_secs(30);
     /// How long a service runs before its delay starts over.
-    pub(crate) const HEALTHY_AFTER: Duration = Duration::from_secs(60);
+    const HEALTHY_AFTER: Duration = Duration::from_secs(60);
     /// How long a start waits for the service's report.
     pub const STARTUP_REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -719,7 +731,7 @@ impl Default for RestartBackoff {
 /// Closes the descriptors this process inherited above standard error, but those in `keep`, before
 /// they can pass to another process.
 #[cfg(unix)]
-pub(crate) fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
+fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
     #[cfg(debug_assertions)]
     if super::test_points::failing_for_test("fail-fd-enumeration") {
         return Err(io::Error::other(
@@ -746,7 +758,7 @@ pub(crate) fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
 /// The descriptors open in this process, as the system lists them. The listing's own descriptor is
 /// among them, closed by the time they are returned.
 #[cfg(unix)]
-pub(crate) fn open_fds() -> io::Result<Vec<RawFd>> {
+fn open_fds() -> io::Result<Vec<RawFd>> {
     let listing = if cfg!(target_os = "linux") {
         "/proc/self/fd"
     } else {

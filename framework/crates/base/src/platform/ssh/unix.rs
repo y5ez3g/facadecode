@@ -1,3 +1,5 @@
+//! Locates the account's SSH files on Unix and checks and sets their permissions.
+
 use std::ffi::{CStr, OsStr};
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io;

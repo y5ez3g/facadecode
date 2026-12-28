@@ -139,7 +139,7 @@ pub struct DescriptorLines {
 }
 
 impl DescriptorLines {
-    pub(crate) fn new(stream: UnixStream) -> Self {
+    pub(super) fn new(stream: UnixStream) -> Self {
         DescriptorLines {
             stream,
             nonblocking: false,
@@ -323,8 +323,10 @@ fn receive(
 /// `recvmsg` must just have filled the control buffer and set its length in `header`.
 unsafe fn rights_in(header: &libc::msghdr) -> Vec<OwnedFd> {
     let mut fds = Vec::new();
-    // `msg_controllen` is a `usize` on Linux and a `u32` on macOS.
-    #[cfg_attr(target_os = "linux", expect(clippy::unnecessary_cast))]
+    #[cfg_attr(
+        target_os = "linux",
+        expect(clippy::unnecessary_cast, reason = "macOS uses `u32`")
+    )]
     let filled_end = header.msg_control as usize + header.msg_controllen as usize;
     // SAFETY: the caller's promise: the CMSG macros walk within what recvmsg filled.
     unsafe {

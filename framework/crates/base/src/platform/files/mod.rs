@@ -1,16 +1,12 @@
 //! Files and folders only this user may read, and how paths are compared.
-//!
-//! On Unix, private means mode 0600 for a file and 0700 for a folder. On Windows Facade Framework sets no
-//! access list: each file and folder inherits its folder's, and the default home is private through
-//! the user's profile.
+
+#[cfg(windows)]
+mod windows;
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-
-#[cfg(windows)]
-mod windows;
 
 /// Whether the current system can use `name` as one directory component.
 pub fn valid_folder_name(name: &str) -> bool {

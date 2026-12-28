@@ -1,14 +1,18 @@
-//! Which operating system this build runs on. Outside platform, only rules reads it, to choose the
-//! rule data that differs by system.
+//! Identifies the operating system and provides access to the login environment, environment
+//! variables, resource limits and random numbers. Callers use [`SYSTEM`] to distinguish Unix from
+//! Windows.
+
+mod limits;
+mod random;
 
 use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
-pub use super::limits::raise_open_files;
+pub use limits::raise_open_files;
 #[cfg(target_os = "linux")]
-pub use super::limits::{exhausted_inotify_limit, visible_inotify_descriptors};
-pub use super::random::{random_u64, random_uuid};
+pub use limits::{exhausted_inotify_limit, visible_inotify_descriptors};
+pub use random::{random_u64, random_uuid};
 
 /// The operating systems Facade Framework builds for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +307,30 @@ pub fn home_folder_in(
     env_var(env, name)
         .filter(|home| !home.is_empty())
         .map(std::path::PathBuf::from)
+}
+
+/// The system's own folder, where its cmd.exe is.
+#[cfg(windows)]
+pub(super) fn system_folder() -> Result<std::path::PathBuf, String> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut buffer = [0u16; 260];
+    // SAFETY: the buffer holds the length given.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+    if length == 0 || length as usize >= buffer.len() {
+        let error = io::Error::last_os_error();
+        return Err(format!("could not find the system folder: {error}"));
+    }
+    Ok(std::path::PathBuf::from(String::from_utf16_lossy(
+        &buffer[..length as usize],
+    )))
+}
+
+/// Whether the person reaches this computer over SSH, and so sits at another one.
+pub(super) fn over_ssh() -> bool {
+    ["SSH_CONNECTION", "SSH_TTY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
 }
 
 /// The variables that tell a CLI it runs in an SSH login.

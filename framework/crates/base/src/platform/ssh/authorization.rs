@@ -1,3 +1,6 @@
+//! Adds and removes entries for other machines' public keys in the SSH authorization file. On
+//! Windows, editing this file may require administrator permission (SEC-33).
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs};

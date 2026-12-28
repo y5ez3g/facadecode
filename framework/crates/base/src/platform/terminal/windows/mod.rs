@@ -1,5 +1,8 @@
 //! A pseudo console's pipes, read and written on the terminal I/O thread.
 
+#[cfg(any(test, feature = "test-support"))]
+mod test_cli;
+
 use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,8 +18,6 @@ use windows_sys::Win32::System::Threading::CreateEventW;
 use super::super::io_thread::{self, Operation};
 use super::WriteObservation;
 
-#[cfg(any(test, feature = "test-support"))]
-mod test_cli;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use test_cli::{TestCli, test_terminal};
 
@@ -38,11 +39,11 @@ pub(super) struct Master {
 }
 
 /// A terminal's handles, borrowed: for duplicating them into another process.
-pub(crate) struct Handles<'a> {
-    pub(crate) input: BorrowedHandle<'a>,
-    pub(crate) output: BorrowedHandle<'a>,
-    pub(crate) signal: Option<BorrowedHandle<'a>>,
-    pub(crate) job: BorrowedHandle<'a>,
+pub(in crate::platform) struct Handles<'a> {
+    pub(in crate::platform) input: BorrowedHandle<'a>,
+    pub(in crate::platform) output: BorrowedHandle<'a>,
+    pub(in crate::platform) signal: Option<BorrowedHandle<'a>>,
+    pub(in crate::platform) job: BorrowedHandle<'a>,
 }
 
 impl Master {

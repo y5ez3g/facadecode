@@ -346,7 +346,7 @@ def configuration(root, add):
     for name in names | compatibility:
         add("configuration", "cli-field", name, entries)
 
-    paths = BASE / "platform/paths.rs"
+    paths = BASE / "platform/paths/mod.rs"
     home = match_one((root / paths).read_text(encoding="utf-8"),
                      r'^    match (?:std::env::var_os|variable)\("([A-Z_]+)"\)\.map\(PathBuf::from\) \{$',
                      paths)

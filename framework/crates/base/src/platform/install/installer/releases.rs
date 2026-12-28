@@ -112,7 +112,7 @@ fn newest_marker(website: Result<String>, github: Result<String>) -> Result<Stri
     Ok(selected)
 }
 
-pub(super) fn stable_version(version: &str) -> Option<[u64; 3]> {
+fn stable_version(version: &str) -> Option<[u64; 3]> {
     if !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
@@ -223,7 +223,7 @@ impl Response {
 
 fn request(url: &str, request: Request) -> Result<Response> {
     let program = curl_program()?;
-    let mut command = super::super::programs::command(&program);
+    let mut command = crate::platform::programs::command(&program);
     command.args([
         "-q",
         "--proto",

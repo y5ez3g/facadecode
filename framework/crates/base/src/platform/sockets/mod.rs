@@ -3,6 +3,12 @@
 //! connections it accepts require a Tokio runtime. The `client` module opens connections to the
 //! keeper and the daemon.
 
+pub(crate) mod client;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
 use std::io;
 use std::path::Path;
 use std::pin::Pin;
@@ -10,13 +16,8 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-pub(crate) mod client;
-#[cfg(unix)]
-mod unix;
 #[cfg(unix)]
 use unix as imp;
-#[cfg(windows)]
-mod windows;
 #[cfg(windows)]
 use windows as imp;
 
@@ -25,7 +26,7 @@ pub use client::{
     is_connection_lost, shutdown_write_if_supported,
 };
 #[cfg(windows)]
-pub(crate) use windows::owner_only_pipe;
+pub(super) use windows::owner_only_pipe;
 #[cfg(windows)]
 pub use windows::server_pipe;
 

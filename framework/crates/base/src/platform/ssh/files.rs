@@ -1,3 +1,5 @@
+//! Creates, locks, reads and replaces files that store SSH keys and trusted host records.
+
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};

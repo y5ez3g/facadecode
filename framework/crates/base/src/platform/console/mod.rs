@@ -3,16 +3,16 @@
 //! output also use [`default_broken_pipe`].
 
 mod arrows;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
 
 use std::io;
 use std::time::Instant;
 
 #[cfg(unix)]
-mod unix;
-#[cfg(unix)]
 use unix as imp;
-#[cfg(windows)]
-mod windows;
 #[cfg(windows)]
 use windows as imp;
 

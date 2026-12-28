@@ -16,7 +16,7 @@ pub fn sees_keys() -> bool {
     let shown_elsewhere = SHOWN_ELSEWHERE
         .iter()
         .any(|name| std::env::var_os(name).is_some());
-    !crate::platform::over_ssh() && !shown_elsewhere && imp::sees_keys()
+    !crate::platform::system::over_ssh() && !shown_elsewhere && imp::sees_keys()
 }
 
 /// The arrow keys down now. None where [`sees_keys`] is false.

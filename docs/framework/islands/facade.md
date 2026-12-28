@@ -155,7 +155,7 @@ During cold-start observation, macOS and Linux recheck progress at 100 ms interv
 directory change for up to one second at a time. A notification can arrive when the publisher creates its
 temporary file, so the observer gives the rename up to 50 ms to arrive with it. Windows uses the same 100 ms
 poll interval if the notification fails. The startup deadline bounds both paths, and the final transport
-probes use the shared 25 ms retry interval. [Shell observation](../../../framework/crates/facade/src/daemon_client.rs) · [Windows notification](../../../framework/crates/base/src/platform/startup/wait/windows.rs) · [Win32 notification API](https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-findfirstchangenotificationw)
+probes use the shared 25 ms retry interval. [Shell observation](../../../framework/crates/facade/src/daemon_client.rs) · [Windows notification](../../../framework/crates/base/src/platform/service/startup/wait/windows.rs) · [Win32 notification API](https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-findfirstchangenotificationw)
 
 An exit before readiness preserves its startup stage, reason and service log for the next command seeking
 readiness. Lock-only detach can return for a living successor while that earlier diagnosis is pending.

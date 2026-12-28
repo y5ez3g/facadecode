@@ -152,7 +152,7 @@ impl ClientSocket {
     }
 
     /// The pipe's handle, for the checks that ask the system who serves it.
-    pub(crate) fn handle(&self) -> BorrowedHandle<'_> {
+    pub(in crate::platform) fn handle(&self) -> BorrowedHandle<'_> {
         self.pipe.handle.as_handle()
     }
 

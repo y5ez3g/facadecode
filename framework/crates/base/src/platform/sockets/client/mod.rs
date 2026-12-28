@@ -1,11 +1,11 @@
 //! Connects a client to the keeper or the daemon over a Unix socket or, on Windows, a named pipe.
 
+#[cfg(windows)]
+mod windows;
+
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-#[cfg(windows)]
-mod windows;
 
 #[cfg(windows)]
 pub use windows::ClientSocket;

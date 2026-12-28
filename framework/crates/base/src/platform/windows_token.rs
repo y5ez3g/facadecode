@@ -43,7 +43,7 @@ impl TokenUserSid {
         // SAFETY: ConvertSidToStringSidW returns a NUL-terminated UTF-16 string.
         let length = (0..)
             .find(|&index| unsafe { *text.add(index) } == 0)
-            .unwrap();
+            .expect("ConvertSidToStringSidW returns a NUL-terminated string");
         Ok(String::from_utf16_lossy(unsafe {
             std::slice::from_raw_parts(text, length)
         }))

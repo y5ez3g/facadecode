@@ -42,7 +42,7 @@ pub(crate) fn responsible_for(pid: u32) -> Option<u32> {
 /// Fails unless macOS holds the keeper `child`, which this process started and has not waited
 /// for, responsible for itself. A keeper that has ended already passes: macOS no longer says who
 /// was responsible for it, and its start fails on its own.
-pub(crate) fn check_own(child: u32) -> anyhow::Result<()> {
+pub(super) fn check_own(child: u32) -> anyhow::Result<()> {
     match responsible_for(child) {
         Some(found) if found == child => Ok(()),
         None if ended(child) => Ok(()),
@@ -69,7 +69,7 @@ fn ended(child: u32) -> bool {
 /// A start prepared before fork that makes the started program responsible for itself. The forked
 /// child calls [`OwnStart::exec`] in place of exec, with the same program, arguments and
 /// environment.
-pub(crate) struct OwnStart {
+pub(super) struct OwnStart {
     program: CString,
     _args: Vec<CString>,
     argv: Vec<*mut c_char>,
@@ -86,7 +86,7 @@ unsafe impl Sync for OwnStart {}
 
 impl OwnStart {
     /// Prepares `program` with `args` after its own name and exactly the environment `env`.
-    pub(crate) fn new(
+    pub(super) fn new(
         program: &Path,
         args: &[OsString],
         env: &[(OsString, OsString)],
@@ -129,7 +129,7 @@ impl OwnStart {
     /// Replaces the calling process with the prepared program, responsible for itself, and returns
     /// only the error of a failed exec. Called in a forked child: posix_spawn only hands the values
     /// prepared in `new` to the kernel, with no allocation or lock.
-    pub(crate) fn exec(&self) -> io::Error {
+    pub(super) fn exec(&self) -> io::Error {
         // SAFETY: every pointer refers to a value this start owns; the argument and environment
         // arrays end with a null pointer.
         let code = unsafe {

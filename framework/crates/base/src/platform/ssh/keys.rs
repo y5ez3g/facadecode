@@ -1,3 +1,6 @@
+//! Creates or reuses the SSH key for a Facade home. Verifies that an SSH login used that key and
+//! adds remote host keys to the account's `known_hosts` file.
+
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;

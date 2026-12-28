@@ -158,8 +158,8 @@ mod imp {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
     use super::{OutsideDesktop, Session, SessionState, chosen, task_definition, task_name};
-    use crate::platform::programs::{Bin, CONPTY_FOLDER, PROGRAMS};
-    use crate::platform::startup::{Attempt, Reservation};
+    use crate::platform::install::Bin;
+    use crate::platform::service::startup::{Attempt, Reservation};
     use crate::platform::windows_token::TokenUserSid;
 
     /// How long the desktop session has to take a start before the command starts the services
@@ -183,7 +183,7 @@ mod imp {
     /// without one (NET-56). None when the desktop took the start, or someone else did meanwhile.
     /// Otherwise the reservation back, to start the keeper here, with why the desktop could not
     /// start it, also recorded in the attempt for the daemon (START-65).
-    pub(in crate::platform) fn start_in_desktop(
+    pub(in crate::platform::start) fn start_in_desktop(
         bin: &Bin,
         framework: &Path,
         reservation: Reservation,
@@ -234,7 +234,7 @@ mod imp {
     fn taken_over(framework: &Path, generation: &str) -> io::Result<bool> {
         let until = Instant::now() + TAKE_OVER_LIMIT;
         loop {
-            if crate::platform::startup::live(framework)? {
+            if crate::platform::service::startup::live(framework)? {
                 return Ok(true);
             }
             if let Some(current) = Attempt::current(framework)
@@ -379,9 +379,8 @@ mod imp {
             let build = bin
                 .current()
                 .context("no Facade Framework build is selected")?;
-            let folder = bin.build(&build)?;
-            let program = folder.join(PROGRAMS[0]);
-            let console_host = folder.join(CONPTY_FOLDER).join("OpenConsole.exe");
+            let program = bin.facade(&build)?;
+            let console_host = bin.console_host(&build)?;
             ensure!(
                 console_host.is_file(),
                 "{} is missing",
@@ -432,7 +431,7 @@ mod imp {
     /// Runs Windows' `schtasks.exe` without a console of its own, saying what it reported on failure.
     fn schtasks(words: &[&OsStr]) -> anyhow::Result<()> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let program = super::super::windows::system_folder()
+        let program = crate::platform::system::system_folder()
             .map_err(anyhow::Error::msg)?
             .join("schtasks.exe");
         let output = Command::new(&program)
@@ -469,7 +468,7 @@ mod imp {
         fn net_56_task_scheduler_takes_the_task_and_deletes_it() {
             let folder = crate::test_support::TestFolder::new("desktop-task");
             let marker = folder.join("ran");
-            let system = super::super::super::windows::system_folder().unwrap();
+            let system = crate::platform::system::system_folder().unwrap();
             let account = TokenUserSid::current().unwrap().to_sid_string().unwrap();
             let name = task_name(crate::platform::system::random_u64());
             // cmd.exe stands in for the console host: `/d /c` and an echo in place of the program.

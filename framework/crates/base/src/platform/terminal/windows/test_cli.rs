@@ -18,7 +18,10 @@ use super::{CHUNK_BYTES, Master, is_end, lock};
 
 /// A test terminal: three pipes whose server ends are the CLI's, synchronous, and whose client
 /// ends are Facade Framework's, overlapped, as a pseudo console's are, and a job.
-pub(crate) fn test_terminal(cols: u16, rows: u16) -> io::Result<(Master, TestCli)> {
+pub(in crate::platform::terminal) fn test_terminal(
+    cols: u16,
+    rows: u16,
+) -> io::Result<(Master, TestCli)> {
     let name = format!(
         r"\\.\pipe\facade-test-terminal-{}-{:016x}",
         std::process::id(),
@@ -100,7 +103,7 @@ fn owned(raw: HANDLE) -> io::Result<OwnedHandle> {
 }
 
 /// The CLI side of a test terminal's pipes.
-pub(crate) struct TestCli {
+pub(in crate::platform::terminal) struct TestCli {
     input: OwnedHandle,
     output: OwnedHandle,
     signal: OwnedHandle,
@@ -110,7 +113,7 @@ pub(crate) struct TestCli {
 
 impl TestCli {
     /// Another end of the same CLI side.
-    pub(crate) fn try_clone(&self) -> io::Result<TestCli> {
+    pub(in crate::platform::terminal) fn try_clone(&self) -> io::Result<TestCli> {
         Ok(TestCli {
             input: self.input.try_clone()?,
             output: self.output.try_clone()?,
@@ -119,14 +122,17 @@ impl TestCli {
         })
     }
 
-    pub(crate) fn read_input(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    pub(in crate::platform::terminal) fn read_input(
+        &mut self,
+        buf: &mut [u8],
+    ) -> io::Result<usize> {
         match read_now(self.input.as_handle(), buf) {
             Err(error) if is_end(&error) => Ok(0),
             read => read,
         }
     }
 
-    pub(crate) fn write_output(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub(in crate::platform::terminal) fn write_output(&mut self, bytes: &[u8]) -> io::Result<()> {
         let mut left = bytes;
         while !left.is_empty() {
             let mut written = 0u32;
@@ -150,7 +156,7 @@ impl TestCli {
     }
 
     /// The last resize packet on the signal pipe, or the size the terminal was made with.
-    pub(crate) fn size(&self) -> (u16, u16) {
+    pub(in crate::platform::terminal) fn size(&self) -> (u16, u16) {
         let mut waiting = 0u32;
         // SAFETY: the handle is open; only the count of bytes waiting is asked for.
         let peeked = unsafe {

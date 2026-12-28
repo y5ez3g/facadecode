@@ -29,11 +29,11 @@ use windows_sys::Win32::System::Threading::{
     STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
+use super::startup::{self, Attempt};
 use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
 use crate::model::process::ProcessIdentity;
 use crate::platform::process::{birth, fork_lock, own_identity};
 use crate::platform::sockets::ClientSocket;
-use crate::platform::startup::{self, Attempt};
 
 /// How often a start's channel is checked for its report.
 const REPORT_CHECK_INTERVAL: Duration = Duration::from_millis(10);
@@ -121,7 +121,7 @@ pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Resul
 }
 
 /// The identity in `service`'s lock file; None where the file is missing, empty or incomplete.
-pub(crate) fn lock_record(
+pub(super) fn lock_record(
     framework: &Path,
     service: Service,
 ) -> io::Result<Option<ProcessIdentity>> {
@@ -138,7 +138,7 @@ pub(crate) fn lock_record(
 /// detached, without a window, out of its starter's job where that job lets it leave, its output
 /// appended to its log in that home, with a startup channel, inheriting those two handles alone. Its
 /// `FACADE_HOME` is `home` as written, which its sockets are named after.
-pub(crate) fn launch(
+pub(in crate::platform) fn launch(
     service: Service,
     home: &Path,
     program: &Path,
@@ -147,7 +147,7 @@ pub(crate) fn launch(
     launch_with_startup(service, home, program, words, None, None)
 }
 
-pub(crate) fn launch_with_startup(
+pub(in crate::platform) fn launch_with_startup(
     service: Service,
     home: &Path,
     program: &Path,
