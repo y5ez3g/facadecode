@@ -208,23 +208,31 @@ From the repository root, run `python3 -B ci/check_islands.py` to compare
 tests also run this check. Add `--write` to regenerate the island table and the lists of child islands before checking.
 
 The script checks crate manifests, explicit Rust paths between crates and between islands in the same crate, and files
-included from outside each crate's folder. It skips test-only code when checking source paths. It counts an optional
-dependency as a test dependency only if the `test-support` feature lists it as `dep:<name>` and no other feature
-enables it. It also checks the generated table and lists, the glossary definitions and the section names in the CLI rule
-schema. The script reports each problem and exits with status 1 if it finds any. If it finds no use of an allowed path
-or of a dependency declared by a child island, it prints only a note. The
-[architecture page](../islands/architecture.md#islands) explains the rules for child islands.
+included from outside each crate's folder. It follows paths through `use` declarations to the items they name. The
+applicable contract must list each item for the island that uses it. Every listed item must be used. The script also
+reports unused dependencies in a child island's `uses` list. For each type or trait, `members` must list exactly the
+functions and constants it exposes to other islands, including methods.
 
-The script assigns code to islands by source file. It does not resolve Rust types, trace re-exports or check
-`$crate::` paths in macros. Reviewers need to check four cases the script can miss.
+The script skips test-only code when checking source paths. It counts an optional dependency as a test dependency only
+if the `test-support` feature lists it as `dep:<name>` and no other feature enables it. It also checks the generated
+table and lists, glossary definitions and section names in the CLI rule schema. It reports each problem and exits with
+status 1 if it finds any. The [architecture page](../islands/architecture.md#islands) explains the rules for child
+islands.
 
-- Check which items inline modules use. The script treats code in an inline `mod` block as part of the file that
-  contains it.
-- Check `$crate::` paths in macros.
-- Review new public items in modules that a contract exposes in full. Also check which items a module re-exports.
-- Check how callers use values whose types come from islands the callers never name. Look for method calls and field
-  access. For example, the daemon reads the `text` and `older` fields of a value returned by the kernel. The `screen`
-  crate defines the type.
+The script assigns code to islands by source file. It does not infer the types of values or expand macros. Reviewers
+need to check three cases.
+
+- Check which islands call the functions listed in `members`. The script checks the list for completeness but cannot
+  tell which island calls a method.
+- Check method calls and field access on values whose types are defined in islands the caller never names. For example,
+  the daemon reads the `text` and `older` fields of a value returned by the kernel. The `screen` crate defines the type.
+- Check which items macros use. The script attributes paths in a macro to the module that defines it, even if no code
+  invokes it. It skips `$crate::` paths. It cannot see paths that appear only after expansion, methods named by macro
+  arguments or methods that a macro adds to an `impl` block.
+
+If a function declares a name only on some platforms and a module outside the function has the same name, the script
+treats every use of that name in the function as a possible reference to the module. To avoid a false alarm, put the
+declaration and its uses in the same block under one `#[cfg(…)]` attribute.
 
 Run the scripts in the following table from `framework/`. On Windows, run the `.ps1` scripts in PowerShell. Run
 `check-each-commit.sh` on macOS or Linux, where every commit must build.

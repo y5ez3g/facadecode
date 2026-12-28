@@ -1,21 +1,23 @@
 """Check the code and documentation against framework/islands.json (ARCH-21).
 
-The file defines each island's responsibilities, boundaries and dependencies. It lists the names each island makes
-available to each caller. The check covers these parts of the repository:
+The file defines each island's responsibilities, boundaries and dependencies. It lists the items each island makes
+available to each caller, and the functions and constants that these types and traits open to other islands. The check
+covers these parts of the repository:
 
 - crate folders, package names and dependencies, including platform-specific and build dependencies
-- explicit Rust paths to items in other crates and in other islands of the same crate, excluding test-only code
+- Rust paths to items in other crates and in other islands of the same crate, excluding test-only code
+- the functions and constants that the types and traits an island gives open to other islands
 - the location of each child island and whether the children cover every source file except their parent's root file
 - files that crates include from outside their own folders
 - section names in the CLI rule schema at framework/crates/kernel/schema.json
 - the table and lists in docs/framework/islands/architecture.md and the definitions in docs/framework/glossary.md
 
-The script assigns code to islands by source file and checks explicit Rust paths without resolving types. The
-Scripts section of docs/framework/quality/testing.md lists the checks reviewers still need to make.
+The script assigns code to islands by source file. It follows each path through `use` declarations to the item it
+names, without resolving types. The Scripts section of docs/framework/quality/testing.md lists the checks reviewers
+still need to make.
 
 Run python3 -B ci/check_islands.py from the repository root. Add --write to regenerate the island table and the
 lists of child islands before checking. The script reports each problem and exits with status 1 if it finds any.
-If it finds no use of an allowed path or of a dependency declared by a child island, it prints only a note.
 """
 
 import argparse
@@ -24,7 +26,7 @@ import re
 import sys
 import tomllib
 from collections import defaultdict
-from functools import cached_property
+from functools import cache, cached_property, partial
 from os.path import normpath
 from pathlib import Path
 
@@ -57,6 +59,17 @@ STRING = re.compile(r'[bc]?r?#*"(.*)"#*', re.DOTALL)
 WORD = re.compile(r'(?:r#)?[^\W\d]\w*')
 PATH = re.compile(rf'{WORD.pattern}(?:::{WORD.pattern})*')
 CLOSES = {'(': ')', '[': ']', '{': '}'}
+# A path that starts with one of these words leads to a module of its own crate.
+OWN = ('crate', 'self', 'super')
+# These keywords can stand directly in front of a path. None of them can be part of one.
+BEFORE_PATH = {'as', 'break', 'const', 'dyn', 'for', 'if', 'impl', 'in', 'let', 'match', 'mut', 'pub', 'return',
+               'where', 'while'}
+# The name of an item comes directly after one of these tokens.
+VALUES, TYPES = {'fn', 'const', 'static'}, {'struct', 'enum', 'union', 'trait', 'type'}
+# After one of these tokens, `impl` starts a block. The last three end a repetition in a macro.
+BEFORE_IMPL = {'', ';', '{', '}', ']', 'unsafe', '*', '+', '?'}
+# After `const`, each of these keywords starts a function.
+TO_NAME = {'fn', 'unsafe', 'async', 'extern'}
 # The first group ends at a semicolon. The second allows commas before the body. A comma can end other items.
 TO_SEMICOLON = {'let', 'use', 'const', 'static', 'type'}
 TO_BODY = {'fn', 'impl', 'struct', 'enum', 'union', 'trait', 'mod', 'unsafe', 'async', 'extern', 'macro_rules'}
@@ -88,6 +101,7 @@ class Source:
         # Pad both ends so the parser can inspect adjacent tokens without special cases.
         self.tokens = ['', *filter(is_code, TOKEN.findall(self.text)), '', '']
         self.pair = {}
+        self.imports, self.starts_of_paths = [], []
         opened = []
         for at, token in enumerate(self.tokens):
             if token in ('"', "'", '/*'):
@@ -171,7 +185,7 @@ class Source:
         if self.tokens[at] == 'pub':
             at = self.pair.get(at + 1, at) + 1
         first = self.tokens[at]
-        if first == 'const' and self.tokens[at + 1] in TO_BODY:
+        if first == 'const' and self.tokens[at + 1] in TO_NAME:
             first = 'fn'
         # The type of a field or parameter can have commas between angle brackets.
         typed, angles = self.tokens[at + 1] == ':', 0
@@ -218,16 +232,28 @@ class Source:
                 for file in given or [file for file in usual if file.is_file()][:1]:
                     yield at, Path(normpath(file))
 
-    def path_attributes(self, at):
-        """Return the module paths specified by `path` attributes, including those inside `cfg_attr`."""
+    def attributes(self, at):
+        """Yield the start and the end of each attribute of the item whose keyword is at `at`."""
+        at -= self.tokens[at - 1] in ('unsafe', 'extern')
         if self.tokens[at - 1] == ')':
             at = self.pair[at - 1]
         at -= self.tokens[at - 1] == 'pub'
-        found = []
         while self.tokens[at - 1] == ']':
-            end, at = at - 1, self.pair[at - 1] - 1
-            found += [self.string(key + 2) for key in range(at, end) if self.tokens[key:key + 2] == ['path', '=']]
-        return found
+            start, end = self.pair[at - 1], at - 1
+            yield start, end
+            at = start - 1
+
+    def path_attributes(self, at):
+        """Return the module paths specified by `path` attributes, including those inside `cfg_attr`."""
+        return [self.string(key + 2) for start, end in self.attributes(at) for key in range(start, end)
+                if self.tokens[key:key + 2] == ['path', '=']]
+
+    def conditional(self, start):
+        """Return whether some builds leave out the item that has the attribute at `start`."""
+        if self.tokens[start + 1] == 'cfg':
+            return self.condition(start + 3)[2]
+        # An attribute that `cfg_attr` adds reads the same there. `doc(cfg(...))` leaves nothing out.
+        return self.tokens[start + 1] == 'cfg_attr' and any(self.conditional(at - 1) for at in self.inside(start + 2))
 
     def included(self):
         """Yield (token index, file) for each include macro, skipping paths that refer to `OUT_DIR`."""
@@ -240,61 +266,170 @@ class Source:
                     raise self.unreadable(start)
                 yield at, Path(normpath(self.file.parent / self.string(start)))
 
-    def paths(self, crates):
-        """Yield (token index, crate, path) for each reference, expanding grouped `use` declarations."""
-        for at, token in enumerate(self.tokens):
-            if token in crates:
-                found = []
-                if self.tokens[at + 1] == '::':
-                    self.read_path(at + 2, (), found)
-                for path in found or ['']:
-                    yield at, token, path
-
     def module(self, src):
         """Return the path of this file's module from the crate root. The root itself has an empty path."""
         parts = self.file.relative_to(src).with_suffix('').parts
         return parts[:-1] if parts[-1] in ('mod', 'lib', 'main') else parts
 
-    def own_names(self):
-        """Yield each alias this crate declares with `extern crate self as`."""
-        for at, token in enumerate(self.tokens):
-            if token == 'self' and self.tokens[at - 2:at] == ['extern', 'crate']:
-                yield self.tokens[at + 2]
+    def word(self, at):
+        """Return the token at `at` without the prefix of a raw identifier."""
+        return self.tokens[at].removeprefix('r#')
 
-    def crate_paths(self, src, names):
-        """Yield the starting token index and the path from the crate root for each explicit path within this crate.
+    def read_names(self, module, code):
+        """Record the names that this file's modules and blocks declare or import, and where its paths start.
 
-        `names` contains `crate` and any aliases declared with `extern crate self as`.
+        `module` is the scope of the file itself.
         """
-        inline = [(at + 2, self.tokens[at + 1]) for at, token in enumerate(self.tokens)
-                  if token == 'mod' and self.tokens[at + 2] == '{']
-        for start, token in enumerate(self.tokens):
-            if token in names and self.tokens[start + 1] == 'as':
-                yield start, ''
-            if token not in {'super', 'self', *names} or self.tokens[start + 1] != '::':
-                continue
-            # Skip paths already in progress and paths in visibility restrictions such as `pub(in crate::...)`.
-            # Skip `$crate::` too. It refers to the crate that defines the macro, even when another crate invokes it.
-            if self.tokens[start - 1] in ('::', '$') or self.tokens[start - 2:start] == ['(', 'in']:
-                continue
-            head, at = [*self.module(src), *(name for body, name in inline if body < start < self.pair[body])], start
-            while self.tokens[at] in {'super', 'self', *names} and self.tokens[at + 1] == '::':
-                head = {'self': head, 'super': head[:-1]}.get(self.tokens[at], [])
-                at += 2
-            found = []
-            self.read_path(at, tuple(head), found)
-            for path in found:
-                yield start, path
+        scopes, macros, modules, associated, at, called = [module], set(), {}, set(), 0, 0
 
-    def macros(self, src):
-        """Yield the name and module path of each `macro_rules!` macro defined in this file."""
-        for at, token in enumerate(self.tokens):
-            if token == 'macro_rules':
-                yield self.tokens[at + 2], '::'.join((*self.module(src), self.tokens[at + 2]))
+        def certain():
+            # What a macro declares is there only if something calls the macro.
+            return at >= called and not any(self.conditional(start) for start, _ in self.attributes(at))
+
+        while at < len(self.tokens) - 1:
+            token, scope = self.tokens[at], scopes[-1]
+            before, after = self.tokens[at - 1], self.word(at + 1)
+            if token == '{':
+                if at in macros:  # What a macro declares counts for the module that defines it, wherever it is called.
+                    scopes.append(scope)
+                else:
+                    scopes.append(modules.get(at) or Scope(scope.crate, scope.path, scope))
+            elif token == '}':
+                scopes.pop()
+            elif token == '[' and self.tokens[at - 2:at] == ['#', '!']:
+                scope.optional |= self.conditional(at)
+            elif token == 'use' and after not in ('<', '$'):
+                start, sure, found = at, certain(), []
+                at = self.read_path(at + 1, (), found)
+                for path, name in found:
+                    self.imports.append((start, scope, path, name))
+                    if path[-1] == '*':
+                        scope.globs.append((path[:-1], sure))
+                    else:
+                        scope.names[name].append((path, sure))
+                continue
+            elif token == 'crate' and before == 'extern':
+                # `extern crate x as y;` imports a crate like `use ::x as y;`.
+                path = ('crate',) if after == 'self' else ('::', after)
+                name = self.word(at + 3) if self.tokens[at + 2] == 'as' else after
+                self.imports.append((at, scope, path, name))
+                scope.names[name].append((path, certain()))
+                if name != '_' and scope is code.module(scope.crate, ()):
+                    # At the root, it also gives every other module the crate under this name.
+                    crates = code.crates[scope.crate]
+                    crate = scope.crate if after == 'self' else crates.get(after)
+                    if crates.get(name, crate) != crate:
+                        raise Unreadable(f'{self.place(at)}: crate alias {name!r} conflicts with an existing '
+                                         'crate name. Choose another alias.')
+                    if crate:
+                        crates[name] = crate
+            elif token == 'mod' and WORD.fullmatch(after):
+                # A module in a block has a path of its own, with a name that no code can use.
+                name = f'{after} at {at}' if scope.around else after
+                modules[at + 2] = inner = code.module(scope.crate, (*scope.path, name))
+                scope.names[after].append((inner, certain()))
+                if scope.around:
+                    code.module(scope.crate, scope.path).names[name].append((inner, True))
+            elif token == 'macro_rules':
+                name, body = self.word(at + 2), at + 3
+                scope.names[name].append((None, False))
+                code.macros[scope.crate, (name,)] = (*scope.path, name)
+                called = max(called, self.pair[body])
+                macros.update((body, *(each for each in self.inside(body) if self.tokens[each - 1] == '=>')))
+            elif token in VALUES and WORD.fullmatch(after) and before != '*':
+                scope.names[after].append((None, False))
+            elif token in TYPES and WORD.fullmatch(after) and at not in associated:
+                scope.names[after].append((item := Item(), certain()))
+                if token == 'trait':
+                    associated.update(self.body(at))
+                    item.members = [(name, None) for name, _ in self.members(at)]
+                if token == 'type':
+                    equals = self.next(at, '=')
+                    item.alias = scope, self.type_path(equals + 1) if equals else ()
+            elif token == 'impl' and (before in BEFORE_IMPL or self.tokens[at - 2] == '$' or at - 1 in macros):
+                associated.update(self.body(at))
+                # Members that implement a trait have no visibility.
+                if opened := [member for member in self.members(at) if member[1] is not None]:
+                    start = self.after_generics(at + 1)
+                    code.impls.append((self, start, scope, self.type_path(start), opened))
+            elif self.starts_path(at) and (after == '::' or token == '::' and before != '>'):
+                # Skip `$crate::...`. It leads to the crate that defines the macro, even when another crate invokes it.
+                # Also skip the path in a visibility restriction such as `pub(in crate::...)`.
+                if before != '$' and self.tokens[at - 2:at] != ['(', 'in']:
+                    self.starts_of_paths.append((at, scope))
+                at += token == '::'
+                while self.tokens[at + 1] == '::' and WORD.fullmatch(self.tokens[at + 2]):
+                    at += 2
+            at += 1
+
+    def starts_path(self, at):
+        """Return whether a path can start at `at`, with a name or with the `::` in front of a crate's name."""
+        word = self.tokens[at + (self.tokens[at] == '::')]
+        return word not in BEFORE_PATH and bool(WORD.fullmatch(word))
+
+    def type_path(self, at):
+        """Return the path of the type at `at`, even in parentheses, or () for a type that is not a path."""
+        start = at
+        while self.tokens[start] == '(':
+            start += 1
+        if not self.starts_path(start):
+            return ()
+        end = self.after_generics(self.read_path(start, (), found := []))
+        # A tuple has a comma where the parenthesis would close.
+        return found[0][0] if self.tokens[end:end + start - at] == [')'] * (start - at) else ()
+
+    def after_generics(self, at):
+        """Return the index after the generic parameters or arguments at `at`, or `at` if there are none."""
+        depth = 0
+        while depth or self.tokens[at] == '<':
+            depth += (self.tokens[at] == '<') - (self.tokens[at] == '>')
+            at = self.pair.get(at, at) + 1
+        return at
+
+    def next(self, at, wanted):
+        """Return the index of the first `wanted` token of the item at `at` outside its parameters, or None."""
+        while self.tokens[at] != wanted:
+            if self.tokens[at] in (';', '', *CLOSES.values()):
+                return None
+            at = self.after_generics(self.pair.get(at, at) + 1)
+        return at
+
+    def inside(self, opening):
+        """Yield the index of each token directly inside the delimiters that open at `opening`."""
+        at = opening + 1
+        while at < self.pair[opening]:
+            yield at
+            at = self.pair.get(at, at) + 1
+
+    def body(self, at):
+        """Yield the index of each token directly in the body of the trait or `impl` block at `at`, if it has one."""
+        opening = self.next(at, '{')
+        return self.inside(opening) if opening else ()
+
+    def members(self, at):
+        """Yield the name and visibility of each function and constant that the trait or `impl` block at `at` declares.
+
+        The visibility is () for plain `pub`, None without `pub` and otherwise the path that restricts it.
+        """
+        visibility, named = None, False
+        for each in self.body(at):
+            token, after = self.tokens[each], self.word(each + 1)
+            if token == 'pub':
+                words = self.tokens[each + 2:self.pair[each + 1]] if after == '(' else ()
+                visibility = tuple(word for word in words if word not in ('in', '::'))
+            elif not named and WORD.fullmatch(after) and (
+                token == 'fn' or token == 'const' and self.tokens[each + 1] not in TO_NAME
+            ):
+                named = True  # Any other `const` before the body is part of a type, such as `*const u8`.
+                yield after, visibility
+            elif token in (';', '{'):
+                visibility, named = None, False
 
     def read_path(self, at, head, found):
-        """Add the paths starting at `at` to `found` and return the index after the last one."""
+        """Add each path starting at `at` and the name it brings to `found`. Return the index after the last one."""
         token = self.tokens[at]
+        if token == '::':
+            return self.read_path(at + 1, ('::',), found)
         if token == '{':
             at += 1
             while self.tokens[at] != '}':
@@ -304,15 +439,217 @@ class Source:
                 at += self.tokens[at] == ','
             return at + 1
         if token == '$' and WORD.fullmatch(self.tokens[at + 1]):  # a macro argument, which can name any item
-            found.append('::'.join((*head, '*')))
+            found.append(((*head, '*'), None))
             return at + 2
         if token != '*' and not WORD.fullmatch(token):
             raise self.unreadable(at)
-        path = head if token == 'self' else (*head, token)
+        path = head if token == 'self' and head else (*head, self.word(at))
         if self.tokens[at + 1] == '::' and self.tokens[at + 2] != '<':
             return self.read_path(at + 2, path, found)
-        found.append('::'.join(path))
-        return at + (3 if self.tokens[at + 1] == 'as' else 1)
+        renamed = self.tokens[at + 1] == 'as'
+        found.append((path, self.word(at + 2) if renamed else path[-1]))
+        return at + (3 if renamed else 1)
+
+
+class Item:
+    """A type or trait.
+
+    `members` pairs each function and constant with the module it is open to, or None for all. `alias` is the scope and
+    the path that a type alias stands for. The path is () if the alias stands for a type that is not a path.
+    """
+
+    def __init__(self):
+        self.members, self.alias = [], None
+
+
+class Scope:
+    """The names that a module or a block declares or imports.
+
+    Each name has a list of meanings. A meaning is the scope of a module, an `Item`, the parts of the path that an
+    import stands for or, for a function, constant or macro, None. The flag next to it tells whether the meaning is
+    certain to hide a module or type of the same name further out. A function never does, and neither does a meaning
+    that some builds leave out.
+    """
+
+    def __init__(self, crate, path, around=None):
+        self.crate, self.path, self.around = crate, path, around
+        self.names, self.globs, self.optional = defaultdict(list), [], False
+
+
+class Code:
+    """Follow paths through the modules and `use` declarations of every crate."""
+
+    def __init__(self, crates, root):
+        self.modules, self.macros, self.impls = {}, {}, []
+        self.crates = {name: dict(crate.names) for name, crate in crates.items()}
+        self.sources = {name: shipped(crate.folder, crate.manifest['package'].get('build', 'build.rs'), root)
+                        for name, crate in crates.items()}
+        for name, sources in self.sources.items():
+            src = crates[name].folder / 'src'
+            for source in sources:
+                # No path can name a build script, which has a root of its own.
+                source.path = source.module(src) if src in source.file.parents else ('build.rs',)
+                source.read_names(self.module(name, source.path), self)
+        for source, at, scope, path, opened in self.impls:
+            items = {item for place in self.places(scope, path) for item in self.types(*place) if not item.alias}
+            if not items and not scope.around:  # Other islands cannot name a type declared in a block.
+                raise Unreadable(f'{source.place(at)}: cannot resolve the type of this impl. Name the type directly.')
+            for item in items:
+                item.members += [(name, self.places(scope, visibility)[0] if visibility else None)
+                                 for name, visibility in opened]
+
+    def module(self, crate, path):
+        return self.modules.setdefault((crate, path), Scope(crate, path))
+
+    def look(self, scope, name, seen=frozenset()):
+        """Return (scope, meaning, certain) for each meaning of a name.
+
+        Look in `scope`, then through its `*` imports, then around it, up to a meaning that is certain. `seen` holds
+        the imports already followed on the way here.
+        """
+        found, globs = [], False
+        while scope and not any(certain for *_, certain in found):
+            if not globs:
+                found += [(scope, meaning, certain and not (isinstance(meaning, Scope) and meaning.optional))
+                          for meaning, certain in scope.names.get(name, ()) if (scope, meaning) not in seen]
+            for path, certain in scope.globs if globs else ():
+                if (scope, (*path, '*')) not in seen:
+                    beyond = seen | {(scope, (*path, '*'))}
+                    for place in self.places(scope, path, beyond):
+                        for module in self.meanings(*place, beyond):
+                            if isinstance(module, Scope):
+                                found += [(*each, sure and certain) for *each, sure in self.look(module, name, beyond)]
+            scope, globs = scope.around if globs else scope, not globs
+        return [*dict.fromkeys(found)]
+
+    def places(self, scope, path, seen=frozenset()):
+        """Return the crate and the path from its root for each place where a path written in `scope` leads."""
+        if not path:
+            return []
+        if path[0] == '::':
+            crate = self.crates[scope.crate].get(path[1])
+            return [(crate, path[2:])] if crate else []
+        if path[0] in OWN:
+            around = () if path[0] == 'crate' else scope.path
+            while path and path[0] in OWN:
+                around, path = around[:-1] if path[0] == 'super' else around, path[1:]
+            return [(scope.crate, (*around, *path))]
+        found, hidden = [], False
+        for holder, meaning, certain in self.look(scope, path[0], seen):
+            if isinstance(meaning, tuple):
+                places = self.places(holder, (*meaning, *path[1:]), seen | {(holder, meaning)})
+                # What an outside crate gives can be a function, which hides no module. The crate itself hides one.
+                certain = certain and (bool(places) or names_crate(meaning))
+            elif isinstance(meaning, Scope):
+                places = [(meaning.crate, (*meaning.path, *path[1:]))]
+            else:
+                # Other islands cannot name an item that a block declares.
+                usable = not holder.around and (meaning or len(path) == 1)
+                places = [(holder.crate, (*holder.path, *path))] if usable else []
+            found += places
+            hidden |= certain
+        if path[0] in self.crates[scope.crate] and not hidden:
+            found.append((self.crates[scope.crate][path[0]], path[1:]))
+        return [*dict.fromkeys(found)]
+
+    def meanings(self, crate, path, seen=frozenset()):
+        """Return each module and item that a path from the crate root names. The code may declare none."""
+        reached = [self.module(crate, ())]
+        for name in path:
+            found = [each for module in reached if isinstance(module, Scope) for each in self.look(module, name, seen)]
+            reached = []
+            for holder, meaning, _ in found:
+                if isinstance(meaning, tuple):
+                    beyond = seen | {(holder, meaning)}
+                    reached += [each for place in self.places(holder, meaning, beyond)
+                                for each in self.meanings(*place, beyond)]
+                else:
+                    reached.append(meaning)
+        return [*dict.fromkeys(reached)]
+
+    @cache
+    def item(self, crate, path):
+        """Return the path up to the item it names, without the item's own members, or None if it names a module."""
+        for end in range(1, len(path) + 1):
+            kinds = {type(meaning) for meaning in self.meanings(crate, path[:end])}
+            if path[end - 1] != '*' and (Scope not in kinds or end == len(path) and kinds != {Scope}):
+                return path[:end]
+        return None
+
+    def types(self, crate, path):
+        """Return each type and trait that a path names, or the type that an alias it names stands for."""
+        found = []
+        for item in self.meanings(crate, path):
+            if isinstance(item, Item):
+                places = self.places(*item.alias) if item.alias else ()
+                found += [each for place in places for each in self.types(*place)] or [item]
+        return found
+
+    def opened(self, giver, path):
+        """Return the functions and constants that the type or trait at `path` opens to other islands than `giver`."""
+        crate, *module = giver.split('/')
+        return {name for item in self.types(crate, tuple(path.split('::'))) for name, inside in item.members
+                if inside is None or inside[0] == crate and inside[1][:len(module)] != (*module,)}
+
+    def follow(self, scope, path, own, seen=frozenset()):
+        """Yield the crate and the path from its root for each place that a path written in `scope` leads through.
+
+        Follow the imports of each module that `own` accepts. Any other module belongs to another island. What counts
+        there is the name as the path uses it.
+        """
+        for crate, place in self.places(scope, path, seen):
+            if crate == scope.crate:
+                place = self.macros.get((crate, place), place)
+            if (crate, place) in seen:
+                continue
+            seen |= {(crate, place)}
+            yield crate, place
+            for end, name in enumerate(place):
+                module = self.modules.get((crate, place[:end]))
+                if not module or not own(crate, place[:end]):
+                    break
+                for holder, meaning, _ in self.look(module, name, seen):
+                    if isinstance(meaning, tuple):
+                        yield from self.follow(holder, (*meaning, *place[end + 1:]), own, seen | {(holder, meaning)})
+                    elif holder is not module:
+                        yield from self.follow(holder, ('self', *place[end:]), own, seen)
+
+    def paths(self, source):
+        """Yield the token index, the scope, the parts and the imported name, if any, of each path in a file."""
+        yield from source.imports
+        for at, scope in source.starts_of_paths:
+            source.read_path(at, (), found := [])
+            yield from ((at, scope, path, None) for path, _ in found)
+
+    def unclear(self, scope, path, name, own):
+        """Return whether an imported name has a second meaning and one of the two is a module outside `own`.
+
+        The check cannot tell which meaning a path uses if each applies to one operating system. It also cannot tell
+        whether an import from another crate is a function, which would not hide a module imported further out.
+        """
+        def stands_for(holder, meaning):
+            if not isinstance(meaning, tuple):
+                return {meaning}
+            return {each for place in self.places(holder, meaning) for each in self.meanings(*place)}
+
+        here = stands_for(scope, path)
+        known = any(here) or names_crate(path)
+        found = self.look(scope, name, frozenset() if known else frozenset({(scope, path)}))
+        others = [(holder, meaning) for holder, meaning, _ in found if meaning is not None]
+        if name in self.crates[scope.crate] and not any(certain for *_, certain in found):
+            others.append((scope, ('::', name)))
+        # Two ways to the same module are one meaning.
+        others = [other for other in others if stands_for(*other) != here]
+        return bool(others) and any(
+            not own(*place) and not self.item(*place)
+            for holder, meaning in ((scope, path), *others)
+            for place in self.follow(holder, meaning if isinstance(meaning, tuple) else ('self', name), own)
+        )
+
+
+def names_crate(path):
+    """Return whether a path is `::x`, which always names a crate, one of ours or not."""
+    return path[0] == '::' and len(path) == 2
 
 
 def shipped(folder, build, root):
@@ -351,6 +688,11 @@ def names_or_none(value):
     return value == [] or names(value)
 
 
+def lists(value):
+    """a nonempty object that has a nonempty list of unique, nonempty strings under each key"""
+    return isinstance(value, dict) and value and all(map(names, value.values()))
+
+
 def some(value):
     """a nonempty list"""
     return isinstance(value, list) and value
@@ -365,12 +707,12 @@ def named(value):
 FILE = {'levels': some, 'words': named, 'rule_sections': names, 'islands': named}
 CRATE = {
     'does': text, 'never': text, 'uses': names_or_none, 'tests_use?': names,
-    'gives?': some, 'shares?': some, 'islands?': named,
+    'gives?': some, 'members?': lists, 'shares?': some, 'islands?': named,
 }
-CHILD = {'does': text, 'never?': text, 'uses?': names_or_none, 'gives?': some, 'islands?': named}
+CHILD = {'does': text, 'never?': text, 'uses?': names_or_none, 'gives?': some, 'members?': lists, 'islands?': named}
 # Any of these fields gives a child island a boundary. Otherwise its code counts as part of its parent.
 BOUNDARY = {'uses', 'gives', 'islands'}
-CONTRACT = {'to': names, 'for': text, 'names': names, 'promises': text, 'on_error': text}
+CONTRACT = {'for': text, 'names': lists, 'promises': text, 'on_error': text}
 SHARE = {'file': text, 'with': names, 'for': text, 'on_error': text}
 
 
@@ -469,28 +811,27 @@ def fit_problems(model):
     given = defaultdict(list)
     for giver, island in islands.items():
         module = '::'.join(giver.split('/')[1:])
-        for contract in island.get('gives', []):
-            for path in contract['names']:
+        for user, paths in (pair for contract in island.get('gives', []) for pair in contract['names'].items()):
+            for path in paths:
                 if not PATH.fullmatch(path):
                     found.append(f'{giver}: invalid path {path!r} in gives.names')
-                elif module and not f'{path}::'.startswith(f'{module}::'):
+                elif module and not path.startswith(f'{module}::'):
                     found.append(f'{giver}: {path} in gives.names must start with {module}')
-            for user in contract['to']:
-                given[giver, user] += contract['names']
-                if '/' in user and crate_of(user) != crate_of(giver):
-                    found.append(f'{giver}: invalid cross-crate target {user} in gives.to. '
-                                 f'Use the crate name {crate_of(user)}.')
+            given[giver, user] += paths
+            if '/' in user and crate_of(user) != crate_of(giver):
+                found.append(f'{giver}: invalid cross-crate target {user} in gives.names. '
+                             f'Use the crate name {crate_of(user)}.')
         for share in island.get('shares', []):
             for user in share['with']:
                 if user not in islands:
                     found.append(f'{giver}: unknown island {user} in shares.with')
     for (giver, user), paths in given.items():
         if user not in islands:
-            found.append(f'{giver}: unknown island {user} in gives.to')
+            found.append(f'{giver}: unknown island {user} in gives.names')
         elif not any(within(giver, used) for used in islands[user].get('uses', [])):
             found.append(f'{giver}: the contract names {user}, but {user} declares no dependency on {giver}')
         for path in sorted({*paths}):
-            if paths.count(path) > 1 or any(path.startswith(f'{other}::') for other in paths):
+            if paths.count(path) > 1:
                 found.append(f'{giver}: more than one entry allows {user} to use {path}')
     depth = {name: number for number, level in enumerate(model['levels']) for name in level}
     reach = {}
@@ -608,56 +949,66 @@ def left_out(crate, path, islands):
 
 
 class Contracts:
-    """Check paths against contracts and track which permissions the code uses."""
+    """Check paths against contracts and track which names the code uses."""
 
     def __init__(self, islands):
         self.islands = islands
         self.bounded = {name for name, island in islands.items() if BOUNDARY & island.keys()}
-        self.given = defaultdict(set)
+        self.given = defaultdict(lambda: defaultdict(set))
         for giver, island in islands.items():
             for contract in island.get('gives', []):
-                for user in contract['to']:
-                    self.given[user, crate_of(giver)].update(contract['names'])
-        self.unused = {pair: {*paths} for pair, paths in self.given.items()}
+                for user, paths in contract['names'].items():
+                    self.given[user][giver].update(paths)
+        self.unused = {(giver, user, path) for user, by in self.given.items()
+                       for giver, paths in by.items() for path in paths}
         self.reached = set()
         self.links = defaultdict(dict)
 
-    def problem(self, here, giver, path):
-        """Return the reason `here` cannot use `path` in crate `giver`, or None if access is allowed."""
-        target, parts = giver, path.split('::')
+    def nearest(self, here, giver, item):
+        """Return the user and the giver of the one list that decides whether `here` can use an item.
+
+        Only the innermost island around `here` that has a list for the item counts, and only its innermost giver.
+        """
+        for user in outward(here):
+            if givers := [island for island in self.given[user] if within('/'.join((giver, *item)), island)]:
+                return user, max(givers, key=len)
+        return here, giver
+
+    def problem(self, here, giver, place, item):
+        """Return the reason `here` cannot use `place` in crate `giver`, or None if access is allowed.
+
+        `item` is the path of the item that `place` names. It is None if `place` names a module.
+        """
+        target, path = giver, '::'.join((giver, *place))
         if giver == crate_of(here):
-            target = innermost(giver, parts, self.bounded)
+            target = innermost(giver, place, self.bounded)
             if within(target, here):
                 return None
             if within(here, target):
                 # A child can use an ancestor's children that have no boundary. It cannot use the ancestor's own layer.
-                if innermost(giver, parts, self.islands) != target:
+                if innermost(giver, place, self.islands) != target or not item and place[-1:] != ('*',):
                     return None
-                item = f'{giver}::{path}' if path else f'the entire {giver} crate'
-                return (f'{item} belongs to the layer of {target}. '
+                return (f'{path} belongs to the layer of {target}. '
                         "A child island cannot use items defined in an ancestor's layer.")
+        if not item:
+            # Naming a module uses none of its items yet. The paths that go through it do.
+            return f'{path} can stand for any item. Name each item you use.' if place[-1:] == ('*',) else None
         self.reached.add((here, target))
         if '/' in here and not listed(target, self.islands[here]):
             return f'the uses list does not cover {target}'
-        # A contract that grants access to an island also covers its descendants.
-        allowed = {name for island in outward(here) for name in self.given.get((island, giver), ())}
-        if covers := {name for name in allowed if f'{path}::'.startswith(f'{name}::')}:
-            for island in outward(here):
-                self.unused.get((island, giver), set()).difference_update(covers)
-            return None
-        whole = path.removesuffix('*').removesuffix('::')
-        if not whole:
-            return f'reference to the entire {giver} crate. Specify the path to each item you use.'
-        if parts := sorted(name for name in allowed if name.startswith(f'{whole}::')):
-            return f'reference to the entire {giver}::{whole} module. Use only the allowed paths ({", ".join(parts)}).'
-        return f'no contract allows access to {giver}::{path}'
+        path = '::'.join(item)
+        user, island = self.nearest(here, giver, item)
+        if path not in self.given[user][island]:
+            return f'no contract allows access to {giver}::{path}'
+        self.unused.discard((island, user, path))
+        return None
 
     def link(self, place, here, path):
         """Record the first path from one branch of this crate to another, even if either branch has no boundary."""
         crate = crate_of(here)
-        here, used = branches(here, innermost(crate, path.split('::'), self.islands))
+        here, used = branches(here, innermost(crate, path, self.islands))
         if here != used:
-            self.links[here].setdefault(used, (place, f'{crate}::{path}'))
+            self.links[here].setdefault(used, (place, '::'.join((crate, *path))))
 
     def cycles(self):
         """Check dependencies between siblings.
@@ -677,32 +1028,50 @@ class Contracts:
                 beyond = {used, *reach.get(used, ())}
                 upward = sorted(name for name in beyond if layer in self.links.get(name, ()))
                 if here in beyond:
-                    found.append(f'{place}: {here}: {path} belongs to {used}, which depends directly or indirectly on '
-                                 f'{here}. Dependencies between siblings must not form a cycle.')
+                    found.append(f'{place()}: {here}: {path} belongs to {used}, which depends directly or '
+                                 f'indirectly on {here}. Dependencies between siblings must not form a cycle.')
                 elif upward and here in self.bounded and used not in self.bounded:
-                    found.append(f'{place}: {here}: {path} belongs to {used}, which depends directly or indirectly on '
-                                 f'the layer of {layer}. Because {here} has a boundary, it cannot use {used}. '
-                                 f'See {self.links[upward[0]][layer][0]}.')
+                    found.append(f'{place()}: {here}: {path} belongs to {used}, which depends directly or '
+                                 f'indirectly on the layer of {layer}. Because {here} has a boundary, '
+                                 f'it cannot use {used}. See {self.links[upward[0]][layer][0]()}.')
         return found
 
-    def notes(self):
-        """List unused permissions for paths and unused dependencies declared by child islands."""
-        names = [
-            f'no use of {giver}::{path} found in {user}'
-            for (user, giver), paths in self.unused.items() for path in sorted(paths)
-        ]
-        return names + [
-            f'no use of {used} found in {name}'
+    def unneeded(self, code):
+        """Report each listed name that no code uses and each unused dependency declared by a child island."""
+        found = []
+        for giver, user, path in sorted(self.unused):
+            crate = crate_of(giver)
+            found.append(f'{giver}: no code in {user} uses {path}. Remove it from gives.names.'
+                         if code.item(crate, tuple(path.split('::'))) else
+                         f'{giver}: {path} in gives.names is a module. List each item that {user} uses.')
+        return found + [
+            f'{name}: no code uses {used}. Remove it from uses.'
             for name in sorted(self.bounded) if '/' in name for used in self.islands[name].get('uses', [])
             if not any(within(here, name) and within(target, used) for here, target in self.reached)
         ]
 
 
+def member_problems(islands, code):
+    """Compare the functions and constants listed for each type and trait with those it opens to other islands."""
+    found = []
+    for giver, island in islands.items():
+        given = {path for contract in island.get('gives', []) for paths in contract['names'].values() for path in paths}
+        members = island.get('members', {})
+        found += [f'{giver}: {path} is in members but not in gives.names' for path in sorted(members.keys() - given)]
+        for path in sorted(given):
+            named, opened = {*members.get(path, ())}, code.opened(giver, path)
+            found += [f'{giver}: {path}::{name} is open to other islands. List it in members or narrow its visibility.'
+                      for name in sorted(opened - named)]
+            found += [f'{giver}: {path}::{name} is in members but not open to other islands. Remove it from members.'
+                      for name in sorted(named - opened)]
+    return found
+
+
 def code_problems(model, crates, root):
-    """Report disallowed paths and mismatches in file sharing. List unused permissions separately."""
+    """Report disallowed paths, unused permissions, differences in members and mismatches in file sharing."""
     found = []
     islands = dict(all_islands(model))
-    contracts, shared = Contracts(islands), set()
+    code, contracts, shared = Code(crates, root), Contracts(islands), set()
     for giver, island in islands.items():
         for share in island.get('shares', []):
             shared.update((user, root / CRATES / giver / share['file']) for user in share['with'])
@@ -711,34 +1080,33 @@ def code_problems(model, crates, root):
         if children and not module.is_dir() and not module.with_suffix('.rs').is_file():
             found.append(f'{giver}: no matching module under {CRATES}/{crate}/src')
     missing = {*shared}
-    for user, crate in crates.items():
-        src = crate.folder / 'src'
-        sources = shipped(crate.folder, crate.manifest['package'].get('build', 'build.rs'), root)
-        divided = [source for source in sources if 'islands' in islands[user] and src in source.file.parents]
-        own_names = {'crate', *(name for source in divided for name in source.own_names())}
-        macros = dict(macro for source in divided for macro in source.macros(src))
+    for user, sources in code.sources.items():
         for source in sources:
+            here, branch = (innermost(user, source.path, among) for among in (contracts.bounded, islands))
             for at, file in (*source.modules(), *source.included()):
                 missing.discard((user, file))
-                if crate.folder not in file.parents and (user, file) not in shared:
+                if crates[user].folder not in file.parents and (user, file) not in shared:
                     outside = file.relative_to(root).as_posix()
                     found.append(f'{source.place(at)}: {user}: no island shares {outside} with this crate')
-            here, paths = user, [(at, crate.names[word], path) for at, word, path in source.paths(crate.names)]
-            if source in divided:
-                module = source.module(src)
-                here = innermost(user, module, contracts.bounded)
-                for at, path in source.crate_paths(src, own_names):
-                    path = macros.get(path, path)
-                    paths.append((at, user, path))
-                    contracts.link(source.place(at), innermost(user, module, islands), path)
-                if name := left_out(user, module, islands):
-                    found.append(f'{source.name}: none of the child islands listed by {name} covers this file')
-            for at, giver, path in paths:
-                if problem := contracts.problem(here, giver, path):
-                    found.append(f'{source.place(at)}: {here}: {problem}')
+            if source.path != ('build.rs',) and (name := left_out(user, source.path, islands)):
+                found.append(f'{source.name}: none of the child islands listed by {name} covers this file')
+
+            def own(crate, path, user=user, here=here):
+                return crate == user and within(here, innermost(crate, path, contracts.bounded))
+
+            for at, scope, path, name in code.paths(source):
+                if name not in (None, '_') and code.unclear(scope, path, name, own):
+                    found.append(f'{source.place(at)}: {here}: {name} has more than one meaning here. '
+                                 'Give each import its own name.')
+                for giver, place in code.follow(scope, path, own):
+                    if giver == user:
+                        contracts.link(partial(source.place, at), branch, place)
+                    if problem := contracts.problem(here, giver, place, code.item(giver, place)):
+                        found.append(f'{source.place(at)}: {here}: {problem}')
+                        break
     for user, file in sorted(missing):
         found.append(f'{user}: no reference found to the shared file {file.relative_to(root).as_posix()}')
-    return found + contracts.cycles(), contracts.notes()
+    return [*found, *contracts.cycles(), *contracts.unneeded(code), *member_problems(islands, code)]
 
 
 def table(model):
@@ -799,13 +1167,12 @@ def read_model(root):
 
 
 def problems(root=ROOT):
-    """Return errors and nonfatal notes separately."""
+    """Return every mismatch between islands.json, the code and the documents."""
     model = read_model(root)
     if found := form_problems(model) or fit_problems(model):
-        return found, []
-    in_crates, crates = crate_problems(model, root)
-    in_code, notes = code_problems(model, crates, root)
-    return [*in_crates, *in_code, *document_problems(model, root)], notes
+        return found
+    found, crates = crate_problems(model, root)
+    return [*found, *code_problems(model, crates, root), *document_problems(model, root)]
 
 
 def write_table(root=ROOT):
@@ -825,11 +1192,9 @@ def main():
     try:
         if arguments.write:
             write_table()
-        found, notes = problems()
+        found = problems()
     except Unreadable as error:
-        found, notes = [str(error)], []
-    for note in notes:
-        print(f'note: {note}')
+        found = [str(error)]
     for problem in found:
         print(problem)
     return 1 if found else 0

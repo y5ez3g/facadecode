@@ -19,8 +19,8 @@ MODEL = {
         'kernel': {
             'does': 'Runs a CLI.', 'never': 'Decides.', 'uses': [],
             'gives': [
-                {'to': ['daemon'], 'names': ['runtime'], **CONTRACT},
-                {'to': ['drivers'], 'names': ['catalog::Cli'], **CONTRACT},
+                {'names': {'daemon': ['runtime::Agent']}, **CONTRACT},
+                {'names': {'drivers': ['catalog::Cli']}, **CONTRACT},
             ],
             'shares': [{'file': 'src/home.rs', 'with': ['relay'], 'for': 'Find the home.', 'on_error': 'None.'}],
         },
@@ -53,10 +53,9 @@ SOURCES = {
 # In this example, runtime uses catalog. Both can use home because it has no boundary.
 CHILDREN = {
     'runtime': {'does': 'Runs.', 'uses': ['kernel/catalog'],
-                'gives': [{'to': ['daemon'], 'names': ['runtime'], **CONTRACT}]},
+                'gives': [{'names': {'daemon': ['runtime::Agent']}, **CONTRACT}]},
     'catalog': {'does': 'Lists.', 'gives': [
-        {'to': ['drivers'], 'names': ['catalog::Cli'], **CONTRACT},
-        {'to': ['kernel/runtime'], 'names': ['catalog::Cli'], **CONTRACT},
+        {'names': {'drivers': ['catalog::Cli'], 'kernel/runtime': ['catalog::Cli']}, **CONTRACT},
     ]},
     'home': {'does': 'Finds the home.'},
 }
@@ -96,7 +95,7 @@ class IslandCheckTest(unittest.TestCase):
         write_table(self.root)
 
     def found(self):
-        return problems(self.root)[0]
+        return problems(self.root)
 
     def check_drivers(self, source, *expected):
         """What the check says of the drivers' code when `source` follows the name it is given."""
@@ -109,6 +108,7 @@ class IslandCheckTest(unittest.TestCase):
         del kernel['gives']
         kernel['islands'] = json.loads(json.dumps(CHILDREN))
         self.write_model()
+        self.write('framework/crates/kernel/src/runtime.rs', 'use crate::catalog::Cli;\npub struct Agent;\n')
 
     def check_runtime(self, source, *expected):
         """Check the diagnostics for `source` after importing `crate::catalog::Cli` in the runtime module."""
@@ -117,34 +117,206 @@ class IslandCheckTest(unittest.TestCase):
             self.assertEqual([problem.split(': ', 1)[1] for problem in self.found()], list(expected))
 
     def test_this_repository(self):
-        found, _ = problems()
+        found = problems()
         self.assertFalse(found, 'framework/islands.json, the code and the documents differ:\n' + '\n'.join(found))
 
     def test_valid_workspace_passes_and_only_the_island_table_changes(self):
-        self.assertEqual(problems(self.root), ([], []))
+        self.assertEqual(self.found(), [])
         page = (self.root / 'docs/framework/islands/architecture.md').read_text(encoding='utf-8')
         self.assertTrue(page.startswith('Before.\n') and page.endswith('\nAfter.\n'))
         self.assertIn('| 1 | [daemon](daemon.md) | Decides. | Types. | kernel; in tests also drivers |\n', page)
         self.assertIn('| 0 | [relay](relay.md) | Passes lines on. | Changes a line. | none |\n', page)
 
     def test_cross_crate_paths_must_be_allowed_by_a_contract(self):
-        whole = 'drivers: reference to the entire kernel crate. Specify the path to each item you use.'
-        module = 'drivers: reference to the entire kernel::catalog module. Use only the allowed paths (catalog::Cli).'
         self.check_drivers(STRAY, REFUSED)
         self.check_drivers('fn f() { facade_kernel :: runtime\n:: Agent::<u8>::new(); }', REFUSED)
         self.check_drivers('use facade_kernel::{catalog::{Cli as Program}, runtime::Agent as r#type};', REFUSED)
         self.check_drivers('use facade_kernel::catalog::Cli as Program;\nfn f() { facade_kernel::catalog::Cli::new() }')
-        for source in ('use facade_kernel as k;', 'use facade_kernel::{self as k};', 'use facade_kernel::*;',
-                       'extern crate facade_kernel;'):
-            self.check_drivers(source, whole)
-        for source in ('use facade_kernel::catalog;', 'use facade_kernel::catalog::{self, Cli};',
-                       'use facade_kernel::catalog::*;',
-                       'macro_rules! new { ($name:ident) => { facade_kernel::catalog::$name::new() } }'):
-            self.check_drivers(source, module)
+        for source in ('use facade_kernel as k;', 'extern crate facade_kernel;', 'use facade_kernel::catalog::{self};',
+                       'extern crate self as _;\nextern crate facade_kernel as _;',
+                       # Outside the crate root, the name counts in its own module only.
+                       'mod one { extern crate self as k; }\nmod two { extern crate facade_kernel as k; }'):
+            self.check_drivers(source)
+        for source, path in (
+            ('use facade_kernel::*;', 'kernel::*'),
+            ('use facade_kernel::catalog::*;', 'kernel::catalog::*'),
+            ('macro_rules! new { ($name:ident) => { facade_kernel::catalog::$name::new() } }', 'kernel::catalog::*'),
+        ):
+            self.check_drivers(source, f'drivers: {path} can stand for any item. Name each item you use.')
         self.check_drivers('macro_rules! call { ($name:ident) => { facade_kernel::catalog::Cli::$name() } }')
+        self.check_drivers('macro_rules! open { ($word:ident, $body:block) => {} }\nopen!(mod, {});')
         for source in (f'// {STRAY}', f'/* /* {STRAY} */ {STRAY} */', f'const S: &str = "\\"{STRAY}";',
                        f'const S: &str = r#""{STRAY}"#;', "const QUOTE: char = '\"'; // facade_kernel::runtime \""):
             self.check_drivers(source)
+
+    def test_imports_are_followed_to_the_item_each_path_names(self):
+        for source in (
+            'use facade_kernel::runtime;\nfn f() { runtime::Agent::new() }',
+            'use facade_kernel::runtime as engine;\nfn f() { engine::Agent }',
+            'use facade_kernel::{catalog as part, runtime as engine};\nfn f() { engine::Agent }',
+            'use facade_kernel as k;\nuse k::runtime as engine;\nfn f() { engine::Agent }',
+            'extern crate facade_kernel as k;\nfn f() { k::runtime::Agent }',
+            'extern crate facade_kernel as k;\nmod part { fn f() { ::k::runtime::Agent } }',
+            'mod part { pub extern crate facade_kernel as k; }\nfn f() { part::k::runtime::Agent }',
+            'use facade_kernel::runtime;\nmod part { extern crate self as k; fn f() { k::runtime::Agent } }',
+            'use facade_kernel::runtime as engine;\nmod part { fn f() { super::engine::Agent } }',
+            'use facade_kernel::runtime;\nmod part { use super::*; fn f() { runtime::Agent } }',
+            'use part::engine;\nmod part { pub use facade_kernel::runtime as engine; }\nfn f() { engine::Agent }',
+            'fn f() { use facade_kernel::runtime as engine; engine::Agent }',
+            # A module and a function or method can have the same name.
+            'use facade_kernel::runtime;\nimpl Cli { fn runtime(&self) { runtime::Agent } }',
+            'use facade_kernel::runtime;\nfn f() { fn runtime() {} runtime::Agent }',
+            # A bare name never means an associated type.
+            'use facade_kernel::runtime;\ntrait Held { type runtime; fn f() { runtime::Agent } }',
+            'use facade_kernel::runtime;\nimpl Cli { type runtime = u8; fn f() { runtime::Agent } }',
+            # A module in a block has names of its own, even beside a module of the same name.
+            'fn f() { mod facade_kernel { pub use ::facade_kernel::runtime; } facade_kernel::runtime::Agent }',
+            'mod part { mod runtime {} }\nfn f() { mod part { pub use facade_kernel::runtime; } part::runtime::Agent }',
+            'use ::facade_kernel::runtime::Agent;',
+            'mod part { mod facade_kernel {} fn f() { ::facade_kernel::runtime::Agent::new() } }',
+            'mod part { extern crate std as facade_kernel; fn f() { ::facade_kernel::runtime::Agent::new() } }',
+            'use r#facade_kernel::runtime as r#engine;\nfn f() { engine::r#Agent }',
+            # A keyword in front of the path is no part of it.
+            'fn f() -> impl Sized { return ::facade_kernel::runtime::Agent; }',
+            'struct Held(pub ::facade_kernel::runtime::Agent);',
+            'type Held = *const ::facade_kernel::runtime::Agent;',
+        ):
+            self.check_drivers(source, REFUSED)
+        # A name declared closer hides the import, unless some builds lack it.
+        for inner, *expected in (
+            ('mod runtime {}',),
+            ('#[inline] mod runtime { #![allow(unused)] }',),
+            ('#[cfg_attr(docsrs, doc(cfg(windows)))] mod runtime {}',),
+            ('#[cfg_attr(unix, cfg(not(test)))] mod runtime {}',),
+            ('use crate::part::*;',),
+            ('macro_rules! add { () => {} } enum runtime { Agent }',),
+            ('#[cfg(windows)] mod runtime {}', REFUSED),
+            ('#[cfg(windows)] pub unsafe trait runtime {}', REFUSED),
+            ('#[cfg_attr(unix, inline, cfg_attr(unix, cfg(windows)))] type runtime = Cli;', REFUSED),
+            ('mod runtime { #![cfg(windows)] }', REFUSED),
+            ('#[cfg(windows)] use crate::part::*;', REFUSED),
+            ('use crate::part::inner::*;', REFUSED),
+            ('macro_rules! add { () => { mod runtime {} } }', REFUSED),
+        ):
+            self.check_drivers('use facade_kernel::runtime;\n'
+                               'mod part { pub mod runtime {} pub mod inner { #[cfg(windows)] pub mod runtime {} } }\n'
+                               f'fn f() {{ {inner} runtime::Agent }}', *expected)
+        self.check_drivers('#[cfg(windows)] mod facade_kernel {}\nfn f() { facade_kernel::runtime::Agent }', REFUSED)
+        # An outside crate, or a module declared in the block, hides the dependency.
+        for inner in ('extern crate std as facade_kernel;', 'mod facade_kernel { pub mod runtime {} }'):
+            self.check_drivers(f'mod part {{ {inner} fn f() {{ facade_kernel::runtime::Agent }} }}')
+            self.check_drivers(f'fn f() {{ {inner} facade_kernel::runtime::Agent }}')
+        for source in ('trait Held { fn f() { enum runtime { Agent } runtime::Agent } }',
+                       'fn f() { mod part { mod runtime {} struct A; impl A { pub fn a() {} } } part::runtime::B }'):
+            self.check_drivers(f'use facade_kernel::runtime;\nmod part {{ use facade_kernel::runtime; }}\n{source}')
+        self.write('framework/crates/drivers/src/lib.rs', 'extern crate self as facade_kernel;')
+        with self.assertRaisesRegex(Unreadable, "lib.rs:1: crate alias 'facade_kernel' conflicts with an existing"):
+            self.found()
+
+    def test_an_import_of_another_island_s_module_cannot_share_its_name(self):
+        unclear = 'drivers: part has more than one meaning here. Give each import its own name.'
+        for source, *expected in (
+            ('#[cfg(unix)] use facade_kernel::catalog as part;\n#[cfg(windows)] use facade_kernel::home as part;',
+             unclear, unclear),
+            ('#[cfg(unix)] use facade_kernel::catalog as part;\n#[cfg(windows)] mod part { pub struct Cli; }', unclear),
+            # The check cannot tell that `id` is a function, which does not hide the module.
+            ('use facade_kernel::catalog as part;\nfn f() { use std::process::id as part; }', unclear),
+            # Builds for other systems use the module.
+            ('use facade_kernel::catalog as part;\nfn f() { #[cfg(unix)] use facade_kernel::catalog::Cli as part; }',
+             unclear),
+            ('mod one {}\n#[cfg(windows)] use one as facade_kernel;', unclear.replace('part', 'facade_kernel')),
+            ('mod one { #[cfg(windows)] extern crate self as facade_kernel; }',
+             unclear.replace('part', 'facade_kernel')),
+            ('mod one { #[cfg(windows)] extern crate std as facade_kernel; }',
+             unclear.replace('part', 'facade_kernel')),
+            ('fn f() { use std::process::id as facade_kernel; facade_kernel::runtime::Agent }',
+             unclear.replace('part', 'facade_kernel'), REFUSED),
+            ('mod one {}\nfn f() { use one as facade_kernel; }',),
+            ('fn f() { #[cfg(windows)] use ::facade_kernel; }',),
+            ('use facade_kernel::catalog as part;\nfn part() {}',),
+            ('use facade_kernel::catalog as part;\nfn f() { #[inline] use facade_kernel::catalog::Cli as part; }',),
+            ('#[cfg(unix)] use facade_kernel::catalog::Cli as part;\n#[cfg(windows)] use std::fs::File as part;',),
+            ('#[cfg(unix)] use one as part;\n#[cfg(windows)] use two as part;\nmod one {}\nmod two {}',),
+        ):
+            self.check_drivers(source, *expected)
+        self.divide_kernel()
+        self.write('framework/crates/kernel/src/lib.rs',
+                   f'{SOURCES["kernel/src/lib.rs"]}fn f() {{ use std::process::id as runtime; }}')
+        self.assertIn('framework/crates/kernel/src/lib.rs:4: kernel: runtime has more than one meaning here. '
+                      'Give each import its own name.', self.found())
+
+    def test_one_list_decides_who_may_use_a_name(self):
+        self.divide_kernel()
+        kernel = self.model['islands']['kernel']['islands']
+        names = kernel['catalog']['gives'][0]['names']
+        kernel['runtime']['islands'] = {'agent': {'does': 'Types.', 'uses': ['kernel/catalog']}}
+        names['kernel/runtime'] += ['catalog::List']
+        self.write_model()
+        self.write('framework/crates/kernel/src/runtime/agent.rs', 'use crate::catalog::{Cli, List};')
+        self.assertEqual(self.found(), [])
+        names['kernel/runtime/agent'] = ['catalog::Cli']
+        self.write_model()
+        self.assertEqual(self.found(), [
+            'framework/crates/kernel/src/runtime/agent.rs:1: kernel/runtime/agent: '
+            'no contract allows access to kernel::catalog::List',
+            'kernel/catalog: no code in kernel/runtime uses catalog::List. Remove it from gives.names.',
+        ])
+        self.model['islands']['kernel']['gives'] = [{'names': {'drivers': ['catalog::Cli']}, **CONTRACT}]
+        names['kernel/runtime/agent'] += names.pop('kernel/runtime')[1:]
+        self.write_model()
+        self.assertIn('kernel: no code in drivers uses catalog::Cli. Remove it from gives.names.', self.found())
+
+    def test_the_members_open_to_other_islands_must_be_listed(self):
+        def check(source, *expected):
+            with self.subTest(source=source):
+                self.write('framework/crates/kernel/src/catalog.rs', source)
+                self.assertEqual(self.found(), list(expected))
+
+        def unlisted(giver, member):
+            return (f'{giver}: catalog::Cli::{member} is open to other islands. '
+                    'List it in members or narrow its visibility.')
+
+        members = ('pub const fn name<const N: usize>() -> *const u8 {} pub(crate) const SIZE: Size = Size { a }; '
+                   'pub(crate) async fn rule() {} pub(super) fn keys() {} pub(self) fn list() {} fn find() {}')
+        struct = (f'pub struct Cli<T>;\nimpl<T: Fn() -> u8> Cli<{{ N > 1 }}> where T: Copy {{ {members} }}\n'
+                  'impl Drop for Cli { fn drop() {} }')
+        for source in (
+            struct,
+            f'mod part {{ use super::Cli; impl Cli {{ {members} }} }}\npub struct Cli;',
+            f'pub struct Cli;\ntype Short = Cli;\nimpl Short {{ {members} }}',
+            f'pub struct Cli;\ntype Short<T> where T: Iterator<Item = u8> = (Cli);\nimpl Short<T> {{ {members} }}',
+            f'mod part {{ pub struct Program; impl Program {{ {members} }} }}\npub type Cli = part::Program;',
+            f'macro_rules! cli {{ ($($a:ident)*) => {{ $(struct $a;)* impl Cli {{ {members} }} pub struct Cli; }} }}',
+            f'macro_rules! cli {{ ($($a:ident)*) => {{ pub struct Cli; $(impl Cli {{ {members} }})* }} }}',
+            f'pub struct Cli;\nmacro_rules! add {{ (impl) => (impl Cli {{ {members} }}); (trait Name) => {{}} }}',
+            f'pub struct Cli;\nmacro_rules! add {{ (impl) => [impl Cli {{ {members} }}]; (trait Name) => () }}',
+            'pub trait Cli { type Name; fn name(&self); }',
+            'pub trait Cli { const name: u8; }',
+        ):
+            check(source, unlisted('kernel', 'name'))
+        check('pub struct Cli;\nimpl Cli { pub fn union() {} pub const r#async: u8 = 1; }',
+              unlisted('kernel', 'async'), unlisted('kernel', 'union'))
+        check('pub struct Cli;\nfn f() { struct Part; impl Part { pub fn name() {} } }')
+        for name, more in (('Part', ''), ('$name', ''), ('Both', 'type Both = (Cli, u8);'),
+                           ('Any', 'type Any = dyn Cli;')):
+            self.write('framework/crates/kernel/src/catalog.rs', f'pub struct Cli; {more}\nmacro_rules! add '
+                       f'{{ ($name:ident) => {{ impl {name} {{ pub fn name() {{}} }} }} }}')
+            with self.assertRaisesRegex(Unreadable, 'catalog.rs:2: cannot resolve the type of this impl'):
+                self.found()
+        self.model['islands']['kernel']['members'] = {'catalog::Cli': ['name', 'rule']}
+        self.write_model()
+        check(struct, 'kernel: catalog::Cli::rule is in members but not open to other islands. Remove it from members.')
+        self.model['islands']['kernel']['members'] = {'catalog::Cli': ['name'], 'home::Home': ['find']}
+        self.write_model()
+        check(struct, 'kernel: home::Home is in members but not in gives.names')
+        self.divide_kernel()
+        del self.model['islands']['kernel']['members']
+        self.write_model()
+        opened = ['SIZE', 'keys', 'name', 'rule']
+        check(struct, *(unlisted('kernel/catalog', member) for member in opened))
+        self.model['islands']['kernel']['islands']['catalog']['members'] = {'catalog::Cli': opened}
+        self.write_model()
+        check(struct)
 
     def test_path_checks_skip_test_only_code(self):
         for condition in ('test', 'any(test, feature = "test-support")', 'all(unix, test)', 'all(test, unix)',
@@ -179,9 +351,8 @@ class IslandCheckTest(unittest.TestCase):
         self.write('framework/crates/kernel/src/catalog.rs', 'macro_rules! list { () => {} }')
         self.write('framework/crates/kernel/src/home.rs', 'macro_rules! mark { () => {} }')
         parent = "belongs to the layer of kernel. A child island cannot use items defined in an ancestor's layer."
-        self.check_runtime('')
-        self.assertEqual(problems(self.root), ([], []))
-        for source in ('use super::catalog::Cli;', 'use crate::catalog::Cli as Program;', 'use self::Agent;',
+        for source in ('', 'use super::catalog::Cli;', 'use crate::catalog::Cli as Program;', 'use self::Agent;',
+                       'use super::catalog;', 'use crate as kernel;',
                        'use crate::{home, runtime::Agent};', 'pub(in crate::runtime) fn f() {}', 'crate::mark!();',
                        'mod part { use super::super::{catalog::Cli, home::find}; use super::Agent; }',
                        '#[macro_export]\nmacro_rules! mark { () => { $crate::mark_now() } }',
@@ -190,13 +361,13 @@ class IslandCheckTest(unittest.TestCase):
         self.check_runtime('use crate::catalog::{Cli, List};',
                            'kernel/runtime: no contract allows access to kernel::catalog::List')
         self.check_runtime('crate::list!();', 'kernel/runtime: no contract allows access to kernel::catalog::list')
-        self.check_runtime('use super::catalog;', 'kernel/runtime: reference to the entire kernel::catalog module. '
-                                                  'Use only the allowed paths (catalog::Cli).')
-        for source in ('use crate::Kernel;', 'mod part { use super::super::Kernel; }'):
+        self.check_runtime('use super::catalog;\nfn f() { catalog::List }',
+                           'kernel/runtime: no contract allows access to kernel::catalog::List')
+        for source in ('use crate::Kernel;', 'mod part { use super::super::Kernel; }',
+                       'use crate as kernel;\nfn f() { kernel::Kernel }'):
             self.check_runtime(source, f'kernel/runtime: kernel::Kernel {parent}')
         self.check_runtime('use super::*;', f'kernel/runtime: kernel::* {parent}')
-        self.check_runtime('use crate as kernel;', f'kernel/runtime: the entire kernel crate {parent}')
-        self.write('framework/crates/kernel/src/lib.rs', 'extern crate self as whole;')
+        self.write('framework/crates/kernel/src/lib.rs', f'{SOURCES["kernel/src/lib.rs"]}extern crate self as whole;')
         self.check_runtime('use whole::catalog::{Cli, List};',
                            'kernel/runtime: no contract allows access to kernel::catalog::List')
 
@@ -212,8 +383,13 @@ class IslandCheckTest(unittest.TestCase):
 
     def test_a_child_with_a_boundary_must_declare_its_dependencies(self):
         self.divide_kernel()
+        kernel = self.model['islands']['kernel']['islands']
+        del kernel['runtime']['uses'], kernel['catalog']['gives'][0]['names']['kernel/runtime']
+        self.write_model()
+        self.write('framework/crates/kernel/src/runtime.rs', SOURCES['kernel/src/runtime.rs'])
         self.write('framework/crates/kernel/src/catalog.rs', 'use crate::runtime::Agent;')
-        self.write('framework/crates/kernel/src/lib.rs', 'use catalog::List;\nuse crate::runtime::Agent;')
+        self.write('framework/crates/kernel/src/lib.rs',
+                   f'{SOURCES["kernel/src/lib.rs"]}use catalog::List;\nuse crate::runtime::Agent;')
         self.write('framework/crates/kernel/src/keys.rs')
         self.assertEqual(self.found(), [
             'framework/crates/kernel/src/catalog.rs:1: kernel/catalog: the uses list does not cover kernel/runtime',
@@ -331,12 +507,13 @@ class IslandCheckTest(unittest.TestCase):
              'daemon: dependency kernel must be at a lower level'),
             (lambda: islands['kernel'].update(uses=['daemon']), 'kernel: dependency daemon must be at a lower level',
              'kernel: no contract allows access to any names from daemon'),
-            (lambda: kernel['gives'][0]['to'].append('relay'),
+            (lambda: kernel['gives'][0]['names'].update(relay=['home::find']),
              'kernel: the contract names relay, but relay declares no dependency on kernel'),
-            (lambda: kernel['gives'][0]['to'].append('nobody'), 'kernel: unknown island nobody in gives.to'),
-            (lambda: kernel['gives'][0]['names'].append('runtime::Agent'),
+            (lambda: kernel['gives'][0]['names'].update(nobody=['home::find']),
+             'kernel: unknown island nobody in gives.names'),
+            (lambda: kernel['gives'][1]['names'].update(daemon=['runtime::Agent']),
              'kernel: more than one entry allows daemon to use runtime::Agent'),
-            (lambda: kernel['gives'][0]['names'].append('catalog::*'),
+            (lambda: kernel['gives'][0]['names']['daemon'].append('catalog::*'),
              "kernel: invalid path 'catalog::*' in gives.names"),
             (lambda: kernel['gives'].pop(0), 'daemon: no contract allows access to any names from kernel'),
             (lambda: kernel.update(gives=[]), 'kernel: gives must be a nonempty list'),
@@ -350,11 +527,12 @@ class IslandCheckTest(unittest.TestCase):
              'kernel/catalog: circular dependency through other islands'),
             (lambda: self.divide_kernel() or kernel['islands'].update(typing={'does': 'Types.'}),
              'kernel/typing: no matching module under framework/crates/kernel/src'),
-            (lambda: self.divide_kernel() or kernel['islands']['catalog']['gives'][1]['names'].append('home'),
-             'kernel/catalog: home in gives.names must start with catalog'),
+            (lambda: self.divide_kernel() or
+             kernel['islands']['catalog']['gives'][0]['names']['drivers'].append('home::find'),
+             'kernel/catalog: home::find in gives.names must start with catalog'),
             (lambda: islands['daemon'].update(islands={'bus': {'does': 'Passes on.', 'uses': ['kernel']}})
-             or kernel['gives'][0]['to'].append('daemon/bus'),
-             'kernel: invalid cross-crate target daemon/bus in gives.to. Use the crate name daemon.'),
+             or kernel['gives'][0]['names'].update({'daemon/bus': ['runtime::Agent']}),
+             'kernel: invalid cross-crate target daemon/bus in gives.names. Use the crate name daemon.'),
             (lambda: self.divide_kernel() or kernel['islands']['catalog'].update(uses=['daemon']),
              'kernel/catalog: no contract allows access to any names from daemon',
              'kernel/catalog: the uses list of kernel must also cover daemon'),
@@ -374,16 +552,20 @@ class IslandCheckTest(unittest.TestCase):
         with self.assertRaisesRegex(Unreadable, expected):
             self.found()
 
-    def test_an_unused_permission_produces_only_a_note(self):
-        self.model['islands']['kernel']['gives'][0]['names'].append('entries')
+    def test_every_listed_name_must_be_an_item_the_code_uses(self):
+        names = self.model['islands']['kernel']['gives'][0]['names']['daemon']
+        names += ['catalog::Cli', 'home']
         self.write_model()
-        self.assertEqual(problems(self.root), ([], ['no use of kernel::entries found in daemon']))
+        self.assertEqual(self.found(), [
+            'kernel: no code in daemon uses catalog::Cli. Remove it from gives.names.',
+            'kernel: home in gives.names is a module. List each item that daemon uses.',
+        ])
         self.divide_kernel()
         self.write('framework/crates/kernel/src/runtime.rs')
-        self.assertEqual(problems(self.root), ([], [
-            'no use of kernel::catalog::Cli found in kernel/runtime',
-            'no use of kernel/catalog found in kernel/runtime',
-        ]))
+        self.assertEqual(self.found(), [
+            'kernel/catalog: no code in kernel/runtime uses catalog::Cli. Remove it from gives.names.',
+            'kernel/runtime: no code uses kernel/catalog. Remove it from uses.',
+        ])
 
     def test_island_pages_table_glossary_and_rule_schema_must_match_the_model(self):
         self.model['words']['run'] = 'Another meaning'

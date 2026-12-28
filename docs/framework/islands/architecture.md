@@ -187,29 +187,35 @@ down to one file. The code outside an island's children is its layer.
 [`framework/islands.json`](../../../framework/islands.json) defines the islands (ARCH-21). Each crate may depend only
 on crates at lower levels, except for dependencies used only in tests.
 
-Each entry in an island's `gives` list is a contract. It specifies which islands may use the listed names (`to`),
-what they may use them for (`for`), what the providing island guarantees (`promises`) and what happens if an
-operation fails (`on_error`). Each entry in `names` is a Rust path relative to the crate, such as
-`interface::Cli`. Listing a module allows access to all its public items.
+Each entry in an island's `gives` list is a contract. It states what other islands may use the listed items for (`for`),
+what the providing island guarantees (`promises`) and what happens if an operation fails (`on_error`).
+
+The `names` object maps each receiving island to the exact list of items it uses. Each entry is a Rust path relative to
+the providing crate, such as `interface::Cli`. The path must name a type, trait, function, constant or macro. A contract
+cannot list a whole module.
+
+For each type or trait listed in the island's contracts, `members` lists the functions and constants it exposes to other
+islands. This includes methods. Omit public fields and enum variants.
 
 The `shares` list identifies source files that other crates compile directly. The `words` object pairs key terms
 with their exact [glossary](../glossary.md) definitions. The `rule_sections` list names the sections common to all CLI
 rule files.
 
 An island lists its child islands under `islands`. Each child must have a `does` field and may also have `never`,
-`uses`, `gives` and `islands` fields. Only a crate can declare `tests_use` or `shares`.
+`uses`, `gives`, `members` and `islands` fields. Only a crate can declare `tests_use` or `shares`.
 
 - A child island has a boundary if it declares `uses` (even an empty list), `gives` or `islands`. To use another
   crate or an island with a boundary in another branch of the same crate, the child must declare the dependency in
-  `uses`, and a contract must allow access to the names it uses. A contract that grants access to an island also
-  covers its descendants. A child with a boundary cannot use items defined in its parent's layer or in the layer of
-  any other ancestor.
+  `uses`, and a contract must allow access to the names it uses. A child inherits its parent's list of names from a
+  providing island unless that island lists names for the child itself. In that case, only the child's list applies. A
+  child with a boundary cannot use items defined in its parent's layer or in the layer of any other ancestor.
 - A child with only `does` has no boundary. Adding `never` alone does not create one. The child's code counts as part
   of its parent. Other code in the parent needs no contract to use this child. If the child depends directly or
   indirectly on the parent's layer, no sibling with a boundary can use it.
 - Dependencies between siblings must not form a cycle. This rule applies whether or not the siblings have boundaries.
 - If a child depends on an island outside its parent, the parent's `uses` must cover that dependency too. Listing
-  an island in `uses` also covers its descendants. In a contract between crates, `to` names the receiving crate.
+  an island in `uses` also covers its descendants. In a contract between crates, `names` must list items for the
+  receiving crate as a whole. It cannot name individual child islands of that crate.
 - Each child island has its own source file or folder. Code in an inline `mod` block counts as part of the file that
   contains it. If an island lists children, every source file in that island except its root file must belong to one
   of those children.
