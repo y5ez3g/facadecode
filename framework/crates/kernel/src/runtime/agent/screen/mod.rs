@@ -20,6 +20,7 @@ use super::frames::Frames;
 use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
 use codec::*;
+pub(crate) use disk::Screens;
 use disk::*;
 use recovery::recover;
 pub(crate) use recovery::{load, recover_screen, saved_size};

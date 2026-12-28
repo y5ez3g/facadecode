@@ -25,7 +25,6 @@ mod terminal;
 mod typist;
 mod viewers;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,7 +53,9 @@ use crate::runtime::runs::ToolsGiven;
 
 pub(crate) use frames::release_view_storage;
 use screen::{ScreenLog, narrows_selector};
-pub(crate) use screen::{recover_screen, saved_size, screen_writes, stop_optional_checkpoints};
+pub(crate) use screen::{
+    Screens, recover_screen, saved_size, screen_writes, stop_optional_checkpoints,
+};
 pub(crate) use state::{Kept, instant_of};
 pub(crate) use typist::MessageTyping;
 pub use typist::Typing;
@@ -842,59 +843,4 @@ impl Drop for ToolsConnection {
             true
         });
     }
-}
-
-/// `framework/screens/`: one folder per agent, made and deleted here.
-pub(crate) struct Screens {
-    folder: PathBuf,
-}
-
-impl Screens {
-    pub(crate) fn new(folder: PathBuf) -> Screens {
-        Screens { folder }
-    }
-
-    /// The folder of agent `id`'s screen.
-    pub(crate) fn folder(&self, id: &str) -> PathBuf {
-        self.folder.join(id)
-    }
-
-    /// Deletes agent `id`'s screen folder; one already gone is fine. Blocks.
-    pub(crate) fn remove(&self, id: &str) -> std::io::Result<()> {
-        match std::fs::remove_dir_all(self.folder(id)) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
-    }
-
-    /// Deletes the screen folders of agents not in `kept`, as recovery finds them. Blocks.
-    pub(crate) fn delete_without_records(&self, kept: &HashSet<String>) {
-        let entries = match std::fs::read_dir(&self.folder) {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(err) => return warn_screens(&self.folder.display().to_string(), &err),
-        };
-        for entry in entries.flatten() {
-            let id = entry.file_name().to_string_lossy().into_owned();
-            if kept.contains(&id) {
-                continue;
-            }
-            facade_base::log::write(
-                "daemon",
-                "info",
-                &format!("deleting the screen folder of {id}: it has no agent record"),
-            );
-            if let Err(err) = std::fs::remove_dir_all(entry.path()) {
-                warn_screens(&id, &err);
-            }
-        }
-    }
-}
-
-fn warn_screens(what: &str, err: &std::io::Error) {
-    facade_base::log::write(
-        "daemon",
-        "warn",
-        &format!("could not clean up the screen folders at {what}: {err}"),
-    );
 }
