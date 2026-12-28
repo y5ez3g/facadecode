@@ -25,9 +25,8 @@ Use the first rule that applies. Paths are relative to `framework/`.
    file, put it in the crate's `tests/` folder. Cargo builds each top-level `.rs` file there as a separate test
    program with access only to the crate's public items.
 3. **Unit tests.** Put other tests in `mod tests` at the end of the source file they cover. They can access private
-   items there. If the choice is unclear, ask which file you would change to fix the failure. Do not create a
-   separate file or folder for unit tests unless they cover the agent's actor as a whole. Put those tests in
-   `crates/kernel/src/runtime/agent/actor/tests/`.
+   items there. If you are unsure where a test belongs, choose the file you would change to fix the failure.
+   Do not create a separate file or folder for unit tests.
 
 Keep a test helper in the file that uses it. When a second file needs it, move it to the shared helpers described
 below.
@@ -41,7 +40,7 @@ below.
 | Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `project`, `reading`, `session` or `typing`) |
 | Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
 | Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/interface/<module>.rs` |
-| The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/tests/` for the behavior under test (`startup.rs`, `typing.rs`, `receipt.rs`, `dialogs.rs`, `drafts.rs`, `escape.rs`, `runs.rs` or `said.rs`) |
+| The agent's actor as a whole | The file in `crates/kernel/src/runtime/agent/actor/` that implements the behavior under test. Shared test helpers go in `actor/mod.rs` |
 | A running agent or its runs, with the real drivers | The file in `crates/kernel/src/runtime/agent/` or `runs/` it covers. `crates/kernel/tests/runtime.rs` builds these files as a test target of its own, as the drivers build on the kernel |
 | The schema of the rule files | `crates/kernel/src/interface/mod.rs` |
 | One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |

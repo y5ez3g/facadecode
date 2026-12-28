@@ -179,7 +179,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
   - `Screens`: `new(folder)`, `folder(id)`, `remove(id)`, `delete_without_records(kept)`.
   - For recovery: `recover_screen`, `saved_size`, `screen_writes`, `Kept::read` and `instant_of`.
 
-The agent layer is `agent/mod.rs` (the interface above), `agent/actor.rs` (the task's loop), `agent/person.rs` (the
+The agent layer includes `agent/mod.rs` (the interface above), `agent/actor/` (the task's loop), `agent/person.rs` (the
 person's keys), `agent/enter.rs` (whether the CLI accepted the text the person submitted with Enter), `agent/frames.rs`
 (the frame the readers share) and `agent/card.rs` (the person's line as the message
 box shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what
@@ -451,7 +451,7 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
 
 ### Change guide
 
-- **Files.** `framework/crates/kernel/src/runtime/agent/`: `mod.rs` (the interface), `actor.rs` (the loop), `person.rs`
+- **Files.** `framework/crates/kernel/src/runtime/agent/`: `mod.rs` (the interface), `actor/` (the loop), `person.rs`
   (the person's keys), `enter.rs` (whether the CLI accepted the text the person submitted with Enter), `frames.rs` (the
   frame the readers share), `card.rs` (the person's line from the message box) and one module per child.
 - **Tests.** `cargo test --locked -p facade-kernel --test runtime` for the actor's unit tests, and the scenarios that

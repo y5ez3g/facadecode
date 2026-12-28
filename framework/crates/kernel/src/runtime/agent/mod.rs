@@ -6,7 +6,7 @@
 //! input and exits name the run they are meant for, so nothing meant for an ended run reaches the
 //! run that resumes the agent in the same terminal.
 //!
-//! The components the actor owns never modify one another. `actor.rs` passes information between
+//! The actor's components never modify one another. The `actor` module passes information between
 //! them.
 
 mod actor;

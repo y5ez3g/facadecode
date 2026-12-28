@@ -433,7 +433,7 @@ commits, pull requests and issues: each ID below means the rule that covers it n
 | CLIS-2.1 | `framework/crates/kernel/src/runtime/agent/typist/mod.rs`; `framework/crates/drivers/src/lib.rs` | [MSG-34](../../framework/spec/messaging.md); Windows console typing MSG-33 |
 | CLIS-2.3 | `framework/crates/base/src/model/terminal.rs` (`display_line`) | None: no Framework rule covers the one-line display of untrusted text |
 | CLIS-3.1 | `framework/crates/kernel/src/interface/arguments.rs`; `framework/crates/drivers/tests/launch.rs`, `lib.rs`; `framework/tests/tests/configuration.rs` | [SET-11](../../framework/spec/interfaces/settings.md); Antigravity's `-settings` [START-28](../../framework/spec/startup.md) |
-| CLIS-3.3 | `framework/crates/kernel/src/runtime/agent/actor/tests/startup.rs`; `framework/tests/tests/yolo.rs` | [START-12](../../framework/spec/startup.md), START-13, [SEC-4](../../framework/spec/security.md) |
+| CLIS-3.3 | `framework/crates/kernel/src/runtime/agent/actor/start.rs`; `framework/tests/tests/yolo.rs` | [START-12](../../framework/spec/startup.md), START-13, [SEC-4](../../framework/spec/security.md) |
 | CLIS-3.4 | `framework/crates/drivers/tests/launch.rs`; `framework/tests/tests/configuration.rs` | [START-28](../../framework/spec/startup.md) |
 | CLIS-4.2 | `framework/crates/daemon/src/control/start.rs`; `framework/tests/tests/configuration.rs` | [DAPI-20](../../framework/spec/interfaces/daemon-api.md), [LIFE-34](../../framework/spec/lifecycle.md), LIFE-35 |
 | MCP-1.1 | `framework/tests/tests/reliability.rs`; `docs/framework/spec/interfaces/mcp.md` | [MCP-7](../../framework/spec/interfaces/mcp.md), [MSG-4](../../framework/spec/messaging.md), [DAPI-28](../../framework/spec/interfaces/daemon-api.md) |
@@ -447,7 +447,7 @@ commits, pull requests and issues: each ID below means the rule that covers it n
 | RULES-4.3 | `framework/crates/base/src/settings.rs`; `framework/crates/daemon/src/network/lookup.rs`; `framework/tests/tests/yolo.rs`; `docs/framework/spec/interfaces/settings.md` | [SEC-1](../../framework/spec/security.md), SEC-8, [MCP-16](../../framework/spec/interfaces/mcp.md) |
 | RULES-5.2 | `framework/tests/tests/reliability.rs` | [MSG-21](../../framework/spec/messaging.md), [LIFE-35](../../framework/spec/lifecycle.md) |
 | RULES-5.3 | `framework/crates/daemon/src/bus/messages/mod.rs` | [MSG-9](../../framework/spec/messaging.md), [STORE-12](../../framework/spec/interfaces/storage.md) |
-| COLLABORATION-2.2 | `framework/crates/kernel/src/runtime/agent/actor/tests/startup.rs`; `framework/crates/drivers/src/lib.rs` | [START-42](../../framework/spec/startup.md), START-47 |
+| COLLABORATION-2.2 | `framework/crates/kernel/src/runtime/agent/actor/start.rs`; `framework/crates/drivers/src/lib.rs` | [START-42](../../framework/spec/startup.md), START-47 |
 | COLLABORATION-4.2 | The daemon's MCP result files, removed in Facade Framework 0.1.2 | [LIFE-46](../../framework/spec/lifecycle.md) |
 | LIFECYCLE-2.1 | `framework/crates/base/src/settings.rs`; `framework/crates/daemon/src/control/launch/mod.rs`, `control/start.rs`; `framework/tests/tests/configuration.rs` | [LIFE-9](../../framework/spec/lifecycle.md), LIFE-19 |
 | WORKTREES-2.2 | `framework/crates/daemon/src/control/locations/worktrees.rs` | [LIFE-34](../../framework/spec/lifecycle.md) |

@@ -60,7 +60,7 @@ It never does these:
 | Who | What it uses | Where |
 | --- | --- | --- |
 | Kernel, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `kernel/src/runtime/agent/screen/` |
-| Kernel, the agent actor | `feed_observing`, `ParsedOutput`, the input boundary, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor.rs` |
+| Kernel, the agent actor | `feed_observing`, `ParsedOutput`, the input boundary, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor/` |
 | Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
@@ -246,7 +246,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   receives output. The parsed start and end of each update have the same effect across reads.
   An update reopened after a tab-stop change still holds back the rest of its frame.
 
-**Kernel, agent actor** (`kernel/src/runtime/agent/actor.rs`):
+**Kernel, agent actor** (`kernel/src/runtime/agent/actor/`):
 
 - `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
   output order, including synchronized frames within one read. For each frame, the observer receives
