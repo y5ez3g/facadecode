@@ -13,10 +13,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::rules::catalog::{Catalog, Cli, Env, given, is_uuid};
-use crate::rules::config::{encoded_powershell, powershell_word};
-use crate::rules::environment::{EnvironmentRule, Role};
-use crate::rules::rule_text::Wrong;
+use crate::interface::catalog::{Catalog, Cli, Env, given, is_uuid};
+use crate::interface::config::{encoded_powershell, powershell_word};
+use crate::interface::environment::{EnvironmentRule, Role};
+use crate::interface::rule_text::Wrong;
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
 pub const SERVER: &str = "facade";
@@ -424,7 +424,7 @@ fn session_variable(cli: &Cli) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::catalog::tests::catalog;
+    use crate::interface::catalog::tests::catalog;
 
     #[test]
     fn truncation_marks_come_from_every_cli_that_has_one() {

@@ -64,10 +64,10 @@ It never does these:
 | Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
-| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/rules/reading.rs` |
+| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/interface/reading.rs` |
 | Daemon, through the kernel | The fields of `LastLines` | `daemon/src/service.rs` |
 | Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
-| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/rules/input_box.rs`, `kernel/src/rules/reading.rs`, `drivers/src/<cli>/mod.rs` |
+| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/interface/input_box.rs`, `kernel/src/interface/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
 
 The [Interface](#interface) lists each call.
@@ -334,8 +334,8 @@ is set.
   word OSC 7501 uses; the kernel's agent state turns it into a `WaitKind`.
 - `view() -> ScreenView`, and `revision()`, which changes whenever what a view shows can have changed.
 
-**Kernel and Drivers** (`kernel/src/rules/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols, continues,
-cursor, cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
+**Kernel and Drivers** (`kernel/src/interface/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols,
+continues, cursor, cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
 dialogs and the CLI state on screen. Cells with equal terminal colors have the same color ID.
 `background` is absent for the default background. `output_frame_complete` checks for a
 partial sequence or a synchronized update. A display timeout can expose the partial frame

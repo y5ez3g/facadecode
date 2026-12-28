@@ -21,8 +21,8 @@ use facade_base::system::{env_var, same_variable};
 use facade_base::texts::is_space;
 use regex::{Captures, Regex};
 
-use crate::rules::arguments::{check_managed_options, untold_session};
-use crate::rules::catalog::{self, Catalog, Cli, Env, PROGRAM_TYPE};
+use crate::interface::arguments::{check_managed_options, untold_session};
+use crate::interface::catalog::{self, Catalog, Cli, Env, PROGRAM_TYPE};
 
 /// Every field an entry may have. Problems with an entry come in this order
 /// (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).

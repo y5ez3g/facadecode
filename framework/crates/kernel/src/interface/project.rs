@@ -15,12 +15,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
-use crate::rules::config::toml_string;
-use crate::rules::environment::{RUN_FOLDER, own_session_variable};
-use crate::rules::hooks::HookHost;
-use crate::rules::mcp::{RUN_TOKEN, SERVER, launcher};
-use crate::rules::rule_text::Wrong;
+use crate::interface::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
+use crate::interface::config::toml_string;
+use crate::interface::environment::{RUN_FOLDER, own_session_variable};
+use crate::interface::hooks::HookHost;
+use crate::interface::mcp::{RUN_TOKEN, SERVER, launcher};
+use crate::interface::rule_text::Wrong;
 
 /// What the runs in one project share.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -95,7 +95,7 @@ pub trait Project {
 pub struct RecoveredProject {
     /// The entries a start gives the run. None for a run that still holds a file that an earlier
     /// version placed in the project for it alone, which goes as the run ends
-    /// ([`Launch::end_run`](crate::rules::launch::Launch::end_run)).
+    /// ([`Launch::end_run`](crate::interface::launch::Launch::end_run)).
     pub entries: ProjectEntries,
     /// Whether the run uses what an earlier version placed in the project for every run there.
     pub uses_legacy_project: bool,
@@ -741,11 +741,11 @@ fn foreign() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::catalog::tests::profile_json;
-    use crate::rules::catalog::{Program, Registration};
-    use crate::rules::launch::Launch;
-    use crate::rules::reading::Reading;
-    use crate::rules::session::Session;
+    use crate::interface::catalog::tests::profile_json;
+    use crate::interface::catalog::{Program, Registration};
+    use crate::interface::launch::Launch;
+    use crate::interface::reading::Reading;
+    use crate::interface::session::Session;
 
     /// The table of the tests' TOML entries, where Grok Build places its own.
     const TABLE: &[&str] = &["mcp_servers", "facade"];

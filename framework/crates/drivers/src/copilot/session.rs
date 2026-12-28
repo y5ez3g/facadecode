@@ -7,11 +7,11 @@ use std::time::SystemTime;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, directory_entries, if_present, metadata, read_metadata_bytes,
     store_error, title, uuid,
 };
-use facade_kernel::rules::session::Session;
+use facade_kernel::interface::session::Session;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_saphyr::{DuplicateKeyPolicy, MergeKeyPolicy, budget, from_slice_with_options, options};

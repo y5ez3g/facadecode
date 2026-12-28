@@ -25,10 +25,10 @@ use facade_base::{
     model::message::{DeliveryFailure, Sender, TextWritten, failure_warning},
     model::terminal::first_control,
 };
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::input_box::Shape;
-use facade_kernel::rules::reading::Frame;
-use facade_kernel::rules::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::input_box::Shape;
+use facade_kernel::interface::reading::Frame;
+use facade_kernel::interface::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -1514,7 +1514,7 @@ mod tests {
     use facade_base::model::message::{DeliveredVia, DeliveryStatus};
     use facade_base::model::terminal::InputState;
     use facade_base::terminal::key_down_records;
-    use facade_kernel::rules::input_box::new_symbol;
+    use facade_kernel::interface::input_box::new_symbol;
 
     use super::*;
     use crate::runtime::ledger::tests::{

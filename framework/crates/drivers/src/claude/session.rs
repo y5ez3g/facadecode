@@ -5,11 +5,11 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, directory_entries, json_file, latest, prompt_text,
     read_transcript, stores_at, title, uuid,
 };
-use facade_kernel::rules::session::Session;
+use facade_kernel::interface::session::Session;
 use serde_json::Value;
 
 use super::{Driver, Record};

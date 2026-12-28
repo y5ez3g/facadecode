@@ -6,8 +6,8 @@ use facade_drivers::test_support::{
     Asked, PERSON, PERSON_OPTION, RUN_TOKEN, SessionReport, built_in, described_launches, report,
     resume, scratch, start, start_in_a_project, test_server, words,
 };
-use facade_kernel::rules::launch::{CommandLine, GivenTools};
-use facade_kernel::rules::session::Capture;
+use facade_kernel::interface::launch::{CommandLine, GivenTools};
+use facade_kernel::interface::session::Capture;
 use std::collections::BTreeMap;
 
 /// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// version saved them.
 #[test]
 fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
-    use facade_kernel::rules::session::PromptWords;
+    use facade_kernel::interface::session::PromptWords;
     let prompt = "Fix the bug";
     let session = "96da4482-2bae-4a45-b193-a5664c19826b";
     for rule in catalog().clis() {

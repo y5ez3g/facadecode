@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use facade_base::system::{env_var, home_folder_in};
 use serde_json::Value;
 
-use crate::rules::catalog::Env;
+use crate::interface::catalog::Env;
 
 /// The command prefix that [`encoded_powershell`] puts before the encoded script.
 const ENCODED_POWERSHELL: &str = "powershell.exe -NoProfile -NonInteractive -EncodedCommand ";

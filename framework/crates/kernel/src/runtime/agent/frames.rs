@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use facade_kernel::rules::reading::Frame;
+use facade_kernel::interface::reading::Frame;
 use facade_screen::{Screen, ScreenView, VisibleCell};
 
 /// Row allocations of frames nobody reads any more, for the next ones.

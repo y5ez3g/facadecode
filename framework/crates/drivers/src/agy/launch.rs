@@ -13,11 +13,13 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
-use facade_kernel::rules::arguments::{spans, values, without_spans};
-use facade_kernel::rules::config::{home, merge_settings, parse_jsonc};
-use facade_kernel::rules::hooks::{HookArg, hook_command};
-use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::rules::mcp::{RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher};
+use facade_kernel::interface::arguments::{spans, values, without_spans};
+use facade_kernel::interface::config::{home, merge_settings, parse_jsonc};
+use facade_kernel::interface::hooks::{HookArg, hook_command};
+use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::interface::mcp::{
+    RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher,
+};
 use serde_json::{Map, Value, json};
 
 use super::{Driver, PLUGIN_FOLDER, PLUGIN_ROOT};
@@ -320,8 +322,8 @@ struct Merged {
 #[cfg(test)]
 mod tests {
     use facade_base::model::error::Reason;
-    use facade_kernel::rules::environment::remove_run_environment;
-    use facade_kernel::rules::launch::{CommandLine, LaunchOrigin, plan};
+    use facade_kernel::interface::environment::remove_run_environment;
+    use facade_kernel::interface::launch::{CommandLine, LaunchOrigin, plan};
 
     use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;

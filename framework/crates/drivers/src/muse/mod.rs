@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use facade_base::system::env_var;
-use facade_kernel::rules::arguments::path_argument;
-use facade_kernel::rules::catalog::{Env, Profile, Program};
-use facade_kernel::rules::config::config_home;
-use facade_kernel::rules::project::Project;
-use facade_kernel::rules::reading::{
+use facade_kernel::interface::arguments::path_argument;
+use facade_kernel::interface::catalog::{Env, Profile, Program};
+use facade_kernel::interface::config::config_home;
+use facade_kernel::interface::project::Project;
+use facade_kernel::interface::reading::{
     BaseState, Frame, FrameReading, Page, Pattern, Reading, ScreenState, StateSource,
 };
 use facade_screen::BlockKind;
@@ -326,9 +326,9 @@ mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::rules::config::encoded_powershell;
-    use facade_kernel::rules::reading::{self, ScreenState};
-    use facade_kernel::rules::typing::LineBreakKey;
+    use facade_kernel::interface::config::encoded_powershell;
+    use facade_kernel::interface::reading::{self, ScreenState};
+    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 

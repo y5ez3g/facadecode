@@ -17,13 +17,13 @@ use facade_base::install::is_copied_relay;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{on_path, program_of};
 use facade_base::system::{env_var, remove_env_var, same_variable, set_env_var};
-use facade_kernel::rules::catalog::{Env, Profile};
-use facade_kernel::rules::config::{merge_settings, parse_jsonc, project_folders, read_config};
-use facade_kernel::rules::launch::{
+use facade_kernel::interface::catalog::{Env, Profile};
+use facade_kernel::interface::config::{merge_settings, parse_jsonc, project_folders, read_config};
+use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
-use facade_kernel::rules::mcp::{RUN_TOKEN, Relay, SERVER, is_server_program, runs_facade_mcp};
-use facade_kernel::rules::project::{ProjectEntry, check_entry};
+use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER, is_server_program, runs_facade_mcp};
+use facade_kernel::interface::project::{ProjectEntry, check_entry};
 use serde_json::{Value, json};
 
 use super::{Driver, PROJECT_ENTRY_FILE, object_at, project_entry};
@@ -499,7 +499,7 @@ fn variable<'a>(env: &'a Value, name: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::rules::launch::LaunchOrigin;
+    use facade_kernel::interface::launch::LaunchOrigin;
 
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;

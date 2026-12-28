@@ -13,8 +13,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::rules::catalog::{Catalog, Cli, Env, given};
-use crate::rules::rule_text::Wrong;
+use crate::interface::catalog::{Catalog, Cli, Env, given};
+use crate::interface::rule_text::Wrong;
 
 /// Travels with a run's environment so a Shell command inside the run can restore its inputs.
 pub const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
@@ -452,7 +452,8 @@ pub fn remove_run_environment(cli: &Cli, env: &mut Env) {
 }
 
 /// Whether a run of some CLI can have given `name` this value, with the person's configuration
-/// merged in it ([`Launch::owns_wiring_value`](crate::rules::launch::Launch::owns_wiring_value)).
+/// merged in it
+/// ([`Launch::owns_wiring_value`](crate::interface::launch::Launch::owns_wiring_value)).
 pub fn owns_wiring_value(catalog: &Catalog, name: &str, value: &str) -> bool {
     (catalog.clis().iter()).any(|cli| cli.driver().owns_wiring_value(cli.profile(), name, value))
 }
@@ -581,12 +582,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::rules::catalog::tests::{catalog, profile_json};
-    use crate::rules::catalog::{Profile, Program, Registration};
-    use crate::rules::launch::{Launch, LaunchPlan, Run};
-    use crate::rules::project::Project;
-    use crate::rules::reading::Reading;
-    use crate::rules::session::Session;
+    use crate::interface::catalog::tests::{catalog, profile_json};
+    use crate::interface::catalog::{Profile, Program, Registration};
+    use crate::interface::launch::{Launch, LaunchPlan, Run};
+    use crate::interface::project::Project;
+    use crate::interface::reading::Reading;
+    use crate::interface::session::Session;
 
     fn built(inherited: Env, id: &str) -> (Env, Vec<String>) {
         let home = Path::new("/me/.facade");

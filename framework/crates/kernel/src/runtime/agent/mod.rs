@@ -130,7 +130,7 @@ impl Input {
     /// CLI reads console input records.
     pub fn most_bytes(
         &self,
-        console: Option<facade_kernel::rules::typing::ConsoleTyping>,
+        console: Option<facade_kernel::interface::typing::ConsoleTyping>,
     ) -> usize {
         match self {
             Input::Raw(keys) => keys.len(),

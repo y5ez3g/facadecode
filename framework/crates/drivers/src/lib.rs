@@ -8,7 +8,7 @@
 //! A rule's exact name, such as `claude`, selects that rule. Any other word, a path such as
 //! `/opt/bin/claude` included, is a program without a rule.
 
-use facade_kernel::rules::catalog::{Catalog, Registration};
+use facade_kernel::interface::catalog::{Catalog, Registration};
 
 // SET-6. Each CLI's module, and REGISTRATIONS in display order.
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
@@ -24,8 +24,8 @@ pub mod test_support;
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::session::resume_args;
-    use facade_kernel::rules::typing;
+    use facade_kernel::interface::session::resume_args;
+    use facade_kernel::interface::typing;
 
     use serde_json::{Value, json};
 

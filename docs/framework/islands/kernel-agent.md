@@ -93,8 +93,8 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     (MSG-39). A saved flag leaves the line uncertain after takeover (MSG-41).
   - Every screen change goes into the screen log before the screen takes it.
   - Each frame is read from the screen once. `LoggedScreen::frame` gives the
-    [Frame](../../../framework/crates/kernel/src/rules/reading.rs) that the input, wait, state, card and startup readers
-    share. Within a turn of its loop the actor reads the screen again only after output, a synchronized
+    [Frame](../../../framework/crates/kernel/src/interface/reading.rs) that the input, wait, state, card and startup
+    readers share. Within a turn of its loop the actor reads the screen again only after output, a synchronized
     update's end or a resize (`Screen::revision`). It hands the frame to them in the order of the terminal's
     events. The typist keeps the last frame and the one before its symbol (MSG-33), and the card the one before a line's
     first key (MSG-61). Which rows a read wrote stays with the screen.
@@ -331,7 +331,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     `Ledger::give_back`. On success, the typist returns the message to the queue with its original deadline. If the call
     fails, the typist writes nothing and retries. The attempt does not count as a probe. The symbol follows the
     terminal's current bracketed paste mode, as do direct text calls. A symbol that does not show is never written
-    again. Only the body uses the delivery encoding in the CLI rule (MSG-33). `framework/crates/kernel/src/rules/typing.rs`
+    again. Only the body uses the delivery encoding in the CLI rule (MSG-33). `framework/crates/kernel/src/interface/typing.rs`
     encodes every write.
   - For each write, the actor reads the output available on the first attempt and checks the input again
     before the terminal accepts the write. If the input still permits the write, the actor proceeds

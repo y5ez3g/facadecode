@@ -3,9 +3,9 @@
 mod launch;
 mod session;
 
-use facade_kernel::rules::catalog::{Profile, Program};
-use facade_kernel::rules::project::Project;
-use facade_kernel::rules::reading::{
+use facade_kernel::interface::catalog::{Profile, Program};
+use facade_kernel::interface::project::Project;
+use facade_kernel::interface::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
     StateSource,
 };
@@ -119,8 +119,8 @@ impl Footer {
 #[cfg(test)]
 mod tests {
     use facade_base::terminal::KeyRecord;
-    use facade_kernel::rules::reading;
-    use facade_kernel::rules::typing::LineBreakKey;
+    use facade_kernel::interface::reading;
+    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 

@@ -6,11 +6,11 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::same_variable;
-use facade_kernel::rules::catalog::Program;
-use facade_kernel::rules::config::{read_config, read_toml_config};
-use facade_kernel::rules::mcp::{MCP_FILE, SERVER, is_server_program};
-use facade_kernel::rules::project::Project;
-use facade_kernel::rules::reading::Reading;
+use facade_kernel::interface::catalog::Program;
+use facade_kernel::interface::config::{read_config, read_toml_config};
+use facade_kernel::interface::mcp::{MCP_FILE, SERVER, is_server_program};
+use facade_kernel::interface::project::Project;
+use facade_kernel::interface::reading::Reading;
 use serde::Deserialize;
 use serde_json::Value;
 

@@ -17,14 +17,14 @@ use facade_base::install::HeldPrograms;
 use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::display_command;
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::hooks::HookHost;
-use facade_kernel::rules::launch::{self, GivenTools, Run, redacted};
-use facade_kernel::rules::mcp::Relay;
-use facade_kernel::rules::project::{
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::hooks::HookHost;
+use facade_kernel::interface::launch::{self, GivenTools, Run, redacted};
+use facade_kernel::interface::mcp::Relay;
+use facade_kernel::interface::project::{
     self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal,
 };
-use facade_kernel::rules::session as cli_session;
+use facade_kernel::interface::session as cli_session;
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
 use crate::runtime::LaunchRequest;
@@ -126,7 +126,7 @@ impl Preparation {
         let changed: Vec<_> = (found.entry.env.iter())
             .map(|(name, _)| name.clone())
             .collect();
-        notes.extend(facade_kernel::rules::environment::entry_changes(
+        notes.extend(facade_kernel::interface::environment::entry_changes(
             &mut env, &found.env, &changed,
         ));
         let Some(cli) = found.cli() else {
@@ -413,7 +413,7 @@ pub(super) fn shown_command(
 ) -> Option<String> {
     let folder = Path::new(&launch.folder);
     let command = display_command(&launch.program, &launch.args, env, folder)?;
-    Some(facade_kernel::rules::launch::shown_command(
+    Some(facade_kernel::interface::launch::shown_command(
         command, credential,
     ))
 }
@@ -433,7 +433,7 @@ fn new_credential() -> String {
 #[cfg(test)]
 mod tests {
     use facade_base::api_v1::Size;
-    use facade_kernel::rules::catalog::{Catalog, Registration};
+    use facade_kernel::interface::catalog::{Catalog, Registration};
 
     use super::*;
     use crate::runtime::StartSlot;
@@ -491,7 +491,7 @@ mod tests {
     ) -> ResolvedProgram {
         let settings = format!(r#"{{"clis":{clis}}}"#);
         let settings = facade_base::settings::parse(&settings, "facade.json").unwrap();
-        let entries = facade_kernel::rules::entries::read(catalog, &settings);
+        let entries = facade_kernel::interface::entries::read(catalog, &settings);
         let env = env.iter().map(|(name, value)| (*name, *value));
         let found = ProgramRequest {
             entry: entries.iter().find(|entry| entry.name == name).unwrap(),
@@ -556,7 +556,8 @@ mod tests {
         let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
         let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
         let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
-        let hook = facade_kernel::rules::hooks::hook_command_words(hook.as_str().unwrap()).unwrap();
+        let hook =
+            facade_kernel::interface::hooks::hook_command_words(hook.as_str().unwrap()).unwrap();
         assert_eq!(hook[hook.len() - 2..], ["--home", named]);
     }
 
@@ -784,7 +785,7 @@ mod tests {
     /// Facade's entry from changed project files while preserving the person's settings.
     #[test]
     fn store_16_a_starting_daemon_takes_every_cli_s_entry_out_of_a_changed_file() {
-        use facade_kernel::rules::project::EntryFormat;
+        use facade_kernel::interface::project::EntryFormat;
 
         let home = facade_base::test_support::TestFolder::new("preparation-unused-entries");
         let before = preparation(&home);

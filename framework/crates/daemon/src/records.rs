@@ -856,7 +856,7 @@ pub(crate) mod tests {
                 member.key
             );
         }
-        let entries = facade_kernel::rules::entries::read(crate::catalog::catalog(), &settings);
+        let entries = facade_kernel::interface::entries::read(crate::catalog::catalog(), &settings);
         let all: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
             all,

@@ -9,14 +9,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use facade_base::model::error::ErrorBody;
 use facade_base::texts::tools;
 use facade_base::time::iso_time;
-use facade_kernel::rules::catalog::{Env, Profile};
-use facade_kernel::rules::environment::Role;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::catalog::{Env, Profile};
+use facade_kernel::interface::environment::Role;
+use facade_kernel::interface::history::{
     self, Folder, History, SavedSession, columns, integer, read_index, saved_file, text, title,
     unix_time, uuid,
 };
-use facade_kernel::rules::mcp::SERVER;
-use facade_kernel::rules::session::{HookEvent, HookOutcome, RunStart, Session};
+use facade_kernel::interface::mcp::SERVER;
+use facade_kernel::interface::session::{HookEvent, HookOutcome, RunStart, Session};
 use serde_json::{Value, json};
 
 use super::{Driver, MANAGED_ALIAS};
@@ -35,7 +35,7 @@ impl Session for Driver {
         pid: u32,
         started: SystemTime,
     ) -> Result<bool, ErrorBody> {
-        let Some(data) = facade_kernel::rules::config::data_folder(env, folder) else {
+        let Some(data) = facade_kernel::interface::config::data_folder(env, folder) else {
             return Ok(false);
         };
         let scope = Folder::new(folder, Some(session));

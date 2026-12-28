@@ -672,7 +672,8 @@ fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_
             .unwrap()
             .to_owned();
         let (id, _) = address.split_once('@').unwrap();
-        facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), id).unwrap()
+        facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), id)
+            .unwrap()
     };
     let unchanged = |files: &[(PathBuf, Vec<u8>)]| {
         files

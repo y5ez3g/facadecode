@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_base::time::parse_iso_time;
-use facade_kernel::rules::config::parse_jsonc;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::config::parse_jsonc;
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, columns, directory_entries, json_file, metadata, read_database,
     store_error, title, unix_time, uuid,
 };
-use facade_kernel::rules::session::{Session, SessionRule};
+use facade_kernel::interface::session::{Session, SessionRule};
 
 use super::Driver;
 

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use facade_base::key_input::{Key, NAMED_KEYS};
 use facade_drivers::test_support::names;
-use facade_kernel::rules::typing::{
+use facade_kernel::interface::typing::{
     self, Modes, TypedInput, console_time, encode, most_bytes, settle_time,
 };
 

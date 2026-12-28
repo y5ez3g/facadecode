@@ -1,7 +1,7 @@
 //! `facade hook …`: what a CLI's hooks run. A hook reads its input from standard input, at most 1
 //! MiB and for at most one second, prints its output in the format of the CLI it names, as
-//! `facade_kernel::rules::hooks` gives it, and never stands in the CLI's way: it exits 0 whatever
-//! happens.
+//! `facade_kernel::interface::hooks` gives it, and never stands in the CLI's way: it exits 0
+//! whatever happens.
 //!
 //! Hooks of a run Facade Framework started:
 //!
@@ -39,11 +39,11 @@ use std::time::Duration;
 use facade_base::process::ProcessIdentity;
 use facade_base::system::{SYSTEM, System};
 use facade_base::{files::same_path, log, paths, process};
-use facade_kernel::rules::catalog::{Catalog, Cli};
-use facade_kernel::rules::environment::RUN_FOLDER;
-use facade_kernel::rules::hooks::HookRules;
-use facade_kernel::rules::launch::INSTRUCTIONS_FILE;
-use facade_kernel::rules::session::{SESSION_FILE, SessionChange};
+use facade_kernel::interface::catalog::{Catalog, Cli};
+use facade_kernel::interface::environment::RUN_FOLDER;
+use facade_kernel::interface::hooks::HookRules;
+use facade_kernel::interface::launch::INSTRUCTIONS_FILE;
+use facade_kernel::interface::session::{SESSION_FILE, SessionChange};
 use serde_json::Value;
 
 /// The most hook input read.
@@ -350,7 +350,7 @@ fn private_run_folder(runs: &Path, agent: &str) -> Option<PathBuf> {
     if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
         return None;
     }
-    let folder = facade_kernel::rules::session::run_folder(runs, agent)?;
+    let folder = facade_kernel::interface::session::run_folder(runs, agent)?;
     (folder.canonicalize().ok()? == folder).then_some(folder)
 }
 
@@ -374,7 +374,7 @@ fn run_folder(file: &Path, name: &str) -> Option<PathBuf> {
 /// Applies the hook's session change in `folder`. A write failure must not interrupt the CLI.
 fn save_session(rules: HookRules, folder: &Path, change: &SessionChange) {
     let env = || crate::launch_environment().0;
-    let _ = facade_kernel::rules::hooks::save_session(rules, folder, change, env);
+    let _ = facade_kernel::interface::hooks::save_session(rules, folder, change, env);
 }
 
 /// Runs the shell command `command`, with the shell the CLI that runs title hooks uses, with

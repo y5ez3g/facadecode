@@ -18,9 +18,9 @@ use facade_base::model::{
 };
 use facade_base::process::ProcessState;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_kernel::rules::entries;
-use facade_kernel::rules::history::SavedSession;
-use facade_kernel::rules::launch::LaunchOrigin;
+use facade_kernel::interface::entries;
+use facade_kernel::interface::history::SavedSession;
+use facade_kernel::interface::launch::LaunchOrigin;
 
 use crate::api::decode_value;
 use crate::catalog::{self, catalog};

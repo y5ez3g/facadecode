@@ -12,7 +12,7 @@ use std::path::Path;
 #[cfg(any(debug_assertions, feature = "perf"))]
 use facade_base::model::error::ProgramNotOnPath;
 use facade_base::model::error::Reason;
-use facade_kernel::rules::entries::{ChoiceWording, LaunchOptions, ROBOTS, select, setting_of};
+use facade_kernel::interface::entries::{ChoiceWording, LaunchOptions, ROBOTS, select, setting_of};
 
 #[test]
 fn a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name() {

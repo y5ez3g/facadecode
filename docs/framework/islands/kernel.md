@@ -27,7 +27,7 @@ flowchart LR
 
 ### What it owns
 
-- The kernel's [driver interface](../../../framework/crates/kernel/src/rules/catalog.rs) combines five traits in
+- The kernel's [driver interface](../../../framework/crates/kernel/src/interface/catalog.rs) combines five traits in
   `catalog::Driver`. Each CLI's [private `Driver` struct](drivers.md#a-clis-driver) implements `Program`, `Launch`,
   `Project`, `Session` and `Reading`. Every method has a default implementation. `Registration::rule_only` registers a
   CLI that uses all the defaults.
@@ -62,7 +62,7 @@ It never does these:
 - Outside `runtime`: starts a program, holds runtime state, or writes a file other than a run's session file.
   The other modules build configuration in memory, and `runs` writes it.
 - Outside `runtime::agent`, reads a screen itself: `agent` takes a
-  [Frame](../../../framework/crates/kernel/src/rules/reading.rs) of it, and every reader of that frame is given the same one.
+  [Frame](../../../framework/crates/kernel/src/interface/reading.rs) of it, and every reader of that frame is given the same one.
 
 ### Who it talks to
 
@@ -80,17 +80,17 @@ It never does these:
 - `facade-base`: `system`, `programs`, `files` and `paths` of the platform, `settings` for reading `facade.json`, the
   model's errors, `key_input` and `terminal` for typing, `start` for a launch's context, and `base64` for encoded
   PowerShell hooks.
-- `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/rules/reading.rs) is taken from.
+- `facade-screen`: the screen a [Frame](../../../framework/crates/kernel/src/interface/reading.rs) is taken from.
 - anyhow, memchr, regex, rusqlite, schemars, serde, serde_json, sha2, tokio, toml, toml_edit and unicode-width.
 - The [drivers](drivers.md) crate, only in its tests of running agents (`tests/runtime.rs`).
 
 ### Children
 
 The kernel defines `catalog` and each module in layers 1 to 6 in a separate file at
-`framework/crates/kernel/src/rules/<child>.rs`. Other crates access their public items through
-`facade_kernel::rules::<child>::<name>`. The `framework/crates/kernel/src/runtime/` folder contains separate folders for
-`agent` and `runs`. Both modules are private to `runtime`. A module in a numbered layer may depend on `catalog` and on
-modules in lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct dependencies in
+`framework/crates/kernel/src/interface/<child>.rs`. Other crates access their public items through
+`facade_kernel::interface::<child>::<name>`. The `framework/crates/kernel/src/runtime/` folder contains separate folders
+for `agent` and `runs`. Both modules are private to `runtime`. A module in a numbered layer may depend on `catalog` and
+on modules in lower-numbered layers. For each module in a numbered layer, **Uses** lists its direct dependencies in
 production code, excluding `catalog`.
 
 | Layer | Child | Responsibility | Uses | Page |
@@ -148,14 +148,14 @@ delegates CLI-specific operations to methods on `Driver`.
 
 ### Interface
 
-- [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/rules/catalog.rs):
+- [`Catalog`, `Cli`, `Registration` and `CatalogError`](../../../framework/crates/kernel/src/interface/catalog.rs):
   `Catalog::install` makes a catalog the program's, and `Catalog::installed()` gives it back. `cli_if_valid(rule)` finds
   one CLI in it: none for an unknown name or an invalid rule. `get(name)` returns `Ok(None)` for an unknown name and an
   error for a registered CLI with an invalid rule. `clis()` returns the CLIs with valid rules in display order.
   `shipping()` returns their names, excluding test CLIs. `broken()` identifies each CLI
   with an invalid rule and explains why validation failed.
-- [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/rules/catalog.rs),
-  [`Frame`](../../../framework/crates/kernel/src/rules/reading.rs), and `Pattern`, `PatternSet` and `CapturePattern`, the
+- [`Driver`, `Profile` and `Env`](../../../framework/crates/kernel/src/interface/catalog.rs),
+  [`Frame`](../../../framework/crates/kernel/src/interface/reading.rs), and `Pattern`, `PatternSet` and `CapturePattern`, the
   regular expressions of a CLI's data.
 - `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs for icons.
   Test fixtures use them to disable all shipping CLIs or substitute test programs.
@@ -251,7 +251,7 @@ delegates CLI-specific operations to methods on `Driver`.
   session ID. The `instructions` and `approve` hooks each read one rule. The `build.rs` script in `drivers` checks that
   `program.name` and `catalog.order` are each unique.
 - `schema.json` and the CLI rule format page match the Rust types: [`-p facade-kernel --lib
-  the_schema`](../../../framework/crates/kernel/src/rules/catalog.rs) compares them.
+  the_schema`](../../../framework/crates/kernel/src/interface/catalog.rs) compares them.
 - An error that answers a person's or an agent's request is an `ErrorBody`, which has the code and the words they get.
   Any other reason in words is a `String`, and its caller puts it in a launch note, a log or an `ErrorBody`.
 - No `cfg` by system. What differs by system is data, chosen by `facade_base::system::SYSTEM` at run time.
@@ -333,7 +333,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
 
 - `reading.dialogs` in each rule file lists the CLI's own dialog controls and notices.
   Each case-insensitive expression matches a whole visible row after trimming spaces.
-- The kernel's [`read_wait`](../../../framework/crates/kernel/src/rules/reading.rs) reads every row of the screen. A specific wait takes precedence: its `sign_in` and `menus`,
+- The kernel's [`read_wait`](../../../framework/crates/kernel/src/interface/reading.rs) reads every row of the screen. A specific wait takes precedence: its `sign_in` and `menus`,
   then a screen that its state reading reads as `Blocked` ([state](#state)), whether or not the CLI sends
   reports (MSG-30).
   A `sign_in` notice counts anywhere on the screen when no message input is visible. When the input
@@ -354,7 +354,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
 
 ### input_box
 
-The [input box reader](../../../framework/crates/kernel/src/rules/input_box.rs) finds the message input by what the
+The [input box reader](../../../framework/crates/kernel/src/interface/input_box.rs) finds the message input by what the
 message symbol showed of it when it first appeared, and reads what the input holds (MSG-29, MSG-33, MSG-35). It reads
 screens only. The typist supplies the frames and decides what to write.
 
@@ -444,7 +444,7 @@ which reads around a composer, and `framework/crates/drivers/src/<cli>/mod.rs` w
   The message input and startup text can be found on a line that began above the screen.
   Its working, sign-in and permission cues require whole lines.
 - **Never does:** keep anything between readings, read the CLI's own reports, or write terminal input.
-- **Interface:** in `facade_kernel::rules::reading`, each function takes the catalog's `Cli` and asks its driver.
+- **Interface:** in `facade_kernel::interface::reading`, each function takes the catalog's `Cli` and asks its driver.
   - `reads_frame(cli, source, base) -> bool`: whether the evidence so far calls for a screen reading. `base` is the state
     before a correction, so that a corrected screen is read again.
   - `read_frame(cli, frame) -> FrameReading`: its state is a `ScreenState`, which is `Working`, `Idle`,
@@ -743,7 +743,7 @@ credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` build
 Antigravity's private plugin and for Unix shared entries. `shared_entry` in `project.rs` points Windows
 shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes the
 forms that earlier versions wrote for this Facade home: without the home, and in 0.0.3 on Windows through PowerShell.
-`facade_kernel::rules::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
+`facade_kernel::interface::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
 `project.rs` also holds the project's file check as a launch is composed (`check_entry`). A session-hook entry
 has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
 `config.rs` helps drivers find and read CLI configuration files and merge the run's settings with the person's settings.

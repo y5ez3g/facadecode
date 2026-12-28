@@ -6,11 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     self, Folder, History, SavedSession, columns, directory_entries, integer, read_database,
     saved_file, store_error, text, title, unix_time, uuid,
 };
-use facade_kernel::rules::session::Session;
+use facade_kernel::interface::session::Session;
 use serde_json::Value;
 
 use super::Driver;

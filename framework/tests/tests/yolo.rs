@@ -246,8 +246,9 @@ fn a_run_with_yolo_off_starts_its_children_with_yolo_off() {
         "the child of a run with YOLO off keeps it off: {bea}"
     );
     let bea_id = bea["reference"]["agent_id"].as_str().unwrap();
-    let run = facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), bea_id)
-        .unwrap();
+    let run =
+        facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), bea_id)
+            .unwrap();
     let notes: Vec<String> = facade_scenarios::serde_json::from_slice(
         &std::fs::read(run.join("launch-notes.json")).unwrap(),
     )
@@ -478,9 +479,11 @@ fn a_refused_peer_action_preserves_the_run_inbox_files_and_saved_route() {
     assert_eq!(saved_route.0, json!([peer_id]));
     assert_eq!(saved_route.1["state"], "connected");
 
-    let run =
-        facade_kernel::rules::session::run_folder(&peer.path.join("framework/runs"), &worker.id)
-            .unwrap();
+    let run = facade_kernel::interface::session::run_folder(
+        &peer.path.join("framework/runs"),
+        &worker.id,
+    )
+    .unwrap();
     let files = [
         home.path.join("facade.json"),
         peer.path.join("facade.json"),

@@ -717,8 +717,9 @@ fn start_workdir_uses_the_invoking_shell_for_local_paths() {
             facade_scenarios::serde_json::from_slice(&std::fs::read(&launch_args).unwrap())
                 .unwrap();
         let mcp = argv.iter().position(|arg| arg == "--mcp-config").unwrap();
-        let run = facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), &id)
-            .unwrap();
+        let run =
+            facade_kernel::interface::session::run_folder(&home.path.join("framework/runs"), &id)
+                .unwrap();
         assert_eq!(
             real_path(Path::new(&argv[mcp + 1])).unwrap(),
             real_path(&run.join("mcp.json")).unwrap()

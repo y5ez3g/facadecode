@@ -26,7 +26,7 @@ use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
 use facade_base::{files, process, settings};
 use facade_base::{model::machine::WindowRef, model::message::Message};
-use facade_kernel::rules::entries::{self, LaunchOptions};
+use facade_kernel::interface::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
 

@@ -21,8 +21,8 @@ use rusqlite::{Connection, OpenFlags, Row};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::rules::catalog::{Env, Profile, is_uuid};
-use crate::rules::config::data_folder;
+use crate::interface::catalog::{Env, Profile, is_uuid};
+use crate::interface::config::data_folder;
 
 /// Size in bytes of the window at the start of a transcript. It covers the instructions and
 /// settings before the first prompt.

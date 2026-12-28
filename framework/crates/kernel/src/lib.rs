@@ -9,6 +9,6 @@
 // needs the drivers; there this crate goes by its outside name.
 extern crate self as facade_kernel;
 
-pub mod rules;
+pub mod interface;
 #[cfg(not(test))]
 pub mod runtime;

@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::rules::arguments::ArgsGrammar;
-use facade_kernel::rules::catalog::Program;
-use facade_kernel::rules::project::Project;
-use facade_kernel::rules::reading::Reading;
+use facade_kernel::interface::arguments::ArgsGrammar;
+use facade_kernel::interface::catalog::Program;
+use facade_kernel::interface::project::Project;
+use facade_kernel::interface::reading::Reading;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -56,7 +56,7 @@ fn config_dir(
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::rules::reading::read_wait;
+    use facade_kernel::interface::reading::read_wait;
     use serde_json::{Value, json};
 
     use crate::test_support::recorded::view_of;

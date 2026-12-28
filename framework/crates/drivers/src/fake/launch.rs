@@ -2,9 +2,9 @@
 //! client's, and the session hook, a command in a variable.
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::rules::arguments::path_argument;
-use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::rules::mcp::{MCP_CONFIG, command_entry, mcp_config};
+use facade_kernel::interface::arguments::path_argument;
+use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
+use facade_kernel::interface::mcp::{MCP_CONFIG, command_entry, mcp_config};
 
 use super::Driver;
 
@@ -32,8 +32,8 @@ impl Launch for Driver {
 mod tests {
     use std::collections::BTreeMap;
 
-    use facade_kernel::rules::launch::GivenTools;
-    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::interface::launch::GivenTools;
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
     use serde_json::{Value, json};
 
     use crate::test_support::{

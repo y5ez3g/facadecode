@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use facade_kernel::rules::launch;
-use facade_kernel::rules::session::SESSION_FILE;
+use facade_kernel::interface::launch;
+use facade_kernel::interface::session::SESSION_FILE;
 
 use crate::runtime::catalog::catalog;
 
@@ -61,8 +61,8 @@ impl RunFiles {
             let path = session_file(at);
             let reported = session
                 .as_deref()
-                .map(facade_kernel::rules::session::Reported::saved);
-            facade_kernel::rules::session::write_session_file(&path, reported.as_ref())
+                .map(facade_kernel::interface::session::Reported::saved);
+            facade_kernel::interface::session::write_session_file(&path, reported.as_ref())
                 .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
         }
         for (name, text) in &self.contents {
@@ -145,7 +145,7 @@ pub(super) fn session_file(folder: &Path) -> PathBuf {
 }
 
 pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
-    facade_kernel::rules::session::run_folder(runs, id)
+    facade_kernel::interface::session::run_folder(runs, id)
 }
 
 const TRUSTED: &str = "Answered the workspace trust prompt because YOLO was on.";

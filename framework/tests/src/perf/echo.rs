@@ -163,7 +163,7 @@ impl EchoProbe {
                     {
                         return None;
                     }
-                    if facade_kernel::rules::reading::read_wait(cli, &screen.view().into())
+                    if facade_kernel::interface::reading::read_wait(cli, &screen.view().into())
                         .is_some()
                     {
                         return None;

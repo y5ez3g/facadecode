@@ -472,7 +472,7 @@ async fn msg_30_enter_follows_a_pasted_answer_without_more_output() {
 fn pasted(cli_name: &str, text: &str) -> Vec<u8> {
     let paste = format!("\x1b[200~{text}\x1b[201~");
     let cli = crate::runtime::catalog::cli_if_valid(Some(cli_name)).unwrap();
-    match facade_kernel::rules::typing::key_records(cli, SYSTEM == System::Windows) {
+    match facade_kernel::interface::typing::key_records(cli, SYSTEM == System::Windows) {
         Some(_) => facade_base::terminal::key_down_records(&paste),
         None => paste.into_bytes(),
     }
@@ -1262,13 +1262,13 @@ async fn msg_30_no_message_goes_into_a_cli_in_its_shell_mode() {
 /// refused.
 #[tokio::test]
 async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it() {
-    use facade_kernel::rules::typing::TypedInput::{Body, Paste, Submit, Symbol};
+    use facade_kernel::interface::typing::TypedInput::{Body, Paste, Submit, Symbol};
     let program = crate::runtime::catalog::cli_if_valid(Some("omp")).unwrap();
     for encoding in [
         None,
-        facade_kernel::rules::typing::key_records(program, true),
+        facade_kernel::interface::typing::key_records(program, true),
     ] {
-        let size = |input| facade_kernel::rules::typing::most_bytes(encoding, input);
+        let size = |input| facade_kernel::interface::typing::most_bytes(encoding, input);
         let used = |actor: &Actor| MAX_INPUT_BYTES - actor.room();
         let home = facade_base::test_support::TestFolder::new("room-for-the-rest");
         let (messages, _) = messages();

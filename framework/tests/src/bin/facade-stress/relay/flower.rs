@@ -1964,18 +1964,20 @@ mod tests {
         };
         let text = plan.settings().to_string();
         let settings = facade_base::settings::parse(&text, "facade.json").expect("facade.json");
-        let entries = facade_kernel::rules::entries::read(facade_drivers::catalog(), &settings);
+        let entries = facade_kernel::interface::entries::read(facade_drivers::catalog(), &settings);
         for (cli, model) in [
             ("claude", Some("m-1")),
             ("codex", Some("m-1")),
             ("opencode", None),
             ("pi", Some("flower/m-1")),
         ] {
-            let entry =
-                facade_kernel::rules::entries::find(&entries, &format!("flower-{cli}")).expect(cli);
+            let entry = facade_kernel::interface::entries::find(&entries, &format!("flower-{cli}"))
+                .expect(cli);
             assert!(entry.problems.is_empty(), "{cli}: {:?}", entry.problems);
             assert_eq!(
-                entry.cli().map(facade_kernel::rules::catalog::Cli::name),
+                entry
+                    .cli()
+                    .map(facade_kernel::interface::catalog::Cli::name),
                 Some(cli)
             );
             let options = entry.launch_options(None, None, &[]).expect(cli);

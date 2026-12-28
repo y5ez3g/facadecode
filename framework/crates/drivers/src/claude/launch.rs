@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::rules::arguments::{ArgsGrammar, path_argument, spans, values, without_spans};
-use facade_kernel::rules::config::{
+use facade_kernel::interface::arguments::{
+    ArgsGrammar, path_argument, spans, values, without_spans,
+};
+use facade_kernel::interface::config::{
     folder_named, home, merge_settings, project_files, read_config,
 };
-use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::rules::mcp::{
+use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
+use facade_kernel::interface::mcp::{
     MCP_CONFIG, MCP_FILE, SERVER, foreign_server, mcp_config, runs_facade_mcp, stdio_entry,
 };
 use serde_json::{Value, json};
@@ -151,8 +153,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use facade_kernel::rules::launch::{CommandLine, LaunchOrigin};
-    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::interface::launch::{CommandLine, LaunchOrigin};
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
     use serde_json::{Value, json};
 
     use crate::test_support::{

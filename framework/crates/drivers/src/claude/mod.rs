@@ -3,9 +3,9 @@
 mod launch;
 mod session;
 
-use facade_kernel::rules::catalog::{Profile, Program};
-use facade_kernel::rules::project::Project;
-use facade_kernel::rules::reading::{Pattern, Reading};
+use facade_kernel::interface::catalog::{Profile, Program};
+use facade_kernel::interface::project::Project;
+use facade_kernel::interface::reading::{Pattern, Reading};
 use facade_screen::ReportedState;
 use serde::Deserialize;
 
@@ -57,8 +57,8 @@ impl Reading for Driver {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::rules::input_box::{Landing, Shape, new_symbol, plain_landing};
-    use facade_kernel::rules::reading::{self, Frame, read_wait, rewrite_report, startup};
+    use facade_kernel::interface::input_box::{Landing, Shape, new_symbol, plain_landing};
+    use facade_kernel::interface::reading::{self, Frame, read_wait, rewrite_report, startup};
     use facade_screen::ReportedState::{Blocked, Idle, Working};
     use facade_screen::Screen;
 

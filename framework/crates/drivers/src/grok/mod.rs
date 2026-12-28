@@ -16,13 +16,13 @@ mod session;
 
 use std::path::Path;
 
-use facade_kernel::rules::catalog::{Profile, Program};
-use facade_kernel::rules::hooks::{HookArg, HookHost, hook_command};
-use facade_kernel::rules::mcp::{RUN_TOKEN, SERVER};
-use facade_kernel::rules::project::{
+use facade_kernel::interface::catalog::{Profile, Program};
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_kernel::interface::mcp::{RUN_TOKEN, SERVER};
+use facade_kernel::interface::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
-use facade_kernel::rules::reading::Reading;
+use facade_kernel::interface::reading::Reading;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -92,10 +92,10 @@ fn session_entry(profile: &Profile, host: HookHost<'_>) -> ProjectEntry {
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
-    use facade_kernel::rules::config::toml_string;
-    use facade_kernel::rules::reading::{ScreenState, read_wait};
-    use facade_kernel::rules::typing;
-    use facade_kernel::rules::typing::LineBreakKey;
+    use facade_kernel::interface::config::toml_string;
+    use facade_kernel::interface::reading::{ScreenState, read_wait};
+    use facade_kernel::interface::typing;
+    use facade_kernel::interface::typing::LineBreakKey;
 
     use super::*;
     use crate::test_support::recorded;

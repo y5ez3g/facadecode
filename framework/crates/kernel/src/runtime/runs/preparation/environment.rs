@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use facade_base::system::env_var;
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::environment::{
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::environment::{
     self, RunVariables, WIRING_INPUT, remove_run_environment, take_back_entry,
 };
 
@@ -112,7 +112,7 @@ fn read_wiring_input(runs: &Path, run: &Path) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::rules::environment::{ENTRY_ENV, LAUNCH_ENV};
+    use facade_kernel::interface::environment::{ENTRY_ENV, LAUNCH_ENV};
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -202,7 +202,7 @@ mod tests {
         let runs = test_runs();
         let managed = json!({
             "type": "local",
-            "command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "run-id"],
+            "command": ["/test/facade-mcp", facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG, "run-id"],
         });
         let allow = json!({"action": "facade_*", "resource": "*", "effect": "allow"});
         let legacy = json!({
@@ -266,7 +266,7 @@ mod tests {
         let env = BTreeMap::from([(
             key.to_owned(),
             json!({
-                "mcp": {"facade": {"command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "old-id"]}},
+                "mcp": {"facade": {"command": ["/test/facade-mcp", facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG, "old-id"]}},
                 "permission": {"read": "ask", "facade_*": "allow"},
                 "permissions": permissions,
             })
@@ -291,7 +291,7 @@ mod tests {
         let original = configured.to_string();
         configured["mcp"]["servers"]["facade"] = json!({
             "type": "local",
-            "command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "run-id"],
+            "command": ["/test/facade-mcp", facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG, "run-id"],
         });
         let mut env = BTreeMap::from([(key.to_owned(), original.clone())]);
         record_wiring(&runs, &mut env, key, configured.to_string());
@@ -322,7 +322,7 @@ mod tests {
         let mut configured = original.clone();
         configured["mcp"]["servers"]["facade"] = json!({
             "type": "local",
-            "command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "run-id"],
+            "command": ["/test/facade-mcp", facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG, "run-id"],
         });
         let mut env = BTreeMap::from([(key.to_owned(), original.to_string())]);
         record_wiring(&runs, &mut env, key, configured.to_string());
@@ -446,7 +446,7 @@ mod tests {
         assert!(!inherited.contains_key("FACADE_AGENT"));
 
         let mut shell = read;
-        facade_kernel::rules::environment::leave_runs(
+        facade_kernel::interface::environment::leave_runs(
             crate::runtime::catalog::catalog(),
             &mut shell,
         );

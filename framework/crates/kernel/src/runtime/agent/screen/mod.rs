@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock};
 
 use facade_base::model::terminal::TerminalColors;
 use facade_base::task::blocking_in_place;
-use facade_kernel::rules::reading::Frame;
+use facade_kernel::interface::reading::Frame;
 use facade_screen::{FeedEvent, ParsedOutput, QueryColors, Screen};
 use tokio::task::JoinHandle;
 
@@ -364,7 +364,7 @@ impl ScreenLog {
 pub fn narrows_selector(rule: Option<&str>) -> bool {
     facade_base::system::SYSTEM == facade_base::system::System::Windows
         && crate::runtime::catalog::cli_if_valid(rule)
-            .is_some_and(facade_kernel::rules::reading::narrow_selector)
+            .is_some_and(facade_kernel::interface::reading::narrow_selector)
 }
 
 /// An agent's screen and log; changes reach disk before they reach the terminal engine.

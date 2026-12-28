@@ -19,18 +19,18 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::programs::{on_path, program_name, program_of};
 use facade_base::system::{env_var, same_variable};
 use facade_base::texts::instructions::qualify_managed_tools;
-use facade_kernel::rules::arguments::{ArgsGrammar, key_parts, spans, without_spans};
+use facade_kernel::interface::arguments::{ArgsGrammar, key_parts, spans, without_spans};
 #[cfg(windows)]
-use facade_kernel::rules::catalog::Env;
-use facade_kernel::rules::catalog::Profile;
-use facade_kernel::rules::config::{parse_jsonc, project_files, read_config};
-use facade_kernel::rules::environment::Role;
-use facade_kernel::rules::hooks::{HookArg, hook_command, hook_command_words};
-use facade_kernel::rules::launch::{
+use facade_kernel::interface::catalog::Env;
+use facade_kernel::interface::catalog::Profile;
+use facade_kernel::interface::config::{parse_jsonc, project_files, read_config};
+use facade_kernel::interface::environment::Role;
+use facade_kernel::interface::hooks::{HookArg, hook_command, hook_command_words};
+use facade_kernel::interface::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
     RunServer,
 };
-use facade_kernel::rules::mcp::{
+use facade_kernel::interface::mcp::{
     MCP_FILE, Relay, SERVER, ServerEntry, command_entry, is_server_program,
 };
 use serde_json::{Value, json};
@@ -677,9 +677,9 @@ fn tool_namespace(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::launch::CommandLine;
-    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
-    use facade_kernel::rules::project::serves_guest;
+    use facade_kernel::interface::launch::CommandLine;
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::interface::project::serves_guest;
 
     use super::super::tests::{muse_hook, muse_session_hook, muse_start_hook};
     use super::*;

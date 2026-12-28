@@ -14,9 +14,9 @@ use facade_base::{
     },
     model::terminal::{display_line, display_name},
 };
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::input_box::Shape;
-use facade_kernel::rules::reading::{
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::input_box::Shape;
+use facade_kernel::interface::reading::{
     self, BaseState, Frame, FrameReading, ScreenState, StateSource as Source, wait_kind,
 };
 use facade_screen::{ReportedState, Screen, StatusEvent, StatusReport};

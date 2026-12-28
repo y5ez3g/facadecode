@@ -367,7 +367,7 @@ fn skip_hook_line(error: &clap::Error) -> ! {
             .as_deref()
             .and_then(std::ffi::OsStr::to_str)
             .and_then(|cli| {
-                facade_kernel::rules::catalog::Catalog::installed().cli_if_valid(Some(cli))
+                facade_kernel::interface::catalog::Catalog::installed().cli_if_valid(Some(cli))
             })
             .and_then(|cli| cli.run_start_output(None, None, |_| None))
     {

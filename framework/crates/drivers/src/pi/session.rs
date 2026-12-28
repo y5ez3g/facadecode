@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, directory_entries, file_url, first_text, json_file, latest,
     read_transcript, stores_at, title, uuid,
 };
-use facade_kernel::rules::session::Session;
+use facade_kernel::interface::session::Session;
 use serde_json::Value;
 
 use super::Driver;

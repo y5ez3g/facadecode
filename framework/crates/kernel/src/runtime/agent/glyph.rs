@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use facade_base::model::agent::ManagedAgentState;
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::reading;
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::reading;
 
 #[derive(PartialEq, Eq)]
 enum Appearance {

@@ -9,10 +9,10 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::rules::catalog::{Env, Profile};
-use facade_kernel::rules::config::{powershell_word, read_config, shell_word};
-use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::rules::mcp::{Relay, SERVER, stdio_entry};
+use facade_kernel::interface::catalog::{Env, Profile};
+use facade_kernel::interface::config::{powershell_word, read_config, shell_word};
+use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::interface::mcp::{Relay, SERVER, stdio_entry};
 use serde::Deserialize;
 use serde_json::json;
 

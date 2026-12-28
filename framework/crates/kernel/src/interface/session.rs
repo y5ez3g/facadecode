@@ -22,9 +22,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
-use crate::rules::history::{Folder, History, SavedSession, uuid};
-use crate::rules::rule_text::Wrong;
+use crate::interface::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
+use crate::interface::history::{Folder, History, SavedSession, uuid};
+use crate::interface::rule_text::Wrong;
 
 /// What the session file is called inside a run's folder.
 pub const SESSION_FILE: &str = "session";
@@ -730,8 +730,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::rules::catalog::Registration;
-    use crate::rules::catalog::tests::catalog;
+    use crate::interface::catalog::Registration;
+    use crate::interface::catalog::tests::catalog;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

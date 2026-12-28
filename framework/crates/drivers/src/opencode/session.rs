@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, columns, integer, read_index, text, title, unix_time,
 };
-use facade_kernel::rules::session::{Session, SessionRule};
+use facade_kernel::interface::session::{Session, SessionRule};
 
 use super::Driver;
 

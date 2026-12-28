@@ -16,10 +16,10 @@ use regex::{Captures, Regex};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::rules::catalog::{Cli, Profile, given, is_literal};
-use crate::rules::config::toml_string;
-use crate::rules::rule_text::Wrong;
-use crate::rules::session::{Prompt, PromptWords};
+use crate::interface::catalog::{Cli, Profile, given, is_literal};
+use crate::interface::config::toml_string;
+use crate::interface::rule_text::Wrong;
+use crate::interface::session::{Prompt, PromptWords};
 
 /// Where a choice goes: `${value}` as given, `${value_toml}` and `${value_json}` quoted.
 static VALUE: LazyLock<Regex> =

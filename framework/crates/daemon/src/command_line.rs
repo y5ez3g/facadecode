@@ -1,10 +1,10 @@
 //! What a run's command line is made of, before the runtime prepares it: its configured CLI entry
 //! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
 //!
-//! `facade_kernel::rules::entries` reads the entry and prepares arguments to save and replay.
-//! `facade_kernel::rules::arguments` parses the command line. `facade_kernel::runtime` finds the
-//! program ([`ProgramRequest::resolve`]), adds the variables and arguments of the run itself, such
-//! as those of its tools, and assembles the final command line.
+//! `facade_kernel::interface::entries` reads the entry and prepares arguments to save and replay.
+//! `facade_kernel::interface::arguments` parses the command line. `facade_kernel::runtime` finds
+//! the program ([`ProgramRequest::resolve`]), adds the variables and arguments of the run itself,
+//! such as those of its tools, and assembles the final command line.
 
 #[cfg(unix)]
 mod login_inventory;
@@ -18,8 +18,8 @@ use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
 use facade_base::settings::Settings;
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
 use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
 
 use crate::catalog::catalog;

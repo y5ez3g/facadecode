@@ -19,18 +19,18 @@ again by its own rows. No rule has to describe a particular input box.
 
 ### Input
 
-The [agent](kernel-agent.md) takes one [Frame](../../../framework/crates/kernel/src/rules/reading.rs) of a screen: its
-physical rows, with empty rows preserved, its cells and its cursor. Every observation below is made on that frame, and
-the screen is read again only once it changed. The agent supplies the frame and tracks writes, deadlines and event
+The [agent](kernel-agent.md) takes one [Frame](../../../framework/crates/kernel/src/interface/reading.rs) of a screen:
+its physical rows, with empty rows preserved, its cells and its cursor. Every observation below is made on that frame,
+and the screen is read again only once it changed. The agent supplies the frame and tracks writes, deadlines and event
 order. The kernel uses the CLI's driver to interpret the frame.
 
 | Question | Entry point | Evidence |
 | --- | --- | --- |
-| Is a response needed? | [read_wait](../../../framework/crates/kernel/src/rules/reading.rs) | A sign-in notice, a specific selection, a sign-in, trust or permission screen that the status patterns read as blocked, or the rule's keyboard instructions (MSG-30, MSG-59) |
-| Where is the box, and what does it hold? | [Shape::find, Shape::content](../../../framework/crates/kernel/src/rules/input_box.rs) | The stored box's left text and the rows above and below it; the cursor tells empty, what may be a hint, and text (MSG-29, MSG-33) |
-| Does an empty line belong to a draft? | [text_on_other_rows](../../../framework/crates/kernel/src/rules/input_box.rs) | If no stored box is visible, the reader follows the left border of the box up and down from the cursor or symbol to check for text on other rows (MSG-29, MSG-33) |
-| Where did the symbol land? | [new_symbol, Shape::landing, plain_landing](../../../framework/crates/kernel/src/rules/input_box.rs) | Alone in an empty box, beside text, or outside a box (MSG-33) |
-| Did the message leave the box? | [Shape::cleared](../../../framework/crates/kernel/src/rules/input_box.rs) | The box is visible and reads as empty or as a possible hint. Either its text matches the original box text exactly, or it contains neither the symbol nor eight consecutive visible characters from the message (MSG-35) |
+| Is a response needed? | [read_wait](../../../framework/crates/kernel/src/interface/reading.rs) | A sign-in notice, a specific selection, a sign-in, trust or permission screen that the status patterns read as blocked, or the rule's keyboard instructions (MSG-30, MSG-59) |
+| Where is the box, and what does it hold? | [Shape::find, Shape::content](../../../framework/crates/kernel/src/interface/input_box.rs) | The stored box's left text and the rows above and below it; the cursor tells empty, what may be a hint, and text (MSG-29, MSG-33) |
+| Does an empty line belong to a draft? | [text_on_other_rows](../../../framework/crates/kernel/src/interface/input_box.rs) | If no stored box is visible, the reader follows the left border of the box up and down from the cursor or symbol to check for text on other rows (MSG-29, MSG-33) |
+| Where did the symbol land? | [new_symbol, Shape::landing, plain_landing](../../../framework/crates/kernel/src/interface/input_box.rs) | Alone in an empty box, beside text, or outside a box (MSG-33) |
+| Did the message leave the box? | [Shape::cleared](../../../framework/crates/kernel/src/interface/input_box.rs) | The box is visible and reads as empty or as a possible hint. Either its text matches the original box text exactly, or it contains neither the symbol nor eight consecutive visible characters from the message (MSG-35) |
 
 See [dialogs](kernel.md#dialogs) for the search windows and [input_box](kernel.md#input_box) for
 how a box is found and read.

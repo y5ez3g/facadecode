@@ -13,15 +13,15 @@ use std::path::{Component, Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::rules::catalog::{Env, Profile, Program};
-use facade_kernel::rules::history::{Folder, directory_entries, read_metadata};
-use facade_kernel::rules::hooks::{HookArg, HookHost, hook_command};
-use facade_kernel::rules::mcp::SERVER;
-use facade_kernel::rules::project::{
+use facade_kernel::interface::catalog::{Env, Profile, Program};
+use facade_kernel::interface::history::{Folder, directory_entries, read_metadata};
+use facade_kernel::interface::hooks::{HookArg, HookHost, hook_command};
+use facade_kernel::interface::mcp::SERVER;
+use facade_kernel::interface::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
-use facade_kernel::rules::reading::Reading;
-use facade_kernel::rules::session::SessionRule;
+use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::session::SessionRule;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -294,8 +294,8 @@ mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::rules::launch::Launch;
-    use facade_kernel::rules::reading::{Pattern, ScreenState, read_wait, startup};
+    use facade_kernel::interface::launch::Launch;
+    use facade_kernel::interface::reading::{Pattern, ScreenState, read_wait, startup};
     use facade_screen::Screen;
 
     use super::*;

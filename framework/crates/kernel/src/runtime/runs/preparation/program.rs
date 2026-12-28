@@ -9,10 +9,10 @@ use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::set_env_var;
 use facade_base::task::blocking_in_place;
-use facade_kernel::rules::arguments::{check_managed_options, replay_choices};
-use facade_kernel::rules::catalog::{Cli, direct_command};
-use facade_kernel::rules::entries::{Entry, LaunchOptions};
-use facade_kernel::rules::history::SavedSession;
+use facade_kernel::interface::arguments::{check_managed_options, replay_choices};
+use facade_kernel::interface::catalog::{Cli, direct_command};
+use facade_kernel::interface::entries::{Entry, LaunchOptions};
+use facade_kernel::interface::history::SavedSession;
 
 use super::environment::clean_inherited;
 

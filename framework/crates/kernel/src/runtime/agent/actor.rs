@@ -25,9 +25,9 @@ use facade_base::{
     model::agent::{ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind},
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputState, TerminalColors},
 };
-use facade_kernel::rules::catalog::Cli;
-use facade_kernel::rules::reading;
-use facade_kernel::rules::typing;
+use facade_kernel::interface::catalog::Cli;
+use facade_kernel::interface::reading;
+use facade_kernel::interface::typing;
 use facade_screen::{CursorRowWrites, FeedEvent, ParsedOutput, StatusEvent};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -3402,7 +3402,7 @@ mod tests {
 
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, TextWritten};
     use facade_base::terminal::{PtyMaster, TestCli, test_terminal};
-    use facade_kernel::rules::input_box::{Shape, new_symbol};
+    use facade_kernel::interface::input_box::{Shape, new_symbol};
     use facade_screen::Screen;
 
     use super::*;

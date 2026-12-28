@@ -10,10 +10,10 @@ use std::path::Path;
 use facade_base::files::real_path;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
-use facade_kernel::rules::arguments::{ArgsGrammar, ChoiceValue, without_spans};
-use facade_kernel::rules::config::{folder_named, home, read_toml_config, toml_string};
-use facade_kernel::rules::launch::{Launch, LaunchPlan, Run, toml_folder};
-use facade_kernel::rules::mcp::{
+use facade_kernel::interface::arguments::{ArgsGrammar, ChoiceValue, without_spans};
+use facade_kernel::interface::config::{folder_named, home, read_toml_config, toml_string};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, toml_folder};
+use facade_kernel::interface::mcp::{
     CALL_SECONDS, LEFT_AS_IT_IS, SERVER, ServerEntry, foreign_server, is_server_program,
 };
 use serde_json::json;
@@ -347,12 +347,12 @@ fn inline_toml(value: &toml::Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::config::shell_word;
-    use facade_kernel::rules::environment::RunVariables;
-    use facade_kernel::rules::hooks::hook_command_words;
-    use facade_kernel::rules::launch::{CommandLine, GivenTools};
-    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
-    use facade_kernel::rules::project::ProjectEntries;
+    use facade_kernel::interface::config::shell_word;
+    use facade_kernel::interface::environment::RunVariables;
+    use facade_kernel::interface::hooks::hook_command_words;
+    use facade_kernel::interface::launch::{CommandLine, GivenTools};
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::interface::project::ProjectEntries;
 
     use super::*;
     use crate::test_support::{

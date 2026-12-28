@@ -2,10 +2,10 @@
 
 mod launch;
 
-use facade_kernel::rules::catalog::Program;
-use facade_kernel::rules::project::Project;
-use facade_kernel::rules::reading::Reading;
-use facade_kernel::rules::session::Session;
+use facade_kernel::interface::catalog::Program;
+use facade_kernel::interface::project::Project;
+use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::session::Session;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

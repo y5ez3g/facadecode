@@ -8,10 +8,12 @@ use facade_base::programs::program_name;
 use facade_base::system::{SYSTEM, System};
 use serde_json::Value;
 
-use crate::rules::catalog::{Catalog, Cli, Env, Profile, is_uuid};
-use crate::rules::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
-use crate::rules::environment::{Role, background_job_variables, own_session_variable};
-use crate::rules::session::{
+use crate::interface::catalog::{Catalog, Cli, Env, Profile, is_uuid};
+use crate::interface::config::{
+    decoded_powershell, encoded_powershell, powershell_word, shell_word,
+};
+use crate::interface::environment::{Role, background_job_variables, own_session_variable};
+use crate::interface::session::{
     HookEvent, HookShell, Reported, RunStart, SESSION_FILE, SessionChange, is_one_absolute_path,
     write_session_file,
 };
@@ -72,7 +74,7 @@ impl<'a> HookRules<'a> {
     }
 
     /// Whether all applicable rules are readable and every corresponding driver accepts `session`
-    /// as the run's own ([`crate::rules::session::Session::owns_session`]).
+    /// as the run's own ([`crate::interface::session::Session::owns_session`]).
     fn owns_session(&self, env: &Env, session: &str) -> bool {
         let readable = match self {
             Self::Of(_) => true,
@@ -419,12 +421,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::rules::catalog::tests::profile_json;
-    use crate::rules::catalog::{Program, Registration};
-    use crate::rules::launch::Launch;
-    use crate::rules::project::Project;
-    use crate::rules::reading::Reading;
-    use crate::rules::session::{HookOutcome, Session};
+    use crate::interface::catalog::tests::profile_json;
+    use crate::interface::catalog::{Program, Registration};
+    use crate::interface::launch::Launch;
+    use crate::interface::project::Project;
+    use crate::interface::reading::Reading;
+    use crate::interface::session::{HookOutcome, Session};
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_kernel::rules::session::{self as cli_session, SessionFile};
+use facade_kernel::interface::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 

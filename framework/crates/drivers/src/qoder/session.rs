@@ -6,12 +6,12 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, directory_entries, prompt_text, read_transcript, stores_at,
     title, uuid,
 };
-use facade_kernel::rules::hooks::hook_transcript;
-use facade_kernel::rules::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
+use facade_kernel::interface::hooks::hook_transcript;
+use facade_kernel::interface::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
 use serde_json::Value;
 
 use super::{Driver, PROMPT_HOOK, config_dir};
@@ -189,8 +189,8 @@ fn user_prompt(row: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::rules::hooks::HookRules;
-    use facade_kernel::rules::session::{Reported, SessionChange};
+    use facade_kernel::interface::hooks::HookRules;
+    use facade_kernel::interface::session::{Reported, SessionChange};
 
     use crate::test_support::replays;
 

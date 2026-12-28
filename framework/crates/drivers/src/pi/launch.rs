@@ -6,10 +6,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::rules::arguments::path_argument;
-use facade_kernel::rules::config::{folder_named, home, read_config};
-use facade_kernel::rules::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
-use facade_kernel::rules::mcp::{
+use facade_kernel::interface::arguments::path_argument;
+use facade_kernel::interface::config::{folder_named, home, read_config};
+use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
+use facade_kernel::interface::mcp::{
     CALL_SECONDS, LEFT_AS_IT_IS, Relay, SERVER, ServerEntry, env_object, is_server_program,
 };
 use serde_json::{Value, json};
@@ -276,7 +276,7 @@ export default function (pi) {{
 mod tests {
     use std::collections::BTreeMap;
 
-    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
 
     use super::*;
     use crate::test_support::{

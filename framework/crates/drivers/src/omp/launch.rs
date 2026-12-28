@@ -4,13 +4,13 @@
 use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::rules::arguments::path_argument;
-use facade_kernel::rules::config::merge_settings;
-use facade_kernel::rules::launch::{
+use facade_kernel::interface::arguments::path_argument;
+use facade_kernel::interface::config::merge_settings;
+use facade_kernel::interface::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
-use facade_kernel::rules::mcp::{CALL_SECONDS, stdio_entry};
-use facade_kernel::rules::mcp::{SERVER, ServerEntry};
+use facade_kernel::interface::mcp::{CALL_SECONDS, stdio_entry};
+use facade_kernel::interface::mcp::{SERVER, ServerEntry};
 use serde_json::{Map, Value, json};
 
 use super::{Driver, TOOL_PREFIX, imported_relay};
@@ -206,7 +206,7 @@ fn overlay(run: &Run, folder: &Path, additions: &Value, plan: &mut LaunchPlan) {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::launch::CommandLine;
+    use facade_kernel::interface::launch::CommandLine;
 
     use std::collections::BTreeMap;
 

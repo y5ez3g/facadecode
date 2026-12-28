@@ -332,7 +332,7 @@ def configuration(root, add):
     for key in keys:
         add("configuration", "setting", key.removeprefix("$"), source)
 
-    entries = KERNEL / "rules/entries.rs"
+    entries = KERNEL / "interface/entries.rs"
     text = (root / entries).read_text(encoding="utf-8")
     count, fields = match_one(text, r"^const FIELDS: \[&str; (\d+)\] = \[\n([\s\S]*?)^\];", entries)
     field = rf'"({SEGMENT})",'

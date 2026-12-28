@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use facade_base::files::real_path;
-use facade_kernel::rules::catalog::{Catalog, Cli};
-use facade_kernel::rules::project;
+use facade_kernel::interface::catalog::{Catalog, Cli};
+use facade_kernel::interface::project;
 
 /// Maps each run ID to its CLI and the resolved project path.
 type Usage = HashMap<String, (&'static Cli, PathBuf)>;
@@ -78,10 +78,10 @@ mod tests {
     use std::cell::Cell;
 
     use facade_base::model::error::ErrorBody;
-    use facade_kernel::rules::catalog::{self, Registration};
-    use facade_kernel::rules::launch;
-    use facade_kernel::rules::reading;
-    use facade_kernel::rules::session;
+    use facade_kernel::interface::catalog::{self, Registration};
+    use facade_kernel::interface::launch;
+    use facade_kernel::interface::reading;
+    use facade_kernel::interface::session;
     use serde::{Deserialize, Deserializer};
     use serde_json::json;
 

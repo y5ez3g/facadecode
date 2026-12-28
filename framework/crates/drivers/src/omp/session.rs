@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use facade_base::files::{folder_key, real_path};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System, env_var};
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, directory_entries, file_url, first_text, latest,
     read_transcript, title, uuid,
 };
-use facade_kernel::rules::session::Session;
+use facade_kernel::interface::session::Session;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

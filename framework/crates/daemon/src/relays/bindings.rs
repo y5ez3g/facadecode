@@ -69,7 +69,7 @@ impl Bindings {
             return;
         }
         let Some(chain) = crate::catalog::cli_if_valid(rule)
-            .and_then(facade_kernel::rules::catalog::Cli::native_relay_chain)
+            .and_then(facade_kernel::interface::catalog::Cli::native_relay_chain)
         else {
             return;
         };

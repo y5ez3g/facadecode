@@ -5,11 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::rules::history::{
+use facade_kernel::interface::history::{
     Folder, History, SavedSession, file_url, integer, read_index, saved_file, text, title,
     unix_time, uuid,
 };
-use facade_kernel::rules::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
+use facade_kernel::interface::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
 use serde_json::{Value, json};
 
 use super::Driver;
@@ -108,7 +108,7 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::hooks::HookRules;
+    use facade_kernel::interface::hooks::HookRules;
 
     use super::*;
     use crate::test_support::{ID, built_in, native_mcp_evidence, replays, resumes_with};

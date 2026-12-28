@@ -18,7 +18,7 @@ use facade_base::{
     model::machine::location_id,
     model::message::{Message, Sender},
 };
-use facade_kernel::rules::launch::LaunchOrigin;
+use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::runtime::{LaunchRequest, ProgramRequest, ResolvedProgram, StartSlot};
 use std::path::Path;
 use tokio::sync::watch;

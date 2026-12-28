@@ -18,15 +18,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::rules::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session};
-use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
-use crate::rules::config::{merge_settings, toml_string};
-use crate::rules::environment::{EnvironmentRule, RunVariables, Variable};
-use crate::rules::hooks::{HookArg, HookHost, hook_command};
-use crate::rules::mcp::{Relay, SERVER};
-use crate::rules::project::ProjectEntries;
-use crate::rules::rule_text::Wrong;
-use crate::rules::session::{self, Capture};
+use crate::interface::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session};
+use crate::interface::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
+use crate::interface::config::{merge_settings, toml_string};
+use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
+use crate::interface::hooks::{HookArg, HookHost, hook_command};
+use crate::interface::mcp::{Relay, SERVER};
+use crate::interface::project::ProjectEntries;
+use crate::interface::rule_text::Wrong;
+use crate::interface::session::{self, Capture};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
@@ -457,9 +457,9 @@ pub struct LaunchPlan {
     /// Files in the run's folder.
     pub files: Vec<RunFile>,
     /// The entries that the runs in one project share, made as
-    /// [`Project::recover`](crate::rules::project::Project::recover) makes them for the same programs, so
-    /// that a run found after a restart keeps using those it started with. They hold no run's
-    /// identity.
+    /// [`Project::recover`](crate::interface::project::Project::recover) makes them for the same
+    /// programs, so that a run found after a restart keeps using those it started with. They hold
+    /// no run's identity.
     pub entries: ProjectEntries,
     /// Whether the plan has the CLI report its session to the run's session file. A driver sets it
     /// only once the arguments, files, variables or entry that do so are in the plan.
@@ -1137,11 +1137,11 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::rules::catalog::tests::profile_json;
-    use crate::rules::catalog::{Program, Registration};
-    use crate::rules::project::Project;
-    use crate::rules::reading::Reading;
-    use crate::rules::session::Session;
+    use crate::interface::catalog::tests::profile_json;
+    use crate::interface::catalog::{Program, Registration};
+    use crate::interface::project::Project;
+    use crate::interface::reading::Reading;
+    use crate::interface::session::Session;
 
     /// Gives the tools and reports its session, or cannot, as its fields say.
     #[derive(Deserialize)]
