@@ -430,37 +430,29 @@
 						},
 						{
 							"to": ["drivers"],
-							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type.",
+							"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type. Use shared functions to match saved sessions by folder and, if specified, by ID. Use them to choose session titles, read session reports from hooks and parse arguments. Use shared constants to write MCP server entries.",
 							"names": [
-								"interface::Catalog", "interface::Env", "interface::hooks::Hook",
-								"interface::hooks::HookOutcome", "interface::launch::FilePart",
-								"interface::launch::GivenTools", "interface::launch::INSTRUCTIONS_FILE",
-								"interface::launch::Launch", "interface::launch::LaunchOrigin",
-								"interface::launch::LaunchPlan", "interface::launch::NoteAt",
-								"interface::launch::Run", "interface::launch::RunServer",
-								"interface::launch::Setting", "interface::Profile", "interface::Program",
-								"interface::reading", "interface::Registration",
-								"interface::session::LastSession", "interface::session::Reported",
-								"interface::session::Resume", "interface::session::Session",
-								"interface::session::SESSION_FILE", "interface::session::SessionChange",
+								"interface::arguments", "interface::Catalog", "interface::config",
+								"interface::Env", "interface::history", "interface::hooks::Hook",
+								"interface::hooks::hook_transcript", "interface::hooks::HookHost",
+								"interface::hooks::HookOutcome", "interface::hooks::session_start",
+								"interface::launch::FilePart", "interface::launch::GivenTools",
+								"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
+								"interface::launch::LaunchOrigin", "interface::launch::LaunchPlan",
+								"interface::launch::NoteAt", "interface::launch::Run",
+								"interface::launch::RunServer", "interface::launch::Setting", "interface::mcp",
+								"interface::Profile", "interface::Program", "interface::reading",
+								"interface::Registration", "interface::session::LastSession",
+								"interface::session::Reported", "interface::session::Resume",
+								"interface::session::Session", "interface::session::SESSION_FILE",
+								"interface::session::SessionChange", "interface::tools::check_entry",
 								"interface::tools::NativeRelay", "interface::tools::ProjectEntries",
 								"interface::tools::ProjectEntry", "interface::tools::RecoveredProject",
-								"interface::tools::RelayOwner", "interface::tools::Tools"
+								"interface::tools::RelayOwner", "interface::tools::shared_entry",
+								"interface::tools::Tools"
 							],
-							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
-							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
-						},
-						{
-							"to": ["drivers"],
-							"for": "Use shared functions to match saved sessions by folder and, if specified, by ID. Use them to choose session titles, read session reports from hooks and parse arguments. Use shared constants to write MCP server entries.",
-							"names": [
-								"interface::arguments", "interface::config", "interface::history",
-								"interface::hooks::hook_transcript", "interface::hooks::HookHost",
-								"interface::hooks::session_start", "interface::mcp",
-								"interface::tools::check_entry", "interface::tools::shared_entry"
-							],
-							"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
-							"on_error": "A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path. If an entry cannot be added to a project file, `check_entry` returns the reason."
+							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder. The shared functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
+							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path. If an entry cannot be added to a project file, `check_entry` returns the reason."
 						},
 						{
 							"to": ["facade"],
