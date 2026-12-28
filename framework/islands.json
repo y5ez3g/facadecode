@@ -660,7 +660,7 @@
 					"uses": ["base/model", "base/platform"],
 					"islands": {
 						"start": {
-							"does": "Starts the keeper and the daemon using the installed programs. On Windows, it can start these services in the user's desktop session.",
+							"does": "Starts the keeper and the daemon using the installed programs. Can switch the launchers to this build before startup if neither service is running. On Windows, it can start these services in the user's desktop session.",
 							"uses": [
 								"base/model", "base/platform", "base/bootstrap/install", "base/bootstrap/service"
 							]
@@ -684,7 +684,7 @@
 						},
 						"install": {
 							"does": "Installs each build of Facade Framework in its own folder and selects the build the launchers run.",
-							"uses": ["base/platform", "base/bootstrap/service"],
+							"uses": ["base/platform"],
 							"gives": [
 								{
 									"to": ["base/bootstrap/start"],
@@ -700,7 +700,7 @@
 							"uses": ["base/model", "base/platform"],
 							"gives": [
 								{
-									"to": ["base/bootstrap/install", "base/bootstrap/start"],
+									"to": ["base/bootstrap/start"],
 									"for": "Identify running services, reserve locks and start service processes.",
 									"names": ["bootstrap::service"],
 									"promises": "Each service holds its lock until it exits, so a Facade home has at most one keeper and one daemon.",

@@ -331,7 +331,7 @@ The [base](base.md) crate has these child islands:
   - `base/protocol/stop_receipt`: Records the keeper's acceptance of a request from an agent's creator to stop that agent.
   - `base/protocol/base64`: Encodes terminal bytes as Base64 strings for JSON and decodes those strings back into bytes.
 - `base/bootstrap`: Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH. Acts like `installd` and `init` combined.
-  - `base/bootstrap/start`: Starts the keeper and the daemon using the installed programs. On Windows, it can start these services in the user's desktop session.
+  - `base/bootstrap/start`: Starts the keeper and the daemon using the installed programs. Can switch the launchers to this build before startup if neither service is running. On Windows, it can start these services in the user's desktop session.
   - `base/bootstrap/ssh`: Builds commands to connect to another machine over SSH and install Facade Framework there. Manages the keys for these connections.
   - `base/bootstrap/installer`: Looks up releases and builds commands to run the published installer.
   - `base/bootstrap/install`: Installs each build of Facade Framework in its own folder and selects the build the launchers run.

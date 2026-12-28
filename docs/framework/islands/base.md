@@ -85,7 +85,8 @@ graph TD
 `protocol`, `bootstrap`, `settings` and `texts` do not use one another. `model` uses none of the other five modules.
 
 The crate keeps `protocol`, `bootstrap` and `platform` private and re-exports their public interfaces at the
-crate root. The public `install` and `service` modules each combine functions from two parts of `bootstrap`.
+crate root. The public `install` and `service` modules each re-export functions from more than one module in
+`bootstrap`.
 Other crates use `facade_base::<module>`. Each item has one public path. Code inside the crate refers to
 items through
 the modules that define them.
@@ -442,8 +443,8 @@ Installs Facade Framework's programs, starts the keeper and the daemon, and conn
   the call that identifies the responsible process (`service/responsibility.rs`). On Windows, it can start both
   services in the person's desktop session (`start/desktop.rs`). It also manages SSH arguments, keys and
   subprocess I/O (`ssh/`).
-- **Order:** `start` uses `install` and `service`. `install` uses `service`. `ssh` uses `installer`. These
-  are the only dependencies among the five parts of `bootstrap`.
+- **Order:** `start` uses `install` and `service`. `ssh` uses `installer`. These are the only dependencies among the
+  five parts of `bootstrap`.
 - **Keeps:** on Unix the home, `framework/` and `framework/logs/` must be this user's, or a service refuses to
   start in them; `framework/` and `framework/logs/` are made this user's alone, and the home keeps the mode
   the person gave it; on Windows they inherit their folders' access. A run is only ever given a

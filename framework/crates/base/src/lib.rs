@@ -44,10 +44,11 @@ pub mod install {
     pub use crate::bootstrap::install::conpty_folder;
     pub use crate::bootstrap::install::{
         HeldPrograms, check_this_build, install_this_build, launcher, point_launchers_at,
-        refuse_over_release, run_in_selected_home, select_for_takeover, select_if_idle,
-        selected_build, stage_for_takeover,
+        refuse_over_release, run_in_selected_home, select_for_takeover, selected_build,
+        stage_for_takeover,
     };
     pub use crate::bootstrap::installer::{latest_stable, release_build, upgrade_command};
+    pub use crate::bootstrap::start::select_if_idle;
 }
 
 /// Manages locks, startup and shutdown for the keeper and the daemon in a Facade home.

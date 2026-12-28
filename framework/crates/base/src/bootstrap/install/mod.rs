@@ -138,38 +138,6 @@ pub fn check_this_build() -> anyhow::Result<()> {
     Bin::here()?.validate_build(&crate::platform::build::id())
 }
 
-/// Switches the home's launchers to this build only if neither service is running or starting.
-/// Returns `true` if the switch succeeds or the launchers already point to this build or a newer
-/// one. Returns `false` if a service is running or starting and prevents a required switch.
-pub fn select_if_idle() -> anyhow::Result<bool> {
-    use super::service::{self, Service, startup::Attempt};
-
-    let bin = Bin::here()?;
-    let build = crate::platform::build::id();
-    if !bin.should_select(&build)? {
-        return Ok(true);
-    }
-    let framework = crate::platform::paths::framework_folder()?;
-    let live = || -> io::Result<bool> {
-        Ok(service::live_holder(&framework, Service::Daemon)?.is_some()
-            || service::live_holder(&framework, Service::Keeper)?.is_some()
-            || Attempt::current(&framework)
-                .is_some_and(|attempt| attempt.launching().unwrap_or(true)))
-    };
-    if live()? {
-        return Ok(false);
-    }
-    let _lock = bin.lock()?;
-    if bin.should_select(&build)? {
-        if live()? {
-            return Ok(false);
-        }
-        bin.install_set(&crate::platform::build::this_program()?, &build)?;
-        bin.point_at(&build, &[])?;
-    }
-    Ok(true)
-}
-
 /// Checks and installs a candidate before asking the running relay connections to close.
 pub fn stage_for_takeover(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
     let bin = Bin::here()?;
@@ -274,7 +242,7 @@ impl Bin {
         Bin(framework.join("bin"))
     }
 
-    fn lock(&self) -> anyhow::Result<File> {
+    pub(super) fn lock(&self) -> anyhow::Result<File> {
         let file = self.open_lock()?;
         file.lock()
             .context("could not lock the installed programs")?;

@@ -1,5 +1,6 @@
-//! Starts the keeper and the daemon using the installed programs. Records the daemon's build ID
-//! once the daemon has read all pending terminal output before a takeover.
+//! Starts the keeper and the daemon using the installed programs. Can switch the launchers to this
+//! build before startup if neither service is running. Records the daemon's build ID once the
+//! daemon has read all pending terminal output before a takeover.
 
 mod desktop;
 
@@ -15,6 +16,44 @@ use super::service::{self, Candidate, Service};
 use crate::platform::{paths, test_points};
 
 pub use desktop::outside_desktop;
+
+/// Switches the home's launchers to this build only if neither service is running or starting.
+/// Returns `true` if the switch succeeds or the launchers already point to this build or a newer
+/// one. Returns `false` if a service is running or starting and prevents a required switch.
+pub fn select_if_idle() -> anyhow::Result<bool> {
+    let bin = Bin::here()?;
+    if !bin.should_select(&crate::platform::build::id())? {
+        return Ok(true);
+    }
+    let framework = paths::framework_folder()?;
+    let busy = || -> io::Result<bool> {
+        Ok(service::live_holder(&framework, Service::Daemon)?.is_some()
+            || service::live_holder(&framework, Service::Keeper)?.is_some()
+            || Attempt::current(&framework)
+                .is_some_and(|attempt| attempt.launching().unwrap_or(true)))
+    };
+    if busy()? {
+        return Ok(false);
+    }
+    let _lock = bin.lock()?;
+    select_this_build(&bin, busy)
+}
+
+/// Returns `true` without installing anything if the launchers already point to this build or a
+/// newer one. Otherwise, installs this build and calls `busy`. If `busy` returns `true`, leaves the
+/// launchers unchanged and returns `false`. Otherwise, switches the launchers to this build and
+/// returns `true`. The caller must hold the installation lock.
+fn select_this_build(bin: &Bin, busy: impl Fn() -> io::Result<bool>) -> anyhow::Result<bool> {
+    let build = crate::platform::build::id();
+    if bin.should_select(&build)? {
+        bin.install_set(&crate::platform::build::this_program()?, &build)?;
+        if busy()? {
+            return Ok(false);
+        }
+        bin.point_at(&build, &[])?;
+    }
+    Ok(true)
+}
 
 /// What a request to start the keeper of a sleeping home did.
 pub enum KeeperStart {
@@ -49,18 +88,8 @@ pub fn start_keeper(failed_since: u64) -> anyhow::Result<KeeperStart> {
         return Ok(KeeperStart::Underway);
     };
 
-    let selected = (|| -> anyhow::Result<()> {
-        test_points::gate_for_test("startup-selecting-programs");
-        let build = crate::platform::build::id();
-        if bin.should_select(&build)? {
-            bin.install_set(&crate::platform::build::this_program()?, &build)?;
-            if startup::live(&framework)? {
-                return Ok(());
-            }
-            bin.point_at(&build, &[])?;
-        }
-        Ok(())
-    })();
+    test_points::gate_for_test("startup-selecting-programs");
+    let selected = select_this_build(&bin, || startup::live(&framework));
     drop(lock);
     if let Err(error) = selected {
         let _ = attempt.launch_failed(&framework, "selecting programs", &format!("{error:#}"));
