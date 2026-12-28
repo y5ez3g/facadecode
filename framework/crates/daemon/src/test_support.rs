@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use facade_base::api_v1::daemon::ConnectedMachine;
 use facade_base::model::agent::{ManagedAgent, ManagedAgentState, ToolsState};
-use facade_base::model::machine::WindowRef;
 use facade_base::model::message::{Delivery, DeliveryStatus, Message, TextWritten};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
@@ -177,8 +176,6 @@ pub(crate) fn agent(
         cli: "fake".into(),
         cwd: "/w".into(),
         machine_id: MACHINE.into(),
-        windows: Vec::new(),
-        location_source_window: None,
         location_id: "loc-1".into(),
         pid: Some(1),
         process: ProcessState::Running,
@@ -215,18 +212,11 @@ pub(crate) fn record(id: &str) -> AgentRecord {
         run_birth: None,
         created_at: "2026-11-09T17:22:05.123Z".into(),
         exit: None,
-        creator_stop: false,
         rule: Some("claude".into()),
         session: None,
-        windows: vec![WindowRef {
-            machine_id: "test-machine".into(),
-            window_id: "terminal".into(),
-        }],
-        location_source_window: None,
         creator: None,
         creator_machine_id: None,
         start_machine_id: "test-machine".into(),
-        start_window_id: None,
         root: id.into(),
         root_machine_id: "test-machine".into(),
         yolo: true,
@@ -249,7 +239,6 @@ pub(crate) fn message(number: u64, to: &str) -> Message {
         text: format!("message {number}"),
         reply_to: None,
         command_line_reply: false,
-        from_window: None,
         call_id: None,
         result: None,
         at: "2026-11-10T00:00:00.000Z".into(),

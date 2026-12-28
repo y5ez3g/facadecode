@@ -16,7 +16,7 @@ use super::agent::{self, AgentCommand, FIRST_RUN};
 use super::events::Reporter;
 use super::runs::{self, PreparedRun};
 use super::{
-    Agent, Connected, NewRun, RunId, RunOf, Runtime, StartSlot, Started, StartedFacts, run_links,
+    Agent, Connected, NewRun, RunId, RunOf, Runtime, StartSlot, Started, StartedFacts, exit_sink,
 };
 
 /// The size of the terminals.
@@ -105,8 +105,8 @@ fn started_on(
         RunOf::New { commands, .. } => commands.clone(),
         RunOf::Resumed(agent) => agent.handle.mailbox(),
     };
-    let (links, exit) = run_links(&reporter, commands);
-    let started = runtime.0.runs.start_on(id, number, master, links);
+    let (sink, exit) = exit_sink(commands);
+    let started = runtime.0.runs.start_on(id, number, master, sink);
     let tools = if tools {
         runs::ToolsGiven::Injected
     } else {
@@ -484,7 +484,6 @@ pub(crate) mod ledger {
             text: format!("message {number}"),
             reply_to: None,
             command_line_reply: false,
-            from_window: None,
             call_id: None,
             result: None,
             at: "2026-11-10T00:00:00.000Z".into(),

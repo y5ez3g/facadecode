@@ -2,9 +2,9 @@
 //! `$FACADE_HOME/framework/facade.db`, with SQLite in WAL mode and `synchronous=FULL`.
 //!
 //! The daemon alone holds the connection. Its parts get table handles without independent
-//! transactions. A write across tables is one transaction here: a record with its
-//! members and its start's prompt, an agent or a guest with its inbox, and a settlement that writes
-//! a result only for a caller still there.
+//! transactions. A write across tables is one transaction here: a record with its start's prompt,
+//! an agent or a guest with its inbox, and a settlement that writes a result only for a caller
+//! still there.
 //!
 //! The first open creates the schema, seeds the counters and records this machine's ID in one
 //! transaction. Agent numbers start above every agent the keeper holds. A CLI the keeper holds
@@ -19,7 +19,6 @@
 mod guests;
 mod integrations;
 mod machines;
-mod membership;
 mod messages;
 mod native_relays;
 pub mod saved;
@@ -31,10 +30,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use facade_base::model::message::MessageRef;
+use facade_base::model::message::{Message, MessageRef};
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
 use facade_base::{files, process, settings};
-use facade_base::{model::machine::WindowRef, model::message::Message};
 use facade_kernel::interface::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
@@ -148,21 +146,15 @@ pub(crate) struct AgentRecord {
     pub(crate) run_birth: Option<String>,
     pub(crate) created_at: String,
     pub(crate) exit: Option<ProcessExit>,
-    pub(crate) creator_stop: bool,
     /// The CLI rule the agent was started by, by name: proof that its start used that rule, which
     /// `cli` alone is not.
     pub(crate) rule: Option<String>,
     /// The session its CLI last reported.
     pub(crate) session: Option<String>,
-    /// Its member windows, sorted by machine and logical ID.
-    pub(crate) windows: Vec<WindowRef>,
-    /// The window that supplied the run's location, when it started from an editor location.
-    pub(crate) location_source_window: Option<WindowRef>,
     /// The agent that started it, none where the person did.
     pub(crate) creator: Option<String>,
     pub(crate) creator_machine_id: Option<String>,
     pub(crate) start_machine_id: String,
-    pub(crate) start_window_id: Option<String>,
     /// The first agent of its creation tree.
     pub(crate) root: String,
     pub(crate) root_machine_id: String,
@@ -183,7 +175,6 @@ pub(crate) struct AgentRecord {
 pub(crate) struct StartKey {
     pub(crate) machine_id: String,
     pub(crate) agent_id: Option<String>,
-    pub(crate) window_id: Option<String>,
     pub(crate) request_id: String,
 }
 
@@ -273,7 +264,6 @@ impl StoredLaunchDetails {
 /// The run identity retained for a reconnecting relay. It is never part of an agent view.
 pub(crate) struct RelayRunRecord {
     pub(crate) process: ProcessIdentity,
-    pub(crate) version: u32,
     pub(crate) digest: Option<[u8; 32]>,
 }
 
@@ -570,9 +560,9 @@ impl Store {
                 let mut statement = connection.prepare(
                     "SELECT agent_id, prompt, result_message_id, result_message_machine_id FROM agents
                      WHERE request_id = ?1 AND creator IS ?2 AND start_machine_id = ?3
-                     AND start_window_id IS ?4 AND created_at >= ?5 ORDER BY created_at LIMIT 1",
+                     AND created_at >= ?4 ORDER BY created_at LIMIT 1",
                 )?;
-                let mut rows = statement.query(params![key.request_id, key.agent_id, key.machine_id, key.window_id, since])?;
+                let mut rows = statement.query(params![key.request_id, key.agent_id, key.machine_id, since])?;
                 let Some(row) = rows.next()? else { return Ok(None); };
                 let prompt: Option<i64> = row.get(1)?;
                 let result: Option<String> = row.get(2)?;
@@ -616,33 +606,8 @@ impl Store {
         )
     }
 
-    /// Keeps a creator stop acknowledged by an older Keeper for this process.
-    pub(crate) fn record_creator_stop(
-        &self,
-        agent_id: &str,
-        process: &ProcessIdentity,
-    ) -> anyhow::Result<()> {
-        self.with(
-            || format!("save the creator's acknowledged stop for {agent_id}"),
-            |connection| {
-                connection.execute(
-                    "UPDATE agents SET creator_stop = ?1 WHERE agent_id = ?2 AND pid = ?3 \
-                     AND run_auth_birth = ?4 AND exit_at IS NULL",
-                    params![
-                        stop_key(process.pid, &process.birth),
-                        agent_id,
-                        process.pid,
-                        process.birth
-                    ],
-                )?;
-                Ok(())
-            },
-        )
-    }
-
     /// Commits the resumed process identity independently of its relay credential. A missing
-    /// `started_at` means an uncommitted keeper run was recovered; an unmarked v2 row is still
-    /// eligible for legacy adoption.
+    /// `started_at` means an uncommitted keeper run was recovered.
     pub(crate) fn record_restart(
         &self,
         agent_id: &str,
@@ -661,10 +626,9 @@ impl Store {
             |connection| {
                 connection.execute(
                     "UPDATE agents SET pid = ?2, yolo = ?3, exit_code = NULL, \
-                     exit_signal = NULL, exit_at = NULL, exit_reason = NULL, creator_stop = NULL, \
+                     exit_signal = NULL, exit_at = NULL, exit_reason = NULL, \
                      started_at = COALESCE(?4, started_at), \
-                     run_auth_version = CASE WHEN ?4 IS NULL AND run_auth_version IS NULL \
-                         THEN NULL ELSE 3 END, run_auth_birth = ?5, run_credential_digest = ?6, \
+                     run_auth_version = 3, run_auth_birth = ?5, run_credential_digest = ?6, \
                      launch_command = ?7 \
                      WHERE agent_id = ?1",
                     params![
@@ -682,25 +646,6 @@ impl Store {
         Ok(())
     }
 
-    /// A migrated record can acquire legacy identification only from the keeper's held run.
-    pub(crate) fn adopt_legacy_run(
-        &self,
-        agent_id: &str,
-        process: &ProcessIdentity,
-    ) -> anyhow::Result<()> {
-        self.with(
-            || format!("adopt the legacy run of {agent_id}"),
-            |connection| {
-                connection.execute(
-                    "UPDATE agents SET run_auth_version = 2, run_auth_birth = ?3 \
-                     WHERE agent_id = ?1 AND pid = ?2 AND exit_at IS NULL AND run_auth_version IS NULL",
-                    params![agent_id, process.pid, process.birth],
-                )
-            },
-        )?;
-        Ok(())
-    }
-
     /// The recorded active relay identity, where the current keeper run supplied one.
     pub(crate) fn relay_run(&self, agent_id: &str) -> anyhow::Result<Option<RelayRunRecord>> {
         use rusqlite::OptionalExtension;
@@ -708,17 +653,24 @@ impl Store {
         self.with(
             || format!("read the relay identity of {agent_id}"),
             |connection| {
-                connection.query_row(
-                    "SELECT pid, run_auth_birth, run_auth_version, run_credential_digest FROM agents \
-                     WHERE agent_id = ?1 AND exit_at IS NULL AND run_auth_birth IS NOT NULL \
-                       AND run_auth_version IS NOT NULL",
-                    [agent_id],
-                    |row| Ok(RelayRunRecord {
-                        process: ProcessIdentity { pid: row.get(0)?, birth: row.get(1)? },
-                        version: row.get(2)?,
-                        digest: row.get::<_, Option<Vec<u8>>>(3)?.and_then(|digest| digest.try_into().ok()),
-                    }),
-                ).optional()
+                connection
+                    .query_row(
+                        "SELECT pid, run_auth_birth, run_credential_digest FROM agents \
+                     WHERE agent_id = ?1 AND exit_at IS NULL AND run_auth_birth IS NOT NULL",
+                        [agent_id],
+                        |row| {
+                            Ok(RelayRunRecord {
+                                process: ProcessIdentity {
+                                    pid: row.get(0)?,
+                                    birth: row.get(1)?,
+                                },
+                                digest: row
+                                    .get::<_, Option<Vec<u8>>>(2)?
+                                    .and_then(|digest| digest.try_into().ok()),
+                            })
+                        },
+                    )
+                    .optional()
             },
         )
     }
@@ -870,7 +822,6 @@ impl Store {
                     )?;
                 }
                 transaction.execute("DELETE FROM agents WHERE agent_id = ?1", [agent_id])?;
-                transaction.execute("DELETE FROM agent_windows WHERE agent_id = ?1", [agent_id])?;
                 messages::delete_inbox(transaction, agent_id, &time_limits::an_hour_ago())
             },
         )
@@ -1036,10 +987,6 @@ fn reason_name(exit: &ProcessExit) -> Option<&'static str> {
         .map(EndReason::as_str)
 }
 
-fn stop_key(pid: u32, birth: &str) -> String {
-    format!("accepted:{pid}:{birth}")
-}
-
 /// A repeat exit leaves the first exit and its inbox record intact. A removed agent stays removed.
 fn write_exit(
     connection: &Connection,
@@ -1049,7 +996,7 @@ fn write_exit(
 ) -> rusqlite::Result<bool> {
     let changed = connection.execute(
         "UPDATE agents SET exit_code = ?1, exit_signal = ?2, exit_at = ?3, exit_reason = ?4, \
-         run_auth_birth = NULL, run_credential_digest = NULL, creator_stop = NULL \
+         run_auth_birth = NULL, run_credential_digest = NULL \
          WHERE agent_id = ?5 AND exit_at IS NULL AND (?6 IS NULL OR pid = ?6)",
         params![
             exit.code,
@@ -1073,12 +1020,12 @@ fn write_exit(
 /// Writes `record` as a new row of `agents`.
 fn insert_record(connection: &Connection, record: &AgentRecord) -> rusqlite::Result<()> {
     let exit = record.exit.as_ref();
-    let source = record.location_source_window.as_ref();
     connection.execute(
         "INSERT INTO agents (agent_id, name, cli, cwd, pid, created_at, exit_code, exit_signal, \
-         exit_at, exit_reason, rule, session, creator, creator_machine_id, start_machine_id, start_window_id, root, root_machine_id, \
-         yolo, request_id, prompt, location_id, location_machine_id, location_window_id, started_at, run_auth_version) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?6, 3)",
+         exit_at, exit_reason, rule, session, creator, creator_machine_id, start_machine_id, root, \
+         root_machine_id, yolo, request_id, prompt, location_id, started_at, run_auth_version) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
+         ?19, ?20, ?21, ?6, 3)",
         params![
             record.agent_id,
             record.name,
@@ -1095,18 +1042,15 @@ fn insert_record(connection: &Connection, record: &AgentRecord) -> rusqlite::Res
             record.creator,
             record.creator_machine_id,
             record.start_machine_id,
-            record.start_window_id,
             record.root,
             record.root_machine_id,
             record.yolo,
             record.request_id,
             record.prompt.map(|number| number as i64),
             record.location_id,
-            source.map(|window| &window.machine_id),
-            source.map(|window| &window.window_id),
         ],
     )?;
-    membership::insert(connection, &record.agent_id, &record.windows)
+    Ok(())
 }
 
 fn write_launch(
@@ -1118,13 +1062,12 @@ fn write_launch(
     let options = serde_json::to_string(launch.options)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     connection.execute(
-        "UPDATE agents SET creation_source = ?2, launch_options = ?3, run_auth_version = ?4,
-         run_auth_birth = ?5, run_credential_digest = ?6, launch_command = ?7 WHERE agent_id = ?1",
+        "UPDATE agents SET creation_source = ?2, launch_options = ?3, run_auth_birth = ?4,
+         run_credential_digest = ?5, launch_command = ?6 WHERE agent_id = ?1",
         params![
             id,
             launch.source.as_str(),
             options,
-            auth.version,
             auth.process.birth,
             auth.digest.as_ref().map(|digest| digest.as_slice()),
             launch.command,
@@ -1147,7 +1090,6 @@ fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<
     messages::add_table(&transaction)?;
     windows::add_table(&transaction)?;
     guests::add_table(&transaction)?;
-    membership::add_table(&transaction)?;
     transaction.execute("INSERT INTO numbers (next) VALUES (?1)", [next as i64])?;
     transaction.execute("INSERT INTO message_numbers (next) VALUES (1)", [])?;
     let hostname = facade_base::system::hostname().unwrap_or_default();
@@ -1271,7 +1213,7 @@ fn read_records(connection: &Connection) -> rusqlite::Result<(Vec<AgentRecord>, 
     let mut rows = statement.query([])?;
     let mut records = Vec::new();
     while let Some(row) = rows.next()? {
-        match read_record(connection, row) {
+        match read_record(row) {
             Ok(record) => records.push(record),
             Err(err) => {
                 let id: Option<String> = row.get(0).ok();
@@ -1289,7 +1231,7 @@ fn read_records(connection: &Connection) -> rusqlite::Result<(Vec<AgentRecord>, 
     Ok((records, agent_ids))
 }
 
-fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentRecord> {
+fn read_record(row: &Row) -> rusqlite::Result<AgentRecord> {
     // A value this build cannot read leaves the agent without it; the row keeps it.
     fn optional<T: rusqlite::types::FromSql>(row: &Row, column: &str) -> Option<T> {
         row.get::<_, Option<T>>(column).ok().flatten()
@@ -1298,12 +1240,8 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
     let exit_at: Option<String> = row.get("exit_at")?;
     let (code, signal) = (row.get("exit_code")?, row.get("exit_signal")?);
     let reason: Option<String> = row.get("exit_reason")?;
-    let source = optional(row, "location_machine_id").zip(optional(row, "location_window_id"));
     let pid = row.get("pid")?;
     let run_birth = optional::<String>(row, "run_auth_birth");
-    let creator_stop = optional::<String>(row, "creator_stop")
-        .zip(run_birth.as_deref())
-        .is_some_and(|(stop, birth)| stop == stop_key(pid, birth));
     Ok(AgentRecord {
         name: row.get("name")?,
         cli: row.get("cli")?,
@@ -1317,22 +1255,15 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
             reason: reason.as_deref().map(EndReason::from_name),
             at,
         }),
-        creator_stop,
         rule: optional(row, "rule"),
         session: optional::<String>(row, "session").filter(|session| {
             crate::records::catalog::catalog()
                 .canonical_session_id(session)
                 .is_some_and(|id| id == *session)
         }),
-        windows: membership::read(connection, &agent_id)?,
-        location_source_window: source.map(|(machine_id, window_id)| WindowRef {
-            machine_id,
-            window_id,
-        }),
         creator: optional(row, "creator"),
         creator_machine_id: optional(row, "creator_machine_id"),
         start_machine_id: row.get("start_machine_id")?,
-        start_window_id: optional(row, "start_window_id"),
         root: row.get("root")?,
         root_machine_id: row.get("root_machine_id")?,
         yolo: row.get("yolo")?,
@@ -1396,21 +1327,6 @@ impl Store {
     ) -> anyhow::Result<bool> {
         self.message_table()
             .begin_prompt(number, deadline, from_name)
-    }
-    pub(crate) fn keep_guest(self: &Arc<Self>, guest: &GuestRecord) -> anyhow::Result<()> {
-        self.guest_table().keep_guest(guest)
-    }
-    pub(crate) fn heard_from_guest(self: &Arc<Self>, id: &str, at: &str) -> anyhow::Result<()> {
-        self.guest_table().heard_from_guest(id, at)
-    }
-    pub(crate) fn guests(self: &Arc<Self>) -> anyhow::Result<Vec<GuestRecord>> {
-        self.guest_table().guests()
-    }
-    pub(crate) fn guests_heard_before(
-        self: &Arc<Self>,
-        before: &str,
-    ) -> anyhow::Result<Vec<GuestRecord>> {
-        self.guest_table().guests_heard_before(before)
     }
     pub(crate) fn delete_inbox(&self, owner: &str) -> anyhow::Result<Vec<Gone>> {
         self.transaction(
@@ -1675,7 +1591,6 @@ mod tests {
                 ],
             )
             .unwrap();
-        membership::insert(&connection, &old.agent_id, &old.windows).unwrap();
         migrate(&mut connection, None, || {
             settings::parse(
                 r#"{"clis":{"claude":{"model":"sonnet","effort":"high","args":["--verbose"]}}}"#,
@@ -1782,7 +1697,6 @@ mod tests {
         store
             .record_restart("a1", &process, false, None, None, None)
             .unwrap();
-        store.adopt_legacy_run("a1", &process).unwrap();
         facade_base::stop_receipt::record(&framework, "a1", &process).unwrap();
         drop(store);
 
@@ -1792,7 +1706,7 @@ mod tests {
         assert_eq!(record.run_birth.as_deref(), Some(process.birth.as_str()));
         let identity = opened.store.relay_run("a1").unwrap().unwrap();
         assert_eq!(identity.process, process);
-        assert_eq!((identity.version, identity.digest), (3, None));
+        assert_eq!(identity.digest, None);
         assert!(facade_base::stop_receipt::exists(&framework, "a1", &identity.process).unwrap());
     }
 

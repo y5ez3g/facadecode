@@ -106,7 +106,6 @@ What the runs in one project share.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `project.project_guest` | string | none | The client name that identifies a Guest using this CLI's project server. |
-| `project.serve_guest` | boolean | `false` | Whether a Guest's server entry can serve the run itself. |
 | `project.entry_args` | list of strings | `[]` | The arguments that select the shared project entry. A run whose entry cannot be added starts without them. |
 
 ## `mcp`

@@ -53,14 +53,13 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 | `Ledger` | The account of the messages being delivered. The daemon implements it and the typist calls it ([typist](kernel-agent.md#typist)) |
 | `RunId` | Tells whether two runs of an agent are the same one, and nothing else |
 
-A run reports six events:
+A run reports five events:
 
 | Event | Meaning | Receipt |
 | --- | --- | --- |
 | `StatusChanged` | The status changed: read it again. Changes nobody has read yet come as one | None |
 | `SessionChanged { session, receipt }` | The CLI reported another session than the record holds, or that it has none any more | Yes |
 | `SessionConfirmed` | The CLI reported the session that the record holds already, as after a resume | None |
-| `CreatorStopAccepted(process)` | The agent's creator stopped the run, and an older keeper keeps no receipt of it. Comes before the exit | None |
 | `Exited { end, receipt }` | The run ended, and every delivery it was given has settled. `RunEnd` has the exit and its `EndCause`: no stop, a stop and who asked for it, or a stop by the agent's creator | Yes |
 | `Drained` | The last output was read, the last session reported, the run let go and its files deleted. Only `StatusChanged` can follow | None |
 
@@ -144,15 +143,15 @@ A run reports six events:
   - Created once: `Runs::new(home, Arc<HeldPrograms>) -> (Runs, UnboundedReceiver<RunEvent>)`.
   - What the keeper reports: `RunEvent::StopAccepted(StopAccepted)`, for `confirm_stop`, and
     `RunEvent::Exited { id, exit }`, for `record_exit`.
-  - Where a run reports: `RunLinks { exit, events }`, given per run. `ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>`
-    takes its first exit, `RunExit { run, exit, stopped, stopped_by }`; `events` is the run's stream.
+  - Where a run reports its exit: `ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>`, given per run, takes its first
+    exit, `RunExit { run, exit, stopped, stopped_by }`.
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
   - Before a start: `restore_environment(env)`, `environment_for_child(id, cli)`, `check_version(..)`.
   - A launch, in this order: `reserve_start() -> Reservation`; for a resume,
     `session_to_resume(id, &RunRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
     run is let go; `prepare(id, &RunRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;
-    `write_files(id, &mut prepared)`; and `start(reservation, id, number, &prepared, size, RunLinks)`. `StartedRun`
+    `write_files(id, &mut prepared)`; and `start(reservation, id, number, &prepared, size, ExitSink)`. `StartedRun`
     returns the process identity, the terminal and the optional digest of the relay credential.
     `take_back_files(id, first)` undoes `write_files` for a run that did not start.
   - Once the run is saved and listed, `installed(id, number)` lets its credential count, and
@@ -185,7 +184,7 @@ The keeper connection, the run registry, and starts not yet registered.
 - **Owns:** the keeper connection and its state (absent, connecting, ready); the client socket (base's `ClientSocket`)
   with its requests, pings and the terminals its lines carry (`LineSender`, `LineReceiver`); the registry: per run its
   process identity, a copy of its terminal (`PtyMaster`), its first exit, its role (agent, unreadable record, cleanup),
-  whether Facade Framework is stopping it, its run number, `RunLinks` and credential digest, and whether it is
+  whether Facade Framework is stopping it, its run number, `ExitSink` and credential digest, and whether it is
   installed; the pending starts, which hold an exit that comes before registration.
 - **Keeps:** a keeper becomes ready only after `agent.sync` has given it every terminal the daemon
   holds, runs only the keeper holds are stopped or held, and pending stops are sent again. Only a

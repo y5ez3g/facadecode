@@ -12,11 +12,10 @@ use facade_base::terminal::PtyMaster;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::runtime::events::Event;
 use crate::runtime::events::RunId;
 use crate::runtime::runs::credential_digest;
 
-use super::{Busy, RecordedExit, RunCredential, RunExit, RunIdentity, RunLinks, StopAccepted};
+use super::{Busy, ExitSink, RecordedExit, RunCredential, RunExit, RunIdentity, StopAccepted};
 
 #[derive(PartialEq, Eq)]
 pub(super) enum RunRole {
@@ -51,12 +50,12 @@ pub(super) struct Run {
     pub installed: bool,
     pub number: u64,
     /// None where nobody is told of this run.
-    pub links: Option<RunLinks>,
+    pub sink: Option<ExitSink>,
     pub credential_digest: Option<[u8; 32]>,
 }
 
 struct PendingStart {
-    links: RunLinks,
+    sink: ExitSink,
     number: u64,
     exit: Option<ProcessExit>,
     credential_digest: Option<[u8; 32]>,
@@ -85,13 +84,13 @@ impl RunRegistry {
         &self,
         id: &str,
         number: u64,
-        links: RunLinks,
+        sink: ExitSink,
         credential_digest: Option<[u8; 32]>,
     ) {
         self.pending.lock().unwrap().insert(
             id.into(),
             PendingStart {
-                links,
+                sink,
                 number,
                 exit: None,
                 credential_digest,
@@ -283,13 +282,9 @@ impl RunRegistry {
         if let Some(run) = self.runs.lock().unwrap().get_mut(&stop.id)
             && run.number == stop.run
             && run.exit.is_none()
+            && !matches!(run.stop, StopState::Confirmed(_))
         {
-            if let (Some(process), Some(links)) = (stop.save_creator_stop, &run.links) {
-                links.events.send(Event::CreatorStopAccepted(process));
-            }
-            if !matches!(run.stop, StopState::Confirmed(_)) {
-                run.stop = StopState::Confirmed(stop.caller);
-            }
+            run.stop = StopState::Confirmed(stop.caller);
         }
     }
 
@@ -303,13 +298,13 @@ impl RunRegistry {
                     }
                     run.exit = Some(exit.clone());
                     facade_base::test_points::mark_for_test("recorded-run-exit");
-                    let delivery = run.links.clone().map(|links| {
+                    let delivery = run.sink.clone().map(|sink| {
                         let (stopped, stopped_by) = match &mut run.stop {
                             StopState::Confirmed(caller) => (true, caller.take()),
                             _ => (false, None),
                         };
                         (
-                            links.exit,
+                            sink,
                             RunExit {
                                 run: run.number,
                                 exit,
@@ -339,7 +334,7 @@ impl RunRegistry {
                     (
                         RecordedExit::Kept,
                         Some((
-                            Arc::clone(&start.links.exit),
+                            Arc::clone(&start.sink),
                             RunExit {
                                 run: start.number,
                                 exit,
@@ -378,7 +373,7 @@ impl RunRegistry {
             match runs.get_mut(id) {
                 Some(run) => {
                     run.role = RunRole::Cleanup;
-                    run.links = None;
+                    run.sink = None;
                     run.stop = StopState::Requested;
                     run.master.let_go_before_stop();
                     true
@@ -473,7 +468,6 @@ impl RunRegistry {
                         id: held.agent_id.clone(),
                         run: run.number,
                         caller: None,
-                        save_creator_stop: None,
                     });
                 }
             } else {
@@ -514,7 +508,6 @@ impl RunRegistry {
                     id: id.clone(),
                     run: run.number,
                     caller: None,
-                    save_creator_stop: None,
                 }),
             ));
         }

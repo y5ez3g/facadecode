@@ -1463,9 +1463,8 @@ mod tests {
         for (label, expected) in fields {
             assert_eq!(field(&text, label).as_deref(), Some(expected), "{text}");
         }
-        // SHELL-18. Missing layout metadata must not hide a diagnostic from a running agent.
+        // SHELL-18. A running agent's unknown input shows its diagnostic.
         let original = inspected.input.clone();
-        inspected.input.mechanism = None;
         inspected.input.state = facade_base::model::terminal::InputState::Unknown;
         inspected.input.evidence = "waiting for a complete screen".into();
         let status = inspect_text(&inspected, &machine_names);

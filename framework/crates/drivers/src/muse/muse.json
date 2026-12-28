@@ -93,7 +93,7 @@
 			"trust": ["Configured the CLI to trust the starting folder because YOLO is on."]
 		}
 	},
-	"project": { "serve_guest": true },
+	"project": {},
 	"mcp": {
 		"native_relay_chain": [],
 		"managed_instructions_from_hook": true,

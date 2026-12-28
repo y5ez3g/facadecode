@@ -66,8 +66,8 @@ use agent::{
 use events::Reporter;
 use ledger::Ledger;
 use runs::{
-    ExitSink, FirstRead, Follower, FoundKeeper, PreparedRun, Reservation, RunEvent, RunExit,
-    RunLinks, Runs, SessionReport,
+    ExitSink, FirstRead, Follower, FoundKeeper, PreparedRun, Reservation, RunEvent, RunExit, Runs,
+    SessionReport,
 };
 
 pub use agent::{
@@ -255,9 +255,9 @@ impl Runtime {
                 RunOf::Resumed(agent) => (agent.next_run(size).await?, agent.handle.mailbox()),
             };
             let (reporter, events) = Reporter::new(RunId(number));
-            let (links, exit) = run_links(&reporter, commands);
+            let (sink, exit) = exit_sink(commands);
             let started = runs
-                .start(reserved, id, number, &prepared, size, links)
+                .start(reserved, id, number, &prepared, size, sink)
                 .await?;
             Ok(Started {
                 runtime: self.clone(),
@@ -394,12 +394,9 @@ impl StartReservation {
     }
 }
 
-/// Where a run started now reports: its exit goes to its actor at once, whether or not that exists
-/// yet, and to whoever follows the run.
-fn run_links(
-    events: &Reporter,
-    commands: mpsc::Sender<AgentCommand>,
-) -> (RunLinks, watch::Receiver<Option<RunExit>>) {
+/// Where a run started now reports its exit: to its actor at once, whether or not that exists yet,
+/// and to whoever follows the run.
+fn exit_sink(commands: mpsc::Sender<AgentCommand>) -> (ExitSink, watch::Receiver<Option<RunExit>>) {
     let (known, exit) = watch::channel(None);
     let sink: ExitSink = Arc::new(move |ended: RunExit| {
         let (commands, command) = (
@@ -416,11 +413,7 @@ fn run_links(
         });
         known.send_replace(Some(ended));
     });
-    let links = RunLinks {
-        exit: sink,
-        events: events.clone(),
-    };
-    (links, exit)
+    (sink, exit)
 }
 
 /// When `process` started, or now where the system will not say.
@@ -717,8 +710,6 @@ pub enum StopBy {
     Creator(Stopper),
     /// Someone other than the agent's creator.
     Other(Stopper),
-    /// An unknown caller.
-    Unknown,
 }
 
 /// How a stop found its run ended.
@@ -954,9 +945,8 @@ impl Agent {
             return Err(ErrorBody::agent_unavailable(id));
         }
         let (by, by_creator) = match by {
-            StopBy::Creator(stopper) => (Some(stopper), true),
-            StopBy::Other(stopper) => (Some(stopper), false),
-            StopBy::Unknown => (None, false),
+            StopBy::Creator(stopper) => (stopper, true),
+            StopBy::Other(stopper) => (stopper, false),
         };
         let deadline = Instant::now() + STOP_TIMEOUT;
         let running = match runs.stop(id, run, by, by_creator).await {

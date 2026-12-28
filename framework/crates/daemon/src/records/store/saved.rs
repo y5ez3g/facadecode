@@ -34,7 +34,7 @@ fn run_process_in(framework: &Path, agent: &str, rule_name: &str) -> Option<Proc
     let db = open(framework)?;
     db.query_row(
         "SELECT pid, run_auth_birth FROM agents WHERE agent_id = ?1 AND rule = ?2 \
-         AND exit_at IS NULL AND run_auth_version IN (2, 3) AND run_auth_birth IS NOT NULL",
+         AND exit_at IS NULL AND run_auth_birth IS NOT NULL",
         params![agent, rule_name],
         |row| {
             Ok(ProcessIdentity {

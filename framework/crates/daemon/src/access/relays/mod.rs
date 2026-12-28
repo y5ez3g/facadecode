@@ -38,7 +38,6 @@ struct RelayEvidence {
     process: RelayProcess,
     env: BTreeMap<String, String>,
     cwd: Option<String>,
-    guest_cli: Option<String>,
     reconnect: bool,
     actor: OnceLock<BoundActor>,
     authenticating: tokio::sync::Mutex<()>,
@@ -102,7 +101,6 @@ struct RelayAncestor {
     run: RunId,
     info: ManagedAgent,
     process: ProcessIdentity,
-    version: u32,
 }
 
 type VerifiedRelayRun = watch::Sender<Option<(AgentHandle, RunId)>>;
@@ -184,10 +182,6 @@ impl Access {
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
             cwd: hello.cwd().map(str::to_owned),
-            guest_cli: hello
-                .args()
-                .windows(2)
-                .find_map(|pair| (pair[0] == "--guest").then(|| pair[1].clone())),
             reconnect: hello.reconnect(),
             actor: OnceLock::new(),
             authenticating: tokio::sync::Mutex::new(()),
@@ -491,10 +485,7 @@ impl Access {
         cancel: Cancel,
         output: Option<InboxOutput>,
     ) -> Result<InboxAnswer, ErrorBody> {
-        let CurrentActor {
-            handle,
-            info: ManagedAgent { guest, .. },
-        } = actor.current(self, &evidence.process)?;
+        let handle = actor.current(self, &evidence.process)?.handle;
         let machines = self.network.machine_identities()?;
         let project = |page: &facade_base::model::message::MessagesSnapshot, room| {
             let render = if page.messages.iter().any(|message| message.result.is_some()) {
@@ -522,7 +513,7 @@ impl Access {
             }
         };
         let owner = &actor.reference.agent_id;
-        let read = self.bus.read_inbox(owner, guest, read, cancel, project);
+        let read = self.bus.read_inbox(owner, read, cancel, project);
         if let Some((run, _)) = actor.run {
             tokio::select! {
                 biased;
@@ -628,7 +619,6 @@ impl Access {
             if credential.is_none() {
                 let proof = blocking_in_place(|| {
                     self.native_relay_run(
-                        evidence,
                         meta,
                         [current.handle.clone()],
                         &mut Ancestry::new(&evidence.process),
@@ -712,12 +702,8 @@ impl Access {
             .find(&ancestry.relay)
             .map_err(|_| native_session_mismatch())?
         {
-            let proof = self.native_relay_run(
-                evidence,
-                meta,
-                self.records.agent(&saved.agent_id),
-                &mut ancestry,
-            )?;
+            let proof =
+                self.native_relay_run(meta, self.records.agent(&saved.agent_id), &mut ancestry)?;
             let proof = match proof {
                 RelayRole::Managed(run)
                     if run.agent_id == saved.agent_id && run.process == saved.process =>
@@ -731,7 +717,6 @@ impl Access {
         if evidence.reconnect {
             let candidates = self.relay_bindings.legacy_candidates(&mut ancestry);
             let proof = self.native_relay_run(
-                evidence,
                 meta,
                 candidates
                     .iter()
@@ -753,13 +738,12 @@ impl Access {
                 }
             });
         }
-        self.native_relay_run(evidence, meta, self.records.agents(), &mut ancestry)
+        self.native_relay_run(meta, self.records.agents(), &mut ancestry)
             .map(|proof| (proof, true))
     }
 
     fn native_relay_run(
         &self,
-        evidence: &RelayEvidence,
         meta: Option<&Value>,
         candidates: impl IntoIterator<Item = AgentHandle>,
         ancestry: &mut Ancestry,
@@ -771,22 +755,14 @@ impl Access {
                 run,
                 info,
                 process,
-                version,
             }) = self.relay_ancestor(&handle, ancestry)?
             else {
                 continue;
             };
-            let version_matches = match version {
-                2 => legacy_run_matches(evidence, &info),
-                3 => true,
-                _ => false,
-            };
             if !matches!(role, RelayRole::Guest) {
                 return Ok(RelayRole::AwaitingSession);
             }
-            role = if version_matches
-                && relay_session_matches(cli, &info, &process, &ancestry.relay, meta)?
-            {
+            role = if relay_session_matches(cli, &info, &process, &ancestry.relay, meta)? {
                 RelayRole::Managed(RunIdentity {
                     agent_id: info.agent_id,
                     process,
@@ -846,7 +822,6 @@ impl Access {
             run,
             info,
             process: kept.process,
-            version: kept.version,
         }))
     }
 
@@ -896,10 +871,6 @@ fn relay_session_matches(
             )
         },
     )
-}
-
-fn legacy_run_matches(evidence: &RelayEvidence, info: &ManagedAgent) -> bool {
-    catalog().legacy_run_matches(&evidence.env, evidence.guest_cli.as_deref(), info)
 }
 
 fn deferred_tool_list(agent: &AgentHandle) -> bool {

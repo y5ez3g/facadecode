@@ -104,9 +104,7 @@ impl Bus {
     fn report_send_failure(self: &Arc<Self>, sent: &Message, settled: Option<Settled>) {
         let (delivery, withdrawn) = match settled {
             Some(Settled::Kept(message)) => (message.delivery, false),
-            Some(Settled::Withdrawn(message) | Settled::WithdrawnWhileWaiting { message, .. }) => {
-                (message.delivery, true)
-            }
+            Some(Settled::Withdrawn(message)) => (message.delivery, true),
             Some(Settled::Cancelled) => return,
             // The inbox was removed after admission, so the submission is unconfirmed.
             None => (
@@ -157,25 +155,17 @@ impl Bus {
     pub(crate) async fn read_inbox<T, Room: Send>(
         &self,
         owner: &str,
-        is_guest: bool,
         read: InboxRead,
         cancel: Cancel,
         project: impl Fn(&MessagesSnapshot, Option<Room>) -> Result<InboxSelection<T, Room>, ErrorBody>
         + Send,
     ) -> Result<T, ErrorBody> {
-        self.messages
-            .read_inbox(owner, is_guest, read, cancel, project)
-            .await
+        self.messages.read_inbox(owner, read, cancel, project).await
     }
 
     /// Message `id` as it stands, where it is kept.
     pub(crate) fn message(&self, id: &str) -> Option<Message> {
         self.messages.message(id)
-    }
-
-    /// Whether the store still holds message `number`. Returns `true` if the check fails.
-    pub(crate) fn keeps(&self, number: u64) -> bool {
-        self.messages.keeps(number)
     }
 
     /// Reserves a message number for a start result that another machine will send here.

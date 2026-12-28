@@ -9,7 +9,6 @@ use super::agent::{
     ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, StateReason, ToolsState, error_words,
     exit_words,
 };
-use super::machine::WindowRef;
 use super::terminal::{display_name, first_control};
 
 /// The most characters (Unicode code points) a message carries.
@@ -54,98 +53,9 @@ pub struct SendOutcome {
     pub message: Message,
     pub repeated: bool,
     pub withdrawn: bool,
-    pub window_delivery: Option<Vec<WindowDeliveryOutcome>>,
 }
 
-/// One member window's outcome for a message to the person.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum WindowDeliveryOutcome {
-    Delivered { window: WindowRef },
-    NotDelivered { window: WindowRef, reason: String },
-    OutcomeUnknown { window: WindowRef },
-}
-
-impl WindowDeliveryOutcome {
-    pub fn window(&self) -> &WindowRef {
-        match self {
-            Self::Delivered { window }
-            | Self::NotDelivered { window, .. }
-            | Self::OutcomeUnknown { window } => window,
-        }
-    }
-
-    pub fn is_delivered(&self) -> bool {
-        matches!(self, Self::Delivered { .. })
-    }
-}
-
-/// The member windows' outcomes for one message to the person.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WindowDelivery {
-    /// Windows whose `messages` subscriptions took the notification.
-    pub delivered: Vec<WindowRef>,
-    /// Windows whose subscriptions did not take the notification.
-    pub not_delivered: Vec<WindowDeliveryFailure>,
-    /// The notification was sent, and its receipt was lost before delivery could be confirmed.
-    pub outcome_unknown: Vec<WindowRef>,
-}
-
-impl WindowDelivery {
-    /// Encodes the SQLite and MCP grouping.
-    pub(super) fn from_outcomes(outcomes: impl IntoIterator<Item = WindowDeliveryOutcome>) -> Self {
-        let mut delivery = Self {
-            delivered: Vec::new(),
-            not_delivered: Vec::new(),
-            outcome_unknown: Vec::new(),
-        };
-        for outcome in outcomes {
-            match outcome {
-                WindowDeliveryOutcome::Delivered { window } => delivery.delivered.push(window),
-                WindowDeliveryOutcome::NotDelivered { window, reason } => {
-                    delivery
-                        .not_delivered
-                        .push(WindowDeliveryFailure { window, reason });
-                }
-                WindowDeliveryOutcome::OutcomeUnknown { window } => {
-                    delivery.outcome_unknown.push(window)
-                }
-            }
-        }
-        delivery
-    }
-
-    /// Reads the stored grouping into individual outcomes.
-    pub fn into_outcomes(self) -> Vec<WindowDeliveryOutcome> {
-        self.delivered
-            .into_iter()
-            .map(|window| WindowDeliveryOutcome::Delivered { window })
-            .chain(self.not_delivered.into_iter().map(
-                |WindowDeliveryFailure { window, reason }| WindowDeliveryOutcome::NotDelivered {
-                    window,
-                    reason,
-                },
-            ))
-            .chain(
-                self.outcome_unknown
-                    .into_iter()
-                    .map(|window| WindowDeliveryOutcome::OutcomeUnknown { window }),
-            )
-            .collect()
-    }
-}
-
-/// Why a member window did not take a notification.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WindowDeliveryFailure {
-    pub window: WindowRef,
-    /// `window_disconnected` if the window has no connection, or `not_watching` if no current
-    /// subscription took the notification, or `machine_unavailable` if it could not be sent to the
-    /// window's machine.
-    pub reason: String,
-}
-
-/// The person, as a message's sender or recipient names it.
+/// The person, as an agent's status names whoever typed into its terminal.
 pub const HUMAN: &str = "human";
 /// The sender of Facade Framework's own results.
 pub const FACADE: &str = "facade";
@@ -155,7 +65,7 @@ pub const FACADE_LABEL: &str = "Facade";
 
 pub fn sender_role_label(from: &str) -> Option<&'static str> {
     match from {
-        "human" | "command_line" => Some(COMMAND_LINE_LABEL),
+        "command_line" => Some(COMMAND_LINE_LABEL),
         FACADE => Some(FACADE_LABEL),
         _ => None,
     }
@@ -164,7 +74,7 @@ pub fn sender_role_label(from: &str) -> Option<&'static str> {
 /// Who said something to an agent: an agent, by ID and its name then, or the person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sender {
-    /// An agent ID, or [`HUMAN`].
+    /// An agent ID, `command_line`, [`FACADE`] or [`HUMAN`].
     pub from: String,
     pub from_name: Option<String>,
 }
@@ -183,19 +93,19 @@ impl Sender {
 pub struct Message {
     /// `m` followed by a number, unique within the Facade home.
     pub message_id: String,
-    /// The full reference for a window notification to the person or a remote send receipt.
+    /// The full reference for a remote send receipt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
-    /// The sender: an agent ID, `human` for the person, or `facade` for a result: Facade Framework's own
+    /// The sender: an agent ID, `command_line`, or `facade` for a result: Facade Framework's own
     /// words on what became of a start, not an agent's.
     pub from: String,
     /// The sender's machine, when different from the one that stored the message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_machine_id: Option<String>,
-    /// The sender's name when it sent the message. Omitted for the person.
+    /// The sender's name when it sent the message. Omitted for the command line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_name: Option<String>,
-    /// The recipient's agent ID, or `human` for the person.
+    /// The recipient's agent ID.
     pub to: String,
     /// The complete text as sent.
     pub text: String,
@@ -208,10 +118,6 @@ pub struct Message {
     /// Whether the sender requested a command-line reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub command_line_reply: bool,
-    /// The sender's window name if it had a single member window and the recipient did not belong
-    /// to that window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_window: Option<String>,
     /// A result's call: the ID of the MCP `tools/call` it answers later. On a start's prompt, the
     /// call its result answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -666,9 +572,6 @@ pub enum DeliveredVia {
     /// Returned by a snapshot of the recipient's `messages` topic.
     #[serde(rename = "read")]
     ReadByRecipient,
-    /// A message to the person: delivered to one or more member windows' subscriptions.
-    #[serde(rename = "notified")]
-    DeliveredToWindows,
     /// Returned to the sending command as its reply.
     ReturnedToRequest,
     /// A way this build does not recognize.
@@ -714,33 +617,10 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn window_delivery_rows_keep_the_stored_grouping_and_methods() {
-        let one = json!({ "machine_id": "here", "window_id": "one" });
-        let two = json!({ "machine_id": "here", "window_id": "two" });
-        let three = json!({ "machine_id": "there", "window_id": "three" });
-        let stored = json!({
-            "delivered": [one],
-            "not_delivered": [{ "window": two, "reason": "not_watching" }],
-            "outcome_unknown": [three],
-        });
-        let receipt: WindowDelivery = serde_json::from_value(stored.clone()).unwrap();
-        let outcomes = receipt.into_outcomes();
-        assert_eq!(
-            serde_json::to_value(&outcomes).unwrap(),
-            json!([
-                { "window": one, "state": "delivered" },
-                { "window": two, "state": "not_delivered", "reason": "not_watching" },
-                { "window": three, "state": "outcome_unknown" },
-            ])
-        );
-        assert_eq!(
-            serde_json::to_value(WindowDelivery::from_outcomes(outcomes)).unwrap(),
-            stored
-        );
+    fn delivery_methods_keep_their_stored_names() {
         for (via, name) in [
             (DeliveredVia::TypedIntoInput, "terminal"),
             (DeliveredVia::ReadByRecipient, "read"),
-            (DeliveredVia::DeliveredToWindows, "notified"),
             (DeliveredVia::ReturnedToRequest, "returned_to_request"),
         ] {
             assert_eq!(serde_json::to_value(via).unwrap(), json!(name));
@@ -760,9 +640,6 @@ mod tests {
         let agent: ManagedAgent = serde_json::from_value(serde_json::json!({
             "agent_id": "a5", "name": "helper", "cli": "claude", "cwd": "/w",
             "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
-            "windows": [{
-                "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "window_id": "terminal"
-            }],
             "location_id": "loc-1", "pid": 7, "process": "running",
             "cols": 80, "rows": 24, "created_at": "2026-11-11T00:00:00.000Z", "root": "a5",
             "yolo": true, "state": "idle", "tools_state": "available",

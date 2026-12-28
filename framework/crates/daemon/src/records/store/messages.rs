@@ -2,10 +2,10 @@
 //! named after the protocol's `Message`, and values are kept by their protocol names. `paste`
 //! records the first message number in a started paste. Recovery leaves the text in place
 //! and ignores the old `paste_draft` column (MSG-41). New writes leave it NULL.
-//! `from_window` keeps the sender's window as the message's header first
-//! named it. `call_id` and `result` keep a result's call and its facts as JSON, and `result_owed`
-//! the number a start's prompt keeps for the result it owes: the prompt's settlement writes that
-//! result in the same transaction and clears it, so exactly one result follows.
+//! `call_id` and `result` keep a result's call and its facts as JSON, and `result_owed` the number a
+//! start's prompt keeps for the result it owes: the prompt's settlement writes that result in the
+//! same transaction and clears it, so exactly one result follows. `from_window`, `human_windows` and
+//! `request_window_id` stay empty. 0.1.0 and 0.1.1 name them in their queries.
 //!
 //! `request_id` keeps the sender's own ID of the send, where it gave one. The same sender's same ID
 //! within the hour finds the message again through `messages_request`, in the transaction that
@@ -21,8 +21,8 @@
 
 use std::sync::Arc;
 
-use facade_base::model::message::{Delivery, Message, WindowDelivery, WindowDeliveryOutcome};
-use facade_base::{model::agent::AgentRef, model::message::MessageRef};
+use facade_base::model::agent::AgentRef;
+use facade_base::model::message::{Delivery, Message, MessageRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -39,9 +39,8 @@ const UNSUBMITTED_NOTICE: &str = "\"from\" = 'facade' AND status = 'failure' \
 /// The columns a message is read from and written to, in order.
 const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, status, reason, \
                        text_written, enter_written, deadline, delivered_via, delivered_at, paste, \
-                       from_window, call_id, result_owed, result, human_windows, \
-                       from_machine_id, reply_to_machine_id, result_owed_machine_id, withdrawn, \
-                       command_line_reply, notify_failure, seen";
+                       call_id, result_owed, result, from_machine_id, reply_to_machine_id, \
+                       result_owed_machine_id, withdrawn, command_line_reply, notify_failure, seen";
 
 /// Creates the table and its indexes. `messages_undelivered` lets reads scan only messages that
 /// are still waiting.
@@ -208,7 +207,6 @@ fn read_send_route(row: &Row<'_>) -> rusqlite::Result<SendRoute> {
 pub(crate) struct RequestId<'a> {
     pub(crate) id: &'a str,
     pub(crate) since: &'a str,
-    pub(crate) caller_window_id: Option<&'a str>,
 }
 
 /// The origin of a command-line send that requested a reply.
@@ -245,8 +243,6 @@ pub(crate) struct KeptMessage {
     pub(crate) result_owed: Option<MessageRef>,
     pub(crate) notify_failure: bool,
     pub(crate) withdrawn: bool,
-    /// The window subscriptions that took or refused a message to the person.
-    pub(crate) window_delivery: Option<Vec<WindowDeliveryOutcome>>,
 }
 
 /// A message deleted from the store: its number and recipient.
@@ -305,21 +301,6 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
     let result_machine: Option<String> = row.get("result_owed_machine_id")?;
     // Facts this build cannot read leave a result its words.
     let result: Option<String> = row.get("result")?;
-    let human_column = row.as_ref().column_index("human_windows")?;
-    let window_delivery = row
-        .get::<_, Option<String>>(human_column)?
-        .map(|windows| {
-            serde_json::from_str::<WindowDelivery>(&windows)
-                .map(WindowDelivery::into_outcomes)
-                .map_err(|err| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        human_column,
-                        rusqlite::types::Type::Text,
-                        err.into(),
-                    )
-                })
-        })
-        .transpose()?;
     let delivery = Delivery {
         status: named(row.get("status")?)?,
         reason: reason.map(named).transpose()?,
@@ -342,7 +323,6 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
             reply_to: reply_to.map(|reply| format!("m{reply}")),
             reply_to_machine_id: row.get("reply_to_machine_id")?,
             command_line_reply: row.get("command_line_reply")?,
-            from_window: row.get("from_window")?,
             call_id: row.get("call_id")?,
             result: result.and_then(|facts| serde_json::from_str(&facts).ok()),
             at: row.get("at")?,
@@ -355,7 +335,6 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
                 machine_id,
                 message_id: format!("m{number}"),
             }),
-        window_delivery,
         withdrawn: row.get("withdrawn")?,
         notify_failure: row.get("notify_failure")?,
     })
@@ -389,10 +368,9 @@ fn write(
         .map(|facts| serde_json::to_string(facts).expect("a result's facts are written as JSON"));
     connection.execute(
         &format!(
-            "INSERT INTO messages ({COLUMNS}, request_id, request_window_id) VALUES
-             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16,
-              NULL, ?17, NULL, NULLIF(?18, (SELECT machine_id FROM machine)), ?19, NULL, 0, ?20, ?21,
-              ?22, ?23, ?24)"
+            "INSERT INTO messages ({COLUMNS}, request_id) VALUES
+             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, NULL, ?16,
+              NULLIF(?17, (SELECT machine_id FROM machine)), ?18, NULL, 0, ?19, ?20, ?21, ?22)"
         ),
         params![
             number,
@@ -409,7 +387,6 @@ fn write(
             delivery.deadline,
             delivery.delivered_via.as_ref().map(name),
             delivery.delivered_at,
-            message.from_window,
             message.call_id,
             result,
             message.from_machine_id,
@@ -418,7 +395,6 @@ fn write(
             notify_failure,
             delivery.seen.as_ref().map(name),
             request.map(|request| request.id),
-            request.and_then(|request| request.caller_window_id),
         ],
     )?;
     Ok(())
@@ -501,9 +477,8 @@ pub(super) fn delete_inbox(
     let mut archived = {
         let mut statement = connection.prepare(
             "UPDATE messages SET private_receipt = 1, text = '', from_name = NULL,
-             reply_to = NULL, reply_to_machine_id = NULL, from_window = NULL,
-             request_window_id = NULL, call_id = NULL, result = NULL,
-             result_owed = NULL, result_owed_machine_id = NULL, human_windows = NULL
+             reply_to = NULL, reply_to_machine_id = NULL, call_id = NULL, result = NULL,
+             result_owed = NULL, result_owed_machine_id = NULL
              WHERE \"to\" = ?1 AND withdrawn = 0 AND private_receipt = 0
              AND status <> 'pending' AND request_id IS NOT NULL AND at >= ?2
              RETURNING number",
@@ -609,8 +584,8 @@ fn hide_withdrawal(connection: &Connection, number: u64) -> rusqlite::Result<()>
     let number = number as i64;
     let kept = connection.execute(
         "UPDATE messages SET withdrawn = 1, text = '', from_name = NULL, reply_to = NULL,
-         reply_to_machine_id = NULL, from_window = NULL, request_window_id = NULL, call_id = NULL,
-         result = NULL, result_owed = NULL, result_owed_machine_id = NULL, human_windows = NULL
+         reply_to_machine_id = NULL, call_id = NULL, result = NULL, result_owed = NULL,
+         result_owed_machine_id = NULL
          WHERE number = ?1 AND request_id IS NOT NULL",
         [number],
     )?;
@@ -1228,20 +1203,6 @@ impl MessageTable {
         self.select("status = 'pending'", None, [])
     }
 
-    /// Whether message `number` is kept.
-    pub(crate) fn keeps_message(&self, number: u64) -> anyhow::Result<bool> {
-        self.0.with(
-            || "read messages".to_string(),
-            |connection| {
-                connection.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM messages WHERE number = ?1 AND withdrawn = 0 AND private_receipt = 0)",
-                    [number as i64],
-                    |row| row.get(0),
-                )
-            },
-        )
-    }
-
     /// Deletes the messages sent before `before`, a time as `facade_base::time` writes it. Returns
     /// what it deleted.
     pub(crate) fn expire_messages(
@@ -1458,14 +1419,7 @@ mod tests {
         let within = "2026-11-09T23:00:00.000Z";
         let keep = |message: &Message, id, since| {
             store
-                .insert_message(
-                    message,
-                    Some(RequestId {
-                        id,
-                        since,
-                        caller_window_id: None,
-                    }),
-                )
+                .insert_message(message, Some(RequestId { id, since }))
                 .unwrap()
         };
         assert!(matches!(
@@ -1501,7 +1455,6 @@ mod tests {
                 RequestId {
                     id: "r1",
                     since: within,
-                    caller_window_id: None,
                 },
             )
             .unwrap();
@@ -1515,7 +1468,7 @@ mod tests {
                 .settled,
             [1]
         );
-        assert!(!table.keeps_message(1).unwrap());
+        assert!(table.message(1).unwrap().is_none());
         assert!(table.inbox_message("a2", 1).unwrap().is_none());
         assert_eq!(numbers(&table.inbox_last("a2", true, 2).unwrap()), ["m2"]);
         let repeated = store
@@ -1525,7 +1478,6 @@ mod tests {
                 RequestId {
                     id: "r1",
                     since: within,
-                    caller_window_id: Some("other-window"),
                 },
             )
             .unwrap()
@@ -1555,7 +1507,6 @@ mod tests {
         let request = RequestId {
             id: "routed",
             since: "2000-01-01T00:00:00.000Z",
-            caller_window_id: None,
         };
         let binding = SendRouteBinding {
             target: "worker".into(),
@@ -1642,7 +1593,7 @@ mod tests {
             ..message(0, "a2")
         };
         let from_elsewhere = Message {
-            from_window: Some("Design".into()),
+            from_machine_id: Some("another-machine".into()),
             ..message(0, "a3")
         };
         let kept = [
@@ -1652,7 +1603,6 @@ mod tests {
                     Some(RequestId {
                         id: "command-request",
                         since: &command.at,
-                        caller_window_id: None,
                     }),
                 )
                 .unwrap()
@@ -1698,7 +1648,6 @@ mod tests {
                     paste: Some(1),
                     result_owed: None,
                     notify_failure: false,
-                    window_delivery: None,
                     withdrawn: false,
                 },
                 KeptMessage {
@@ -1706,7 +1655,6 @@ mod tests {
                     paste: None,
                     result_owed: None,
                     notify_failure: true,
-                    window_delivery: None,
                     withdrawn: false,
                 }
             ]
@@ -1807,9 +1755,6 @@ mod tests {
         let agent = serde_json::from_value(serde_json::json!({
             "agent_id": "a2", "name": "Nova", "cli": "claude", "cwd": "/w",
             "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
-            "windows": [{
-                "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "window_id": "terminal"
-            }],
             "location_id": "loc-1", "pid": 7, "process": "running", "cols": 80, "rows": 24,
             "created_at": "2026-11-11T00:00:00.000Z", "root": "a1", "yolo": true, "state": "idle",
             "tools_state": "available",
@@ -1869,7 +1814,6 @@ mod tests {
                 paste: None,
                 result_owed: Some(reference.clone()),
                 notify_failure: false,
-                window_delivery: None,
                 withdrawn: false,
             }]
         );
@@ -2173,7 +2117,7 @@ mod tests {
         assert!(store.message_table().inbox("a1").unwrap().is_empty());
         assert_eq!(numbers(&store.message_table().inbox("a2").unwrap()), ["m2"]);
         store.delete_inbox("a2").unwrap();
-        assert!(!store.message_table().keeps_message(2).unwrap());
+        assert!(store.message_table().message(2).unwrap().is_none());
     }
 
     /// Expiry deletes the messages sent before a time and never lowers the counter.
@@ -2205,7 +2149,6 @@ mod tests {
         let request = RequestId {
             id: "confirmed-reply",
             since: "2026-11-09T23:00:00.000Z",
-            caller_window_id: None,
         };
         assert_eq!(
             table.keep_command_reply(&reply, Some(request)).unwrap(),
@@ -2227,10 +2170,7 @@ mod tests {
                 to: "a2".into()
             }]
         );
-        assert!(
-            !store.message_table().keeps_message(1).unwrap()
-                && store.message_table().keeps_message(2).unwrap()
-        );
+        assert!(table.message(1).unwrap().is_none() && table.message(2).unwrap().is_some());
         assert_eq!(
             table.keep_command_reply(&reply, Some(request)).unwrap(),
             reply

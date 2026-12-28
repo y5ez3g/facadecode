@@ -1,10 +1,9 @@
-//! Messages between agents and the person, and what becomes of each.
+//! Messages to agents, and what becomes of each.
 //!
 //! Every message has a number (#mN), given here as the table keeps it, and stays in its recipient's
 //! inbox for [`KEPT_FOR`](time_limits::KEPT_FOR), across daemon restarts. Only the messages still
 //! being delivered live in memory, as open deliveries. An open delivery ends once: its recipient's
-//! typist types it, a read (a `messages` snapshot, or a guest's prompt or turn-end hook) takes it,
-//! its deadline passes, or the person's window delivery is settled.
+//! typist types it, a read takes it, or its deadline passes.
 //!
 //! The rules, each kept under the one lock over the open deliveries:
 //! - The table hears of a fact before anyone acts on it: a message before it is answered or typed,
@@ -18,12 +17,9 @@
 //!   the same transaction and writes a result if delivery failed.
 //! - A send with a request ID finds, within the hour, the message it kept first, and keeps no other.
 //!   A confirmed command reply keeps a private receipt for its sender's retries.
-//! - A message to the person counts as delivered once a window subscription takes it. The table
-//!   keeps the window outcomes before answering, and each window's snapshot uses those receipts.
 
 mod format;
 mod handle;
-mod human;
 mod inbox;
 mod outcome;
 mod restart;
@@ -31,7 +27,7 @@ mod settle;
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
@@ -42,14 +38,11 @@ use facade_base::{
 };
 use facade_base::{
     model::agent::ManagedAgent,
-    model::message::{
-        DeliveredVia, Delivery, DeliveryStatus, HUMAN, Message, SendOutcome, TextWritten,
-    },
+    model::message::{DeliveredVia, Delivery, DeliveryStatus, Message, TextWritten},
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
-use crate::records::api::Cancel;
 use crate::records::{
     Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, api, time_limits,
 };
@@ -57,7 +50,6 @@ use crate::records::{
 pub(crate) use format::render_start_result;
 pub(super) use format::stored_message;
 pub(crate) use handle::DeliveryHandle;
-pub(super) use human::human_result;
 pub(crate) use inbox::{InboxRead, InboxSelection, read_before_deadline};
 pub(super) use outcome::Due;
 pub(super) use restart::{Recipient, TakeUp, decide};
@@ -81,11 +73,6 @@ pub(crate) enum Settled {
     Kept(Box<Message>),
     /// Failed with none of it typed, and taken out of the inbox: its sender may send it again.
     Withdrawn(Box<Message>),
-    /// Timed out after overlapping the recipient's wait for a specific reply.
-    WithdrawnWhileWaiting {
-        message: Box<Message>,
-        expected_reply_to: MessageRef,
-    },
     /// Withdrawn by its send's `cancel` before its paste began; not kept.
     Cancelled,
 }
@@ -119,7 +106,6 @@ pub(crate) enum Earlier {
     Settled(Message),
     /// The message's private receipt. A failure with no reason records an explicit cancellation.
     Withdrawn(Message),
-    HumanReady(SendOutcome),
 }
 
 /// The result a start's prompt owes the agent or guest that sent it.
@@ -197,8 +183,6 @@ struct Open {
     prompt: bool,
     /// The result it owes, where it is a start's prompt from an agent or guest.
     owes: Option<OwedResult>,
-    /// The first reply filter that overlapped this delivery.
-    expected_reply_to: Option<MessageRef>,
     /// Told what became of it. Dropped untold where its inbox went first.
     settled: watch::Sender<Option<Settled>>,
 }
@@ -208,40 +192,6 @@ impl Open {
     fn may_cancel(&self) -> bool {
         !self.pasted && !self.prompt && self.owes.is_none()
     }
-
-    fn note_reply_wait(&mut self, wait: &GuestReplyWait, machine_id: &str, at: &str) {
-        let sender_machine = self
-            .message
-            .from_machine_id
-            .as_deref()
-            .unwrap_or(machine_id);
-        if self.expected_reply_to.is_none()
-            && self.may_cancel()
-            && self.message.reply_to.is_none()
-            && self
-                .message
-                .delivery
-                .deadline
-                .as_deref()
-                .is_some_and(|due| due > at)
-            && sender_machine == wait.reference.machine_id
-        {
-            self.expected_reply_to = Some(wait.reference.clone());
-        }
-    }
-}
-
-/// A Guest's filtered read after it found its inbox empty of matching messages.
-struct GuestReplyWait {
-    reference: MessageRef,
-    until: Instant,
-    cancel: Cancel,
-}
-
-impl GuestReplyWait {
-    fn active(&self) -> bool {
-        self.until > Instant::now() && !self.cancel.is_requested()
-    }
 }
 
 /// The open deliveries and the table under them, shared by [`Messages`] and its typists' handles.
@@ -250,21 +200,15 @@ struct Deliveries {
     table: MessageTable,
     /// By number. Taken before any write to the table, so that a read, the beginning of a paste and
     /// a settlement never interleave.
-    open: Mutex<OpenDeliveries>,
+    open: Mutex<OpenMap>,
     changes: broadcast::Sender<Change>,
     results: mpsc::UnboundedSender<PostedResult>,
 }
 
 type OpenMap = HashMap<u64, Open>;
 
-#[derive(Default)]
-struct OpenDeliveries {
-    agents: OpenMap,
-    guest_reply_waits: HashMap<String, Weak<GuestReplyWait>>,
-}
-
 impl Deliveries {
-    fn lock(&self) -> MutexGuard<'_, OpenDeliveries> {
+    fn lock(&self) -> MutexGuard<'_, OpenMap> {
         self.open.lock().unwrap()
     }
 
@@ -275,10 +219,9 @@ impl Deliveries {
         }
     }
 
-    /// Supplies the full reference for a window notification, a cross-machine send, or a command reply.
+    /// Supplies the full reference for a cross-machine send or a command reply.
     fn identify(&self, message: &mut Message) {
-        if message.to == HUMAN
-            || message.delivery.delivered_via == Some(DeliveredVia::ReturnedToRequest)
+        if message.delivery.delivered_via == Some(DeliveredVia::ReturnedToRequest)
             || message
                 .from_machine_id
                 .as_ref()
@@ -313,7 +256,6 @@ impl Deliveries {
             moved_deadline: None,
             prompt,
             owes,
-            expected_reply_to: None,
             settled,
         };
         open.insert(api::number(&delivery.message), delivery);
@@ -326,16 +268,11 @@ impl Deliveries {
         &self,
         message: &Message,
         request_id: Option<&str>,
-        caller_window_id: Option<&str>,
         notify_failure: bool,
         binding: Option<&SendRouteBinding>,
     ) -> Result<Kept, ErrorBody> {
         let since = time_limits::an_hour_ago();
-        let request = request_id.map(|id| RequestId {
-            id,
-            since: &since,
-            caller_window_id,
-        });
+        let request = request_id.map(|id| RequestId { id, since: &since });
         blocking_in_place(|| {
             self.table
                 .insert_message(message, request, notify_failure, binding)
@@ -343,22 +280,11 @@ impl Deliveries {
         .map_err(ErrorBody::internal)
     }
 
-    fn posted(&self, open: &mut OpenDeliveries, kept: Kept) -> Posted {
+    fn posted(&self, open: &mut OpenMap, kept: Kept) -> Posted {
         match kept {
             Kept::New(mut message) => {
                 self.identify(&mut message);
-                let settled = Self::open(&mut open.agents, message.clone(), false, false, None);
-                if let Some(wait) = open
-                    .guest_reply_waits
-                    .get(&message.to)
-                    .and_then(Weak::upgrade)
-                    && wait.active()
-                {
-                    open.agents
-                        .get_mut(&api::number(&message))
-                        .expect("the message's delivery was just opened")
-                        .note_reply_wait(&wait, &self.machine_id, &facade_base::time::iso_now());
-                }
+                let settled = Self::open(open, message.clone(), false, false, None);
                 self.updated(&message);
                 Posted::New(message, settled)
             }
@@ -367,10 +293,9 @@ impl Deliveries {
     }
 
     /// A request ID's kept message, with a way to wait while its delivery is open.
-    fn earlier(&self, open: &OpenDeliveries, kept: KeptMessage) -> Earlier {
+    fn earlier(&self, open: &OpenMap, kept: KeptMessage) -> Earlier {
         let KeptMessage {
             mut message,
-            window_delivery,
             withdrawn,
             ..
         } = kept;
@@ -378,15 +303,7 @@ impl Deliveries {
         if withdrawn {
             return Earlier::Withdrawn(message);
         }
-        if message.to == HUMAN {
-            return Earlier::HumanReady(SendOutcome {
-                message,
-                repeated: true,
-                withdrawn: false,
-                window_delivery,
-            });
-        }
-        match open.agents.get(&api::number(&message)) {
+        match open.get(&api::number(&message)) {
             Some(delivery) => {
                 Earlier::Delivering(delivery.message.clone(), delivery.settled.subscribe())
             }
@@ -439,17 +356,16 @@ impl Messages {
         &self,
         message: Message,
         request_id: Option<&str>,
-        caller_window_id: Option<&str>,
         notify_failure: bool,
     ) -> Result<Posted, ErrorBody> {
-        self.post_with_route(message, request_id, caller_window_id, notify_failure, None)
+        self.post_with_route(message, request_id, notify_failure, None)
     }
 
     /// Posts `message` with no request ID, as a new message: its numbered self and the receiver its
     /// settlement reaches.
     #[cfg(test)]
     pub(crate) fn post_new(&self, message: Message) -> (Message, watch::Receiver<Option<Settled>>) {
-        match self.post(message, None, None, false).unwrap() {
+        match self.post(message, None, false).unwrap() {
             Posted::New(message, settled) => (message, settled),
             Posted::Earlier(_) => unreachable!("a message with no request ID is new"),
         }
@@ -459,18 +375,13 @@ impl Messages {
         &self,
         message: Message,
         request_id: Option<&str>,
-        caller_window_id: Option<&str>,
         notify_failure: bool,
         binding: Option<&SendRouteBinding>,
     ) -> Result<Posted, ErrorBody> {
         let mut open = self.deliveries.lock();
-        let kept = self.deliveries.keep(
-            &message,
-            request_id,
-            caller_window_id,
-            notify_failure,
-            binding,
-        )?;
+        let kept = self
+            .deliveries
+            .keep(&message, request_id, notify_failure, binding)?;
         Ok(self.deliveries.posted(&mut open, kept))
     }
 
@@ -481,14 +392,12 @@ impl Messages {
         from: &str,
         to: &str,
         request_id: &str,
-        caller_window_id: Option<&str>,
     ) -> Result<Option<Earlier>, ErrorBody> {
         let open = self.deliveries.lock();
         let since = time_limits::an_hour_ago();
         let request = RequestId {
             id: request_id,
             since: &since,
-            caller_window_id,
         };
         let found = blocking_in_place(|| {
             self.deliveries
@@ -507,11 +416,7 @@ impl Messages {
     ) -> Result<Message, ErrorBody> {
         let _open = self.deliveries.lock();
         let since = time_limits::an_hour_ago();
-        let request = request_id.map(|id| RequestId {
-            id,
-            since: &since,
-            caller_window_id: None,
-        });
+        let request = request_id.map(|id| RequestId { id, since: &since });
         let mut kept =
             blocking_in_place(|| self.deliveries.table.keep_command_reply(message, request))
                 .map_err(ErrorBody::internal)?;
@@ -554,7 +459,7 @@ impl Messages {
     pub(super) fn withdraw(&self, number: u64) -> bool {
         let deliveries = &self.deliveries;
         let mut open = deliveries.lock();
-        if !open.agents.get(&number).is_some_and(Open::may_cancel) {
+        if !open.get(&number).is_some_and(Open::may_cancel) {
             return false;
         }
         let cancelled = Delivery {
@@ -579,7 +484,7 @@ impl Messages {
                 return false;
             }
         }
-        let Some(gone) = open.agents.remove(&number) else {
+        let Some(gone) = open.remove(&number) else {
             return false;
         };
         gone.settled.send_replace(Some(Settled::Cancelled));
@@ -596,7 +501,7 @@ impl Messages {
     ) -> watch::Receiver<Option<Settled>> {
         let mut open = self.deliveries.lock();
         self.deliveries.updated(&prompt);
-        Deliveries::open(&mut open.agents, prompt, false, true, owes)
+        Deliveries::open(&mut open, prompt, false, true, owes)
     }
 
     /// Begins the delivery of prompt `number` once its agent's tools connected or never will: gives
@@ -610,7 +515,7 @@ impl Messages {
         from_name: Option<String>,
     ) -> Option<Message> {
         let mut open = self.deliveries.lock();
-        let prompt = &mut open.agents.get_mut(&number)?.message;
+        let prompt = &mut open.get_mut(&number)?.message;
         let table = &self.deliveries.table;
         if let Err(err) =
             blocking_in_place(|| table.begin_prompt(number, deadline, from_name.as_deref()))
@@ -635,12 +540,6 @@ impl Messages {
             })?;
         self.deliveries.identify(&mut message);
         Some(message)
-    }
-
-    /// Whether message `number` is kept. A table that cannot say counts as yes, so nothing is
-    /// deleted on a guess.
-    pub(super) fn keeps(&self, number: u64) -> bool {
-        blocking_in_place(|| self.deliveries.table.keeps_message(number)).unwrap_or(true)
     }
 }
 
@@ -726,50 +625,43 @@ mod tests {
         let now = facade_base::time::iso_now();
         let fresh = |to: &str| Message {
             at: now.clone(),
-            from: HUMAN.into(),
+            from: "command_line".into(),
             ..message(0, to)
         };
-        let Posted::New(first, _) = post
-            .post(fresh("a2"), Some("r1"), Some("win-1"), false)
-            .unwrap()
-        else {
+        let Posted::New(first, _) = post.post(fresh("a2"), Some("r1"), false).unwrap() else {
             panic!("a new message")
         };
-        let again = post
-            .post(fresh("a2"), Some("r1"), Some("win-2"), false)
-            .unwrap();
+        let again = post.post(fresh("a2"), Some("r1"), false).unwrap();
         assert!(
             matches!(&again, Posted::Earlier(Earlier::Delivering(message, _)) if *message == first),
-            "it joins the first even from another window"
+            "it joins the first"
         );
         assert!(matches!(
-            post.find_request(machine_id, HUMAN, "a2", "r1", Some("win-1"))
+            post.find_request(machine_id, "command_line", "a2", "r1")
                 .unwrap(),
             Some(Earlier::Delivering(..))
         ));
         post.settle(&[1], Outcome::Typed);
         let settled = post
-            .find_request(machine_id, HUMAN, "a2", "r1", None)
+            .find_request(machine_id, "command_line", "a2", "r1")
             .unwrap();
         assert!(matches!(
             settled,
             Some(Earlier::Settled(message)) if message.delivery.status == DeliveryStatus::Success
         ));
-        for (machine, from, to, request, window) in [
-            (machine_id.as_str(), HUMAN, "a2", "r2", Some("win-1")),
-            (machine_id.as_str(), "a4", "a2", "r1", None),
-            ("another-machine", HUMAN, "a2", "r1", Some("win-1")),
-            (machine_id.as_str(), HUMAN, "a3", "r1", Some("win-1")),
+        for (machine, from, to, request) in [
+            (machine_id.as_str(), "command_line", "a2", "r2"),
+            (machine_id.as_str(), "a4", "a2", "r1"),
+            ("another-machine", "command_line", "a2", "r1"),
+            (machine_id.as_str(), "command_line", "a3", "r1"),
         ] {
             assert!(
-                post.find_request(machine, from, to, request, window)
+                post.find_request(machine, from, to, request)
                     .unwrap()
                     .is_none()
             );
         }
-        let different = post
-            .post(fresh("a3"), Some("r1"), Some("win-1"), false)
-            .unwrap();
+        let different = post.post(fresh("a3"), Some("r1"), false).unwrap();
         assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
     }
 
@@ -783,13 +675,10 @@ mod tests {
         let machine_id = post.deliveries.machine_id.clone();
         let fresh = || Message {
             at: facade_base::time::iso_now(),
-            from: HUMAN.into(),
+            from: "command_line".into(),
             ..message(0, "a2")
         };
-        let Posted::New(..) = post
-            .post(fresh(), Some("r1"), Some("win-1"), false)
-            .unwrap()
-        else {
+        let Posted::New(..) = post.post(fresh(), Some("r1"), false).unwrap() else {
             panic!("a new message")
         };
         let delivery = Delivery {
@@ -807,16 +696,13 @@ mod tests {
         drop((post, store));
         let (post, store) = messages_on_disk(&folder);
         let Some(Earlier::Settled(first)) = post
-            .find_request(&machine_id, HUMAN, "a2", "r1", None)
+            .find_request(&machine_id, "command_line", "a2", "r1")
             .unwrap()
         else {
             panic!("settled")
         };
         assert_eq!(first.delivery, delivery);
-        let again = |post: &Messages| match post
-            .post(fresh(), Some("r1"), Some("win-1"), false)
-            .unwrap()
-        {
+        let again = |post: &Messages| match post.post(fresh(), Some("r1"), false).unwrap() {
             Posted::Earlier(Earlier::Settled(message)) => message,
             _ => panic!("not the first send's result"),
         };
@@ -839,7 +725,7 @@ mod tests {
             ..message(1, "a2")
         };
         let Posted::New(sent, settled) = post
-            .post(message.clone(), Some("cancelled"), None, false)
+            .post(message.clone(), Some("cancelled"), false)
             .unwrap()
         else {
             panic!("a new message")
@@ -861,9 +747,7 @@ mod tests {
             "its paste never begins"
         );
         let (reopened, _store) = messages_on_disk(&folder);
-        let repeated = reopened
-            .post(message, Some("cancelled"), None, false)
-            .unwrap();
+        let repeated = reopened.post(message, Some("cancelled"), false).unwrap();
         assert!(
             matches!(repeated, Posted::Earlier(Earlier::Withdrawn(receipt))
         if receipt.message_id == sent.message_id
@@ -1150,7 +1034,6 @@ mod tests {
         let first = post
             .read_inbox(
                 "a2",
-                false,
                 InboxRead::default(),
                 api::Cancel::default(),
                 |page, _: Option<()>| {
@@ -1172,7 +1055,6 @@ mod tests {
         let continued = post
             .read_inbox(
                 "a2",
-                false,
                 InboxRead {
                     after: Some(first.message_id),
                     ..InboxRead::default()
@@ -1309,7 +1191,7 @@ mod tests {
             changes.try_recv().is_err(),
             "watchers are told of the expired one alone"
         );
-        assert!(!post.keeps(1) && post.keeps(2));
+        assert!(post.message("m1").is_none() && post.message("m2").is_some());
         assert_eq!(post.post_new(message(3, "a2")).0.message_id, "m3");
     }
 
@@ -1322,9 +1204,8 @@ mod tests {
             at: facade_base::time::iso_now(),
             ..message(1, "a2")
         };
-        let Posted::New(sent, mut settled) = post
-            .post(message.clone(), Some("timeout"), None, false)
-            .unwrap()
+        let Posted::New(sent, mut settled) =
+            post.post(message.clone(), Some("timeout"), false).unwrap()
         else {
             panic!("a new message")
         };
@@ -1341,7 +1222,7 @@ mod tests {
             )
         );
         assert!(post.inbox("a2").is_empty());
-        let repeated = post.post(message, Some("timeout"), None, false).unwrap();
+        let repeated = post.post(message, Some("timeout"), false).unwrap();
         assert!(
             matches!(repeated, Posted::Earlier(Earlier::Withdrawn(receipt))
         if receipt.message_id == sent.message_id && receipt.delivery == delivery)
@@ -1446,9 +1327,6 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "agent_id": id, "name": "Nova", "cli": "claude", "cwd": "/w",
             "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
-            "windows": [{
-                "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "window_id": "terminal"
-            }],
             "location_id": "loc-1", "pid": 7, "process": "running",
             "cols": 80, "rows": 24, "created_at": "2026-11-11T00:00:00.000Z", "root": "a1",
             "yolo": true, "state": "idle", "tools_state": "available",
@@ -1466,19 +1344,12 @@ mod tests {
             pid: 7,
             created_at: "2026-11-11T00:00:00.000Z".into(),
             exit: None,
-            creator_stop: false,
             run_birth: None,
             rule: None,
             session: None,
-            windows: vec![facade_base::model::machine::WindowRef {
-                machine_id: "test-machine".into(),
-                window_id: "terminal".into(),
-            }],
-            location_source_window: None,
             creator: None,
             creator_machine_id: None,
             start_machine_id: "test-machine".into(),
-            start_window_id: None,
             root: id.into(),
             root_machine_id: "test-machine".into(),
             yolo: false,

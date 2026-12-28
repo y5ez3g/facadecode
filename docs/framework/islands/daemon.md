@@ -307,22 +307,20 @@ connection. [Store::open](../../../framework/crates/daemon/src/records/store/mod
 | Tables and keys | What they keep |
 |---|---|
 | `machine` singleton, `numbers` and `message_numbers` counters | The local machine UUID and name, and the next Agent and message numbers. Counters only advance. A machine UUID and local `aN` or `mN` identify the record across homes. A new store seeds the Agent counter above IDs held by the keeper. [Identity SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`SCHEMA`) · [Initialization](../../../framework/crates/daemon/src/records/store/mod.rs) (`initialize`) |
-| `agents`, `guests` and `agent_removals` by `agent_id` | Managed run and launch facts, session, the session's native name (nullable, DAPI-17) and creation-tree scope. A start receipt within its retention hour matches the request ID, starter machine, creator and nullable legacy window scope. Current v1 starts leave that window field absent. Guest rows retain their session, last-heard time and YOLO snapshot. Removal rows distinguish expiry from explicit removal. [Agent SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`SCHEMA`) · [Start receipt](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::find_start`) · [Guest SQL and saved YOLO](../../../framework/crates/daemon/src/records/store/guests.rs) (`GuestTable::keep_guest`) · [Removal SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::delete_listed`) |
+| `agents`, `guests` and `agent_removals` by `agent_id` | Managed run and launch facts, session, the session's native name (nullable, DAPI-17) and creation-tree scope. A start receipt within its retention hour matches the request ID, starter machine and creator. Guest rows keep the relay process, when the Guest joined and its YOLO. Removal rows distinguish expiry from explicit removal. [Agent SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`SCHEMA`) · [Start receipt](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::find_start`) · [Guest SQL and saved YOLO](../../../framework/crates/daemon/src/records/store/guests.rs) (`GuestTable::keep_guest`) · [Removal SQL](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::delete_listed`) |
 | `saved_connections`, `known_machines` and `remembered_routes` by `machine_id` | SSH destination, optional remote Facade home, normalized argument vector and learned SSH reader, last advertised name and contact time, and remembered hop IDs. Old SSH rows without arguments read as a one-element vector containing the destination. Reachability comes from the live network and query results. [Machine SQL and readers](../../../framework/crates/daemon/src/records/store/machines.rs) (`add_tables`, `remember_ssh_reader`) |
 | `messages` by number, `send_routes` by `(sender, request_id, target)` | Messages keep inbox, delivery, paste and result facts, including the reply marker on an original command-line request. A repeat send matches the sender and its machine, recipient and request ID within an hour. The origin keeps its resolved recipient and checked reply for that window plus the maximum send budget. Withdrawals, eligible removed-inbox receipts and confirmed command-line reply receipts are private. [Message and route SQL](../../../framework/crates/daemon/src/records/store/messages.rs) · [Cutoffs](../../../framework/crates/daemon/src/records/time_limits.rs) |
 
-The persisted launch choices are encoded in `agents.launch_options`. Run authentication has its
-own retained format marker, `run_auth_version`, alongside process birth and the credential digest.
-New runs record marker 3. Recovery can identify a retained live run with marker 2 using the keeper's
-held process. Relay authentication checks the saved process identity and the evidence for that marker.
+The persisted launch choices are encoded in `agents.launch_options`. Run authentication keeps the process birth and
+the credential digest, and relay authentication checks them. Every run also records `run_auth_version` 3, which 0.1.0
+and 0.1.1 check.
 [Launch and authentication fields](../../../framework/crates/daemon/src/records/store/mod.rs) (`SCHEMA`) ·
-[Retained run adoption](../../../framework/crates/daemon/src/records/store/mod.rs) (`Store::adopt_legacy_run`) ·
 [Relay authentication](../../../framework/crates/daemon/src/access/relays/mod.rs) (`Access::relay_run`)
 
 The extension keeps current members, hidden members and Pins in
 `$FACADE_HOME/extension/workspaces/<key>/orchestrator-workspace.json`. SQLite preserves the earlier
-window descriptions in `windows` by logical window ID, memberships in `agent_windows` by
-`(agent_id, machine_id, window_id)`, and the `legacy_machines` import snapshot. It also retains
+window descriptions in `windows` by logical window ID, and the `legacy_machines` import snapshot.
+`agent_windows` stays empty, because 0.1.0 and 0.1.1 read it with every agent record. SQLite also retains
 the older `integration_files` table keyed by `(cli, file)`. The prior workspace import used
 `legacy_machines`. The current code still creates and populates that table during old-format
 migration, including fresh initialization, and has no production reader for it.
@@ -330,7 +328,6 @@ migration, including fresh initialization, and has no production reader for it.
 [Workspace path](../../../extension/vscode/src/record/workspace.ts) (`workspaceRecord`) ·
 [Roster v1 reader and invalid format refusal](../../../extension/vscode/src/host/framework/workspace.ts) (`readRoster`) ·
 [Window SQL](../../../framework/crates/daemon/src/records/store/windows.rs) (`add_table`) ·
-[Membership SQL](../../../framework/crates/daemon/src/records/store/membership.rs) (`add_table`) ·
 [Legacy machine snapshot](../../../framework/crates/daemon/src/records/store/machines.rs) (`add_tables`) ·
 [Integration file SQL](../../../framework/crates/daemon/src/records/store/integrations.rs) (`add_table`)
 
@@ -371,9 +368,8 @@ original arguments.
 
 Below 4 it adds nullable `agents.launch_command`. Below 5 it adds `messages.command_line_reply` with
 default false. Below 6 it adds `messages.notify_failure` with default false. Below 7 it adds nullable
-`agents.creator_stop`, `messages.paste_header` and `messages.paste_draft`. The daemon uses
-`creator_stop` to keep an older Keeper's positive acknowledgement for the installed process ID and
-birth. A supporting Keeper saves its own acceptance in the run folder. When recovery adopts an
+`agents.creator_stop`, `messages.paste_header` and `messages.paste_draft`. `creator_stop` stays empty,
+because the Keeper records a creator's stop in the run folder (KAPI-9). When recovery adopts an
 uncommitted resume, it saves the Keeper's process ID and birth together so a later recovery can
 match that run's stop receipt. Relay credentials continue to require their own evidence.
 Version 6 reads and writes its known columns and can reopen a stopped version 7 home. It uses

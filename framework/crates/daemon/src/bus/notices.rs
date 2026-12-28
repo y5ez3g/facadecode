@@ -410,7 +410,7 @@ impl Bus {
         }
         let due = Due::within(remaining.map(|time| time.as_millis() as u64));
         let message = self.notice_message(recipient, source, text, &due);
-        if let Posted::New(message, mut settled) = self.messages.post(message, None, None, false)?
+        if let Posted::New(message, mut settled) = self.messages.post(message, None, false)?
             && (agent.is_guest()
                 || self
                     .hand_to_typist(&agent, &message, due.instant, false)
@@ -498,11 +498,6 @@ impl Bus {
                 settled_answer(outcome, to, id)?.0
             }
             Posted::Earlier(Earlier::Settled(message) | Earlier::Withdrawn(message)) => message,
-            Posted::Earlier(Earlier::HumanReady(_)) => {
-                return Err(ErrorBody::internal(
-                    "A start result was addressed to the person",
-                ));
-            }
         };
         if delivered.delivery.status != DeliveryStatus::Success {
             return Err(ErrorBody::new(

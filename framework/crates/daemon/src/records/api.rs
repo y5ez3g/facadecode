@@ -87,8 +87,6 @@ pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
             "machines",
             "message_ref",
             "unreached",
-            "windows",
-            "window_delivery",
         ],
         "protocol_incompatible" => &["offered_api_versions", "supported_api_versions", "agents"],
         "machine_id_conflict" => &["machine_id", "paths"],
@@ -134,7 +132,7 @@ pub(crate) fn received_error(error: api_v1::ErrorBody) -> ErrorBody {
     let mut details = error.data.details.unwrap_or_default();
     if let Some(execution) = details.remove("execution") {
         let mut unavailable = Map::from_iter([("execution".into(), execution)]);
-        for name in ["machine", "window", "matches", "unanswered"] {
+        for name in ["machine", "matches", "unanswered"] {
             if let Some(value) = details.remove(name) {
                 unavailable.insert(name.into(), value);
             }

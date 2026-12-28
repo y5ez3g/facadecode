@@ -7,13 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::agent::{AgentLabel, SessionMatch};
 use super::machine::{
-    ExecutionOutcome, Kept, MachineIdConflict, MachineQueryResult, SshInteraction, Unavailable,
-    Unreached,
+    Kept, MachineIdConflict, MachineQueryResult, SshInteraction, Unavailable, Unreached,
 };
-use super::message::{
-    DeliveredVia, MessageRef, TextWritten, WindowDelivery, WindowDeliveryFailure,
-    WindowDeliveryOutcome,
-};
+use super::message::{DeliveredVia, MessageRef, TextWritten};
 
 /// JSON-RPC's own error codes, and the one it leaves to servers that Facade Framework uses for every other
 /// failure.
@@ -30,55 +26,6 @@ pub struct ErrorBody {
     pub message: String,
     /// Structured error details.
     pub data: Box<ErrorData>,
-}
-
-/// A send error with its window receipt before encoding it for a client.
-#[derive(Clone, Debug)]
-pub struct SendFailure {
-    pub error: ErrorBody,
-    pub window_delivery: Option<Vec<WindowDeliveryOutcome>>,
-}
-
-impl From<ErrorBody> for SendFailure {
-    fn from(mut error: ErrorBody) -> Self {
-        let failures = error.data.windows.take();
-        let window_delivery = error
-            .data
-            .window_delivery
-            .take()
-            .map(WindowDelivery::into_outcomes)
-            .or_else(|| {
-                failures.map(|failures| {
-                    failures
-                        .into_iter()
-                        .map(|WindowDeliveryFailure { window, reason }| {
-                            WindowDeliveryOutcome::NotDelivered { window, reason }
-                        })
-                        .collect()
-                })
-            });
-        Self {
-            error,
-            window_delivery,
-        }
-    }
-}
-
-impl From<SendFailure> for ErrorBody {
-    fn from(failure: SendFailure) -> Self {
-        let mut error = failure.error;
-        if let Some(outcomes) = failure.window_delivery {
-            let receipt = WindowDelivery::from_outcomes(outcomes);
-            if error.data.unavailable.as_ref().is_some_and(|unavailable| {
-                unavailable.execution == ExecutionOutcome::OutcomeUnknown
-            }) {
-                error.data.window_delivery = Some(receipt);
-            } else {
-                error.data.windows = Some(receipt.not_delivered);
-            }
-        }
-        error
-    }
 }
 
 /// Error details for clients to inspect.
@@ -108,13 +55,6 @@ pub struct ErrorData {
     /// program and, where the PATH came from a login shell, what to change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_not_on_path: Option<ProgramNotOnPath>,
-    /// With `unavailable` when no member window took a message to `#human`: each window and why
-    /// it could not take the message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub windows: Option<Vec<WindowDeliveryFailure>>,
-    /// The receipt for a send whose remote window outcomes could not be confirmed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub window_delivery: Option<WindowDelivery>,
     /// The original assigned message when its identity is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<MessageRef>,
@@ -254,8 +194,6 @@ impl ErrorBody {
             kept: None,
             entry: None,
             program_not_on_path: None,
-            windows: None,
-            window_delivery: None,
             message_ref: None,
             message_address: None,
             delivered_via: None,

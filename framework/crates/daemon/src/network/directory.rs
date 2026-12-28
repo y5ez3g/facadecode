@@ -640,7 +640,6 @@ impl Network {
         error.data.unavailable = Some(Unavailable {
             execution: ExecutionOutcome::OutcomeUnknown,
             machine: None,
-            window: None,
             matches: Vec::new(),
             unanswered: Vec::new(),
         });
@@ -994,7 +993,6 @@ fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
     error.data.unavailable = Some(facade_base::model::machine::Unavailable {
         execution: facade_base::model::machine::ExecutionOutcome::NotExecuted,
         machine: None,
-        window: None,
         matches: Vec::new(),
         unanswered,
     });

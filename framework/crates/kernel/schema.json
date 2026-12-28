@@ -984,11 +984,6 @@
           "type": "string",
           "description": "The client name that identifies a Guest using this CLI's project server."
         },
-        "serve_guest": {
-          "type": "boolean",
-          "description": "Whether a Guest's server entry can serve the run itself.",
-          "default": false
-        },
         "entry_args": {
           "type": "array",
           "items": {

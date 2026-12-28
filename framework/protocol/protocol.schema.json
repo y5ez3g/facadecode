@@ -1855,11 +1855,6 @@
         },
         {
           "type": "string",
-          "const": "notified",
-          "description": "A message to the person: delivered to one or more member windows' subscriptions."
-        },
-        {
-          "type": "string",
           "const": "returned_to_request",
           "description": "Returned to the sending command as its reply."
         }
@@ -2297,28 +2292,6 @@
         "topics"
       ]
     },
-    "HiddenRows": {
-      "type": "object",
-      "properties": {
-        "above": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them."
-        },
-        "below": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them."
-        }
-      },
-      "required": [
-        "above",
-        "below"
-      ],
-      "description": "Rows of a draft scrolled out of the CLI's input, as the CLI marks them."
-    },
     "HowEnded": {
       "oneOf": [
         {
@@ -2348,14 +2321,6 @@
         "evidence": {
           "type": "string",
           "description": "What the input reading rests on. Never the draft's text."
-        },
-        "mechanism": {
-          "description": "The input layout, supplied only by older daemons.",
-          "$ref": "#/$defs/InputMechanism"
-        },
-        "hidden": {
-          "description": "Scrolled draft rows, supplied only by older daemons.",
-          "$ref": "#/$defs/HiddenRows"
         }
       },
       "required": [
@@ -2363,36 +2328,6 @@
         "evidence"
       ],
       "description": "An agent's message input as its screen shows it now."
-    },
-    "InputMechanism": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "frame",
-          "description": "A prompt row inside a frame of two rules."
-        },
-        {
-          "type": "string",
-          "const": "prompt",
-          "description": "A prompt row above a model line at the bottom of the screen."
-        },
-        {
-          "type": "string",
-          "const": "editor",
-          "description": "An editor between two rules, with a cursor the CLI draws."
-        },
-        {
-          "type": "string",
-          "const": "box",
-          "description": "A box of bar rows above a border."
-        },
-        {
-          "type": "string",
-          "const": "prompt_row",
-          "description": "The last row that starts with the prompt."
-        }
-      ],
-      "description": "The layout a CLI's rule reads its input from."
     },
     "InputState": {
       "oneOf": [
@@ -6182,9 +6117,6 @@
         },
         "withdrawn": {
           "type": "boolean"
-        },
-        "expected_reply_to": {
-          "$ref": "#/$defs/MessageRef"
         },
         "reply": {
           "$ref": "#/$defs/CommandReply"

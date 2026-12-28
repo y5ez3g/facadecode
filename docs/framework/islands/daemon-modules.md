@@ -70,9 +70,6 @@ the private reply receipt. The persisted original remains identifiable after the
   page can also include delivered messages and unconfirmed notices. The selector and optional
   reply filter run before applying the limit. The client projects complete messages and returns the prefix Post
   must settle. Post commits that prefix and the results it owes together.
-- A send without a reply reference can overlap a Guest waiting for a specific reply. When the
-  deadline withdraws that send, its receipt can carry the reference. The sending machine checks
-  that the original message is in the sender's inbox and came from that Guest.
 - A start's prompt reserves a result number and settles by the same delivery rules. Start results
   and wait notices follow a creator's stable reference. A reply identifies the original message
   by its machine and number and must name the original sender.
@@ -365,7 +362,7 @@ declare a native session source also require the current run's reported session 
 source. The daemon reads a declared environment key from the relay process and a declared
 metadata key from the MCP request. Before Muse reports its session, its native session log must
 name the same session, managed process and folder in an event recorded during that verified
-process's lifetime. A recovered protocol 2 run also requires its legacy marker.
+process's lifetime.
 Resume has a new credential scope even when it uses the same Agent ID.
 
 During MCP initialization, the daemon can verify a managed run and check its CLI rule. A run whose rule supplies the

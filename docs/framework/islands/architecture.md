@@ -262,7 +262,7 @@ The [daemon](daemon.md) crate has these child islands:
   - `daemon/control/resume`: Lists sessions available to resume and resumes the selected session on the machine where it is saved.
   - `daemon/control/stop`: Accepts stop requests in order and carries them out. Removes stopped or expired agents.
   - `daemon/control/runs`: Handles events from each run, records the session and exit, and recovers runs from the previous daemon.
-  - `daemon/control/guests`: Adds Guests to the agent list and removes each Guest when its connection or session ends.
+  - `daemon/control/guests`: Adds Guests to the agent list and removes each Guest when its connection ends.
   - `daemon/control/launch`: Prepares the CLI entry, environment, terminal size and colors for a start or resume.
   - `daemon/control/startup_slots`: Limits concurrent CLI starts and resumes. When all startup slots are in use, Shell and editor requests wait and model requests fail immediately. Stops have a separate limit and queue.
   - `daemon/control/locations`: Lists available folders and worktrees, checks the folder for a new agent and creates worktrees.

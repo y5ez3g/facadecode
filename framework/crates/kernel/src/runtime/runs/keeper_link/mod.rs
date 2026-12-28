@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use super::{
-    Busy, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, RunLinks, StartedRun,
+    Busy, ExitSink, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, StartedRun,
     StopAccepted,
 };
 use client::{ConnectError, KeeperClient};
@@ -163,7 +163,7 @@ impl KeeperLink {
         id: &str,
         number: u64,
         args: StartArgs,
-        links: RunLinks,
+        sink: ExitSink,
         credential_digest: Option<[u8; 32]>,
     ) -> Result<StartedRun, ErrorBody> {
         let selected = reservation.keeper.lock().unwrap().clone();
@@ -179,8 +179,7 @@ impl KeeperLink {
                     .expect("keeper was selected")
             }
         };
-        self.runs
-            .begin(id, number, links.clone(), credential_digest);
+        self.runs.begin(id, number, sink.clone(), credential_digest);
         reservation.sent = true;
         self.connection.lock().unwrap().sent += 1;
         let response = keeper.start(&args).await;
@@ -215,7 +214,7 @@ impl KeeperLink {
                             role: RunRole::Agent,
                             installed: false,
                             number,
-                            links: Some(links),
+                            sink: Some(sink),
                             credential_digest,
                         },
                     );
@@ -242,7 +241,7 @@ impl KeeperLink {
         &self,
         id: &str,
         run: u64,
-        caller: Option<Stopper>,
+        caller: Stopper,
         by_creator: bool,
     ) -> Result<bool, ErrorBody> {
         let keeper = self.wait_ready(false).await.ok_or_else(|| {
@@ -254,24 +253,17 @@ impl KeeperLink {
         let Some((was_stopping, process)) = self.runs.request_stop(id, run)? else {
             return Ok(false);
         };
-        let creator_stop = (!was_stopping && by_creator).then_some(process);
-        let (receipt, save_creator_stop) = if keeper.hello.stop_receipts {
-            (creator_stop, None)
-        } else {
-            (None, creator_stop)
-        };
         let stop = StopAccepted {
             id: id.into(),
             run,
-            caller: if was_stopping { None } else { caller },
-            save_creator_stop,
+            caller: (!was_stopping).then_some(caller),
         };
         test_points::gate_for_test("before-keeper-stop");
         let result = keeper
             .stop(
                 &StopArgs {
                     agent_id: id.into(),
-                    creator_stop: receipt,
+                    creator_stop: (!was_stopping && by_creator).then_some(process),
                 },
                 Some(stop),
             )
@@ -325,7 +317,7 @@ impl KeeperLink {
         id: &str,
         number: u64,
         master: PtyMaster,
-        links: RunLinks,
+        sink: ExitSink,
     ) -> StartedRun {
         let process = facade_base::process::own_identity().unwrap();
         let run = Run {
@@ -336,7 +328,7 @@ impl KeeperLink {
             role: RunRole::Agent,
             installed: false,
             number,
-            links: Some(links),
+            sink: Some(sink),
             credential_digest: None,
         };
         self.runs.register(id, run);
@@ -411,14 +403,14 @@ impl KeeperLink {
         Self::terminal(&keeper, held).await
     }
 
-    /// Recovery: keeps a second terminal copy and the run's links. Blocking, no I/O waits.
+    /// Recovery: keeps a second terminal copy and the run's exit sink. Blocking, no I/O waits.
     pub(crate) fn register_recovered(
         &self,
         held: &HeldAgent,
         master: &PtyMaster,
         exit: Option<ProcessExit>,
         number: u64,
-        links: RunLinks,
+        sink: ExitSink,
         stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let copy = master.try_clone()?;
@@ -435,7 +427,7 @@ impl KeeperLink {
                 role: RunRole::Agent,
                 installed: true,
                 number,
-                links: Some(links),
+                sink: Some(sink),
                 credential_digest: None,
             },
         );
@@ -475,7 +467,7 @@ impl KeeperLink {
                         role: RunRole::Unreadable,
                         installed: false,
                         number: 0,
-                        links: None,
+                        sink: None,
                         credential_digest: None,
                     },
                 );

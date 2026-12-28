@@ -97,7 +97,6 @@ impl StartOrigin {
                 Caller::Agent { agent, .. } => Some(agent.agent_id.clone()),
                 _ => None,
             },
-            window_id: None,
             request_id,
         }
     }
@@ -679,8 +678,6 @@ impl Control {
             location_id: location,
             cwd: folder,
             machine_id: self.records.machine_id().to_owned(),
-            windows: Vec::new(),
-            location_source_window: None,
             pid: Some(run.process.pid),
             process: ProcessState::Running,
             cols: Some(args.cols),
@@ -709,15 +706,11 @@ impl Control {
             run_birth: Some(run.process.birth.clone()),
             created_at: info.created_at.clone(),
             exit: None,
-            creator_stop: false,
             rule: built_in.map(|cli| cli.name().to_owned()),
             session: info.session.clone(),
-            windows: info.windows.clone(),
-            location_source_window: info.location_source_window.clone(),
             creator: info.creator.clone(),
             creator_machine_id: info.creator_machine_id.clone(),
             start_machine_id: origin.caller.machine_id().to_string(),
-            start_window_id: None,
             root: root.agent_id,
             root_machine_id: root.machine_id,
             yolo,
@@ -733,7 +726,6 @@ impl Control {
         let launch_command = run.launch_command.clone();
         let relay = RelayRunRecord {
             process: run.process.clone(),
-            version: 3,
             digest: run.credential_digest,
         };
         let kept = match args.prompt.clone() {
@@ -758,7 +750,6 @@ impl Control {
                     call_id: args.call_id.clone(),
                     from_machine_id: (origin.caller.machine_id() != self.records.machine_id())
                         .then(|| origin.caller.machine_id().to_string()),
-                    from_window: None,
                     ..pending_message(sender.clone(), &id, text, None, None)
                 };
                 let owes = creator.is_some();

@@ -38,11 +38,7 @@ impl Bus {
         Ok(wire::Message {
             message_id: message.message_id,
             message_ref: message.message_ref.map(api::wire_message_ref),
-            from: if message.from == "human" {
-                "command_line".into()
-            } else {
-                message.from
-            },
+            from: message.from,
             from_name,
             from_machine_id: message.from_machine_id,
             to: message.to,
@@ -82,8 +78,6 @@ pub(in crate::bus) fn stored_message(message: wire::Message) -> Message {
                 location_id: location_id(&agent.cwd),
                 cwd: agent.cwd,
                 machine_id: agent.reference.machine_id.clone(),
-                windows: Vec::new(),
-                location_source_window: None,
                 pid: agent.pid,
                 process: match agent.process {
                     wire::ProcessState::Running => ProcessState::Running,
@@ -125,7 +119,6 @@ pub(in crate::bus) fn stored_message(message: wire::Message) -> Message {
         reply_to: message.reply_to,
         reply_to_machine_id: message.reply_to_machine_id,
         command_line_reply: false,
-        from_window: None,
         call_id: message.call_id,
         result,
         at: message.at,

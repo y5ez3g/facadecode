@@ -677,9 +677,6 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     saves its settings to `~/.grok/config.toml`, the project file of a run in the home folder. It comes out as it went
     in, or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings stay as the CLI
     laid them out, though comments just above the table go with it and line breaks are written as `\n`.
-  - The kernel's `Catalog::legacy_run_matches` tells the daemon whether a relay carries the marker of a run started
-    under an earlier protocol. The function calls `project::serves_guest` to determine whether the CLI's Guest entry can
-    serve a managed run.
   - `facade hook` uses the kernel's `run_start_output`, `approval_output`, `save_session` and
     `background_job_variables`. A run reads its instructions from `INSTRUCTIONS_FILE`.
     On `PermissionRequest`, Muse Code's driver approves calls to Facade Framework tools on the run's server. If the run

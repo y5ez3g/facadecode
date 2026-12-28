@@ -448,7 +448,7 @@ commits, pull requests and issues: each ID below means the rule that covers it n
 | RULES-5.2 | `framework/tests/tests/reliability.rs` | [MSG-21](../../framework/spec/messaging.md), [LIFE-35](../../framework/spec/lifecycle.md) |
 | RULES-5.3 | `framework/crates/daemon/src/bus/messages/mod.rs` | [MSG-9](../../framework/spec/messaging.md), [STORE-12](../../framework/spec/interfaces/storage.md) |
 | COLLABORATION-2.2 | `framework/crates/kernel/src/runtime/agent/actor/tests/startup.rs`; `framework/crates/drivers/src/lib.rs` | [START-42](../../framework/spec/startup.md), START-47 |
-| COLLABORATION-4.2 | `framework/crates/daemon/src/access/mcp/result_files.rs` | [LIFE-46](../../framework/spec/lifecycle.md) |
+| COLLABORATION-4.2 | The daemon's MCP result files, removed in Facade Framework 0.1.2 | [LIFE-46](../../framework/spec/lifecycle.md) |
 | LIFECYCLE-2.1 | `framework/crates/base/src/settings.rs`; `framework/crates/daemon/src/control/launch/mod.rs`, `control/start.rs`; `framework/tests/tests/configuration.rs` | [LIFE-9](../../framework/spec/lifecycle.md), LIFE-19 |
 | WORKTREES-2.2 | `framework/crates/daemon/src/control/locations/worktrees.rs` | [LIFE-34](../../framework/spec/lifecycle.md) |
 | WORKTREES-4.2 | `framework/crates/daemon/src/control/locations/worktrees.rs` | [LIFE-34](../../framework/spec/lifecycle.md); the Git environment and its timeouts: none |

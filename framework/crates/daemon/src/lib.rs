@@ -47,8 +47,7 @@ pub use crate::records::saved;
 #[cfg(feature = "test-support")]
 pub const STORE_SCHEMA_VERSION: i64 = crate::records::SCHEMA_VERSION;
 
-/// How often a running daemon deletes old messages, guests not heard from, and result files no one
-/// can use.
+/// How often a running daemon removes what it no longer keeps.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// Runs the daemon for this Facade home (`facade daemon`). The keeper starts the daemon in the
@@ -216,7 +215,6 @@ async fn start_and_serve(
         outside_desktop,
     ));
     let access = Arc::new(Access::new(
-        &framework,
         records.clone(),
         network.clone(),
         bus.clone(),
@@ -319,8 +317,7 @@ async fn start_and_serve(
         .await
 }
 
-/// Deletes messages more than 30 days old, removes expired MCP result files and stale relay
-/// bindings, and prunes the daemon log.
+/// Deletes messages more than 30 days old, removes stale relay bindings and prunes the daemon log.
 fn sweep(bus: &Bus, access: &Access, now: SystemTime) {
     match bus.expire(now) {
         Ok(0) => {}
@@ -330,7 +327,7 @@ fn sweep(bus: &Bus, access: &Access, now: SystemTime) {
         ),
         Err(err) => log("warn", &format!("{err:#}")),
     }
-    access.sweep(now);
+    access.sweep();
     if let Err(err) = crate::records::prune(now) {
         log(
             "warn",
@@ -339,17 +336,14 @@ fn sweep(bus: &Bus, access: &Access, now: SystemTime) {
     }
 }
 
-/// Runs once an hour. Ends Guest sessions that joined through hooks and have been silent for 30
-/// days, removes agents whose runs ended more than 30 days ago and calls [`sweep`].
+/// Runs once an hour. Removes agents whose runs ended more than 30 days ago and calls [`sweep`].
 async fn sweep_every_hour(control: Arc<Control>, bus: Arc<Bus>, access: Arc<Access>) {
     let first = tokio::time::Instant::now() + SWEEP_INTERVAL;
     let mut hours = tokio::time::interval_at(first, SWEEP_INTERVAL);
     loop {
         hours.tick().await;
         let now = SystemTime::now();
-        let before = time_limits::kept_since(now);
-        control.end_unheard_guests(&before);
-        control.expire_agents(&before).await;
+        control.expire_agents(&time_limits::kept_since(now)).await;
         let (bus, access) = (bus.clone(), access.clone());
         let _ = tokio::task::spawn_blocking(move || sweep(&bus, &access, now)).await;
     }

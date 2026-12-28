@@ -691,8 +691,6 @@ pub struct SendResult {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withdrawn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected_reply_to: Option<MessageRef>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<CommandReply>,
 }
 

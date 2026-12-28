@@ -28,11 +28,7 @@ impl DeliveryHandle {
         let granted: Vec<u64> = numbers
             .iter()
             .copied()
-            .filter(|number| {
-                open.agents
-                    .get(number)
-                    .is_some_and(|delivery| !delivery.pasted)
-            })
+            .filter(|number| open.get(number).is_some_and(|delivery| !delivery.pasted))
             .collect();
         if granted.is_empty() {
             return Some(granted);
@@ -51,7 +47,7 @@ impl DeliveryHandle {
         );
         pause_for_test("after-paste-commit");
         for number in &granted {
-            if let Some(delivery) = open.agents.get_mut(number) {
+            if let Some(delivery) = open.get_mut(number) {
                 delivery.pasted = true;
             }
         }
@@ -63,7 +59,7 @@ impl DeliveryHandle {
     pub(super) fn move_deadline(&self, numbers: &[u64], until: Instant) {
         let mut open = self.0.lock();
         for number in numbers {
-            if let Some(delivery) = open.agents.get_mut(number) {
+            if let Some(delivery) = open.get_mut(number) {
                 delivery.moved_deadline = delivery.moved_deadline.max(Some(until));
             }
         }
@@ -103,7 +99,7 @@ impl Ledger for DeliveryHandle {
             warn(&format!("{err:#}; retaining the paste reservation"));
             return false;
         }
-        if let Some(delivery) = open.agents.get_mut(&number) {
+        if let Some(delivery) = open.get_mut(&number) {
             delivery.pasted = false;
         }
         true

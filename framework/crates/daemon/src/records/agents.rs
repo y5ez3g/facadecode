@@ -96,12 +96,12 @@ impl Record {
 
 /// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
 /// follows when the CLI has exited.
-fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
+fn ended_by_stop(info: &mut ManagedAgent, stopper: Stopper) {
     info.process = ProcessState::Ended;
     info.state = ManagedAgentState::Ended;
     info.state_detail = Some(StateDetail {
         how: Some(HowEnded::Stopped),
-        stopped_by: stopper,
+        stopped_by: Some(stopper),
         ..Default::default()
     });
 }
@@ -120,7 +120,7 @@ pub(crate) struct StoppedRun {
 pub(crate) struct StopTicket {
     pub(crate) run: RunId,
     /// LIFE-15: who asked for the stop, for the run's state.
-    pub(crate) stopper: Option<Stopper>,
+    pub(crate) stopper: Stopper,
     /// LIFE-10: the run takes no input until the stop settles.
     refusal: Mutex<Option<Refusal>>,
     /// The record of the run as it ended before the stop was carried out: another run can be
@@ -355,10 +355,10 @@ impl AgentHandle {
     }
 
     /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
-    /// `stopper` where known (LIFE-15). A new stop is published at once (DAPI-19).
+    /// `stopper` (LIFE-15). A new stop is published at once (DAPI-19).
     pub(crate) fn accept_stop(
         &self,
-        stopper: Option<Stopper>,
+        stopper: Stopper,
     ) -> Option<(Arc<StopTicket>, ManagedAgent, bool)> {
         let runs = self.0.runs.as_ref()?;
         let mut record = self.0.record.lock().unwrap();

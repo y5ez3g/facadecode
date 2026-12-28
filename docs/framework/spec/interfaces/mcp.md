@@ -244,9 +244,6 @@ to Ctrl+Z, or one non-control character; names ignore case.
 
 ### Inconsistencies and open questions
 
-- `framework/crates/daemon/src/access/mcp/result_files.rs` still cleans `framework/results/`, which current tools no longer
-  write because results are inline. Options: keep the cleanup for files left by older builds, or remove it with a
-  storage note.
 - Known issues from the review of the reply wording (owner decision: keep, with no added code):
   - A Copilot run started by an earlier build, with the person's `--allow-all-mcp-server-instructions`, gets empty
     instructions if its relay initializes again after an upgrade, because Copilot now takes them from its run file

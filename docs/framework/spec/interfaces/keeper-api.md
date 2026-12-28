@@ -54,10 +54,12 @@ sequenceDiagram
 8. **KAPI-8** `agent.stop` answers at once. On Unix the keeper sends SIGHUP to the CLI's process group, then SIGKILL
    when the CLI exits or three seconds pass; a repeated stop keeps the first deadline. On Windows the keeper
    releases its signal pipe copy and ends the CLI's job.
-9. **KAPI-9** A keeper that says `stop_receipts: true` accepts `creator_stop` with the process ID and birth the
-   creator asked to stop, and records its acceptance in the run folder before it stops the CLI. The daemon sends
-   it only to such a keeper; with an older keeper it records the keeper's acknowledgement itself. An exit with
-   neither record can still earn the creator a notice after recovery.
+9. **KAPI-9** An `agent.stop` request can include `creator_stop`, which identifies the CLI process the agent's
+   creator asked to stop. The keeper checks that the process ID and birth token match the CLI it holds. Before
+   stopping the CLI, the keeper records its acceptance of the request in the run folder. Without this record, the
+   creator may still receive an exit notice after recovery. The daemon sends `creator_stop` without checking
+   `stop_receipts`. The keeper still includes `stop_receipts: true` in its `hello` response because daemons in
+   versions 0.1.0 and 0.1.1 send `creator_stop` only when this flag is set.
 10. **KAPI-10** The keeper reports each end with an id-less `changed` of kind `exit`. On Unix only the keeper that
     started a CLI knows its code or signal; on Windows any keeper holding the process handle can read the code.
 11. **KAPI-11** The daemon pings once a second after `hello`. After 15 seconds without one the keeper kills the
@@ -152,7 +154,7 @@ sequenceDiagram
 | KAPI-6 | WHEN `agent.sync` arrives, THE keeper MUST return its copy if only it holds the CLI, take the daemon's copy if only the daemon does, close a duplicate if both do, and answer `not_found` if neither does. | `framework/crates/keeper/src/cli.rs` `adopt`, `share_master` | `framework/tests/tests/keeper.rs` `a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over` | implemented |
 | KAPI-7 | WHEN a line carries a terminal, THE sender MUST attach exactly one PTY master with `SCM_RIGHTS` on Unix, or duplicate the handles into the authenticated receiver and list them in `terminal` on Windows; THE receiver MUST close the copies it does not use. | `framework/crates/keeper/src/link.rs` `write`; `framework/crates/base/src/platform/sockets/client/windows.rs` `transfer` | `framework/tests/tests/keeper.rs` `keeper_v1_native_fixture`; `framework/tests/tests/endings.rs` `agents_another_keeper_took_over_leave_no_handle_of_their_terminals` | implemented |
 | KAPI-8 | WHEN `agent.stop` arrives, THE keeper MUST answer, send SIGHUP to the verified process group and SIGKILL at the CLI's exit or after three seconds (Windows: release its signal pipe copy and end the job); a repeated stop MUST keep the first deadline. | `framework/crates/keeper/src/cli.rs` `begin_stop`, `kill_deadline`, `kill_group`; `framework/crates/keeper/src/requests.rs` `STOP_TIMEOUT` | `framework/tests/tests/keeper.rs` `a_stopped_cli_is_still_running_and_a_stop_ends_it`; `framework/tests/tests/agents.rs` `a_stop_ends_a_cli_that_holds_its_console_s_closing_up_and_its_children_at_3_seconds` | implemented |
-| KAPI-9 | WHERE the keeper advertised `stop_receipts`, WHEN `agent.stop` carries `creator_stop`, THE keeper MUST check that identity and record its acceptance in the run folder before stopping; THE daemon MUST NOT send `creator_stop` to a keeper that did not advertise it. | `framework/crates/keeper/src/requests.rs` `accept_creator_stop`; `framework/crates/base/src/stop_receipt.rs` | `framework/tests/tests/notices.rs` `a_creator_stop_accepted_by_the_keeper_is_silent_even_if_its_reply_is_lost`, `an_old_daemon_can_stop_its_agent_through_a_new_keeper` | implemented |
+| KAPI-9 | WHEN `agent.stop` includes `creator_stop`, THE keeper MUST verify that the process ID and birth token match the CLI it holds and MUST record its acceptance of the request in the run folder before stopping the CLI. THE keeper MUST include `stop_receipts: true` in its `hello` response. | `framework/crates/keeper/src/requests.rs` `accept_creator_stop`; `framework/crates/base/src/stop_receipt.rs` | `framework/tests/tests/notices.rs` `a_creator_stop_accepted_by_the_keeper_is_silent_even_if_its_reply_is_lost` | implemented |
 | KAPI-10 | WHEN a held CLI ends, THE keeper MUST send one id-less `changed` of kind `exit`, with the code or signal where it can know them. | `framework/crates/keeper/src/keeper/mod.rs` `report_exit`; `framework/crates/keeper/src/cli.rs` `exit_unknown` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal` | implemented |
 | KAPI-11 | WHILE the daemon is connected, IT MUST ping every second; IF 15 seconds pass without a ping, THEN THE keeper MUST kill the daemon and, WHILE it holds CLIs, start a new one with backoff from 0.5 to 30 seconds, reset after 60 seconds of running. | `framework/crates/keeper/src/requests.rs` `PING_TIMEOUT`, `MIN_RESTART_DELAY`, `MAX_RESTART_DELAY`, `RESTART_DELAY_RESET`; `framework/crates/keeper/src/supervisor.rs` `deadline`, `launch` | `framework/tests/tests/keeper.rs` `when_both_services_pause_past_the_watchdog_at_most_the_daemon_is_replaced`; `framework/tests/tests/lifecycle.rs` `a_replacement_keeper_after_the_first_ping_uses_the_runtime_watchdog` | implemented |
 
@@ -297,8 +299,6 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 
 ### Pitfalls
 
-- A daemon must not send `creator_stop` to a keeper without `stop_receipts`: an older keeper refuses the unknown
-  field and the stop fails (KAPI-9).
 - On Unix a replacement keeper cannot read an adopted CLI's exit status; do not report a guessed code (KAPI-10).
 
 ### Inconsistencies and open questions

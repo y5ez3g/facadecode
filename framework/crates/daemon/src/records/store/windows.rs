@@ -1,5 +1,6 @@
 //! The `windows` table keeps each logical editor window's last instance and description for
 //! recovery and workspace rebinding. The daemon lists the terminal window separately.
+//! `agent_windows` stays empty. 0.1.0 and 0.1.1 read it with every agent record.
 
 #[cfg(test)]
 use std::sync::Arc;
@@ -24,7 +25,14 @@ pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
 			branch_prefix TEXT,
 			sequence INTEGER NOT NULL,
 			instance TEXT NOT NULL
-		);",
+		);
+		CREATE TABLE agent_windows (
+			agent_id TEXT NOT NULL,
+			machine_id TEXT NOT NULL,
+			window_id TEXT NOT NULL,
+			PRIMARY KEY (agent_id, machine_id, window_id)
+		);
+		CREATE INDEX agent_windows_by_window ON agent_windows (machine_id, window_id);",
     )
 }
 

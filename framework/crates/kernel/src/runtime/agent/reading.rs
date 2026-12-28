@@ -40,8 +40,6 @@ impl Reading {
             info: InputInfo {
                 state,
                 evidence: evidence.to_owned(),
-                mechanism: None,
-                hidden: None,
             },
             wait_kind,
         }
@@ -60,8 +58,6 @@ impl Reading {
             info: InputInfo {
                 state,
                 evidence: String::new(),
-                mechanism: None,
-                hidden: None,
             },
             wait_kind: (state == InputState::Interaction).then_some(WaitKind::Unknown),
         }

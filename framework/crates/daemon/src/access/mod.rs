@@ -9,9 +9,7 @@ mod topics;
 pub(crate) use server::bind;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use facade_base::api_v1::{self, ApiVersion, daemon as wire};
 use facade_base::process::ProcessIdentity;
@@ -38,17 +36,13 @@ pub(crate) struct Access {
     bus: Arc<Bus>,
     control: Arc<Control>,
     relay_bindings: Bindings,
-    /// `framework/results/`, MCP results too long to return inline.
-    results: PathBuf,
     /// What each open watch lets go of when it ends, by its viewer number.
     watch_ends: Mutex<HashMap<u64, ViewerBinding>>,
 }
 
 impl Access {
-    /// Creates the daemon's request handlers. `framework` is the `framework/` folder in this Facade
-    /// home.
+    /// Creates the daemon's request handlers.
     pub(crate) fn new(
-        framework: &Path,
         records: Arc<Records>,
         network: Arc<Network>,
         bus: Arc<Bus>,
@@ -56,7 +50,6 @@ impl Access {
     ) -> Self {
         Self {
             relay_bindings: Bindings::new(records.store().native_relay_table()),
-            results: mcp::results_folder(framework),
             watch_ends: Mutex::default(),
             records,
             network,
@@ -72,10 +65,8 @@ impl Access {
             .remember_legacy_run(agent.id(), process, agent.rule());
     }
 
-    /// Deletes MCP result files that have expired as of `now`. Removes bindings for relays that
-    /// have ended or belong to a different process scope.
-    pub(crate) fn sweep(&self, now: SystemTime) {
-        mcp::clean_results(&self.results, now, &|number| self.bus.keeps(number));
+    /// Removes bindings for relays that have ended or belong to a different process scope.
+    pub(crate) fn sweep(&self) {
         self.relay_bindings.sweep();
     }
 

@@ -9,14 +9,13 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use facade_base::model::agent::{ManagedAgent, is_session_id};
-use facade_base::system::{SYSTEM, System, env_var, remove_env_var};
+use facade_base::system::{SYSTEM, System, remove_env_var};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::interface::config::toml_string;
-use crate::interface::environment::{RUN_FOLDER, own_session_variable};
+use crate::interface::environment::RUN_FOLDER;
 use crate::interface::hooks::HookHost;
 use crate::interface::mcp::{RUN_TOKEN, SERVER, launcher};
 use crate::interface::rule_text::{Wrong, given, is_literal};
@@ -34,9 +33,6 @@ pub struct ProjectRule {
     )]
     #[schemars(with = "String")]
     pub(crate) project_guest: Option<String>,
-    /// Whether a Guest's server entry can serve the run itself.
-    #[serde(default)]
-    pub(crate) serve_guest: bool,
     /// The arguments that select the shared project entry. A run whose entry cannot be added
     /// starts without them.
     #[serde(default)]
@@ -518,31 +514,6 @@ pub fn recover(
 }
 
 impl Catalog {
-    /// Whether a relay with environment `env` carries the marker of the run `info` that an earlier
-    /// protocol started, where the Guest entry of its CLI can serve the run.
-    pub fn legacy_run_matches(
-        &self,
-        env: &Env,
-        guest_cli: Option<&str>,
-        info: &ManagedAgent,
-    ) -> bool {
-        env_var(env, "FACADE_AGENT") == Some(info.agent_id.as_str())
-            && guest_cli.is_none_or(|cli| {
-                let known = self.cli_if_valid(Some(cli));
-                let reported = known
-                    .and_then(own_session_variable)
-                    .and_then(|name| env_var(env, name))
-                    .filter(|session| is_session_id(session));
-                info.cli == cli
-                    && known.is_some_and(serves_guest)
-                    && info
-                        .session
-                        .as_deref()
-                        .zip(reported)
-                        .is_none_or(|(known, given)| known == given)
-            })
-    }
-
     /// The CLI whose project server a session of `guest` can use as a Guest.
     pub fn project_host(&self, guest: &str) -> Option<&Cli> {
         (self.clis().iter().copied())
@@ -571,11 +542,6 @@ pub fn placed_projects<'a>(catalog: &'a Catalog, records: &Path) -> Vec<(&'a Cli
 /// See [`Project::retire_placed`].
 pub fn retire_placed(cli: &Cli, records: &Path, project: &Path) -> Result<Option<String>, String> {
     cli.driver().retire_placed(records, project)
-}
-
-/// Whether a Guest's server entry can serve the run itself.
-pub fn serves_guest(cli: &Cli) -> bool {
-    cli.profile().project.serve_guest
 }
 
 /// `bytes` as a JSON object without comments or trailing commas, the one form Facade can write

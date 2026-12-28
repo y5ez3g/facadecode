@@ -55,11 +55,10 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
     name is never reused. Once the run has ended, only the session file and the launch notes stay (START-56).
 11. **STORE-11** The service logs are `framework/logs/daemon.log` and `framework/logs/keeper.log`. Lines older than 30 days
     are pruned; the daemon's clients can read its last 200 lines.
-12. **STORE-12** Messages are kept 30 days from when they were sent. Ended agents are removed with their screens
-    and inboxes 30 days after they ended. A Guest not heard from for 30 days ends with its inbox. A request ID's
-    receipt answers for one hour.
-13. **STORE-13** The daemon sweeps every hour: Guests, ended agents, messages, unusable result files, relay
-    bindings and its log, in that order. A starting daemon also deletes what has expired.
+12. **STORE-12** Messages are kept 30 days from when they were sent. Ended agents are removed with their screens and
+    inboxes 30 days after they ended. A request ID's receipt answers for one hour.
+13. **STORE-13** Every hour, the daemon removes expired records for ended agents, deletes expired messages, removes
+    stale relay bindings and prunes its log, in that order. It also removes expired data at startup.
 14. **STORE-14** Files Facade Framework creates in the home are readable by their user alone.
 15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
     a defined refusal, and a test that reopens a store written by a supported earlier build.
@@ -86,7 +85,6 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/runs/<agent>/creator-stop` | Keeper | The keeper's receipt for a stop by the agent's creator |
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
 | `framework/project-entries/` | Daemon runs | Records of Facade's writes to project entry files ([project entry records](#project-entry-records)) |
-| `framework/results/` | Daemon MCP | Result files from older builds, deleted when unused |
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log`, `hook.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
 | `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
@@ -139,12 +137,12 @@ alone because `original` may hold the person's keys.
 | Tables | Key | Keeps |
 | --- | --- | --- |
 | `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID, name and optional native-relay migration cutoff. The next agent and message numbers. |
-| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
-| `guests` | `agent_id` | Guests: session, last heard, YOLO read when it joined |
+| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (birth, credential digest, and `run_auth_version`, always 3); removals marked expired or removed |
+| `guests` | `agent_id` | Guests: relay process, when it joined, YOLO read when it joined |
 | `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The original agent ID and CLI process identity of a native MCP relay (SEC-25). The scope includes the boot ID and PID namespace on Linux, where process births are boot-relative. |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
 | `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
-| `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds; `legacy_machines` is filled during old-format migration and has no current reader |
+| `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds. 0.1.0 and 0.1.1 read `agent_windows` with every agent record. `legacy_machines` is filled during old-format migration and has no current reader |
 
 Each route publication writes the observed peers' names, last contact times and remembered paths and deletes
 the paths disproved by that publication in one transaction (NET-4, STORE-2). Last contact advances for each
@@ -158,13 +156,12 @@ authenticated table for the hop in question.
 | --- | --- | --- |
 | Message and its delivery facts | 30 days from sending | Hourly sweep and daemon start |
 | Ended managed agent: record, screen, inbox | 30 days from its end | Hourly sweep |
-| Guest: record and inbox | Until it leaves or 30 days without a word | Its exit; hourly sweep; restore at daemon start |
+| Guest: record and inbox | Until its relay ends | The end of its relay; restore at daemon start |
 | Native relay binding | While the original relay process lives | Hourly sweep and daemon start after the process has ended or its scope has changed |
 | Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
 | Run folder: session file and launch notes | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
 | Run folder: settings and tool files | Until the run ends (START-56) | The run's end; a resume that could not start its CLI; daemon start |
 | Log lines | 30 days | Hourly prune by each service |
-| `results/` files | Screens and agent lists for 30 days. Message files until the daemon deletes their first message. | At daemon startup and hourly |
 | `startup/` attempts | Until the next daemon startup at which the folder is no longer needed (LIFE-49) | Daemon start |
 | Project entry record | While a run uses its file | The file's last run's end; daemon start after recovery |
 
@@ -254,12 +251,12 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
 | STORE-6 | IF a nonempty store lacks `saved_connections`, THEN THE daemon MUST refuse it before WAL setup and leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `an_old_development_store_is_rejected_without_updating_it` | implemented |
 | STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
-| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/records/store/messages.rs`; `framework/crates/daemon/src/control/stop.rs` `remove` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays` | implemented |
+| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/records/store/messages.rs`; `framework/crates/daemon/src/control/stop.rs` `remove` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
 | STORE-9 | WHEN a published checkpoint is damaged, THE daemon MUST recover from the generation before it; IF a crash cut the last log record, THEN only that record MUST be lost. | `framework/crates/kernel/src/runtime/agent/screen/disk.rs`; `framework/crates/kernel/src/runtime/agent/screen/codec.rs` | `framework/crates/kernel/src/runtime/agent/screen/recovery.rs` `a_damaged_published_checkpoint_falls_back_to_the_generation_before_it`, `a_crash_inside_the_last_record_drops_only_that_record`, `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
 | STORE-10 | WHEN a run is prepared, THE daemon MUST create a new private folder for it and remove the agent's earlier folders first. | `framework/crates/kernel/src/runtime/runs/preparation/folder.rs`; `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `Preparation::prepare` | `framework/tests/tests/hooks.rs` `store_10_a_run_s_hooks_record_its_session_and_join_no_guest` | implemented |
 | STORE-11 | THE daemon and keeper MUST prune their log lines older than 30 days. | `framework/crates/base/src/platform/log.rs` `KEPT_FOR`; `framework/crates/keeper/src/log.rs` `prune_log_if_due`; `framework/crates/daemon/src/records/lifecycle/mod.rs` | `framework/crates/base/src/platform/log.rs` `old_lines_go_with_the_lines_that_follow_them` | implemented |
-| STORE-12 | WHEN a message is 30 days old, an ended agent ended 30 days ago, or a Guest has not been heard from for 30 days, THE daemon MUST delete it with its files and inbox. | `framework/crates/daemon/src/records/time_limits.rs` `KEPT_FOR`; `framework/crates/daemon/src/control/stop.rs` `expire_agents`; `framework/crates/daemon/src/control/guests/presence.rs` `restore_guests` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_starts`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_heard_from_and_deleted_with_its_inbox` | implemented |
-| STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
+| STORE-12 | WHEN a message is more than 30 days old, THE daemon MUST delete it. WHEN more than 30 days have passed since an agent ended, THE daemon MUST delete its record, files and inbox. | `framework/crates/daemon/src/records/time_limits.rs` `KEPT_FOR`; `framework/crates/daemon/src/control/stop.rs` `expire_agents` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_as_a_daemon_starts` | implemented |
+| STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_as_a_daemon_starts` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files/mod.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
 | STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the last run using a file ends or the daemon finds a recorded file at startup that no active run uses, THE daemon MUST restore the file's previous state if it still contains the recorded bytes or, for a whole JSON file, the same JSON value. IF a merge-format file has changed, THE daemon MUST take out only Facade's unchanged entry during cleanup (START-39). IF cleanup fails, THE daemon MUST keep the record and retry at the next startup. IF the daemon cannot read the file or restore an unchanged file on retry, THE daemon MUST try to save a private recovery copy if the record contains the original bytes. IF it succeeds, THE daemon MUST give the local Shell the path to the copy (DAPI-8, SHELL-7). THE daemon MUST delete the record and recovery copy after successful cleanup or when the file no longer needs cleanup. Each file MUST count all of its users independently when one run holds several entries. | `framework/crates/kernel/src/runtime/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `warn_failed_restore`, `Written::left`, `take_back` | `framework/crates/kernel/src/runtime/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table`, `store_16_a_crash_leaves_a_project_as_the_last_run_s_end_does`, `store_16_a_changed_file_that_cannot_be_written_waits_for_the_next_try`; `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `store_16_a_starting_daemon_takes_every_cli_s_entry_out_of_a_changed_file`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it`, `store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash`; `framework/crates/kernel/src/runtime/runs/preparation/entry.rs` `multiple_entries_stay_for_concurrent_runs_and_restore_after_recovery`, `multiple_unused_entries_restore_with_existing_recovery_records` | implemented |
@@ -291,7 +288,9 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 
 - STORE-12's 30-day removal of ended agents has no test of its own. Options: a store test with an old exit time, or a
   scenario with a fake clock.
-- `legacy_machines`, `windows`, `agent_windows` and `integration_files` have no current reader. Options: keep them for
-  rollback to older builds, or drop them in a later migration with the owner's approval.
+- `legacy_machines`, `windows`, `agent_windows` and `integration_files` have no current reader. Nor have the columns
+  `run_auth_version`, `creator_stop`, `location_machine_id` and `location_window_id` of `agents`, and `from_window`,
+  `request_window_id` and `human_windows` of `messages`. 0.1.0 and 0.1.1 name them in their queries. Options: keep
+  them for rollback to older builds, or drop them in a later migration with the owner's approval.
 - STORE-15 is a process rule; no check enforces it. Options: a CI check that a change under
   `framework/crates/daemon/src/records/store/` also changes a reopen fixture.

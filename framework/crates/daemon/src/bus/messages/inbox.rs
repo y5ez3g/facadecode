@@ -2,17 +2,12 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::time::SystemTime;
 
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::message::MessageRef;
-use facade_base::model::{
-    machine::WindowRef,
-    message::{
-        DEFAULT_MESSAGES, Delivery, DeliveryFailure, DeliveryStatus, FACADE, MAX_MESSAGES, Message,
-        MessagesSnapshot, TextWritten,
-    },
+use facade_base::model::message::{
+    DEFAULT_MESSAGES, Delivery, DeliveryFailure, DeliveryStatus, FACADE, MAX_MESSAGES, Message,
+    MessageRef, MessagesSnapshot, TextWritten,
 };
 use facade_base::task::blocking_in_place;
 use facade_base::test_points::pause_for_test;
@@ -22,7 +17,7 @@ use tokio::time::Instant;
 use crate::bus::messages::outcome::read_delivery;
 #[cfg(test)]
 use crate::bus::messages::warn;
-use crate::bus::messages::{Deliveries, Due, GuestReplyWait, Messages, OpenMap, Settled};
+use crate::bus::messages::{Deliveries, Due, Messages, OpenMap, Settled};
 use crate::records::api::Cancel;
 use crate::records::{CommandRequest, Gone, InboxPage, api, time_limits};
 
@@ -93,7 +88,6 @@ impl Messages {
     pub(in crate::bus) async fn read_inbox<T, Room: Send>(
         &self,
         owner: &str,
-        is_guest: bool,
         mut read: InboxRead,
         mut cancel: Cancel,
         project: impl Fn(&MessagesSnapshot, Option<Room>) -> Result<InboxSelection<T, Room>, ErrorBody>
@@ -117,7 +111,6 @@ impl Messages {
             })
             .transpose()?;
         let mut wait = read.wait_until.map(|until| (until, self.subscribe()));
-        let mut reply_wait = None;
         let deliveries = &self.deliveries;
         let limit = usize::from(DEFAULT_MESSAGES);
         let mut room = None;
@@ -150,7 +143,6 @@ impl Messages {
                     blocking_in_place(|| deliveries.table.readable_inbox(owner, &page))
                         .map_err(ErrorBody::internal)?;
                 if !messages.is_empty() || wait.is_none() {
-                    drop(reply_wait.take());
                     let next_cursor = page_cursor(&mut messages, last.unwrap_or(limit));
                     for message in &mut messages {
                         deliveries.identify(message);
@@ -177,12 +169,7 @@ impl Messages {
                                     "inbox projection returned more than its candidate page",
                                 )
                             })?;
-                            deliveries.deliver_read(
-                                &mut open.agents,
-                                prefix,
-                                &at,
-                                ReadMode::Unstarted,
-                            )?;
+                            deliveries.deliver_read(&mut open, prefix, &at, ReadMode::Unstarted)?;
                             drop(open);
                             if let Some(enqueue) = enqueue {
                                 enqueue();
@@ -191,30 +178,6 @@ impl Messages {
                         }
                         InboxSelection::Wait(reservation) => Some(reservation),
                     }
-                } else if is_guest
-                    && reply_wait.is_none()
-                    && let Some((until, _)) = &wait
-                    && let Some(reference) = &read.reply_to
-                {
-                    let waiting = Arc::new(GuestReplyWait {
-                        reference: reference.clone(),
-                        until: *until,
-                        cancel: cancel.clone(),
-                    });
-                    if waiting.active() {
-                        let at = facade_base::time::iso_now();
-                        for delivery in open
-                            .agents
-                            .values_mut()
-                            .filter(|delivery| delivery.message.to == owner)
-                        {
-                            delivery.note_reply_wait(&waiting, &deliveries.machine_id, &at);
-                        }
-                        open.guest_reply_waits
-                            .insert(owner.to_owned(), Arc::downgrade(&waiting));
-                        reply_wait = Some(waiting);
-                    }
-                    None
                 } else {
                     None
                 }
@@ -261,7 +224,6 @@ impl Messages {
                 }
             }
         }
-        drop(reply_wait);
         match project(&MessagesSnapshot::default(), room)? {
             InboxSelection::Ready { result, .. } => Ok(result),
             InboxSelection::Wait(_) => Err(ErrorBody::internal("an empty page waits for room")),
@@ -298,7 +260,7 @@ impl Messages {
         let mut open = self.deliveries.lock();
         let mut snapshot = self.snapshot(owner, args)?;
         self.deliveries.deliver_read(
-            &mut open.agents,
+            &mut open,
             &mut snapshot.messages,
             &facade_base::time::iso_now(),
             ReadMode::Compatibility,
@@ -306,13 +268,11 @@ impl Messages {
         Ok(snapshot)
     }
 
-    /// Looks up the original message in its recipient's inbox. A window replying to a message
-    /// for the person must appear on that message's delivery receipt.
+    /// Looks up the original message in its recipient's inbox.
     pub(in crate::bus) fn reply_in_inbox(
         &self,
         owner: &str,
         reference: &MessageRef,
-        window: Option<&WindowRef>,
     ) -> Result<Option<Message>, ErrorBody> {
         if reference.machine_id != self.deliveries.machine_id {
             return Ok(None);
@@ -322,17 +282,7 @@ impl Messages {
         };
         let kept = blocking_in_place(|| self.deliveries.table.inbox_message(owner, number))
             .map_err(ErrorBody::internal)?;
-        Ok(kept
-            .filter(|kept| {
-                window.is_none_or(|window| {
-                    kept.window_delivery.as_ref().is_some_and(|outcomes| {
-                        outcomes
-                            .iter()
-                            .any(|outcome| outcome.is_delivered() && outcome.window() == window)
-                    })
-                })
-            })
-            .map(|kept| kept.message))
+        Ok(kept.map(|kept| kept.message))
     }
 
     #[cfg(test)]
@@ -468,9 +418,7 @@ impl Messages {
     /// watchers that each message `gone` is. Sends waiting on its messages learn they went with it.
     pub(in crate::bus) fn drop_inbox(&self, owner: &str, gone: Vec<Gone>) {
         let mut open = self.deliveries.lock();
-        open.guest_reply_waits.remove(owner);
-        open.agents
-            .retain(|_, delivery| delivery.message.to != owner);
+        open.retain(|_, delivery| delivery.message.to != owner);
         for message in gone {
             self.deliveries.removed(message.to);
         }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use facade_base::model::agent::Stopper;
-use facade_base::process::{ProcessExit, ProcessIdentity};
+use facade_base::process::ProcessExit;
 use tokio::sync::{mpsc, oneshot};
 
 /// One run of an agent, while one daemon runs. It tells only whether two are the same.
@@ -28,10 +28,6 @@ pub enum Event {
     },
     /// The CLI reported the session that its record holds already, as after a resume.
     SessionConfirmed,
-    /// The agent's creator stopped this process, and the keeper, an older one, keeps no receipt of
-    /// it: save that. This comes before the run's exit, and nothing waits until it is saved. Where
-    /// it is not, a later daemon can no longer tell who stopped the run.
-    CreatorStopAccepted(ProcessIdentity),
     /// The run ended. Every message it was given has settled, unless what runs the agent had
     /// stopped by itself: what is still open then is settled as this exit is saved. The run is held
     /// until its receipt is signed. Where that is dropped, the run is held for as long as this

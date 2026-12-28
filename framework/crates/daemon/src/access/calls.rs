@@ -698,8 +698,6 @@ impl Access {
                 input: InputInfo {
                     state: InputState::Unknown,
                     evidence: "The guest runs in its own terminal.".into(),
-                    mechanism: None,
-                    hidden: None,
                 },
                 session_tracking: false,
                 viewers: Vec::new(),

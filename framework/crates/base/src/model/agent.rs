@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use super::process::{EndReason, ProcessExit, ProcessState};
 
-use super::machine::WindowRef;
-
 impl ManagedAgent {
     pub fn reference(&self) -> AgentRef {
         AgentRef {
@@ -92,13 +90,8 @@ pub struct ManagedAgent {
     pub cwd: String,
     /// The ID of the Facade Framework machine that runs the agent.
     pub machine_id: String,
-    /// One or more member windows, unique and sorted by machine ID and window ID.
-    pub windows: Vec<WindowRef>,
     /// The ID of its location: the location `cwd` is, or the innermost one that contains `cwd`.
     pub location_id: String,
-    /// The window that provided the agent's running location, where a window supplied it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location_source_window: Option<WindowRef>,
     /// The CLI's process ID. Omitted for a guest, whose process Facade Framework does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,

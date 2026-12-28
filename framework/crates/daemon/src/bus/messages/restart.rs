@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use facade_base::model::message::{DeliveryFailure, HUMAN, Message, TextWritten};
+use facade_base::model::message::{DeliveryFailure, Message, TextWritten};
 use facade_base::task::blocking_in_place;
 use tokio::sync::watch;
 
@@ -11,12 +11,10 @@ use crate::records::{KeptMessage, time_limits};
 use facade_kernel::runtime::ledger::Outcome;
 
 impl Messages {
-    /// The agent messages the daemon before this one left pending, oldest first, each with the
-    /// paste it went in. A pending message to the person still answers its request ID as it stands.
+    /// The messages the daemon before this one left pending, oldest first, each with the paste it
+    /// went in.
     pub(in crate::bus) fn pending(&self) -> anyhow::Result<Vec<KeptMessage>> {
-        let mut pending = blocking_in_place(|| self.deliveries.table.pending_messages())?;
-        pending.retain(|kept| kept.message.to != HUMAN);
-        Ok(pending)
+        blocking_in_place(|| self.deliveries.table.pending_messages())
     }
 
     /// Opens again the delivery of `message`, which the daemon before left pending: its paste begun
@@ -30,7 +28,7 @@ impl Messages {
     ) -> watch::Receiver<Option<Settled>> {
         let mut open = self.deliveries.lock();
         self.deliveries.identify(&mut message);
-        Deliveries::open(&mut open.agents, message, pasted, prompt, owes)
+        Deliveries::open(&mut open, message, pasted, prompt, owes)
     }
 }
 
@@ -41,8 +39,7 @@ pub(in crate::bus) enum TakeUp {
     Settle(Outcome),
     /// Its recipient's typist delivers it, with this much of its time left.
     Type(Duration),
-    /// It waits in its recipient's inbox for a read, prompt or turn-end take, with this much of its
-    /// time left.
+    /// It waits in its recipient's inbox for a read, with this much of its time left.
     Wait(Duration),
 }
 

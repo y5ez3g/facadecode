@@ -151,7 +151,7 @@
 							"does": "Handles events from each run, records the session and exit, and recovers runs from the previous daemon."
 						},
 						"guests": {
-							"does": "Adds Guests to the agent list and removes each Guest when its connection or session ends."
+							"does": "Adds Guests to the agent list and removes each Guest when its connection ends."
 						},
 						"launch": {
 							"does": "Prepares the CLI entry, environment, terminal size and colors for a start or resume."

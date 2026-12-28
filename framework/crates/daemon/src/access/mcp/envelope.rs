@@ -3,13 +3,11 @@
 //! whose message says what is wrong, whether anything was done and what to do next. The model reads
 //! it as JSON text and gets the same object as the call's structured content.
 
+use facade_base::address::{format_message_address, machine_id_selector};
 use facade_base::api_v1;
-use facade_base::model::error::{ErrorBody, Reason, SendFailure};
-use facade_base::model::message::WindowDeliveryOutcome;
+use facade_base::model::error::{ErrorBody, Reason};
 use serde::Serialize;
 use serde_json::{Value, json};
-
-use crate::access::mcp::addresses::Addresses;
 
 /// A success, carrying `data` where it holds anything.
 pub(super) fn success(data: Value) -> Value {
@@ -33,11 +31,6 @@ pub(super) fn failure(reason: &str, message: impl Into<String>) -> Value {
     json!({ "status": "failure", "reason": reason, "message": message.into() })
 }
 
-/// The daemon's error with the public reason and structured details.
-pub(super) fn refusal(error: &ErrorBody) -> Value {
-    refusal_with_addresses(error, &Addresses::default())
-}
-
 pub(super) fn daemon_refusal(error: &api_v1::ErrorBody) -> Value {
     refusal(&tool_error(error))
 }
@@ -50,7 +43,7 @@ pub(super) fn tool_error(error: &api_v1::ErrorBody) -> ErrorBody {
     }
     match error.data.reason.as_str() {
         "unavailable" if data.contains_key("execution") => {
-            let fields = ["execution", "machine", "window", "matches", "unanswered"];
+            let fields = ["execution", "machine", "matches", "unanswered"];
             let unavailable = fields
                 .into_iter()
                 .filter_map(|field| data.remove(field).map(|value| (field.to_string(), value)))
@@ -81,11 +74,9 @@ pub(super) fn tool_error(error: &api_v1::ErrorBody) -> ErrorBody {
     projected
 }
 
-fn refusal_with_addresses(error: &ErrorBody, addresses: &Addresses<'_>) -> Value {
-    let SendFailure {
-        mut error,
-        window_delivery: outcomes,
-    } = error.clone().into();
+/// The daemon's error with the public reason and structured details.
+pub(super) fn refusal(error: &ErrorBody) -> Value {
+    let mut error = error.clone();
     direct_login_path_advice(&mut error);
     let reason = error.data.reason.canonical_name();
     let mut refused = failure(reason, error.message.clone());
@@ -97,26 +88,12 @@ fn refusal_with_addresses(error: &ErrorBody, addresses: &Addresses<'_>) -> Value
         if let Some(message) = &error.data.message_ref {
             let id = &message.message_id;
             details.remove("message_ref");
+            let machine = machine_id_selector(&message.machine_id);
             details.insert(
                 "address".into(),
-                json!(addresses.qualified(id, &message.machine_id)),
+                json!(format_message_address(id, &machine)),
             );
             details.insert("id".into(), json!(id));
-        }
-        if let Some(outcomes) = outcomes {
-            details.insert(
-                "window_delivery".into(),
-                window_delivery(&outcomes, addresses),
-            );
-        }
-        if let Some(unavailable) = details.get_mut("unavailable")
-            && let Some(window) = error
-                .data
-                .unavailable
-                .as_ref()
-                .and_then(|data| data.window.as_ref())
-        {
-            unavailable["window"] = json!(addresses.window(window));
         }
         if !details.is_empty() {
             refused["data"] = Value::Object(details);
@@ -184,39 +161,11 @@ fn direct_login_path_hint(hint: &str) -> Option<String> {
     known.then(|| format!("{facts} Add the CLI's folder to PATH in {location}."))
 }
 
-/// Each attempted window's receipt uses a copyable address.
-pub(super) fn window_delivery(
-    outcomes: &[WindowDeliveryOutcome],
-    addresses: &Addresses<'_>,
-) -> Value {
-    Value::Array(
-        outcomes
-            .iter()
-            .map(|outcome| {
-                let window = addresses.window(outcome.window());
-                match outcome {
-                    WindowDeliveryOutcome::Delivered { .. } => {
-                        json!({ "window": window, "state": "delivered" })
-                    }
-                    WindowDeliveryOutcome::NotDelivered { reason, .. } => {
-                        json!({ "window": window, "state": "not_delivered", "reason": reason })
-                    }
-                    WindowDeliveryOutcome::OutcomeUnknown { .. } => {
-                        json!({ "window": window, "state": "outcome_unknown" })
-                    }
-                }
-            })
-            .collect(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use facade_base::model::error::{ProgramNotOnPath, Reason};
-    use facade_base::model::machine::{ExecutionOutcome, Unavailable, WindowRef};
-    use facade_base::model::message::{
-        MessageRef, TextWritten, WindowDelivery, WindowDeliveryFailure,
-    };
+    use facade_base::model::machine::{ExecutionOutcome, Unavailable};
+    use facade_base::model::message::{MessageRef, TextWritten};
 
     use super::*;
 
@@ -348,21 +297,8 @@ mod tests {
     }
 
     #[test]
-    fn refusals_project_each_window_delivery_state() {
+    fn a_refusal_names_its_message_by_a_copyable_address() {
         let here = "00000000-0000-4000-8000-000000000001";
-        let remote = "00000000-0000-4000-8000-000000000002";
-        let addresses = Addresses {
-            here,
-            machines: &[],
-        };
-        let window = WindowRef {
-            machine_id: here.into(),
-            window_id: "win-2".into(),
-        };
-        let unknown = WindowRef {
-            machine_id: remote.into(),
-            window_id: "win-3".into(),
-        };
         let mut error = ErrorBody::new(Reason::Unavailable, "the receipt was lost");
         error.data.message_ref = Some(MessageRef {
             machine_id: here.into(),
@@ -371,32 +307,16 @@ mod tests {
         error.data.unavailable = Some(Unavailable {
             execution: ExecutionOutcome::OutcomeUnknown,
             machine: None,
-            window: Some(unknown.clone()),
             matches: Vec::new(),
             unanswered: Vec::new(),
         });
-        error.data.window_delivery = Some(WindowDelivery {
-            delivered: Vec::new(),
-            not_delivered: vec![WindowDeliveryFailure {
-                window: window.clone(),
-                reason: "not_watching".into(),
-            }],
-            outcome_unknown: vec![unknown],
-        });
-        assert_eq!(ErrorBody::from(SendFailure::from(error.clone())), error);
-        let refusal = refusal_with_addresses(&error, &addresses);
+        let refusal = refusal(&error);
         assert_eq!(refusal["reason"], "unavailable");
         assert_eq!(
             refusal["data"],
             json!({
                 "id": "m7", "address": "m7@id:00000000000040008000000000000001",
-                "unavailable": {
-                    "execution": "outcome_unknown", "window": "win-3@id:00000000000040008000000000000002",
-                },
-                "window_delivery": [
-                    {"window": "win-2", "state": "not_delivered", "reason": "not_watching"},
-                    {"window": "win-3@id:00000000000040008000000000000002", "state": "outcome_unknown"},
-                ],
+                "unavailable": { "execution": "outcome_unknown" },
             })
         );
         let displayed = refusal["data"]["address"].as_str().unwrap();
@@ -410,26 +330,6 @@ mod tests {
                     machine_id: here.into(),
                     name: "another-name".into(),
                 })
-        );
-
-        let mut error = ErrorBody::new(Reason::Unavailable, "no window took it");
-        error.data.windows = Some(vec![WindowDeliveryFailure {
-            window,
-            reason: "window_disconnected".into(),
-        }]);
-        assert_eq!(ErrorBody::from(SendFailure::from(error.clone())), error);
-        assert_eq!(
-            refusal_with_addresses(&error, &addresses)["data"],
-            json!({
-                "window_delivery": [
-                    {"window": "win-2", "state": "not_delivered", "reason": "window_disconnected"},
-                ],
-            })
-        );
-        error.data.windows = Some(Vec::new());
-        assert_eq!(
-            refusal_with_addresses(&error, &addresses)["data"],
-            json!({ "window_delivery": [] }),
         );
     }
 

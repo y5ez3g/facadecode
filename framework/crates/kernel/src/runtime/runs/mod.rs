@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use crate::runtime::events::{Reporter, RunId};
+use crate::runtime::events::RunId;
 use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
@@ -71,14 +71,7 @@ pub struct RunRequest<'a> {
     pub instructions: String,
 }
 
-/// Where a run's exit goes, and where the run reports, both made before it starts.
-#[derive(Clone)]
-pub(crate) struct RunLinks {
-    pub(crate) exit: ExitSink,
-    pub(crate) events: Reporter,
-}
-
-/// Takes a run's first exit. Called with no lock held.
+/// Takes a run's first exit. Made before the run starts, and called with no lock held.
 pub(crate) type ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>;
 
 /// A run's exit as its agent's actor takes it.
@@ -98,8 +91,6 @@ pub(crate) struct StopAccepted {
     pub(crate) id: String,
     pub(crate) run: u64,
     pub(crate) caller: Option<Stopper>,
-    /// An older Keeper acknowledges its stop on the link only. Save that positive evidence.
-    pub(crate) save_creator_stop: Option<ProcessIdentity>,
 }
 
 /// What the keeper reports.
@@ -306,9 +297,9 @@ impl Runs {
         id: &str,
         number: u64,
         master: PtyMaster,
-        links: RunLinks,
+        sink: ExitSink,
     ) -> StartedRun {
-        self.link.start_on(id, number, master, links)
+        self.link.start_on(id, number, master, sink)
     }
 
     /// Finds the keeper that started this daemon, waiting up to 10 seconds for it to accept.
@@ -435,7 +426,7 @@ impl Runs {
     }
 
     /// Has the keeper start run `number` of agent `id`, whose files are written, and registers it
-    /// before returning. An exit reported meanwhile goes to `links`.
+    /// before returning. An exit reported meanwhile goes to `sink`.
     pub(crate) async fn start(
         &self,
         reservation: Reservation,
@@ -443,7 +434,7 @@ impl Runs {
         number: u64,
         prepared: &PreparedRun,
         size: Size,
-        links: RunLinks,
+        sink: ExitSink,
     ) -> Result<StartedRun, ErrorBody> {
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {
@@ -459,7 +450,7 @@ impl Runs {
         facade_base::perf_mark!("c4.keeper.asked", id, number);
         let digest = prepared.credential_digest;
         let started = (self.link)
-            .send_start(reservation, id, number, args, links, digest)
+            .send_start(reservation, id, number, args, sink, digest)
             .await?;
         facade_base::perf_mark!("c4.keeper.started", id, number);
         Ok(started)
@@ -490,7 +481,7 @@ impl Runs {
         &self,
         id: &str,
         run: u64,
-        caller: Option<Stopper>,
+        caller: Stopper,
         by_creator: bool,
     ) -> Result<bool, ErrorBody> {
         self.link.stop(id, run, caller, by_creator).await
@@ -629,12 +620,12 @@ impl Runs {
         number: u64,
         rule: Option<&str>,
         cwd: &Path,
-        links: RunLinks,
+        sink: ExitSink,
         stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let running = exit.is_none();
         self.link
-            .register_recovered(held, master, exit, number, links, stopped_by)?;
+            .register_recovered(held, master, exit, number, sink, stopped_by)?;
         if running {
             self.preparation
                 .recover_project_files(&held.agent_id, rule, cwd);

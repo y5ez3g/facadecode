@@ -491,10 +491,6 @@ const SHARED: &[(&str, &str)] = &[
         "another CLI's session may use this CLI's project server",
     ),
     (
-        "project.serve_guest",
-        "a run is served by the person's own entry",
-    ),
-    (
         "typing.line_ms",
         "Enter waits longer for each line typed; not at all by default",
     ),

@@ -38,7 +38,7 @@ fn stopper(caller: &Caller) -> Stopper {
 
 struct StopJob {
     agent: AgentHandle,
-    caller: Option<Caller>,
+    caller: Caller,
     ticket: Arc<StopTicket>,
     _work: WorkGuard,
 }
@@ -83,7 +83,7 @@ impl Control {
     fn accept_stop(
         self: &Arc<Self>,
         agent: &AgentHandle,
-        caller: Option<&Caller>,
+        caller: &Caller,
         cancel: &Cancel,
         deadline: Option<Instant>,
     ) -> Result<(Arc<StopTicket>, ManagedAgent), ErrorBody> {
@@ -101,7 +101,7 @@ impl Control {
         let work = self.records.lifecycle().begin(Work::Stop).ok_or_else(|| {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
         })?;
-        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper)) else {
+        let Some((ticket, accepted, new)) = agent.accept_stop(stopper(caller)) else {
             let address = self.network.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(
                 Reason::Ended,
@@ -116,7 +116,7 @@ impl Control {
         }
         let job = StopJob {
             agent: agent.clone(),
-            caller: caller.cloned(),
+            caller: caller.clone(),
             ticket: ticket.clone(),
             _work: work,
         };
@@ -160,25 +160,22 @@ impl Control {
             return Err(ErrorBody::agent_unavailable(job.agent.id()));
         }
         let creator = job.agent.info().creator_ref();
-        let by = match job.ticket.stopper.clone() {
-            Some(stopper) if creator.is_some() && stopper.agent_ref() == creator => {
-                StopBy::Creator(stopper)
-            }
-            Some(stopper) => StopBy::Other(stopper),
-            None => StopBy::Unknown,
+        let stopper = job.ticket.stopper.clone();
+        let by = if creator.is_some() && stopper.agent_ref() == creator {
+            StopBy::Creator(stopper)
+        } else {
+            StopBy::Other(stopper)
         };
         let stopped = (job.agent.runs()?)
             .stop(job.ticket.run, by)
             .await
             .map_err(|error| self.network.with_agent_error(&job.agent, error))?;
-        if !stopped.already_ended
-            && let Some(caller) = &job.caller
-        {
+        if !stopped.already_ended {
             log(
                 "info",
                 &format!(
                     "#{} stopped #{}",
-                    sender_from(caller, None).from,
+                    sender_from(&job.caller, None).from,
                     job.agent.id()
                 ),
             );
@@ -445,12 +442,7 @@ impl Control {
                 )?;
                 let address = self.network.agent_address(&target.reference)?;
                 let (ticket, accepted) = self
-                    .accept_stop(
-                        &agent,
-                        Some(&request.caller),
-                        &request.cancel,
-                        request.deadline,
-                    )
+                    .accept_stop(&agent, &request.caller, &request.cancel, request.deadline)
                     .map_err(|error| self.network.with_agent_error(&agent, error))?;
                 let label = agent_label_of(accepted, address, agent.rule().is_some());
                 Ok::<_, ErrorBody>((label, ticket))
@@ -650,7 +642,7 @@ impl Control {
         if agent.exit().is_some() {
             return self.remove_stopped(agent, RemovalCause::Removed).await;
         }
-        let stop = match self.accept_stop(agent, Some(caller), &Cancel::default(), None) {
+        let stop = match self.accept_stop(agent, caller, &Cancel::default(), None) {
             Ok((stop, _)) => stop,
             Err(error) if error.data.reason == Reason::Ended && agent.exit().is_some() => {
                 return self.remove_stopped(agent, RemovalCause::Removed).await;
@@ -777,7 +769,7 @@ mod tests {
                     machine_id: MACHINE.into(),
                 };
                 control
-                    .accept_stop(&agent, Some(&caller), &Cancel::default(), None)?
+                    .accept_stop(&agent, &caller, &Cancel::default(), None)?
                     .0
                     .wait()
                     .await
@@ -885,7 +877,10 @@ mod tests {
             permits.push(control.stops.slots.acquire_stop().await);
         }
         let (agent, _cli) = pixel(&control, None, false).await;
-        let accept = || control.accept_stop(&agent, None, &Cancel::default(), None);
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        let accept = || control.accept_stop(&agent, &caller, &Cancel::default(), None);
         let (ticket, accepted) = accept().unwrap();
         let (repeated, _) = accept().unwrap();
         assert_eq!(accepted.name, "Pixel");

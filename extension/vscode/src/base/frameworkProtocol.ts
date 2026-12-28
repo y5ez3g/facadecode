@@ -262,7 +262,7 @@ export interface DaemonUpgradeResult {
 }
 
 /** How a message was delivered. */
-export type DeliveredVia = 'terminal' | 'read' | 'notified' | 'returned_to_request';
+export type DeliveredVia = 'terminal' | 'read' | 'returned_to_request';
 
 /** What became of a message. */
 export interface Delivery {
@@ -333,12 +333,6 @@ export interface HelloResult {
 	readonly project_restore_warnings?: string[];
 }
 
-/** Rows of a draft scrolled out of the CLI's input, as the CLI marks them. */
-export interface HiddenRows {
-	readonly above: number;
-	readonly below: number;
-}
-
 /** How an agent's process ended. */
 export type HowEnded = 'normal' | 'stopped' | 'crashed';
 
@@ -346,12 +340,7 @@ export type HowEnded = 'normal' | 'stopped' | 'crashed';
 export interface InputInfo {
 	readonly state: InputState;
 	readonly evidence: string;
-	readonly mechanism?: InputMechanism;
-	readonly hidden?: HiddenRows;
 }
-
-/** The layout a CLI's rule reads its input from. */
-export type InputMechanism = 'frame' | 'prompt' | 'editor' | 'box' | 'prompt_row';
 
 /** How an agent's message input reads on its screen. A reading never means input may be typed. */
 export type InputState = 'usable' | 'draft' | 'interaction' | 'unknown';
@@ -760,7 +749,6 @@ export interface SendResult {
 	readonly recipient?: AgentLabel;
 	readonly repeated?: boolean;
 	readonly withdrawn?: boolean;
-	readonly expected_reply_to?: MessageRef;
 	readonly reply?: CommandReply;
 }
 

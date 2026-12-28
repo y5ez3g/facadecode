@@ -1,4 +1,4 @@
-//! Machine identity, routes, and window and location data.
+//! Machine identity, routes and location data.
 
 use std::time::SystemTime;
 
@@ -49,17 +49,6 @@ pub enum LocationKind {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-/// A logical window on a Facade Framework machine.
-#[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-pub struct WindowRef {
-    /// The Facade Framework machine's ID, a lowercase UUID version 4.
-    pub machine_id: String,
-    /// The logical window's ID, or `terminal` for that machine's terminal window.
-    pub window_id: String,
 }
 
 /// What a worktree creation that failed partway made, which stays: its branch, its folder, or both.
@@ -156,8 +145,6 @@ pub struct Unavailable {
     pub execution: ExecutionOutcome,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineIdentity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub window: Option<WindowRef>,
     /// Complete addresses returned before a name lookup could finish.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matches: Vec<String>,

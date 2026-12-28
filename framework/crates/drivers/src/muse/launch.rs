@@ -679,7 +679,6 @@ fn tool_namespace(name: &str) -> String {
 mod tests {
     use facade_kernel::interface::launch::CommandLine;
     use facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG;
-    use facade_kernel::interface::project::serves_guest;
 
     use super::super::tests::{muse_hook, muse_session_hook, muse_start_hook};
     use super::*;
@@ -1367,12 +1366,6 @@ mod tests {
     /// Facade Framework's guest hooks, which Muse Code would run with none of the run's variables.
     #[test]
     fn muse_code_s_run_is_served_by_facade_s_guest_entry_where_the_settings_hold_it() {
-        let clis = crate::catalog().clis().iter();
-        let guests: Vec<_> = clis
-            .filter(|cli| serves_guest(cli))
-            .map(|cli| cli.name())
-            .collect();
-        assert_eq!(guests, ["muse"]);
         let home = scratch("museguest");
         // START-29. The user files written by the former guest commands on each platform.
         let system = by_system("unix", "windows");

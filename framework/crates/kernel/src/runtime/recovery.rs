@@ -21,7 +21,7 @@ use super::events::Reporter;
 use super::runs::{FirstRead, KeeperOnly, RunEvent, SessionUpdate};
 use super::{
     EndCause, Events, Installed, Left, RunCredential, RunEnd, RunId, Runtime, StartSlot, Status,
-    log, run_links,
+    exit_sink, log,
 };
 use crate::runtime::catalog;
 
@@ -59,8 +59,6 @@ pub struct KnownAgent {
     pub created_at: String,
     /// The agent that started this one, if any.
     pub creator: Option<Stopper>,
-    /// Whether the record says that its creator stopped the run.
-    pub creator_stopped: bool,
 }
 
 /// How the daemon before this one ended.
@@ -262,10 +260,9 @@ impl Runtime {
         };
         let stopped_by = record.creator.filter(|_| {
             saved_exit.is_none()
-                && ((record.creator_stopped && !unsaved_resume)
-                    || recorded_process
-                        .as_ref()
-                        .is_some_and(|process| runs.creator_stopped(&id, Some(process))))
+                && recorded_process
+                    .as_ref()
+                    .is_some_and(|process| runs.creator_stopped(&id, Some(process)))
         });
         let master = match &held {
             Some(run) => Some(runs.take_back(run).await.map_err(|error| {
@@ -294,7 +291,7 @@ impl Runtime {
         };
         let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
         let (reporter, events) = Reporter::new(RunId(FIRST_RUN));
-        let (links, reported) = run_links(&reporter, commands.clone());
+        let (sink, reported) = exit_sink(commands.clone());
         if let (Some(run), Some(master)) = (&held, &master) {
             runs.register_recovered(
                 run,
@@ -303,7 +300,7 @@ impl Runtime {
                 FIRST_RUN,
                 record.rule.as_deref(),
                 Path::new(&record.cwd),
-                links,
+                sink,
                 stopped_by.clone(),
             )?;
         }

@@ -175,13 +175,6 @@ fn delivery_failed(sent: &SendResult) -> Value {
     if sent.withdrawn {
         words +=
             &format!("; the message was withdrawn from {to}'s inbox and can be sent again later");
-        if let Some(reference) = &sent.expected_reply_to {
-            let message = &reference.message_id;
-            words += &format!(
-                ". The guest was waiting for a reply to {message}. If this was a reply, resend \
-                 with reply_to: {message}."
-            );
-        }
     } else if unconfirmed.is_some()
         && facade_base::model::message::is_unconfirmed_submission(delivery)
     {

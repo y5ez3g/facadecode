@@ -1,7 +1,7 @@
-//! Messages between agents and to the person, as `agent.send` asks: records resolve the recipient,
-//! messages keep the message and settle it, and the recipient's typist types it. A start's prompt
-//! goes the same way, and so does what Facade Framework itself tells an agent (`bus/notices.rs`). Input
-//! of any kind reaches an agent through its [`Agent`](facade_kernel::runtime::Agent).
+//! Messages to agents, as `agent.send` asks: records resolve the recipient, messages keep the
+//! message and settle it, and the recipient's typist types it. A start's prompt goes the same way,
+//! and so does what Facade Framework itself tells an agent (`bus/notices.rs`). Input of any kind
+//! reaches an agent through its [`Agent`](facade_kernel::runtime::Agent).
 //!
 //! Before it serves clients, the daemon takes up the messages that the daemon before it left
 //! pending.
@@ -23,7 +23,7 @@ use facade_base::address as addresses;
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{Operation, daemon as wire};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
-use facade_base::model::error::{ErrorBody, Reason, SendFailure};
+use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
     COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
     FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
@@ -66,8 +66,8 @@ pub(crate) fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
 }
 
 type SendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-type LocalReceipt = (SendOutcome, Option<MessageRef>, Option<AgentLabel>);
-type DeliveryFuture<'a> = SendFuture<'a, Result<LocalReceipt, SendFailure>>;
+type LocalReceipt = (SendOutcome, Option<AgentLabel>);
+type DeliveryFuture<'a> = SendFuture<'a, Result<LocalReceipt, ErrorBody>>;
 type ReceiptFuture<'a> = SendFuture<'a, Result<wire::SendResult, ErrorBody>>;
 
 struct SendOrigin<'a> {
@@ -174,7 +174,6 @@ pub(crate) fn pending_message(
         text,
         reply_to,
         command_line_reply: false,
-        from_window: None,
         call_id: None,
         result: None,
         at: facade_base::time::iso_now(),
@@ -191,20 +190,16 @@ pub(crate) fn pending_message(
     }
 }
 
-/// The message, its withdrawal status, and any reply the Guest was waiting for. A cancel and
-/// a removed inbox still answer with their respective errors.
+/// The message and whether it was withdrawn. A cancel and a removed inbox answer with their
+/// respective errors.
 pub(super) fn settled_answer(
     settled: Option<Settled>,
     to: &str,
     message_id: &str,
-) -> Result<(Message, bool, Option<MessageRef>), ErrorBody> {
+) -> Result<(Message, bool), ErrorBody> {
     match settled {
-        Some(Settled::Kept(message)) => Ok((*message, false, None)),
-        Some(Settled::Withdrawn(message)) => Ok((*message, true, None)),
-        Some(Settled::WithdrawnWhileWaiting {
-            message,
-            expected_reply_to,
-        }) => Ok((*message, true, Some(expected_reply_to))),
+        Some(Settled::Kept(message)) => Ok((*message, false)),
+        Some(Settled::Withdrawn(message)) => Ok((*message, true)),
         Some(Settled::Cancelled) => Err(ErrorBody::new(
             Reason::Cancelled,
             format!("{message_id} was withdrawn before any text was typed and is no longer stored"),
@@ -285,8 +280,8 @@ impl Bus {
             let text = projected.as_deref().unwrap_or(&message.text);
             return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
         }
-        let sender = if matches!(message.from.as_str(), "human" | "command_line") {
-            if message.command_line_reply && message.from == "command_line" {
+        let sender = if message.from == "command_line" {
+            if message.command_line_reply {
                 let machine = self
                     .network
                     .machine_address_part(self.records.machine_id())
@@ -583,7 +578,6 @@ impl Bus {
         } else {
             None
         };
-        let allow_reply_hint = matches!(caller, Caller::Agent { .. }) && args.reply_to.is_none();
         if recipient.machine_id != self.records.machine_id() {
             drop(binding);
             // The peer answers after delivery. Keep this connection's order until that answer.
@@ -667,14 +661,6 @@ impl Bus {
                 result = delivering => decode_value(result?)?,
                 () = cancel.requested() => return Err(send_unconfirmed()),
             };
-            let candidate = result.expected_reply_to.take().filter(|_| {
-                allow_reply_hint
-                    && result.withdrawn
-                    && result.message.delivery.reason == Some(DeliveryFailure::Timeout)
-            });
-            result.expected_reply_to = self
-                .checked_reply_hint(caller, &recipient, candidate.map(api::message_ref))
-                .map(api::wire_message_ref);
             if let Some(label) = &mut result.recipient {
                 if label.reference != api::wire_ref(&recipient) {
                     return Err(ErrorBody::refused("The machine reported a different agent"));
@@ -715,7 +701,7 @@ impl Bus {
             .send_to_agent(caller, &recipient, args, origin, due, cancel.clone())
             .await?;
         Ok(Box::pin(async move {
-            let (sent, candidate, label) = delivery.await?;
+            let (sent, label) = delivery.await?;
             if let Some((origin, request)) = owed_reply
                 && sent.message.delivery.status == DeliveryStatus::Success
                 && let Some(hold) = self.network.hold_route(&origin)
@@ -726,12 +712,6 @@ impl Bus {
                     time_limits::MAX_TERMINAL_SEND,
                 );
             }
-            let candidate = candidate.filter(|_| allow_reply_hint);
-            let expected_reply_to = if forwarded {
-                candidate
-            } else {
-                self.checked_reply_hint(caller, &recipient, candidate)
-            };
             let reference = MessageRef {
                 machine_id: self.records.machine_id().to_owned(),
                 message_id: sent.message.message_id.clone(),
@@ -742,7 +722,6 @@ impl Bus {
                 recipient: label.map(api::wire_label),
                 repeated: sent.repeated,
                 withdrawn: sent.withdrawn,
-                expected_reply_to: expected_reply_to.map(api::wire_message_ref),
                 reply: None,
             };
             finish_command_send(result, reference, command_wait, until, cancel).await
@@ -816,7 +795,6 @@ impl Bus {
                 &agent.agent_id,
                 &destination,
                 request_id,
-                None,
             )?
         {
             return self.command_reply_result(message, true);
@@ -951,7 +929,6 @@ impl Bus {
             recipient: None,
             repeated,
             withdrawn: false,
-            expected_reply_to: None,
             reply: None,
         })
     }
@@ -995,10 +972,10 @@ impl Bus {
         let reference = self.reply_reference(reply)?;
         let original = self
             .messages
-            .reply_in_inbox(&agent.agent_id, &reference, None)?
+            .reply_in_inbox(&agent.agent_id, &reference)?
             .ok_or_else(|| missing_reply_inbox(reply))?;
         match original.from.as_str() {
-            "human" | "command_line" => Err(ErrorBody::invalid_argument(
+            "command_line" => Err(ErrorBody::invalid_argument(
                 "The original command-line message has no reply address; reply in your terminal",
             )),
             FACADE => Err(ErrorBody::invalid_argument(
@@ -1048,19 +1025,6 @@ impl Bus {
         })
     }
 
-    fn checked_reply_hint(
-        &self,
-        caller: &Caller,
-        recipient: &AgentRef,
-        candidate: Option<MessageRef>,
-    ) -> Option<MessageRef> {
-        let candidate =
-            candidate.filter(|reference| reference.machine_id == self.records.machine_id())?;
-        let reply = wire::ReplyTo::Address(candidate.message_id.clone());
-        let (reference, original_sender) = self.original_reply(caller, Some(&reply)).ok()??;
-        (reference == candidate && &original_sender == recipient).then_some(candidate)
-    }
-
     async fn send_to_agent<'a>(
         self: &'a Arc<Self>,
         caller: &Caller,
@@ -1069,7 +1033,7 @@ impl Bus {
         origin: SendOrigin<'_>,
         due: Due,
         mut cancel: Cancel,
-    ) -> Result<DeliveryFuture<'a>, SendFailure> {
+    ) -> Result<DeliveryFuture<'a>, ErrorBody> {
         let SendOrigin {
             sender,
             machine,
@@ -1090,13 +1054,8 @@ impl Bus {
                 } else {
                     None
                 };
-                self.messages.find_request(
-                    machine,
-                    &inbox,
-                    &recipient.agent_id,
-                    request_id,
-                    None,
-                )?
+                self.messages
+                    .find_request(machine, &inbox, &recipient.agent_id, request_id)?
             };
             if let Some(earlier) = earlier {
                 drop(admission);
@@ -1120,10 +1079,10 @@ impl Bus {
                     .transpose()?;
                 let request_id = request_id.to_owned();
                 return Ok(Box::pin(async move {
-                    let (sent, reply) = self
+                    let sent = self
                         .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
                         .await?;
-                    Ok((sent, reply, label))
+                    Ok((sent, label))
                 }));
             }
         }
@@ -1144,8 +1103,7 @@ impl Bus {
             _ => {
                 return Err(ErrorBody::invalid_argument(
                     "A forwarded reply needs the checked message reference",
-                )
-                .into());
+                ));
             }
         };
         if to.exit().is_some() || to.pending_stop(to.run()).is_some() {
@@ -1156,7 +1114,7 @@ impl Bus {
                     self.network.agent_address(recipient)?
                 ),
             );
-            return Err(self.network.with_agent_error(&to, error).into());
+            return Err(self.network.with_agent_error(&to, error));
         }
         if !args.allow_unsupported_receipt && !to.is_guest() && to.rule().is_none() {
             let error = ErrorBody::new(
@@ -1166,7 +1124,7 @@ impl Bus {
                     to.info().name
                 ),
             );
-            return Err(self.network.with_agent_error(&to, error).into());
+            return Err(self.network.with_agent_error(&to, error));
         }
         let turn = match (binding.is_none(), relay.as_deref()) {
             (true, Some(relay)) => Some(
@@ -1178,7 +1136,7 @@ impl Bus {
         if args.wait_for.is_some() {
             send_time_left(due.instant)?;
             if cancel.is_requested() {
-                return Err(send_cancelled_before_save().into());
+                return Err(send_cancelled_before_save());
             }
         }
         let background = if wait_inbox || admission.is_some() {
@@ -1198,7 +1156,6 @@ impl Bus {
             reply_to_machine_id: reply.as_ref().map(|reference| reference.machine_id.clone()),
             command_line_reply: args.wait_for == Some(wire::SendWait::Result)
                 && matches!(caller, Caller::Terminal { .. }),
-            from_window: None,
             ..pending_message(
                 sender,
                 to.id(),
@@ -1211,7 +1168,6 @@ impl Bus {
         let saved = self.messages.post_with_route(
             message,
             args.request_id.as_deref(),
-            None,
             notify_failure,
             binding.as_ref().map(|binding| &binding.route),
         )?;
@@ -1230,10 +1186,10 @@ impl Bus {
                 drop(admission);
                 let request_id = args.request_id.unwrap_or_default();
                 return Ok(Box::pin(async move {
-                    let (sent, reply) = self
+                    let sent = self
                         .repeat_send(earlier, &request_id, wait_for, call_until, cancel)
                         .await?;
-                    Ok((sent, reply, Some(self.network.agent_label(&to)?)))
+                    Ok((sent, Some(self.network.agent_label(&to)?)))
                 }));
             }
         };
@@ -1293,9 +1249,7 @@ impl Bus {
                     message,
                     repeated: false,
                     withdrawn: false,
-                    window_delivery: None,
                 },
-                None,
                 Some(self.network.agent_label(&to)?),
             );
             return Ok(Box::pin(async move { Ok(receipt) }));
@@ -1335,8 +1289,8 @@ impl Bus {
             }
             gate_for_test("before-send-answer");
             let answer = settled.borrow().clone();
-            let (message, withdrawn, expected_reply_to) =
-                settled_answer(answer, to.id(), &message.message_id).map_err(|error| {
+            let (message, withdrawn) = settled_answer(answer, to.id(), &message.message_id)
+                .map_err(|error| {
                     self.network
                         .with_agent_error(&to, self.admitted_send_error(error, &message, wait_for))
                 })?;
@@ -1345,9 +1299,7 @@ impl Bus {
                     message,
                     repeated: false,
                     withdrawn,
-                    window_delivery: None,
                 },
-                expected_reply_to,
                 Some(self.network.agent_label(&to)?),
             ))
         }))
@@ -1377,12 +1329,8 @@ impl Bus {
         wait_for: Option<wire::SendWait>,
         until: Instant,
         mut cancel: Cancel,
-    ) -> Result<(SendOutcome, Option<MessageRef>), SendFailure> {
+    ) -> Result<SendOutcome, ErrorBody> {
         let (message, settled) = match earlier {
-            Earlier::HumanReady(result) => {
-                log_repeat(&result.message, request_id);
-                return messages::human_result(result).map(|sent| (sent, None));
-            }
             Earlier::Withdrawn(message) => {
                 if message.delivery.reason.is_none() {
                     return settled_answer(
@@ -1390,36 +1338,25 @@ impl Bus {
                         &message.to,
                         &message.message_id,
                     )
-                    .map(|(message, withdrawn, expected_reply_to)| {
-                        (
-                            SendOutcome {
-                                message,
-                                repeated: true,
-                                withdrawn,
-                                window_delivery: None,
-                            },
-                            expected_reply_to,
-                        )
-                    })
-                    .map_err(|error| self.admitted_send_error(error, &message, wait_for))
-                    .map_err(Into::into);
-                }
-                log_repeat(&message, request_id);
-                return Ok((
-                    SendOutcome {
+                    .map(|(message, withdrawn)| SendOutcome {
                         message,
                         repeated: true,
-                        withdrawn: true,
-                        window_delivery: None,
-                    },
-                    None,
-                ));
+                        withdrawn,
+                    })
+                    .map_err(|error| self.admitted_send_error(error, &message, wait_for));
+                }
+                log_repeat(&message, request_id);
+                return Ok(SendOutcome {
+                    message,
+                    repeated: true,
+                    withdrawn: true,
+                });
             }
             Earlier::Settled(message) => (message, None),
             Earlier::Delivering(message, settled) => (message, Some(settled)),
         };
         log_repeat(&message, request_id);
-        let (message, withdrawn, expected_reply_to) = match settled {
+        let (message, withdrawn) = match settled {
             // A guest's message waits with no deadline for its next turn.
             Some(mut settled)
                 if cancel.is_requested()
@@ -1477,17 +1414,13 @@ impl Bus {
                 settled_answer(answer, &message.to, &message.message_id)
                     .map_err(|error| self.admitted_send_error(error, &message, wait_for))?
             }
-            _ => (message, false, None),
+            _ => (message, false),
         };
-        Ok((
-            SendOutcome {
-                message,
-                repeated: true,
-                withdrawn,
-                window_delivery: None,
-            },
-            expected_reply_to,
-        ))
+        Ok(SendOutcome {
+            message,
+            repeated: true,
+            withdrawn,
+        })
     }
 
     /// Retains the number this daemon assigned, even if settlement no longer has the message.
@@ -1594,9 +1527,7 @@ impl Bus {
         }
         let delivery = match &*settled.borrow() {
             Some(Settled::Kept(message)) => Some((message.delivery.clone(), false)),
-            Some(Settled::Withdrawn(message) | Settled::WithdrawnWhileWaiting { message, .. }) => {
-                Some((message.delivery.clone(), true))
-            }
+            Some(Settled::Withdrawn(message)) => Some((message.delivery.clone(), true)),
             Some(Settled::Cancelled) | None => None,
         };
         let prompt_id = prompt.message_id;
@@ -1845,7 +1776,6 @@ fn send_unconfirmed() -> ErrorBody {
     error.data.unavailable = Some(facade_base::model::machine::Unavailable {
         execution: ExecutionOutcome::OutcomeUnknown,
         machine: None,
-        window: None,
         matches: Vec::new(),
         unanswered: Vec::new(),
     });

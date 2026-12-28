@@ -178,7 +178,6 @@ impl Control {
                         .to_owned(),
                 })
             }),
-            creator_stopped: record.creator_stop,
         }
     }
 
@@ -211,11 +210,7 @@ impl Control {
                     &format!("committed the resumed run of {id}, process {}", process.pid),
                 );
             }
-            let kept = blocking_in_place(|| {
-                self.records.store().adopt_legacy_run(&id, process)?;
-                self.records.store().relay_run(&id)
-            })?
-            .filter(|kept| kept.version == 3);
+            let kept = blocking_in_place(|| self.records.store().relay_run(&id))?;
             if kept.as_ref().is_some_and(|kept| kept.process == *process)
                 && record.pid == process.pid
                 && record.run_birth.as_deref() == Some(process.birth.as_str())
@@ -260,8 +255,6 @@ impl Control {
             location_id: record.location_id,
             cwd: record.cwd,
             machine_id: self.records.machine_id().to_owned(),
-            windows: record.windows,
-            location_source_window: record.location_source_window,
             created_at: record.created_at,
             creator: record.creator,
             creator_machine_id: record.creator_machine_id,
@@ -344,16 +337,6 @@ impl Control {
     ) {
         if agent.run() == Some(run) {
             self.learn_session_name(&agent, read).await;
-        }
-    }
-
-    /// An older Keeper acknowledges its stop on the link only: that evidence is saved, before the
-    /// run's exit can be.
-    fn save_creator_stop(&self, id: &str, process: &ProcessIdentity) {
-        if let Err(error) =
-            blocking_in_place(|| self.records.store().record_creator_stop(id, process))
-        {
-            log("warn", &format!("{error:#}"));
         }
     }
 
@@ -508,7 +491,6 @@ async fn take_events(
                 let read = SessionNameRead::Refresh;
                 tokio::spawn(control.learn_name_in_run(agent.clone(), run, read));
             }
-            Event::CreatorStopAccepted(process) => control.save_creator_stop(agent.id(), &process),
             Event::Exited { end, receipt } => {
                 ended = true;
                 ending = control.records.lifecycle().begin(Work::ExitCommit);

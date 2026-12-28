@@ -144,47 +144,12 @@ impl InputState {
     }
 }
 
-/// The layout a CLI's rule reads its input from.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum InputMechanism {
-    /// A prompt row inside a frame of two rules.
-    Frame,
-    /// A prompt row above a model line at the bottom of the screen.
-    Prompt,
-    /// An editor between two rules, with a cursor the CLI draws.
-    Editor,
-    /// A box of bar rows above a border.
-    Box,
-    /// The last row that starts with the prompt.
-    PromptRow,
-    /// A layout this build does not recognize. The daemon never sends it.
-    #[serde(other)]
-    #[schemars(skip)]
-    Unknown,
-}
-
-/// Rows of a draft scrolled out of the CLI's input, as the CLI marks them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct HiddenRows {
-    /// Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them.
-    pub above: u32,
-    /// Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them.
-    pub below: u32,
-}
-
 /// An agent's message input as its screen shows it now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InputInfo {
     pub state: InputState,
     /// What the input reading rests on. Never the draft's text.
     pub evidence: String,
-    /// The input layout, supplied only by older daemons.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mechanism: Option<InputMechanism>,
-    /// Scrolled draft rows, supplied only by older daemons.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hidden: Option<HiddenRows>,
 }
 
 /// The size, in columns and rows, of a terminal started where no terminal gives one: without a
@@ -242,24 +207,13 @@ mod tests {
             schema.contains("\"unknown\"") && !schema.contains("unrecognized"),
             "{schema}"
         );
-        assert_eq!(
-            serde_json::from_value::<InputMechanism>(json!("prompt_row")).unwrap(),
-            InputMechanism::PromptRow
-        );
-        assert_eq!(
-            serde_json::from_value::<InputMechanism>(json!("canvas")).unwrap(),
-            InputMechanism::Unknown
-        );
         let input = InputInfo {
             state: InputState::Unknown,
             evidence: "the agent ended".into(),
-            mechanism: None,
-            hidden: None,
         };
         assert_eq!(
             serde_json::to_value(&input).unwrap(),
-            json!({ "state": "unknown", "evidence": "the agent ended" }),
-            "absent values are left out"
+            json!({ "state": "unknown", "evidence": "the agent ended" })
         );
     }
 

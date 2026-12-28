@@ -12,7 +12,6 @@ mod inbox_page;
 mod lines;
 mod message_tools;
 mod replies;
-mod result_files;
 mod schema;
 mod terminal_tools;
 mod verified;
@@ -35,7 +34,6 @@ use serde_json::{Map, Value};
 
 pub(super) use inbox_page::project_inbox;
 pub(super) use replies::{InboxAnswer, InboxOutput};
-pub(super) use result_files::{clean_results, results_folder};
 pub(super) use verified::{
     ActorCall, ActorFuture, ActorIdentity, ActorServices, Authenticate, AuthenticatedActor,
     DiscoverClis, ManagedInstructions, ReadInbox, Ready,
@@ -88,11 +86,6 @@ impl RelayHelloParams {
             return Err(ErrorBody::new(Reason::IncompatibleProtocol, message));
         }
         Ok(hello)
-    }
-
-    /// The words after the relay's program.
-    pub(super) fn args(&self) -> &[String] {
-        &self.args
     }
 
     /// The relay's environment.

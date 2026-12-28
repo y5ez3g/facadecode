@@ -13,16 +13,9 @@ use facade_kernel::interface::Cli;
 
 use crate::control::guests::{GuestJoin, RelayProcess};
 use crate::control::{Control, launch};
-use crate::records::{catalog, log, time_limits};
+use crate::records::{catalog, log};
 
 impl Control {
-    /// Ends the guest of `cli`'s `session`, as its session-end hook or its process's end says.
-    fn end_guest(&self, cli: &str, session: &str) {
-        if let Some(id) = self.guests.end(cli, session) {
-            self.end_listed_guest(&id);
-        }
-    }
-
     /// Takes guest `id` out of the list: its record says it ended first, then its record goes with
     /// its inbox in one transaction, and watchers learn of each message that went.
     fn end_listed_guest(&self, id: &str) {
@@ -49,11 +42,10 @@ impl Control {
         self.records.lifecycle().note_change();
     }
 
-    /// Lists again the guests a daemon before this one had; ends those that ended meanwhile, by
-    /// the machine's restart or 30 days without a word, with their inboxes.
+    /// Lists again the guests the previous daemon had. Deletes those whose relay ended meanwhile,
+    /// with their inboxes.
     pub(crate) fn restore_guests(&self) -> anyhow::Result<()> {
-        let kept_since = time_limits::kept_since(std::time::SystemTime::now());
-        let restored = self.guests.restore(&kept_since)?;
+        let restored = self.guests.restore()?;
         for record in restored.ended {
             blocking_in_place(|| self.records.store().delete_guest(&record.agent_id))?;
         }
@@ -66,15 +58,7 @@ impl Control {
     /// Gives a recovered guest its stable running machine.
     fn project_guest(&self, mut info: ManagedAgent) -> ManagedAgent {
         info.machine_id = self.records.machine_id().to_owned();
-        info.windows.clear();
         info
-    }
-
-    /// Ends the guests not heard from since `before`.
-    pub(crate) fn end_unheard_guests(&self, before: &str) {
-        for (cli, session) in self.guests.unheard(before) {
-            self.end_guest(&cli, &session);
-        }
     }
 
     /// Returns the Guest ID for `relay` if it has joined.
@@ -102,7 +86,7 @@ impl Control {
         let name = self.records.reserve_name(remote_names, names.as_deref());
         let (info, record) = join.info(&id, &name);
         let info = self.project_guest(info);
-        if let Err(err) = self.guests.keep_member(&record, info.yolo) {
+        if let Err(err) = self.guests.keep_member(&record) {
             self.records.release_name(&name);
             return Err(err);
         }

@@ -1,11 +1,10 @@
 //! The `guests` table: each guest's record, so that a daemon started anew lists it again with its
-//! number and its inbox, and its session's next hook finds it. A guest's row is written as it
-//! joins and its `heard_at` as Facade Framework hears from it again; the row goes with its inbox when the
-//! guest ends (`Store::delete_guest`). Its environment and the process it ends with stay in memory.
+//! number, its inbox and its YOLO. A guest's row is written as it joins and goes with its inbox when
+//! the guest ends (`Store::delete_guest`). Its environment stays in memory.
 
 use std::sync::Arc;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 
 use crate::records::store::Store;
 
@@ -15,13 +14,14 @@ pub(crate) struct GuestRecord {
     pub(crate) agent_id: String,
     pub(crate) name: String,
     pub(crate) cli: String,
-    /// The session by which its hooks, tool calls and commands find it.
+    /// Its relay process, `relay-<pid>-<birth>`.
     pub(crate) session: String,
     pub(crate) cwd: String,
     pub(crate) created_at: String,
-    /// When Facade Framework last heard from it, its join or a hook that began a turn, in UTC ISO 8601 with
-    /// milliseconds.
+    /// When it joined, in UTC ISO 8601 with milliseconds. A machine restart since then ended it.
     pub(crate) heard_at: String,
+    /// The machine's YOLO when it joined. Off where the row has none.
+    pub(crate) yolo: bool,
 }
 
 pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
@@ -48,26 +48,13 @@ impl GuestTable {
     }
 
     /// Commits a guest's record as it joins.
-    #[cfg(test)]
-    pub(super) fn keep_guest(&self, guest: &GuestRecord) -> anyhow::Result<()> {
-        self.keep_snapshot(guest, None)
-    }
-
-    /// Commits a guest and its YOLO together. A guest's existing snapshot takes precedence.
-    pub(crate) fn keep_snapshot(
-        &self,
-        guest: &GuestRecord,
-        yolo: Option<bool>,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn keep_guest(&self, guest: &GuestRecord) -> anyhow::Result<()> {
         self.0.with(
             || format!("keep the record of guest {}", guest.agent_id),
             |connection| {
                 connection.execute(
                     "INSERT INTO guests (agent_id, name, cli, session, cwd, created_at, heard_at, yolo) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-                     ON CONFLICT(agent_id) DO UPDATE SET name = excluded.name, cli = excluded.cli, \
-                     session = excluded.session, cwd = excluded.cwd, created_at = excluded.created_at, \
-                     heard_at = excluded.heard_at, yolo = COALESCE(guests.yolo, excluded.yolo)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         guest.agent_id,
                         guest.name,
@@ -76,29 +63,12 @@ impl GuestTable {
                         guest.cwd,
                         guest.created_at,
                         guest.heard_at,
-                        yolo,
+                        guest.yolo,
                     ],
                 )
             },
         )?;
         Ok(())
-    }
-
-    /// Returns the saved YOLO snapshot if the record was created by a daemon that saved one.
-    pub(crate) fn snapshot_yolo(&self, agent_id: &str) -> anyhow::Result<Option<bool>> {
-        self.0.with(
-            || format!("read the YOLO snapshot of guest {agent_id}"),
-            |connection| {
-                let yolo = connection
-                    .query_row(
-                        "SELECT yolo FROM guests WHERE agent_id = ?1",
-                        [agent_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                Ok(yolo.flatten())
-            },
-        )
     }
 
     /// Changes only the name of a guest that is still present.
@@ -116,44 +86,16 @@ impl GuestTable {
         )
     }
 
-    /// Commits that Facade Framework heard from guest `agent_id` at `at`.
-    #[cfg(test)]
-    pub(super) fn heard_from_guest(&self, agent_id: &str, at: &str) -> anyhow::Result<()> {
-        self.0.with(
-            || format!("note that guest {agent_id} was heard from"),
-            |connection| {
-                connection.execute(
-                    "UPDATE guests SET heard_at = ?2 WHERE agent_id = ?1",
-                    params![agent_id, at],
-                )
-            },
-        )?;
-        Ok(())
-    }
-
     /// Every guest's record, by number.
     pub(crate) fn guests(&self) -> anyhow::Result<Vec<GuestRecord>> {
-        self.select("1", [])
-    }
-
-    /// The guests Facade Framework last heard from before `before`, an ISO 8601 time, by number.
-    pub(crate) fn guests_heard_before(&self, before: &str) -> anyhow::Result<Vec<GuestRecord>> {
-        self.select("heard_at < ?1", [before])
-    }
-
-    fn select(
-        &self,
-        filter: &str,
-        values: impl rusqlite::Params,
-    ) -> anyhow::Result<Vec<GuestRecord>> {
         self.0.with(
             || "read the guests".to_string(),
             |connection| {
-                let mut statement = connection.prepare(&format!(
-                    "SELECT agent_id, name, cli, session, cwd, created_at, heard_at FROM guests \
-                     WHERE {filter} ORDER BY CAST(substr(agent_id, 2) AS INTEGER)"
-                ))?;
-                let rows = statement.query_map(values, |row| {
+                let mut statement = connection.prepare(
+                    "SELECT agent_id, name, cli, session, cwd, created_at, heard_at, yolo FROM guests \
+                     ORDER BY CAST(substr(agent_id, 2) AS INTEGER)",
+                )?;
+                let rows = statement.query_map([], |row| {
                     Ok(GuestRecord {
                         agent_id: row.get(0)?,
                         name: row.get(1)?,
@@ -162,6 +104,7 @@ impl GuestTable {
                         cwd: row.get(4)?,
                         created_at: row.get(5)?,
                         heard_at: row.get(6)?,
+                        yolo: row.get::<_, Option<bool>>(7)?.unwrap_or(false),
                     })
                 })?;
                 rows.collect()
@@ -174,49 +117,43 @@ impl GuestTable {
 mod tests {
     use super::*;
 
-    fn guest(number: u64, heard_at: &str) -> GuestRecord {
+    fn guest(number: u64, yolo: bool) -> GuestRecord {
         GuestRecord {
             agent_id: format!("a{number}"),
             name: format!("Guest {number}"),
             cli: "claude".into(),
-            session: format!("s{number}"),
+            session: format!("relay-{number}-birth"),
             cwd: "/w".into(),
             created_at: "2026-11-01T00:00:00.000Z".into(),
-            heard_at: heard_at.into(),
+            heard_at: "2026-11-01T00:00:00.000Z".into(),
+            yolo,
         }
     }
 
-    /// A guest's record is kept as it joined, its time heard from moves on, and its deletion takes
-    /// its inbox with it.
+    /// A guest's record is read back as it joined, YOLO included. A row with no YOLO reads as off,
+    /// and the record's deletion takes its inbox with it.
     #[test]
-    fn a_guest_s_record_is_kept_heard_from_and_deleted_with_its_inbox() {
+    fn a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox() {
         let store = Store::in_memory();
+        let kept = [guest(9, false), guest(10, true)];
+        for record in kept.iter().rev() {
+            store.guest_table().keep_guest(record).unwrap();
+        }
+        assert_eq!(store.guest_table().guests().unwrap(), kept, "by number");
         store
-            .keep_guest(&guest(10, "2026-11-01T00:00:00.000Z"))
+            .connection
+            .lock()
+            .unwrap()
+            .execute("UPDATE guests SET yolo = NULL", [])
             .unwrap();
-        store
-            .keep_guest(&guest(9, "2026-11-01T00:00:00.000Z"))
-            .unwrap();
-        assert_eq!(
+        assert!(
             store
+                .guest_table()
                 .guests()
                 .unwrap()
                 .iter()
-                .map(|guest| guest.agent_id.as_str())
-                .collect::<Vec<_>>(),
-            ["a9", "a10"],
-            "by number"
+                .all(|guest| !guest.yolo)
         );
-        store
-            .heard_from_guest("a10", "2026-11-12T00:00:00.000Z")
-            .unwrap();
-        let heard: Vec<String> = store
-            .guests_heard_before("2026-11-05T00:00:00.000Z")
-            .unwrap()
-            .into_iter()
-            .map(|guest| guest.agent_id)
-            .collect();
-        assert_eq!(heard, ["a9"], "only the one not heard from since");
         store
             .insert_message(&crate::test_support::message(0, "a9"), None)
             .unwrap();

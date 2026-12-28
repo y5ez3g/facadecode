@@ -35,7 +35,7 @@ impl Messages {
     ) -> anyhow::Result<bool> {
         let mut open = self.deliveries.lock();
         if let Some(number) = first_prompt
-            && let Some(prompt) = open.agents.get(&number)
+            && let Some(prompt) = open.get(&number)
         {
             // The actor has settled any prompt it has typed. A recovered paste can still be
             // pending when its new daemon first learns the run ended.
@@ -49,16 +49,15 @@ impl Messages {
                 Outcome::untyped(DeliveryFailure::Ended)
             };
             self.deliveries
-                .settle_open(&mut open.agents, &[number], outcome, true);
+                .settle_open(&mut open, &[number], outcome, true);
             anyhow::ensure!(
-                !open.agents.contains_key(&number),
+                !open.contains_key(&number),
                 "could not save the prompt result"
             );
         }
         let (saved, notice) = store.record_exit(id, exit, notice.as_ref())?;
         if let Some(notice) = notice {
-            self.deliveries
-                .hand_local_result(&mut open.agents, notice, due);
+            self.deliveries.hand_local_result(&mut open, notice, due);
         }
         Ok(saved)
     }
@@ -83,7 +82,7 @@ impl Messages {
         reason: DeliveryFailure,
     ) -> PromptNotice {
         let mut open = self.deliveries.lock();
-        if let Some(delivery) = open.agents.get_mut(&prompt.number) {
+        if let Some(delivery) = open.get_mut(&prompt.number) {
             if let Some(owed) = &mut delivery.owes {
                 owed.incident = Some((agent.clone(), incident));
             }
@@ -91,7 +90,7 @@ impl Messages {
                 return PromptNotice::InFlight(delivery.settled.subscribe());
             }
             self.deliveries.settle_open(
-                &mut open.agents,
+                &mut open,
                 &[prompt.number],
                 Outcome::untyped(reason),
                 true,
@@ -119,11 +118,10 @@ impl Messages {
             }
             {
                 let mut open = self.deliveries.lock();
-                let Some(delivery) = open.agents.get(&number).filter(|delivery| delivery.pasted)
-                else {
+                let Some(delivery) = open.get(&number).filter(|delivery| delivery.pasted) else {
                     let timeout = Outcome::untyped(DeliveryFailure::Timeout);
                     self.deliveries
-                        .settle_open(&mut open.agents, &[number], timeout, true);
+                        .settle_open(&mut open, &[number], timeout, true);
                     return;
                 };
                 if let Some(later) = delivery.moved_deadline.filter(|&later| later > deadline) {
@@ -210,7 +208,6 @@ impl Deliveries {
     /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
     pub(super) fn still_to_type(&self, number: u64) -> bool {
         self.lock()
-            .agents
             .get(&number)
             .is_some_and(|delivery| !delivery.pasted)
     }
@@ -218,7 +215,7 @@ impl Deliveries {
     /// The deadline set at paste start, if later than `deadline` (MSG-55).
     fn moved_past(&self, number: u64, deadline: Instant) -> Option<Instant> {
         let open = self.lock();
-        let later = open.agents.get(&number)?.moved_deadline?;
+        let later = open.get(&number)?.moved_deadline?;
         (later > deadline).then_some(later)
     }
 
@@ -230,12 +227,10 @@ impl Deliveries {
         warns: bool,
     ) -> ledger::Settlement {
         let mut open = self.lock();
-        let still_open = numbers
-            .iter()
-            .filter(|number| open.agents.contains_key(number));
+        let still_open = numbers.iter().filter(|number| open.contains_key(number));
         ledger::Settlement {
             open_before: still_open.copied().collect(),
-            retry: !self.settle_open(&mut open.agents, numbers, outcome, warns),
+            retry: !self.settle_open(&mut open, numbers, outcome, warns),
         }
     }
 
@@ -374,16 +369,9 @@ impl Deliveries {
                 ..ended.message
             };
             if withdrawals.contains(&number) {
-                let settled = match (delivery.reason, ended.expected_reply_to) {
-                    (Some(DeliveryFailure::Timeout), Some(expected_reply_to)) => {
-                        Settled::WithdrawnWhileWaiting {
-                            message: Box::new(message.clone()),
-                            expected_reply_to,
-                        }
-                    }
-                    _ => Settled::Withdrawn(Box::new(message.clone())),
-                };
-                ended.settled.send_replace(Some(settled));
+                ended
+                    .settled
+                    .send_replace(Some(Settled::Withdrawn(Box::new(message.clone()))));
                 self.removed(message.to);
             } else {
                 ended
@@ -472,7 +460,6 @@ fn result_message(
         text: start_result_text(&outcome),
         reply_to: None,
         command_line_reply: false,
-        from_window: None,
         call_id: prompt.call_id.clone(),
         result: Some(outcome),
         at: at.to_string(),

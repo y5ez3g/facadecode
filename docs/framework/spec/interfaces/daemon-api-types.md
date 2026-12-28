@@ -187,7 +187,7 @@ guide says.
 | <a id="daemonupgraderesult"></a>`DaemonUpgradeResult` | | object | |  |
 | | `from` | `string` | yes |  |
 | | `agent_count` | `number` | yes |  |
-| <a id="deliveredvia"></a>`DeliveredVia` | | `'terminal' \| 'read' \| 'notified' \| 'returned_to_request'` | | How a message was delivered. |
+| <a id="deliveredvia"></a>`DeliveredVia` | | `'terminal' \| 'read' \| 'returned_to_request'` | | How a message was delivered. |
 | <a id="delivery"></a>`Delivery` | | object | | What became of a message. |
 | | `status` | `DeliveryStatus` | yes | `pending` while the message is being delivered, then `success` or `failure`. |
 | | `reason` | `DeliveryFailure` | no | Why it was not delivered. Omitted unless it failed. |
@@ -232,16 +232,10 @@ guide says.
 | | `keeper` | `KeeperInfo` | no |  |
 | | `machine` | `MachineHelloResult` | no |  |
 | | `project_restore_warnings` | `string[]` | no |  |
-| <a id="hiddenrows"></a>`HiddenRows` | | object | | Rows of a draft scrolled out of the CLI's input, as the CLI marks them. |
-| | `above` | `number` | yes | Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them. |
-| | `below` | `number` | yes | Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them. |
 | <a id="howended"></a>`HowEnded` | | `'normal' \| 'stopped' \| 'crashed'` | | How an agent's process ended. |
 | <a id="inputinfo"></a>`InputInfo` | | object | | An agent's message input as its screen shows it now. |
 | | `state` | `InputState` | yes |  |
 | | `evidence` | `string` | yes | What the input reading rests on. Never the draft's text. |
-| | `mechanism` | `InputMechanism` | no | The input layout, supplied only by older daemons. |
-| | `hidden` | `HiddenRows` | no | Scrolled draft rows, supplied only by older daemons. |
-| <a id="inputmechanism"></a>`InputMechanism` | | `'frame' \| 'prompt' \| 'editor' \| 'box' \| 'prompt_row'` | | The layout a CLI's rule reads its input from. |
 | <a id="inputstate"></a>`InputState` | | `'usable' \| 'draft' \| 'interaction' \| 'unknown'` | | How an agent's message input reads on its screen. A reading never means input may be typed. |
 | <a id="inputstep"></a>`InputStep` | | `{ readonly kind: 'text'; readonly text: string } \| { readonly kind: 'key'; readonly key: string }` | |  |
 | <a id="inspectresult"></a>`InspectResult` | | object | |  |
@@ -514,7 +508,6 @@ guide says.
 | | `recipient` | `AgentLabel` | no |  |
 | | `repeated` | `boolean` | no |  |
 | | `withdrawn` | `boolean` | no |  |
-| | `expected_reply_to` | `MessageRef` | no |  |
 | | `reply` | `CommandReply` | no |  |
 | <a id="sendwait"></a>`SendWait` | | `'inbox' \| 'delivery' \| 'result'` | |  |
 | <a id="singlemachinescope"></a>`SingleMachineScope` | | `{ readonly kind: 'local' } \| { readonly kind: 'machine'; readonly machine: string }` | |  |

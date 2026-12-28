@@ -3,7 +3,7 @@
 use facade_base::address;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::MachineIdentity;
-use facade_base::model::message::{FACADE, HUMAN, Message, MessagesSnapshot, sender_role_label};
+use facade_base::model::message::{FACADE, Message, MessagesSnapshot, sender_role_label};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -71,11 +71,11 @@ fn view(
         .map_or(local, |reference| reference.machine_id.as_str());
     let from = match message.from.as_str() {
         FACADE => FACADE.to_string(),
-        HUMAN | "command_line" if message.command_line_reply => {
+        "command_line" if message.command_line_reply => {
             let machine = machine_selector(mailbox, machines)?;
             address::format_command_reply_address(&message.message_id, &machine)
         }
-        HUMAN | "command_line" => "command_line".to_string(),
+        "command_line" => "command_line".to_string(),
         id => qualified(
             id,
             message.from_machine_id.as_deref().unwrap_or(mailbox),
