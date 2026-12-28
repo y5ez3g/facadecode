@@ -20,7 +20,7 @@ use crate::bus::messages::{
     Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
     RESPONSE_GRACE, Settled, warn,
 };
-use crate::records::{Settlement, Store};
+use crate::records::{Settlement, Store, Withdrawal};
 use facade_kernel::runtime::ledger::{self, Outcome};
 
 impl Messages {
@@ -63,9 +63,9 @@ impl Messages {
         Ok(saved)
     }
 
-    /// Ends the deliveries among `numbers` still open, as `outcome` says.
-    pub(in crate::bus) fn settle(&self, numbers: &[u64], outcome: Outcome) {
-        self.deliveries.settle(numbers, outcome, true);
+    /// Ends the delivery of message `number` as `outcome` says, if it is still open.
+    pub(in crate::bus) fn settle(&self, number: u64, outcome: Outcome) {
+        self.deliveries.settle(&[number], outcome, true);
     }
 
     /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
@@ -136,7 +136,7 @@ impl Messages {
             match self.deliveries.moved_past(number, deadline) {
                 Some(later) => deadline = later,
                 None => {
-                    self.settle(&[number], Outcome::UNCONFIRMED);
+                    self.settle(number, Outcome::UNCONFIRMED);
                     return;
                 }
             }
@@ -297,15 +297,12 @@ impl Deliveries {
             facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
         );
         let recorded = blocking_in_place(|| {
-            if unissued {
-                self.table
-                    .settle_unissued_paste(&writes, &results, &withdrawals)
-            } else if withdrawals.is_empty() {
-                self.table.settle_messages(&writes, &results)
+            let withdrawal = if unissued {
+                Withdrawal::UnissuedPaste(&withdrawals)
             } else {
-                self.table
-                    .settle_with_withdrawals(&writes, &results, &withdrawals)
-            }
+                Withdrawal::Unstarted(&withdrawals)
+            };
+            self.table.settle_messages(&writes, &results, withdrawal)
         });
         facade_base::perf_mark!(
             "c1.commit.result.end",

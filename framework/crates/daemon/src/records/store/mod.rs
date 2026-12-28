@@ -43,7 +43,7 @@ pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use machines::{MachineObservation, SavedConnection, SavedReader, SavedSsh};
 pub(crate) use messages::{
     CommandRequest, Gone, InboxPage, Kept, KeptMessage, MessageTable, RequestId, SendRoute,
-    SendRouteBinding, Settlement,
+    SendRouteBinding, Settlement, Withdrawal,
 };
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 
@@ -1256,7 +1256,8 @@ impl Store {
         settled: &[(u64, &facade_base::model::message::Delivery)],
         results: &[(u64, Message)],
     ) -> anyhow::Result<Settlement> {
-        self.message_table().settle_messages(settled, results)
+        self.message_table()
+            .settle_messages(settled, results, Withdrawal::Unstarted(&[]))
     }
     pub(crate) fn message(self: &Arc<Self>, number: u64) -> anyhow::Result<Option<Message>> {
         self.message_table().message(number)

@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 
 use crate::access::Access;
 use crate::access::server::{self, CallStatus, Client, Watch, WatchChange, WhenFull};
-use crate::bus::SendControl;
+use crate::bus::{NoticeArgs, SendControl};
 use crate::network::{
     CallContext, CallProgress, Forwarded, LIST_DEADLINE, OperationTarget, Query, StopNotice,
     TargetReply, TargetRequest, machine_query_result, machine_selector, require_person,
@@ -433,9 +433,9 @@ impl Access {
             }
             InternalDeliverWaitNotice(args) if forwarded => {
                 self.bus
-                    .deliver_wait_notice(
+                    .deliver_notice(
                         caller,
-                        decode_value(api::value_of(args))?,
+                        NoticeArgs::Waiting(args),
                         context.incoming.and_then(|call| call.remaining),
                     )
                     .await?;
@@ -445,7 +445,7 @@ impl Access {
                 self.bus
                     .deliver_notice(
                         caller,
-                        args,
+                        NoticeArgs::Event(args),
                         context.incoming.and_then(|call| call.remaining),
                     )
                     .await?;

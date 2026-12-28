@@ -1169,7 +1169,7 @@ impl Bus {
             )
         };
         let saving = facade_base::perf_now!();
-        let saved = self.messages.post_with_route(
+        let saved = self.messages.post(
             message,
             args.request_id.as_deref(),
             notify_failure,
@@ -1309,7 +1309,9 @@ impl Bus {
         }))
     }
 
-    async fn deliver_message(
+    /// Hands `message` to `agent`'s typist and settles it by `deadline`. A Guest's message is not
+    /// typed: it waits for the Guest to read it.
+    pub(super) async fn deliver_message(
         &self,
         agent: &AgentHandle,
         message: &Message,
@@ -1520,14 +1522,14 @@ impl Bus {
                         .settle_by_deadline(number, &mut settled, due.instant)
                         .await;
                 }
-                Err(reason) => self.messages.settle(&[number], Outcome::untyped(reason)),
+                Err(reason) => self.messages.settle(number, Outcome::untyped(reason)),
             }
         } else if already_settled {
             // The prompt cannot take its reserved room after settlement.
             drop(place);
         } else {
             self.messages
-                .settle(&[number], Outcome::untyped(DeliveryFailure::Ended));
+                .settle(number, Outcome::untyped(DeliveryFailure::Ended));
         }
         let delivery = match &*settled.borrow() {
             Some(Settled::Kept(message)) => Some((message.delivery.clone(), false)),
@@ -1581,7 +1583,7 @@ impl Bus {
             return true;
         };
         self.messages
-            .settle(&[api::number(message)], Outcome::untyped(failure));
+            .settle(api::number(message), Outcome::untyped(failure));
         false
     }
 
@@ -1655,7 +1657,7 @@ impl Bus {
                         ),
                     );
                 }
-                self.messages.settle(&[number], outcome);
+                self.messages.settle(number, outcome);
             }
             TakeUp::Wait(left) => self.await_settlement((message, settled), started + left),
             TakeUp::Type(left) => typists.entry(message.to.clone()).or_default().push((

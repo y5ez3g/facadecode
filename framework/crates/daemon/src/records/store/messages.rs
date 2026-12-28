@@ -628,9 +628,11 @@ fn write_delivery(
 #[derive(Clone)]
 pub(crate) struct MessageTable(Arc<Store>);
 
-enum Withdrawal<'a> {
+/// The messages, by number, that settling their deliveries also takes out of their inbox.
+pub(crate) enum Withdrawal<'a> {
+    /// Those among these whose paste has yet to start.
     Unstarted(&'a [u64]),
-    /// A reserved paste of which nothing was written.
+    /// These, whose reserved paste wrote nothing. Only messages with a reserved paste are settled.
     UnissuedPaste(&'a [u64]),
 }
 
@@ -940,47 +942,17 @@ impl MessageTable {
         )
     }
 
-    /// Writes, in one transaction, each delivery whose message is still pending, and the results
-    /// that the prompts among them owe, each paired with its prompt's number. A result is written
-    /// only for a caller still there. A message settled before, or deleted with its recipient's
-    /// inbox, is left as it is.
+    /// Writes, in one transaction, each delivery whose message is still pending, the results that
+    /// the prompts among them owe, each paired with its prompt's number, and the `withdrawal`. A
+    /// result is written only for a caller still there. A message settled before, or deleted with
+    /// its recipient's inbox, is left as it is.
     pub(crate) fn settle_messages(
         &self,
         settled: &[(u64, &Delivery)],
         results: &[(u64, Message)],
+        withdrawal: Withdrawal<'_>,
     ) -> anyhow::Result<Settlement> {
-        self.settle_with_withdrawals(settled, results, &[])
-    }
-
-    /// Settles still-pending deliveries and withdraws only those whose paste has yet to start.
-    /// Owed results, the final receipt, and the withdrawal are committed with the delivery.
-    pub(crate) fn settle_with_withdrawals(
-        &self,
-        settled: &[(u64, &Delivery)],
-        results: &[(u64, Message)],
-        withdrawals: &[u64],
-    ) -> anyhow::Result<Settlement> {
-        self.write_deliveries(
-            settled,
-            "status = 'pending'",
-            results,
-            Withdrawal::Unstarted(withdrawals),
-        )
-    }
-
-    /// Settles a reserved paste of which nothing was written.
-    pub(crate) fn settle_unissued_paste(
-        &self,
-        settled: &[(u64, &Delivery)],
-        results: &[(u64, Message)],
-        withdrawals: &[u64],
-    ) -> anyhow::Result<Settlement> {
-        self.write_deliveries(
-            settled,
-            "status = 'pending'",
-            results,
-            Withdrawal::UnissuedPaste(withdrawals),
-        )
+        self.write_deliveries(settled, "status = 'pending'", results, withdrawal)
     }
 
     /// Commits unstarted deliveries and notices whose automatic submission did not occur.
@@ -1400,7 +1372,7 @@ mod tests {
         let stopped = failure(DeliveryFailure::Timeout);
         assert_eq!(
             table
-                .settle_with_withdrawals(&[(1, &stopped)], &[], &[1])
+                .settle_messages(&[(1, &stopped)], &[], Withdrawal::Unstarted(&[1]))
                 .unwrap()
                 .settled,
             [1]

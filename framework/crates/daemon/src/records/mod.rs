@@ -27,7 +27,7 @@ pub(crate) use store::{
     AgentRecord, CommandRequest, CreationSource, Gone, GuestRecord, GuestTable, InboxPage,
     InitialLaunch, Kept, KeptMessage, LaunchDetails, MachineObservation, MessageTable,
     NativeRelayBinding, NativeRelayTable, RelayRunRecord, RemovalCause, RequestId, SavedConnection,
-    SavedReader, SavedSsh, SendRoute, SendRouteBinding, Settlement, StartKey, Store,
+    SavedReader, SavedSsh, SendRoute, SendRouteBinding, Settlement, StartKey, Store, Withdrawal,
 };
 
 #[cfg(feature = "test-support")]

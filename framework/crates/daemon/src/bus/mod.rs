@@ -13,13 +13,13 @@ pub(crate) use delivery::{
     SEND_BEFORE_DEADLINE, SendControl, SendOrder, SendTurn, missing_reply_inbox, pending_message,
 };
 pub(crate) use messages::{InboxRead, InboxSelection, read_before_deadline, render_start_result};
+pub(crate) use notices::NoticeArgs;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use facade_base::api_v1::daemon as wire;
-use facade_base::model::agent::AgentRef;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::{
     Delivery, DeliveryFailure, DeliveryStatus, Message, MessageRef, MessagesSnapshot, TextWritten,
@@ -122,28 +122,29 @@ impl Bus {
         if delivery.status != DeliveryStatus::Failure {
             return;
         }
-        let sender = AgentRef {
+        let recipient = wire::AgentRef {
             machine_id: sent
                 .from_machine_id
                 .clone()
                 .unwrap_or_else(|| self.records.machine_id().to_owned()),
             agent_id: sent.from.clone(),
         };
-        self.route_notice(
-            sender,
-            wire::Notice::SendFailed {
-                target: wire::AgentRef {
-                    machine_id: self.records.machine_id().to_owned(),
-                    agent_id: sent.to.clone(),
-                },
-                message: wire::MessageRef {
-                    machine_id: self.records.machine_id().to_owned(),
-                    message_id: sent.message_id.clone(),
-                },
-                delivery,
-                withdrawn,
+        let notice = wire::Notice::SendFailed {
+            target: wire::AgentRef {
+                machine_id: self.records.machine_id().to_owned(),
+                agent_id: sent.to.clone(),
             },
-        );
+            message: wire::MessageRef {
+                machine_id: self.records.machine_id().to_owned(),
+                message_id: sent.message_id.clone(),
+            },
+            delivery,
+            withdrawn,
+        };
+        self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
+            recipient,
+            notice,
+        }));
     }
 
     /// Reads a page from `owner`'s inbox. `project` selects how many messages from the start of the

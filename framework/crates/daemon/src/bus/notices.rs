@@ -7,9 +7,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use facade_base::api_v1::daemon::{self as wire, Caller};
-use facade_base::model::agent::{
-    ANSWER_WAIT, AgentRef, ManagedAgent, WaitKind, error_words, exit_words,
-};
+use facade_base::model::agent::{ANSWER_WAIT, AgentRef, ManagedAgent, error_words, exit_words};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
     Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, FACADE, Message, Sender, TextWritten,
@@ -18,7 +16,6 @@ use facade_base::model::message::{
 use facade_base::model::terminal::display_name;
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::test_points::gate_for_test;
-use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
@@ -34,12 +31,11 @@ use facade_kernel::runtime::{EndCause, Incident, RunEnd, Trouble};
 /// How long a continuously blocked or errored run waits before its creator is told.
 const WAIT_REPORT_DELAY: Duration = Duration::from_secs(30);
 
-#[derive(Deserialize, Serialize)]
-pub(crate) struct WaitNotice {
-    pub(crate) recipient: AgentRef,
-    pub(crate) waiting: AgentRef,
-    pub(crate) name: String,
-    pub(crate) kind: WaitKind,
+/// A notice with its recipient, as the operation that takes it to another machine carries it.
+pub(crate) enum NoticeArgs {
+    Waiting(wire::InternalDeliverWaitNoticeArgs),
+    /// An error, an exit or a failed send.
+    Event(wire::InternalDeliverNoticeArgs),
 }
 
 /// A run's exit and any notice due to the agent's creator.
@@ -107,28 +103,28 @@ impl Bus {
     }
 
     fn tell_creator(self: &Arc<Self>, info: ManagedAgent, trouble: Trouble) {
-        let Some(recipient) = info.creator_ref() else {
+        let Some(creator) = info.creator_ref() else {
             return;
         };
+        let recipient = api::wire_ref(&creator);
         let agent = api::wire_ref(&info.reference());
-        let notice = match trouble {
-            Trouble::Waiting(kind) => {
-                self.route_wait_notice(WaitNotice {
-                    recipient,
-                    waiting: info.reference(),
-                    name: info.name,
-                    kind,
-                });
-                return;
-            }
-            Trouble::Error => wire::Notice::AgentError {
-                agent,
+        self.route_notice(match trouble {
+            Trouble::Waiting(kind) => NoticeArgs::Waiting(wire::InternalDeliverWaitNoticeArgs {
+                recipient,
+                waiting: agent,
                 name: info.name,
-                state_detail: info.state_detail,
-                tools_reason: info.tools_reason,
-            },
-        };
-        self.route_notice(recipient, notice);
+                kind,
+            }),
+            Trouble::Error => NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
+                recipient,
+                notice: wire::Notice::AgentError {
+                    agent,
+                    name: info.name,
+                    state_detail: info.state_detail,
+                    tools_reason: info.tools_reason,
+                },
+            }),
+        });
     }
 
     /// Prepares the exit record and any notice for [`Self::save_ending`] using `agent` and `end`.
@@ -164,7 +160,10 @@ impl Bus {
             && let Some((creator, notice)) = notice
             && !is_local(creator)
         {
-            self.route_notice(creator.clone(), notice.clone());
+            self.route_notice(NoticeArgs::Event(wire::InternalDeliverNoticeArgs {
+                recipient: api::wire_ref(creator),
+                notice: notice.clone(),
+            }));
         }
         Ok(())
     }
@@ -210,7 +209,8 @@ impl Bus {
         Ok(self.notice_message(recipient, self.records.machine_id(), text, due))
     }
 
-    fn route_wait_notice(self: &Arc<Self>, notice: WaitNotice) {
+    /// Delivers a notice in the background, here or on the machine that keeps the recipient's inbox.
+    pub(super) fn route_notice(self: &Arc<Self>, notice: NoticeArgs) {
         let Some(work) = self.records.lifecycle().begin(Work::Send) else {
             return;
         };
@@ -218,108 +218,93 @@ impl Bus {
         let bus = self.clone();
         tokio::spawn(async move {
             let _work = work;
-            let target = notice.recipient.machine_id.clone();
-            let caller = Caller::Terminal {
-                machine_id: bus.records.machine_id().to_owned(),
+            let recipient = match &notice {
+                NoticeArgs::Waiting(args) => &args.recipient,
+                NoticeArgs::Event(args) => &args.recipient,
             };
-            let left = due.instant.saturating_duration_since(Instant::now());
-            let result = if target == bus.records.machine_id() {
-                bus.deliver_wait_notice(&caller, notice, Some(left)).await
-            } else {
-                bus.routed_call::<wire::InternalDeliverWaitNotice>(
-                    &target,
-                    &caller,
-                    wire::InternalDeliverWaitNoticeArgs {
-                        recipient: api::wire_ref(&notice.recipient),
-                        waiting: api::wire_ref(&notice.waiting),
-                        name: notice.name,
-                        kind: notice.kind,
-                    },
-                    due.instant,
-                )
-                .await
-                .map(|_| ())
-            };
-            log_notice_error(result);
-        });
-    }
-
-    pub(super) fn route_notice(self: &Arc<Self>, recipient: AgentRef, notice: wire::Notice) {
-        let Some(work) = self.records.lifecycle().begin(Work::Send) else {
-            return;
-        };
-        let due = Due::now();
-        let bus = self.clone();
-        tokio::spawn(async move {
-            let _work = work;
             let target = recipient.machine_id.clone();
             let caller = Caller::Terminal {
                 machine_id: bus.records.machine_id().to_owned(),
             };
-            let args = wire::InternalDeliverNoticeArgs {
-                recipient: api::wire_ref(&recipient),
-                notice,
-            };
-            let left = due.instant.saturating_duration_since(Instant::now());
             let result = if target == bus.records.machine_id() {
-                bus.deliver_notice(&caller, args, Some(left)).await
+                let left = due.instant.saturating_duration_since(Instant::now());
+                bus.deliver_notice(&caller, notice, Some(left)).await
             } else {
-                bus.routed_call::<wire::InternalDeliverNotice>(&target, &caller, args, due.instant)
-                    .await
-                    .map(|_| ())
+                let sent = match notice {
+                    NoticeArgs::Waiting(args) => {
+                        bus.routed_call::<wire::InternalDeliverWaitNotice>(
+                            &target,
+                            &caller,
+                            args,
+                            due.instant,
+                        )
+                        .await
+                    }
+                    NoticeArgs::Event(args) => {
+                        bus.routed_call::<wire::InternalDeliverNotice>(
+                            &target,
+                            &caller,
+                            args,
+                            due.instant,
+                        )
+                        .await
+                    }
+                };
+                sent.map(|_| ())
             };
-            log_notice_error(result);
+            if let Err(error) = result {
+                log(
+                    "warn",
+                    &format!("could not deliver a notice: {}", error.message),
+                );
+            }
         });
     }
 
-    pub(crate) async fn deliver_wait_notice(
-        &self,
-        caller: &Caller,
-        notice: WaitNotice,
-        remaining: Option<Duration>,
-    ) -> Result<(), ErrorBody> {
-        let source = &notice.waiting.machine_id;
-        self.check_notice(caller, &notice.recipient, source)?;
-        let address = self.network.agent_address(&notice.waiting)?;
-        let name = display_name(&notice.name);
-        let what = notice.kind.waiting_for().unwrap_or("the person");
-        let seconds = WAIT_REPORT_DELAY.as_secs();
-        let text = format!(
-            "{name} ({address}), which you started, waits for {what}.\nIt has waited {seconds} seconds. {ANSWER_WAIT}"
-        );
-        self.post_notice(&notice.recipient, source, text, remaining)
-            .await
-    }
-
+    /// Puts a notice from `caller`'s machine into its recipient's inbox here and delivers it.
     pub(crate) async fn deliver_notice(
         &self,
         caller: &Caller,
-        args: wire::InternalDeliverNoticeArgs,
+        notice: NoticeArgs,
         remaining: Option<Duration>,
     ) -> Result<(), ErrorBody> {
-        let recipient = api::agent_ref(args.recipient);
-        let source = match &args.notice {
-            wire::Notice::AgentError { agent, .. } | wire::Notice::AgentEnded { agent, .. } => {
-                &agent.machine_id
+        let (recipient, text) = match notice {
+            NoticeArgs::Waiting(args) => {
+                let recipient = api::agent_ref(args.recipient);
+                self.check_notice(caller, &recipient, &args.waiting.machine_id)?;
+                let agent = self.notice_agent(&args.waiting, &args.name)?;
+                let what = args.kind.waiting_for().unwrap_or("the person");
+                let seconds = WAIT_REPORT_DELAY.as_secs();
+                let text = format!(
+                    "{agent}, which you started, waits for {what}.\nIt has waited {seconds} seconds. {ANSWER_WAIT}"
+                );
+                (recipient, text)
             }
-            wire::Notice::SendFailed {
-                target,
-                message,
-                delivery,
-                ..
-            } => {
-                if message.machine_id != target.machine_id
-                    || delivery.status != DeliveryStatus::Failure
-                {
-                    return Err(ErrorBody::refused(
-                        "a failed-send notice needs a failed message on the target's machine",
-                    ));
-                }
-                &target.machine_id
+            NoticeArgs::Event(args) => {
+                let recipient = api::agent_ref(args.recipient);
+                let source = match &args.notice {
+                    wire::Notice::AgentError { agent, .. }
+                    | wire::Notice::AgentEnded { agent, .. } => &agent.machine_id,
+                    wire::Notice::SendFailed {
+                        target,
+                        message,
+                        delivery,
+                        ..
+                    } => {
+                        if message.machine_id != target.machine_id
+                            || delivery.status != DeliveryStatus::Failure
+                        {
+                            return Err(ErrorBody::refused(
+                                "a failed-send notice needs a failed message on the target's machine",
+                            ));
+                        }
+                        &target.machine_id
+                    }
+                };
+                self.check_notice(caller, &recipient, source)?;
+                (recipient, self.notice_text(&args.notice)?)
             }
         };
-        self.check_notice(caller, &recipient, source)?;
-        let text = self.notice_text(&args.notice)?;
         self.post_notice(&recipient, caller.machine_id(), text, remaining)
             .await
     }
@@ -410,14 +395,8 @@ impl Bus {
         }
         let due = Due::within(remaining.map(|time| time.as_millis() as u64));
         let message = self.notice_message(recipient, source, text, &due);
-        if let Posted::New(message, mut settled) = self.messages.post(message, None, false)?
-            && (agent.is_guest()
-                || self
-                    .hand_to_typist(&agent, &message, due.instant, false)
-                    .await)
-        {
-            self.messages
-                .settle_by_deadline(api::number(&message), &mut settled, due.instant)
+        if let Posted::New(message, mut settled) = self.messages.post(message, None, false, None)? {
+            self.deliver_message(&agent, &message, &mut settled, due.instant)
                 .await;
         }
         Ok(())
@@ -520,11 +499,8 @@ impl Bus {
             "before-end-notice-delivery"
         });
         let to = self.records.agent(&message.to)?;
-        if to.is_guest() || self.hand_to_typist(&to, &message, deadline, false).await {
-            self.messages
-                .settle_by_deadline(api::number(&message), &mut settled, deadline)
-                .await;
-        }
+        self.deliver_message(&to, &message, &mut settled, deadline)
+            .await;
         settled.borrow().clone()
     }
 }
@@ -554,15 +530,6 @@ async fn watch_incidents(
             changed = incidents.changed() => if changed.is_err() { return },
             () = lasts => if incidents.changed().await.is_err() { return },
         }
-    }
-}
-
-fn log_notice_error(result: Result<(), ErrorBody>) {
-    if let Err(error) = result {
-        log(
-            "warn",
-            &format!("could not deliver a notice: {}", error.message),
-        );
     }
 }
 

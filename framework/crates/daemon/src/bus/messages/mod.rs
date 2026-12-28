@@ -44,7 +44,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::records::{
-    Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, api, time_limits,
+    Kept, KeptMessage, MessageTable, RequestId, SendRouteBinding, Withdrawal, api, time_limits,
 };
 
 pub(crate) use format::render_start_result;
@@ -330,28 +330,20 @@ impl Messages {
         self.deliveries.changes.subscribe()
     }
 
-    /// Keeps a new pending message and opens its delivery. Where its sender kept one with
-    /// `request_id` within the hour, keeps nothing and returns that one instead.
-    pub(super) fn post(
-        &self,
-        message: Message,
-        request_id: Option<&str>,
-        notify_failure: bool,
-    ) -> Result<Posted, ErrorBody> {
-        self.post_with_route(message, request_id, notify_failure, None)
-    }
-
     /// Posts `message` with no request ID, as a new message: its numbered self and the receiver its
     /// settlement reaches.
     #[cfg(test)]
     pub(crate) fn post_new(&self, message: Message) -> (Message, watch::Receiver<Option<Settled>>) {
-        match self.post(message, None, false).unwrap() {
+        match self.post(message, None, false, None).unwrap() {
             Posted::New(message, settled) => (message, settled),
             Posted::Earlier(_) => unreachable!("a message with no request ID is new"),
         }
     }
 
-    pub(super) fn post_with_route(
+    /// Keeps a new pending message and opens its delivery. Where its sender kept one with
+    /// `request_id` within the hour, keeps nothing and returns that one instead. `binding` is the
+    /// route this machine resolved for that request ID, kept with the message.
+    pub(super) fn post(
         &self,
         message: Message,
         request_id: Option<&str>,
@@ -453,9 +445,11 @@ impl Messages {
             delivered_at: None,
         };
         match blocking_in_place(|| {
-            deliveries
-                .table
-                .settle_with_withdrawals(&[(number, &cancelled)], &[], &[number])
+            deliveries.table.settle_messages(
+                &[(number, &cancelled)],
+                &[],
+                Withdrawal::Unstarted(&[number]),
+            )
         }) {
             Ok(written) if written.settled.contains(&number) => {}
             Ok(_) => return false,
@@ -625,10 +619,10 @@ mod tests {
             from: "command_line".into(),
             ..message(0, to)
         };
-        let Posted::New(first, _) = post.post(fresh("a2"), Some("r1"), false).unwrap() else {
+        let Posted::New(first, _) = post.post(fresh("a2"), Some("r1"), false, None).unwrap() else {
             panic!("a new message")
         };
-        let again = post.post(fresh("a2"), Some("r1"), false).unwrap();
+        let again = post.post(fresh("a2"), Some("r1"), false, None).unwrap();
         assert!(
             matches!(&again, Posted::Earlier(Earlier::Delivering(message, _)) if *message == first),
             "it joins the first"
@@ -638,7 +632,7 @@ mod tests {
                 .unwrap(),
             Some(Earlier::Delivering(..))
         ));
-        post.settle(&[1], Outcome::Typed);
+        post.settle(1, Outcome::Typed);
         let settled = post
             .find_request(machine_id, "command_line", "a2", "r1")
             .unwrap();
@@ -658,7 +652,7 @@ mod tests {
                     .is_none()
             );
         }
-        let different = post.post(fresh("a3"), Some("r1"), false).unwrap();
+        let different = post.post(fresh("a3"), Some("r1"), false, None).unwrap();
         assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
     }
 
@@ -675,7 +669,7 @@ mod tests {
             from: "command_line".into(),
             ..message(0, "a2")
         };
-        let Posted::New(..) = post.post(fresh(), Some("r1"), false).unwrap() else {
+        let Posted::New(..) = post.post(fresh(), Some("r1"), false, None).unwrap() else {
             panic!("a new message")
         };
         let delivery = Delivery {
@@ -689,7 +683,9 @@ mod tests {
             delivered_at: None,
         };
         let table = &post.deliveries.table;
-        table.settle_messages(&[(1, &delivery)], &[]).unwrap();
+        table
+            .settle_messages(&[(1, &delivery)], &[], Withdrawal::Unstarted(&[]))
+            .unwrap();
         drop((post, store));
         let (post, store) = messages_on_disk(&folder);
         let Some(Earlier::Settled(first)) = post
@@ -699,7 +695,7 @@ mod tests {
             panic!("settled")
         };
         assert_eq!(first.delivery, delivery);
-        let again = |post: &Messages| match post.post(fresh(), Some("r1"), false).unwrap() {
+        let again = |post: &Messages| match post.post(fresh(), Some("r1"), false, None).unwrap() {
             Posted::Earlier(Earlier::Settled(message)) => message,
             _ => panic!("not the first send's result"),
         };
@@ -722,7 +718,7 @@ mod tests {
             ..message(1, "a2")
         };
         let Posted::New(sent, settled) = post
-            .post(message.clone(), Some("cancelled"), false)
+            .post(message.clone(), Some("cancelled"), false, None)
             .unwrap()
         else {
             panic!("a new message")
@@ -741,7 +737,9 @@ mod tests {
             "its paste never begins"
         );
         let (reopened, _store) = messages_on_disk(&folder);
-        let repeated = reopened.post(message, Some("cancelled"), false).unwrap();
+        let repeated = reopened
+            .post(message, Some("cancelled"), false, None)
+            .unwrap();
         assert!(
             matches!(repeated, Posted::Earlier(Earlier::Withdrawn(receipt))
         if receipt.message_id == sent.message_id
@@ -753,7 +751,7 @@ mod tests {
         assert_eq!(typist.reserve_paste(&[2]), Some(vec![2]));
         assert!(!post.withdraw(2), "a message whose paste began goes on");
         let _typed = self::post(&post, 3, "a2");
-        post.settle(&[3], Outcome::Typed);
+        post.settle(3, Outcome::Typed);
         assert!(!post.withdraw(3), "a settled message stays");
         assert!(post.message("m2").is_some() && post.message("m3").is_some());
 
@@ -805,9 +803,9 @@ mod tests {
                 if number == 4 { "a3" } else { "a2" },
             ));
         }
-        post.settle(&[2], Outcome::Typed);
+        post.settle(2, Outcome::Typed);
         // A failure that is no timeout's keeps its message: a timeout withdraws it.
-        post.settle(&[3], Outcome::untyped(DeliveryFailure::Unsupported));
+        post.settle(3, Outcome::untyped(DeliveryFailure::Unsupported));
         let delivered = |id| post.message(id).unwrap().delivery;
         assert!(
             delivered("m2").delivered_at.is_some() && delivered("m3").delivered_at.is_none(),
@@ -841,7 +839,7 @@ mod tests {
             Some(DeliveredVia::TypedIntoInput),
             "delivered messages keep how"
         );
-        post.settle(&[5], Outcome::Typed);
+        post.settle(5, Outcome::Typed);
         assert_eq!(
             delivered("m5").delivered_via,
             Some(DeliveredVia::ReadByRecipient),
@@ -1037,7 +1035,7 @@ mod tests {
             "the send learns that the message went with its inbox"
         );
         assert!(waiting.borrow().is_none());
-        post.settle(&[1], Outcome::Typed);
+        post.settle(1, Outcome::Typed);
         assert!(
             post.message("m1").is_none(),
             "a late settlement brings nothing back"
@@ -1079,8 +1077,9 @@ mod tests {
             at: facade_base::time::iso_now(),
             ..message(1, "a2")
         };
-        let Posted::New(sent, mut settled) =
-            post.post(message.clone(), Some("timeout"), false).unwrap()
+        let Posted::New(sent, mut settled) = post
+            .post(message.clone(), Some("timeout"), false, None)
+            .unwrap()
         else {
             panic!("a new message")
         };
@@ -1097,7 +1096,7 @@ mod tests {
             )
         );
         assert!(post.inbox("a2").is_empty());
-        let repeated = post.post(message, Some("timeout"), false).unwrap();
+        let repeated = post.post(message, Some("timeout"), false, None).unwrap();
         assert!(
             matches!(repeated, Posted::Earlier(Earlier::Withdrawn(receipt))
         if receipt.message_id == sent.message_id && receipt.delivery == delivery)
@@ -1283,7 +1282,7 @@ mod tests {
             begun.delivery.deadline.as_deref(),
             Some("2026-11-11T00:00:29.500Z")
         );
-        post.settle(&[typed], Outcome::Typed);
+        post.settle(typed, Outcome::Typed);
         assert_eq!(
             post.message(&format!("m{typed}"))
                 .unwrap()
@@ -1301,7 +1300,7 @@ mod tests {
         assert!(results.try_recv().is_err());
 
         let (failed, owed) = prompt(&post, &store, "a5", "a6");
-        post.settle(&[failed], Outcome::untyped(DeliveryFailure::Timeout));
+        post.settle(failed, Outcome::untyped(DeliveryFailure::Timeout));
         let PostedResult::Local {
             message: result, ..
         } = results.try_recv().unwrap()
@@ -1330,7 +1329,7 @@ mod tests {
         assert!(results.try_recv().is_err(), "with no second result");
 
         let (orphaned, owed) = prompt(&post, &store, "a7", "a8");
-        post.settle(&[orphaned], Outcome::untyped(DeliveryFailure::Timeout));
+        post.settle(orphaned, Outcome::untyped(DeliveryFailure::Timeout));
         assert!(
             results.try_recv().is_err(),
             "no result for a caller that is not listed"
