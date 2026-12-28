@@ -386,34 +386,6 @@ const SHARED: &[(&str, &str)] = &[
         "launch.env.variables[].set",
         "every start and resume sets the value",
     ),
-    (
-        "launch.notes.argument_tail",
-        "launch notes describe only the last settings arguments",
-    ),
-    (
-        "launch.notes.arguments",
-        "launch notes explain the CLI's fixed arguments",
-    ),
-    (
-        "launch.notes.configured_tools",
-        "launch notes say how the tools were configured",
-    ),
-    (
-        "launch.notes.new_session",
-        "launch notes say that the run's session was picked",
-    ),
-    (
-        "launch.notes.precedence",
-        "launch notes say which server wins",
-    ),
-    (
-        "launch.notes.tools",
-        "launch notes say what the tools added",
-    ),
-    (
-        "launch.notes.tools_settings",
-        "launch notes say what the tools' settings added",
-    ),
     ("reading.glyph", "the terminal's title shows the state"),
     (
         "reading.startup.tools",
@@ -434,14 +406,6 @@ const SHARED: &[(&str, &str)] = &[
     (
         "tools.deferred_tool_list",
         "a relay's agent shows its tools before it lists them",
-    ),
-    (
-        "tools.reconnect_command",
-        "a refused relay's answer names the command",
-    ),
-    (
-        "tools.project_guest",
-        "another CLI's session may use this CLI's project server",
     ),
     (
         "typing.line_ms",

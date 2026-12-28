@@ -16,7 +16,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
 use facade_base::system::{SYSTEM, System, home_folder_in};
 use facade_kernel::interface::arguments::{Found, without_spans};
-use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, RUN_TOKEN, Relay, SERVER};
 use serde_json::{Map, Value, json};
 
@@ -44,8 +44,7 @@ impl Launch for Driver {
         {
             plan.args.settings = merged.args;
             plan.args.words = merged.words;
-            let file = (RUN_FILE.into(), merged.text);
-            plan.files.push((FilePart::Settings, file));
+            plan.files.push((RUN_FILE.into(), merged.text));
             plan.captures = run.session_file.is_some();
         }
         if let Some(relay) = tools {
@@ -147,39 +146,22 @@ fn place_plugin(plan: &mut LaunchPlan, naming: &Naming, files: Vec<(String, Stri
     let (name, folder) = (naming.name, naming.folder);
     let root = run.join(PLUGIN_ROOT);
     plan.args.late = vec!["--add-dir".into(), root.to_string_lossy().into_owned()];
-    plan.args.late_noted = true;
-    plan.note(NoteAt::End, format!(
-        "Added --add-dir {} so Antigravity loads the Facade Framework plugin from this run's private folder.",
-        root.display()
-    ));
     if let Some((theirs, filter)) = &naming.skips {
-        plan.note(NoteAt::End, format!(
-            "Wrote {} in this run's private folder to exclude the facade plugin at {}. The existing plugin was left unchanged. Facade Framework removes the filter when the run ends.",
-            filter.0,
+        plan.warn(format!(
+            "Antigravity skipped the facade plugin at {} for this run because Facade Framework's \
+             own plugin provides the tools. The existing plugin was left unchanged.",
             theirs.display()
         ));
-        plan.files.push((FilePart::Noted, filter.clone()));
-    }
-    for (file, text) in files {
-        let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
-        plan.note(NoteAt::End, format!(
-            "Wrote {relative} in this run's private folder for the plugin. Facade Framework removes this file when the run ends."
-        ));
-        plan.files.push((FilePart::Noted, (relative, text)));
-    }
-    if naming.skips.is_some()
-        && let Some((_, (_, text))) =
-            (plan.files.iter_mut()).find(|(_, (file, _))| file == RUN_FILE)
-    {
-        let (renamed, applied) = rename_rules(text, name);
-        *text = renamed;
-        if applied {
-            plan.note(NoteAt::End, format!("Applied this run's Facade Framework MCP permissions to the {name}_facade server in its private settings."));
+        plan.files.push(filter.clone());
+        let settings = plan.files.iter_mut().find(|(file, _)| file == RUN_FILE);
+        if let Some((_, text)) = settings {
+            *text = rename_rules(text, name);
         }
     }
-    plan.note(NoteAt::End, format!(
-        "Added the {name}_facade MCP server for this run's Facade Framework tools. Antigravity reads MCP servers only from plugins and global configuration. It prefixes a plugin's server name with the plugin name."
-    ));
+    for (file, text) in files {
+        let file = format!("{PLUGIN_ROOT}/{folder}/{file}");
+        plan.files.push((file, text));
+    }
 }
 
 const OTHER_NAME: &str = "facaderun";
@@ -217,12 +199,11 @@ fn naming(project: &Path) -> Naming {
     }
 }
 
-/// The run's `settings` with each permission rule for the `facade` plugin's server also given to
-/// the server of the plugin called `name`, and whether that added a rule.
-fn rename_rules(settings: &str, name: &str) -> (String, bool) {
+/// Returns a copy of `settings` that also applies the `facade` plugin's server permissions to the
+/// server of the plugin named `name`.
+fn rename_rules(settings: &str, name: &str) -> String {
     let mut document: Value =
         serde_json::from_str(settings).expect("Facade's Antigravity settings");
-    let mut applied = false;
     let permissions = document
         .get_mut("permissions")
         .and_then(Value::as_object_mut);
@@ -239,11 +220,10 @@ fn rename_rules(settings: &str, name: &str) -> (String, bool) {
         for alias in aliases {
             if !rules.contains(&alias) {
                 rules.push(alias);
-                applied = true;
             }
         }
     }
-    (pretty(document), applied)
+    pretty(document)
 }
 
 /// Antigravity's settings file.
@@ -394,17 +374,16 @@ struct Merged {
 #[cfg(test)]
 mod tests {
     use facade_base::model::message::MAX_MESSAGE_LINES;
-    use facade_kernel::interface::launch::{CommandLine, LaunchOrigin, plan};
+    use facade_kernel::interface::launch::{CommandLine, GivenTools, plan};
 
     use super::super::tests::{agy_command, title_hook, title_hook_before};
     use super::*;
     use crate::test_support::{
         LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
-        adds_to_environment, after, built_in, by_system, choice_args, chosen, describes,
-        facade_server, given_file, given_tools, home_environment, hooks_name_the_registered_cli,
-        in_run, json_of, launch, launch_in, launcher_text, noted_values, passed_settings, refused,
-        report, reporting, reports_its_session, resume, scratch, servers, start, test_server,
-        words, write, yolo_adds,
+        adds_to_environment, after, built_in, by_system, choice_args, chosen, given_file,
+        given_tools, home_environment, hooks_name_the_registered_cli, in_run, json_of, launch,
+        launch_in, launcher_text, passed_settings, refused, report, reporting, reports_its_session,
+        resume, scratch, servers, start, test_server, words, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -471,7 +450,6 @@ mod tests {
                 program: &["agy".into()],
                 words: &words,
                 resume: None,
-                origin: LaunchOrigin::Person,
                 unattended: false,
                 yolo: false,
                 cwd: &cwd,
@@ -517,7 +495,7 @@ mod tests {
                     .windows(2)
                     .any(|pair| pair == ["--add-dir", "existing extra"])
             );
-            assert!(launch.uses_run_credential);
+            assert_eq!(launch.tools, GivenTools::Injected);
             assert_eq!(naming(&cwd).name, name);
             let read = |name: &str| {
                 serde_json::from_str::<Value>(
@@ -527,27 +505,18 @@ mod tests {
             };
             for (file, text) in plugin {
                 let relative = format!("{PLUGIN_ROOT}/{folder}/{file}");
-                assert!(launch.files.contains(&(relative.clone(), text)));
-                assert!(
-                    launch
-                        .notes
-                        .iter()
-                        .any(|note| note.contains(&relative) && note.contains("when the run ends"))
-                );
+                assert!(launch.files.contains(&(relative, text)));
             }
-            let server = format!("{name}_facade");
-            assert!(launch.notes.iter().any(|note| {
-                note.contains(&format!("Added the {server} MCP server"))
-                    && note.contains("only from plugins and global configuration")
-            }));
             let permissions = &read("settings.json")["permissions"];
-            let skips = launch.notes.iter().any(|note| {
-                note.contains("to exclude the facade plugin")
-                    && note.contains(&project_plugin.to_string_lossy().to_string())
-            });
             if theirs {
                 assert_eq!(read(&filter), json!({"exclude": ["facade"]}));
-                assert!(skips);
+                let warning = format!(
+                    "Antigravity skipped the facade plugin at {} for this run because Facade \
+                     Framework's own plugin provides the tools. The existing plugin was left \
+                     unchanged.",
+                    project_plugin.display()
+                );
+                assert_eq!(launch.warnings, [warning]);
                 assert_eq!(
                     permissions["allow"],
                     json!(["mcp(facade_facade/*)", "mcp(facaderun_facade/*)"])
@@ -555,7 +524,7 @@ mod tests {
                 assert_eq!(permissions["deny"], json!(deny));
             } else {
                 assert!(launch.files.iter().all(|(file, _)| *file != filter));
-                assert!(!skips);
+                assert_eq!(launch.warnings, [""; 0]);
                 assert_eq!(permissions["allow"], json!(["mcp(facade_facade/*)"]));
                 assert_eq!(permissions["deny"], json!(deny[..2]));
                 assert!(
@@ -563,12 +532,6 @@ mod tests {
                     "nothing written in the project"
                 );
             }
-            assert!(
-                launch
-                    .notes
-                    .iter()
-                    .all(|note| !note.contains("test-credential"))
-            );
         }
         assert_eq!(
             std::fs::read_to_string(project_plugin.join("plugin.json")).unwrap(),
@@ -661,7 +624,7 @@ mod tests {
     #[test]
     fn antigravity_gets_the_plugin_and_its_tools_allowed_beside_the_person_s_own_rules() {
         let agy = launch("agy", &["--model", "m"], &[("HOME", "/nowhere/home")]);
-        assert_eq!(agy.tools, facade_server());
+        assert_eq!(agy.tools, GivenTools::Injected);
         let files = plugin_of(&launch("agy", &[], &[("HOME", "/nowhere/home")]));
         let plugin: BTreeMap<&str, Value> = files
             .iter()
@@ -815,7 +778,7 @@ mod tests {
             PERSON,
         )
         .unwrap();
-        assert!(managed.uses_run_credential && resumed.uses_run_credential);
+        assert!(managed.tools.given() && resumed.tools.given());
         let plugin = plugin_of(&managed);
         let file = |name: &str| {
             let found = plugin.iter().find(|(file, _)| file == name);
@@ -935,34 +898,6 @@ mod tests {
         );
     }
 
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("agy", true, false),
-            ["Set --mode to accept-edits."]
-        );
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "agy",
-            "--settings",
-            Some("settings.json"),
-            &[
-                "Added --settings.",
-                "title command",
-                "Configured the facade MCP server",
-                "Configured the CLI to allow Facade Framework tools",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-        }
-    }
-
     /// Antigravity names a plugin's server after the plugin, so Facade Framework's is
     /// `facade_facade`, and its run is given the tools beside a `facade` server in the person's
     /// own MCP configuration.
@@ -1052,15 +987,19 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    /// START-19. If Facade Framework cannot read Antigravity's settings, it leaves them unchanged
+    /// and warns that the CLI will not report its session.
     #[test]
-    fn notes_do_not_claim_hooks_for_unreadable_settings() {
+    fn start_19_unreadable_settings_leave_a_warning() {
         let launch = launch("agy", &["--settings", "missing-user-settings.json"], &[]);
-        let notes = launch.notes.join("\n");
         assert!(!launch.captures);
-        assert!(!notes.contains("Added --settings."));
-        assert!(!notes.contains("title command"));
-        assert!(!notes.contains("Configured the CLI to allow Facade Framework tools"));
-        assert!(notes.contains("could not add CLI session reporting"));
+        assert_eq!(
+            launch.warnings,
+            [
+                "Kept the CLI's settings because Facade Framework could not add CLI session \
+              reporting."
+            ]
+        );
     }
 
     /// Without Facade Framework's tools, a run still reports its session, through the settings
@@ -1108,7 +1047,6 @@ mod tests {
             None,
             &home_environment(&home, &[]),
             LaunchPolicy {
-                origin: LaunchOrigin::Agent,
                 unattended: true,
                 yolo: Some(folder),
             },

@@ -23,13 +23,12 @@ use facade_base::task::blocking_in_place;
 use facade_base::test_points::gate_for_test;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use facade_kernel::interface::entries;
-use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::runtime::{LaunchRequest, ProgramRequest, RunRequest, StartSlot};
 use tokio::task::JoinSet;
 
 use crate::control::launch::StartRequest;
 use crate::control::runs::ResumeLogin;
-use crate::control::start::StartOrigin;
+use crate::control::start::{LaunchOrigin, StartOrigin};
 use crate::control::startup_slots::StartupWait;
 use crate::control::{Control, launch};
 use crate::network::{
@@ -1165,7 +1164,6 @@ impl Control {
         let launch = LaunchRequest {
             run: RunRequest {
                 program,
-                origin: LaunchOrigin::Person,
                 unattended: args.unattended,
                 yolo,
                 session: info.session.as_deref(),

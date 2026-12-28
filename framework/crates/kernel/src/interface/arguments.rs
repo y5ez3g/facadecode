@@ -8,8 +8,6 @@
 //! The `launch.choices` rules describe how to pass the model and effort to the CLI and how to
 //! recognize choices already present in its arguments (SET-12).
 
-use std::collections::BTreeMap;
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -123,16 +121,6 @@ pub fn without_spans(
     kept.map(|(_, word)| word.clone()).collect()
 }
 
-/// What the launch notes can disclose about an argument added by Facade Framework (SEC-23).
-pub(crate) enum Added {
-    /// The option name and, if the rules allow it, its value.
-    Option { name: String, value: Option<String> },
-    /// The option name and the configuration key that its value sets.
-    Key { name: String, key: String },
-    /// A subcommand that Facade Framework selected for the run.
-    Subcommand(String),
-}
-
 impl ArgsGrammar {
     /// Lists the problems the rule alone detects in `args`, with the index of each offending
     /// argument. It parses `args` as the CLI does. It rejects `--` and everything after it because
@@ -226,40 +214,6 @@ impl ArgsGrammar {
     pub(crate) fn end_of_options(&self, args: &[String]) -> usize {
         let end = self.read(args).find(|piece| piece.kind == Kind::End);
         end.map_or(args.len(), |piece| piece.index)
-    }
-
-    /// Describes added arguments for the launch notes without exposing arbitrary values (SEC-23).
-    /// Only the first value of an option can appear, and only if `shown_values` lists it for that
-    /// option. `key` returns the configuration key set by an option's value if the launch notes may
-    /// show that key. Only positional arguments listed in `subcommands` appear in the notes.
-    pub(crate) fn describe_added(
-        &self,
-        args: &[String],
-        shown_values: &BTreeMap<String, Vec<String>>,
-        key: impl Fn(&str, &str) -> Option<String>,
-        subcommands: &[&str],
-    ) -> Vec<Added> {
-        self.read(args)
-            .filter_map(|part| match part.kind {
-                Kind::Option { name, values, .. } => {
-                    let value = values.into_iter().next();
-                    if let Some(key) = value.as_deref().and_then(|value| key(&name, value)) {
-                        return Some(Added::Key { name, key });
-                    }
-                    let shown = shown_values.get(&name);
-                    let value =
-                        value.filter(|value| shown.is_some_and(|shown| shown.contains(value)));
-                    let plain = name
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'));
-                    (value.is_some() || plain).then_some(Added::Option { name, value })
-                }
-                Kind::Positional if subcommands.contains(&args[part.index].as_str()) => {
-                    Some(Added::Subcommand(args[part.index].clone()))
-                }
-                Kind::Positional | Kind::End => None,
-            })
-            .collect()
     }
 
     /// Whether the last of `args` is a value of an option that takes every value up to the next

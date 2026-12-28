@@ -73,9 +73,6 @@ pub struct SessionRule {
     )]
     #[schemars(with = "Vec<String>")]
     pub prompt: Option<Vec<String>>,
-    /// How the launch notes describe the argument that sets up the session hook.
-    #[serde(default)]
-    pub(crate) report: ReportRule,
 }
 
 impl SessionRule {
@@ -119,15 +116,6 @@ impl SessionRule {
         }
         Ok(())
     }
-}
-
-/// How the launch notes describe the argument that sets up the session hook.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReportRule {
-    /// Whether the hook's launch argument counts as merged settings in the launch notes.
-    #[serde(default)]
-    pub(crate) hook_settings: bool,
 }
 
 /// Information about the previous session from the agent's record and its last run.

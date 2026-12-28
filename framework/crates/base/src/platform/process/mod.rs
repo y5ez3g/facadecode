@@ -584,22 +584,6 @@ pub fn executable(identity: &ProcessIdentity) -> io::Result<Option<PathBuf>> {
     Ok(while_same(identity, || os::executable(identity.pid))?.flatten())
 }
 
-/// The processes `pid` descends from, its parent first, up to and leaving out the system's first
-/// process. The line stops early at a parent that ended meanwhile or cannot be read.
-pub fn ancestors(pid: u32) -> Vec<u32> {
-    let mut line = Vec::new();
-    let mut at = pid;
-    while let Ok(Some(up)) = parent(at)
-        && up > 1
-        && up != pid
-        && !line.contains(&up)
-    {
-        line.push(up);
-        at = up;
-    }
-    line
-}
-
 // What a process started with.
 
 /// The environment the process `identity` started with, by name, leaving out entries that are not
@@ -1277,39 +1261,6 @@ mod tests {
         child.wait().unwrap();
         assert_eq!(whole_group.unwrap(), GroupSignal::Ended);
         assert_eq!(leader_only.unwrap(), GroupSignal::Ended);
-    }
-
-    /// A process's ancestors run from its parent up: a shell's background child has the shell, then
-    /// this test, then this test's own ancestors. A process that ended has no parent.
-    #[test]
-    fn a_process_s_ancestors_run_from_its_parent_up() {
-        use std::io::BufRead;
-        let mut shell = std::process::Command::new("/bin/sh")
-            .args(["-c", "sleep 60 & echo $!; wait"])
-            .env(
-                "FACADE_HOME",
-                std::env::temp_dir().join(format!("facade-ancestors-{}", std::process::id())),
-            )
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        std::io::BufReader::new(shell.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let sleeper: u32 = line.trim().parse().unwrap();
-        let mine = ancestors(std::process::id());
-        assert_eq!(
-            mine.first().copied(),
-            Some(std::os::unix::process::parent_id())
-        );
-        assert_eq!(
-            ancestors(sleeper),
-            [&[shell.id(), std::process::id()][..], &mine[..]].concat()
-        );
-        nix::sys::signal::kill(Pid::from_raw(sleeper as i32), Signal::SIGKILL).unwrap();
-        shell.wait().unwrap();
-        assert_eq!(parent(sleeper).unwrap(), None, "the shell reaped its child");
     }
 
     /// `/proc/<pid>/stat` names the parent after the state, past a command name that may hold

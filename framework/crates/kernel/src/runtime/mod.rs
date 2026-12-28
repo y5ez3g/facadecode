@@ -510,8 +510,6 @@ impl Started {
         let process = self.facts.process.clone();
         let started = started_at(&process);
         let launch_command = run.prepared.launch_command.take();
-        let tools_config = run.prepared.tools_config.take();
-        let trust_note = run.prepared.launch_notes_file();
         let (agent, follows, status) = match run.of {
             RunOf::New { commands, mailbox } => {
                 let screen = runtime.0.screens.folder(id);
@@ -536,8 +534,6 @@ impl Started {
                     launch_command,
                     deliveries: runtime.0.ledger.clone(),
                     state: StateStart {
-                        trust_note,
-                        tools_config,
                         folder: screen,
                         kept: Kept::new_run(run.prepared.tools),
                         keeper_stopping: false,
@@ -567,10 +563,8 @@ impl Started {
                     captures: run.prepared.captures,
                     launch_command,
                     tools: run.prepared.tools,
-                    tools_config,
                     colors: run.colors,
                     allow_auto_trust: run.allow_auto_trust,
-                    trust_note,
                     reply,
                 };
                 agent.handle.send(install).await;

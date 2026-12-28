@@ -1010,7 +1010,7 @@ fn inspect_text(inspected: &InspectResult, machine_names: &HashMap<String, Strin
         status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
     }
     if !inspected.launch_notes.is_empty() {
-        status.push_str("\n\nAdded by Facade Framework");
+        status.push_str("\n\nLaunch notes");
         for note in &inspected.launch_notes {
             status.push_str("\n  ");
             status.push_str(&single_line(note));
@@ -1475,15 +1475,13 @@ mod tests {
     #[test]
     fn inspect_lists_launch_notes_separately_from_the_agent_state() {
         let mut view = inspection(&agent(json!({"state":"idle"})), Some("devin"), None);
-        view.launch_notes = vec![
-            "Set one launch option.".into(),
-            "Skipped an imported configuration.".into(),
-        ];
+        view.launch_notes = vec!["The first warning.".into(), "The second warning.".into()];
         let text = inspect_text(&view, &HashMap::new());
         assert_eq!(field(&text, "State").as_deref(), Some("Idle"));
-        assert!(text.ends_with(
-        "\n\nAdded by Facade Framework\n  Set one launch option.\n  Skipped an imported configuration."
-    ));
+        assert!(text.ends_with("\n\nLaunch notes\n  The first warning.\n  The second warning."));
+
+        view.launch_notes.clear();
+        assert!(!inspect_text(&view, &HashMap::new()).contains("Launch notes"));
     }
 
     #[test]

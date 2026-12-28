@@ -415,7 +415,7 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     let oc = ada.call("start_agent", start("oc", json!({ "effort": "high" })));
     assert!(
         oc["message"].as_str().unwrap().starts_with(
-            "Facade Framework cannot set oc's effort for this run. Omit `effort` to use the \
+            "Facade Framework cannot set the reasoning effort for oc. Omit this setting to use the \
                  CLI's default."
         ),
         "{oc}"
@@ -760,10 +760,10 @@ fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
     );
     let message = stderr(&refused);
     assert!(
-        !refused.status.success() && message.contains("omit --effort"),
+        !refused.status.success()
+            && message.contains("save an effort level such as 'low' in Muse Code"),
         "{message}"
     );
-    assert!(message.contains("muse --effort low"), "{message}");
     assert!(!std::path::Path::new(&observed).exists() && home.agents().is_empty());
     assert_eq!(
         std::fs::read_to_string(&prefs).unwrap(),
@@ -1043,7 +1043,7 @@ fn start_agent_refuses_a_blank_model_or_effort() {
         (&json!("invalid_argument"), &json!(said)),
         "{refused}"
     );
-    for field in ["model", "effort"] {
+    for (field, setting) in [("model", "model"), ("effort", "reasoning effort")] {
         let mut request = json!({ "name": "unsupported", "cli": "custom", "folder": cwd });
         request[field] = json!("explicit");
         let outcome = ada.call("start_agent", request);
@@ -1051,7 +1051,7 @@ fn start_agent_refuses_a_blank_model_or_effort() {
         assert_eq!(
             outcome["message"],
             format!(
-                "Facade Framework cannot set custom's {field} for this run. Omit `{field}` to use \
+                "Facade Framework cannot set the {setting} for custom. Omit this setting to use \
                  the CLI's default."
             ),
             "{outcome}"
@@ -1728,14 +1728,8 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         inspect(&home, "reader")
     );
     let plain = home.run_facade_ok(&["status", "reader"]);
-    let (details, added) = plain
-        .split_once("\n\nAdded by Facade Framework\n")
-        .unwrap_or_else(|| panic!("missing Added by Facade Framework section: {plain}"));
-    assert!(
-        added.lines().any(|line| line == "  Added --mcp-config."),
-        "{plain}"
-    );
-    let mut lines = details.lines();
+    assert!(!plain.contains("Launch notes"), "{plain}");
+    let mut lines = plain.lines();
     let address = &agent.address;
     assert_eq!(
         lines.next(),
@@ -1773,7 +1767,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         "{plain}"
     );
     assert!(
-        status_field(details, "Working directory")
+        status_field(&plain, "Working directory")
             .map(std::path::Path::new)
             .is_some_and(|folder| folder.is_absolute() && folder.ends_with("project")),
         "{plain}"
@@ -1791,7 +1785,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         ("Attached in", Some("-")),
         ("YOLO", Some("On")),
     ] {
-        assert_eq!(status_field(details, label), expected, "{plain}");
+        assert_eq!(status_field(&plain, label), expected, "{plain}");
     }
     let inspection = inspect(&home, "reader");
     let record = &inspection["agent"];

@@ -14,7 +14,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::{powershell_word, shell_word};
 use facade_base::system::{env_var, remove_env_var, set_env_var};
 use facade_kernel::interface::Env;
-use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use facade_kernel::interface::session::SESSION_FILE;
 use serde::Deserialize;
@@ -75,10 +75,9 @@ fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
         format!("{INSTRUCTIONS_DIR}/.github/instructions/facade.instructions.md"),
         relay.instructions.to_owned(),
     );
-    plan.files.push((FilePart::Tools, config));
-    plan.files.push((FilePart::Tools, instructions));
-    if let Some(notice) = notice(run) {
-        plan.note(NoteAt::Warning, notice);
+    plan.files.extend([config, instructions]);
+    if let Some(warning) = warning(run) {
+        plan.warn(warning);
     }
 }
 
@@ -160,14 +159,13 @@ fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
         ("hooks/hooks.json", hooks),
     ] {
         let file = (format!("{PLUGIN}/{name}"), format!("{value:#}\n"));
-        plan.files.push((FilePart::Report, file));
+        plan.files.push(file);
     }
     plan.captures = true;
 }
 
-/// The launch note where the person's options or Copilot's settings turn off a server named
-/// `facade`.
-fn notice(run: &Run) -> Option<&'static str> {
+/// Returns a warning if the person's options or Copilot's settings disable the `facade` server.
+fn warning(run: &Run) -> Option<&'static str> {
     let (grammar, words) = (run.profile().arguments(), run.words);
     let names_facade = |option| {
         grammar
@@ -197,12 +195,12 @@ fn notice(run: &Run) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use facade_kernel::interface::launch::GivenTools;
     use serde_json::Value;
 
     use crate::test_support::{
-        SESSION, adds_to_environment, built_in, describes, facade_server, file_of, given_tools,
-        in_run, json_of, launch, launch_in, refused, reports_its_session, scratch,
-        second_values_refused, write,
+        SESSION, adds_to_environment, built_in, file_of, given_tools, in_run, json_of, launch,
+        launch_in, refused, reports_its_session, scratch, second_values_refused, write,
     };
 
     /// START-18. The tools are part of its start.
@@ -243,7 +241,7 @@ mod tests {
         }"#,
         );
         let launch = launch_in(&cwd, "copilot", &[], &[("HOME", home.to_str().unwrap())]);
-        assert_eq!(launch.tools, facade_server(), "{:?}", launch.tools);
+        assert_eq!(launch.tools, GivenTools::Injected, "{:?}", launch.tools);
     }
 
     /// Copilot 1.0.116 defers MCP tools behind tool search once a run has more than 30 tools, and a later
@@ -261,7 +259,7 @@ mod tests {
             .unwrap();
         let config = serde_json::from_str::<Value>(text).unwrap();
         assert_eq!(config["mcpServers"]["facade"]["deferTools"], "never");
-        assert_eq!(launch.tools, facade_server());
+        assert_eq!(launch.tools, GivenTools::Injected);
     }
 
     /// START-5, START-34: Copilot reads the managed text from a run-private custom instruction file.
@@ -322,24 +320,16 @@ mod tests {
         assert!(adds_to_environment("copilot", &person));
     }
 
-    /// The launch notes say what gives the run the tools and reports its session.
+    /// The last argument supplies the run's MCP configuration. Copilot can use Facade Framework's
+    /// tools without approval. The command omits `--allow-all-mcp-server-instructions`.
     #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "copilot",
-            "--additional-mcp-config",
-            Some("copilot-mcp.json"),
-            &[
-                "Added --additional-mcp-config.",
-                "SessionStart",
-                "Configured the facade MCP server",
-                "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade Framework instructions for managed agents from this run's private folder.",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-            let option = "--allow-all-mcp-server-instructions";
-            assert!(!launch.command.iter().any(|arg| arg == option));
-        }
+    fn copilot_takes_the_run_s_server_from_its_last_argument() {
+        let launch = launch("copilot", &["--model", "m"], &[]);
+        let config = format!("--additional-mcp-config=@{}", in_run("copilot-mcp.json"));
+        assert_eq!(launch.command.last(), Some(&config));
+        let has = |option: &str| launch.command.iter().any(|arg| arg == option);
+        assert!(has("--allow-tool=facade"), "{:?}", launch.command);
+        assert!(!has("--allow-all-mcp-server-instructions"));
     }
 
     #[test]

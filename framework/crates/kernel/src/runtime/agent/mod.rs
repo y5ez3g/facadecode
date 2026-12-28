@@ -254,11 +254,9 @@ pub(crate) enum AgentCommand {
         captures: bool,
         launch_command: Option<String>,
         tools: ToolsGiven,
-        tools_config: Option<PathBuf>,
         /// None leaves the screen's colors in use. Some replaces all of them, an omitted entry included.
         colors: Option<TerminalColors>,
         allow_auto_trust: bool,
-        trust_note: Option<PathBuf>,
         reply: oneshot::Sender<Status>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
@@ -325,10 +323,6 @@ pub(crate) struct ActorStart {
 
 /// What an agent's state starts from.
 pub(crate) struct StateStart {
-    /// The run's launch notes, for a note once the CLI took an answer to its startup trust question.
-    pub trust_note: Option<PathBuf>,
-    /// A configuration file that names a Facade server, for connection diagnostics.
-    pub tools_config: Option<PathBuf>,
     /// The folder containing the agent's screen files and saved state.
     pub folder: PathBuf,
     /// What an earlier daemon kept there.

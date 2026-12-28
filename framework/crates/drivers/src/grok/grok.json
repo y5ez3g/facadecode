@@ -86,29 +86,9 @@
 		"env": {
 			"variables": [
 				{ "name": "GROK_SESSION_ID", "per_run": true },
-				{
-					"name": "GROK_PROMPT_SUGGESTIONS",
-					"set": "0",
-					"note": "to disable Grok Build's suggested prompts in the input box"
-				},
-				{
-					"name": "GROK_CLAUDE_MCPS_ENABLED",
-					"conditional": "0",
-					"note": "to prevent Grok Build from importing a second facade server from ~/.claude.json. All MCP server imports from ~/.claude.json are disabled for this run"
-				},
-				{
-					"name": "GROK_CURSOR_MCPS_ENABLED",
-					"conditional": "0",
-					"note": "to prevent Grok Build from importing a second facade server from Cursor's mcp.json. All MCP server imports from Cursor's mcp.json are disabled for this run"
-				}
-			]
-		},
-		"notes": {
-			"capture": [],
-			"new_session": "Started a new Grok Build session with an ID assigned by Facade Framework to track the CLI session.",
-			"permission": "attended",
-			"trust": [
-				"Configured Grok Build to trust the starting folder because YOLO is on. Grok Build saves this trust in trusted_folders.toml in its home folder, and future sessions in the starting folder inherit it."
+				{ "name": "GROK_PROMPT_SUGGESTIONS", "set": "0" },
+				{ "name": "GROK_CLAUDE_MCPS_ENABLED", "conditional": "0" },
+				{ "name": "GROK_CURSOR_MCPS_ENABLED", "conditional": "0" }
 			]
 		}
 	},

@@ -107,10 +107,8 @@ impl EnvironmentRule {
             if !names.insert(name) {
                 return problem("is listed twice");
             }
-            // The CLI's own code sets a variable that has only a note.
-            let unused = variable.values().next().is_none() && variable.note.is_none();
-            if !variable.per_run && unused {
-                return problem("needs a value, a note or per_run set to true");
+            if !variable.per_run && variable.values().next().is_none() {
+                return problem("needs a value or per_run set to true");
             }
         }
         Ok(())
@@ -150,14 +148,6 @@ pub struct Variable {
     )]
     #[schemars(with = "String")]
     pub conditional: Option<String>,
-    /// What the launch notes say of the value.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) note: Option<String>,
 }
 
 impl Variable {
@@ -191,8 +181,8 @@ pub fn clean_inherited(inherited: &mut Env, catalog: &Catalog) {
     remove_env_var(inherited, ENTRY_ENV);
 }
 
-/// The environment of run `id` in `cwd`, from what its start `inherited`, with a note of each
-/// change. `replace_logon` gives the run the daemon's own logon variables (NET-57).
+/// Builds the environment for run `id` in `cwd` from `inherited`. The `replace_logon` callback
+/// supplies the daemon's own logon variables (NET-57).
 pub fn build(
     mut inherited: Env,
     cwd: &str,
@@ -200,46 +190,24 @@ pub fn build(
     id: &str,
     catalog: &Catalog,
     replace_logon: impl FnOnce(&mut Env),
-) -> (Env, Vec<String>) {
-    let inherited_count = inherited.len();
+) -> Env {
     clean_inherited(&mut inherited, catalog);
     replace_logon(&mut inherited);
-    let mut notes = Vec::new();
-    if inherited.len() < inherited_count {
-        notes.push("Removed inherited terminal and agent variables for this run.".into());
-    }
-    for (name, value, description) in [
-        (
-            "TERM",
-            "xterm-256color",
-            "to xterm-256color for the virtual terminal",
-        ),
-        (
-            "COLORTERM",
-            "truecolor",
-            "to truecolor for the virtual terminal",
-        ),
-        ("PWD", cwd, "to the run's working directory"),
-        (
-            "FACADE_HOME",
-            &home.to_string_lossy(),
-            "to connect to this Facade Framework installation",
-        ),
-        (
-            "FACADE_AGENT",
-            id,
-            "to identify the agent to Facade Framework",
-        ),
+    for (name, value) in [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("PWD", cwd),
+        ("FACADE_HOME", &home.to_string_lossy()),
+        ("FACADE_AGENT", id),
     ] {
         set_env_var(&mut inherited, name, value.to_owned());
-        notes.push(format!("Set {name} {description}."));
     }
-    (inherited, notes)
+    inherited
 }
 
 /// Applies `added` to `env`. For each setting that changes, [`LAUNCH_ENV`] records the new value
 /// and the previous value, if any.
-pub fn apply(env: &mut Env, added: RunVariables) -> Option<String> {
+pub fn apply(env: &mut Env, added: RunVariables) {
     for (name, value) in added.own {
         set_env_var(env, &name, value);
     }
@@ -257,20 +225,17 @@ pub fn apply(env: &mut Env, added: RunVariables) -> Option<String> {
         }
     }
     if changed.is_empty() {
-        return None;
+        return;
     }
     let changes = serde_json::to_string(&changed).expect("launch environment values are JSON");
     set_env_var(env, LAUNCH_ENV, changes);
-    Some(format!(
-        "Set {LAUNCH_ENV} so a child launch can restore its inherited settings."
-    ))
 }
 
 /// Records in `env`, a run's environment, the variables its CLI entry's `env` sets or removes:
 /// `names`, as `given`, the environment the entry gave the CLI, has them (SET-10, START-57).
-pub fn entry_changes(env: &mut Env, given: &Env, names: &[String]) -> Option<String> {
+pub fn entry_changes(env: &mut Env, given: &Env, names: &[String]) {
     if names.is_empty() {
-        return None;
+        return;
     }
     let changes: BTreeMap<&str, Option<String>> = names
         .iter()
@@ -278,9 +243,6 @@ pub fn entry_changes(env: &mut Env, given: &Env, names: &[String]) -> Option<Str
         .collect();
     let changes = serde_json::to_string(&changes).expect("names and fingerprints are JSON");
     set_env_var(env, ENTRY_ENV, changes);
-    Some(format!(
-        "Set {ENTRY_ENV} so a child launch leaves out this CLI entry's env."
-    ))
 }
 
 /// Restores the previous settings recorded in [`LAUNCH_ENV`], skipping the driver's own records. If
@@ -391,7 +353,7 @@ mod tests {
     use super::*;
     use crate::test_support::catalog;
 
-    fn built(inherited: Env, id: &str) -> (Env, Vec<String>) {
+    fn built(inherited: Env, id: &str) -> Env {
         let home = Path::new("/me/.facade");
         build(inherited, "/work", home, id, &Catalog::new(&[]), |_| {})
     }
@@ -408,7 +370,7 @@ mod tests {
             "vscode_pid",
         ];
         let inherited = others.map(|name| (name.to_owned(), "earlier".to_owned()));
-        let (run, _) = built(BTreeMap::from(inherited), "a4");
+        let run = built(BTreeMap::from(inherited), "a4");
         for name in others {
             assert_eq!(run.contains_key(name), !same_variable("a", "A"), "{name}");
         }
@@ -416,12 +378,7 @@ mod tests {
         assert_eq!(run["FACADE_AGENT"], "a4");
         let homes = run.keys().filter(|name| same_variable(name, "FACADE_HOME"));
         assert_eq!(homes.count(), 1);
-        assert!(
-            built(run, "a5")
-                .0
-                .keys()
-                .all(|name| name != "FACADE_RUN_TOKEN")
-        );
+        assert!(!built(run, "a5").contains_key("FACADE_RUN_TOKEN"));
     }
 
     /// Checks that `FACADE_LAUNCH_ENV` stores driver records alongside launch settings in the
@@ -442,7 +399,7 @@ mod tests {
                 json!({ "run": "/runs/a1/1f", "fingerprint": "ab" }),
             )]),
         };
-        assert!(apply(&mut run, added).is_some());
+        apply(&mut run, added);
         assert_eq!(
             run[LAUNCH_ENV],
             r#"{"CONFIG":{"run":"/runs/a1/1f","fingerprint":"ab"},"IMPORTS":{"generated":"0","previous":null}}"#
@@ -454,7 +411,7 @@ mod tests {
             own: env("CONFIG", "ours"),
             ..RunVariables::default()
         };
-        assert_eq!(apply(&mut run, own), None);
+        apply(&mut run, own);
         assert_eq!(run, env("CONFIG", "ours"));
     }
 
@@ -492,10 +449,8 @@ mod tests {
             "KEPT",
         ];
         let names = names.map(String::from);
-        let (mut run, mut notes) = built(given.clone(), "a3");
-        notes.extend(entry_changes(&mut run, &given, &names));
-        let note = "Set FACADE_ENTRY_ENV so a child launch leaves out this CLI entry's env.";
-        assert!(notes.iter().any(|written| written == note), "{notes:?}");
+        let mut run = built(given.clone(), "a3");
+        entry_changes(&mut run, &given, &names);
         assert!(!run[ENTRY_ENV].contains("sk-entry") && !run[ENTRY_ENV].contains("/test/tool"));
 
         let mut child = run.clone();
@@ -551,7 +506,7 @@ mod tests {
         assert_eq!(shell["PATH"], "daemon");
         assert!(!shell.contains_key("PROVIDER_KEY"));
 
-        let (next, _) = built(run, "a4");
+        let next = built(run, "a4");
         assert!(
             !next.contains_key(ENTRY_ENV),
             "a new run never inherits the record"

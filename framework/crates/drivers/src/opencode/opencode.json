@@ -33,24 +33,8 @@
 		"env": {
 			"variables": [
 				{ "name": "OPENCODE_SESSION_ID", "per_run": true },
-				{
-					"name": "OPENCODE_CONFIG_CONTENT",
-					"note": "to supply the run's MCP server and tool permissions"
-				},
-				{
-					"name": "OPENCODE_CLI_CONFIG_CONTENT",
-					"note": "to load the run's session reporting plugin"
-				},
-				{
-					"name": "OPENCODE_DISABLE_AUTOUPDATE",
-					"unattended": "1",
-					"note": "to disable startup updates or version checks for this run"
-				}
+				{ "name": "OPENCODE_DISABLE_AUTOUPDATE", "unattended": "1" }
 			]
-		},
-		"notes": {
-			"capture": ["Added a session plugin to track the CLI session."],
-			"permission": "tools"
 		}
 	},
 	"tools": {},

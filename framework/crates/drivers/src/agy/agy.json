@@ -60,19 +60,7 @@
 		"env": {
 			"variables": [
 				{ "name": "ANTIGRAVITY_CONVERSATION_ID", "per_run": true },
-				{
-					"name": "AGY_CLI_DISABLE_AUTO_UPDATE",
-					"unattended": "true",
-					"note": "to disable startup updates or version checks for this run"
-				}
-			]
-		},
-		"notes": {
-			"values": { "--mode": ["accept-edits"] },
-			"capture": ["Added a title command to track the CLI session."],
-			"permission": "settings",
-			"trust_settings": [
-				"Configured the CLI to trust the starting folder for this run because YOLO is on."
+				{ "name": "AGY_CLI_DISABLE_AUTO_UPDATE", "unattended": "true" }
 			]
 		}
 	},

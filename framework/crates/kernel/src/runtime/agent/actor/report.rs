@@ -1,6 +1,6 @@
 //! Records the agent's state, selects its status glyph and publishes changes.
 
-use facade_base::model::agent::{ManagedAgentState, StateReason, ToolsReason, WaitKind};
+use facade_base::model::agent::{ManagedAgentState, StateReason, WaitKind};
 use facade_base::model::terminal::InputState;
 use facade_base::process::{self, ProcessState};
 use facade_screen::ParsedOutput;
@@ -128,18 +128,6 @@ impl Actor {
                     .unwrap_or_else(|| StateReason::NotReady.words());
                 detail.text = Some(format!("{reason}. {hint}"));
             }
-        }
-        if reading.tools_reason == Some(ToolsReason::NotConnected)
-            && let Some(file) = self.tools_config.take()
-        {
-            log(
-                "warn",
-                &format!(
-                    "#{}: {} names a facade server. Its connection to this managed run was not verified before the startup deadline",
-                    self.id,
-                    file.display(),
-                ),
-            );
         }
         self.start_rows &= !matches!(
             reading.state,

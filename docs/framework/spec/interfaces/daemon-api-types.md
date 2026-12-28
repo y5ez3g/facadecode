@@ -248,7 +248,7 @@ guide says.
 | | `stopped_by` | `AgentStopper` | no | Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless `agent.state_detail.stopped_by` names it (LIFE-15). |
 | | `attachments` | `AttachmentInfo[]` | no |  |
 | | `launch_command` | `string` | no |  |
-| | `launch_notes` | `string[]` | no | Facade's launch changes and configuration notices for this run, one item per line. |
+| | `launch_notes` | `string[]` | no | Launch warnings for this run, one per line. They say what Facade Framework could not provide and which of the person's settings do not apply to this run or conflict with it. |
 | | `session_name` | `string` | no |  |
 | <a id="internalagentrecordsargs"></a>`InternalAgentRecordsArgs` | | object | |  |
 | | `active` | `boolean` | yes |  |

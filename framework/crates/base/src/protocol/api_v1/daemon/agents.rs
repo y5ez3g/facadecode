@@ -890,7 +890,8 @@ pub struct InspectResult {
     pub attachments: Vec<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_command: Option<String>,
-    /// Facade's launch changes and configuration notices for this run, one item per line.
+    /// Launch warnings for this run, one per line. They say what Facade Framework could not provide
+    /// and which of the person's settings do not apply to this run or conflict with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launch_notes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

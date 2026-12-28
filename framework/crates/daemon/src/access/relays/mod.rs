@@ -27,11 +27,11 @@ use crate::access::mcp::{
     Relay, RelayEvent, RelayHelloParams, VerifiedRun,
 };
 use crate::access::server::{Outbox, RelayHandshake, RelayLines, RelayResponse, WhenFull};
-use crate::bus::{InboxRead, InboxSelection, missing_reply_inbox, render_start_result};
+use crate::bus::{InboxRead, InboxSelection, render_start_result};
 use crate::control::{GuestJoin, RelayProcess};
 use crate::network::agent_caller;
 use crate::records::api::Cancel;
-use crate::records::{AgentHandle, RelayLink, api, catalog, log};
+use crate::records::{AgentHandle, RelayLink, api, log};
 use facade_kernel::runtime::{RunId, RunIdentity};
 
 struct RelayEvidence {
@@ -86,8 +86,8 @@ struct CurrentActor {
 enum RelayRole<T> {
     Managed(T),
     AwaitingSession,
-    /// The relay has no recoverable binding. Its live process ancestry may still identify the CLI.
-    MissingNativeBinding(Option<&'static Cli>),
+    /// The relay has no recoverable binding.
+    MissingNativeBinding,
     Guest,
     /// The relay presented a run credential that matches no run: never a Guest (SEC-19).
     UnknownCredential,
@@ -100,7 +100,6 @@ struct ManagedRun {
 
 /// A managed run that may own the relay because its CLI process is an ancestor of the relay.
 struct RelayAncestor {
-    cli: &'static Cli,
     run: RunId,
     info: ManagedAgent,
     process: ProcessIdentity,
@@ -248,8 +247,8 @@ impl Access {
                                     (current, Some(acquire))
                                 }
                                 RelayRole::AwaitingSession => return Err(native_session_mismatch()),
-                                RelayRole::MissingNativeBinding(cli) => {
-                                    return Err(native_reconnect_required(cli));
+                                RelayRole::MissingNativeBinding => {
+                                    return Err(native_reconnect_required());
                                 }
                                 RelayRole::UnknownCredential => {
                                     return Err(unknown_credential(&evidence));
@@ -300,16 +299,6 @@ impl Access {
                         let CurrentActor { handle, info } = actor
                             .current(&access, &evidence.process)
                             .map_err(api::project_error)?;
-                        let project_guest_reply = match &call {
-                            wire::DaemonCall::AgentSend(args) if info.guest => args
-                                .reply_to
-                                .as_ref()
-                                .zip(catalog().project_host(&info.cli))
-                                .map(|(reply, managed_cli)| {
-                                    (api::project_error(missing_reply_inbox(reply)), managed_cli)
-                                }),
-                            _ => None,
-                        };
                         let caller = agent_caller(&info);
                         drop(info);
                         let calling = access.call_with_result(
@@ -321,20 +310,7 @@ impl Access {
                             stop_accepted,
                         );
                         let Some((run, _)) = actor.run else {
-                            let result = calling.await;
-                            if let (Some((missing, managed_cli)), Err(error)) =
-                                (&project_guest_reply, &result)
-                                && error == missing
-                            {
-                                blocking_in_place(|| {
-                                    access.control.log_guest_warning(
-                                        &evidence.guest_join(None),
-                                        &reference.agent_id,
-                                        managed_cli,
-                                    )
-                                });
-                            }
-                            return result;
+                            return calling.await;
                         };
                         let Some(tools) = handle.hold_tools_connection(run) else {
                             return calling.await;
@@ -627,9 +603,7 @@ impl Access {
         let run = match proof {
             RelayRole::Managed(run) => run,
             RelayRole::AwaitingSession => return Ok(RelayRole::AwaitingSession),
-            RelayRole::MissingNativeBinding(cli) => {
-                return Ok(RelayRole::MissingNativeBinding(cli));
-            }
+            RelayRole::MissingNativeBinding => return Ok(RelayRole::MissingNativeBinding),
             RelayRole::Guest => return Ok(RelayRole::Guest),
             RelayRole::UnknownCredential => return Ok(RelayRole::UnknownCredential),
         };
@@ -714,10 +688,7 @@ impl Access {
                     (RelayRole::Managed(run), true)
                 }
                 RelayRole::AwaitingSession => (RelayRole::AwaitingSession, false),
-                _ => {
-                    let cli = self.relay_cli(&mut ancestry);
-                    (RelayRole::MissingNativeBinding(cli), false)
-                }
+                _ => (RelayRole::MissingNativeBinding, false),
             });
         }
         self.native_relay_run(meta, self.records.agents(), &mut ancestry)
@@ -733,7 +704,6 @@ impl Access {
         let mut role = RelayRole::Guest;
         for handle in candidates {
             let Some(RelayAncestor {
-                cli: _,
                 run,
                 info,
                 process,
@@ -803,21 +773,11 @@ impl Access {
             return Ok(None);
         }
         Ok(Some(RelayAncestor {
-            cli,
             run,
             info,
             process: kept.process,
             owner,
         }))
-    }
-
-    /// The CLI that started a relay without a binding, where its live ancestors show it.
-    fn relay_cli(&self, ancestry: &mut Ancestry) -> Option<&'static Cli> {
-        self.records
-            .agents()
-            .into_iter()
-            .find_map(|handle| self.relay_ancestor(&handle, None, ancestry).ok().flatten())
-            .map(|ancestor| ancestor.cli)
     }
 }
 
@@ -861,17 +821,13 @@ fn native_session_mismatch() -> ErrorBody {
     ErrorBody::refused("This request does not match the relay's managed session")
 }
 
-fn native_reconnect_required(cli: Option<&Cli>) -> ErrorBody {
+fn native_reconnect_required() -> ErrorBody {
     // Recovery guidance for a lost native binding (MCP-6, SEC-25).
-    let command = cli
-        .and_then(|cli| Some((cli.display_name(), cli.reconnect_command()?)))
-        .map(|(name, command)| format!(" ({name}: {command})"))
-        .unwrap_or_default();
-    ErrorBody::refused(format!(
+    ErrorBody::refused(
         "request refused because Facade Framework no longer recognizes this MCP connection. Reload \
-         the Facade Framework MCP server in your CLI{command}. Or run 'facade stop AGENT' and then \
-         'facade resume -d AGENT'"
-    ))
+         the Facade Framework MCP server in your CLI. Or run 'facade stop AGENT' and then \
+         'facade resume -d AGENT'",
+    )
 }
 
 /// The refusal of a tool call from a relay whose run credential matches no run (SEC-19), logged
@@ -906,31 +862,4 @@ fn relay_process(peer_pid: Option<u32>) -> Result<RelayProcess, ErrorBody> {
         .flatten()
         .ok_or_else(unread)?;
     Ok(RelayProcess { pid, birth })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// MCP-6: only a relay known to be of a CLI with a reload command is told that command.
-    #[test]
-    fn a_lost_binding_names_the_reload_command_of_a_known_cli_only() {
-        let message = |cli: Option<&str>| {
-            native_reconnect_required(crate::records::cli_if_valid(cli)).message
-        };
-        assert_eq!(
-            message(Some("qoder")),
-            "request refused because Facade Framework no longer recognizes this MCP connection. \
-             Reload the Facade Framework MCP server in your CLI (Qoder: /mcp reload). Or run \
-             'facade stop AGENT' and then 'facade resume -d AGENT'"
-        );
-        for unnamed in [None, Some("claude")] {
-            assert_eq!(
-                message(unnamed),
-                "request refused because Facade Framework no longer recognizes this MCP \
-                 connection. Reload the Facade Framework MCP server in your CLI. Or run \
-                 'facade stop AGENT' and then 'facade resume -d AGENT'"
-            );
-        }
-    }
 }

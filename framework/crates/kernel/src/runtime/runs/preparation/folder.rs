@@ -12,12 +12,10 @@ use facade_kernel::interface::session::SESSION_FILE;
 use crate::runtime::catalog::catalog;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
-/// Where versions before 0.1.2 noted an answered trust question: an empty file of its own.
-const AUTOMATIC_TRUST: &str = "automatic-trust";
 /// Where versions before 0.1.2 noted why the run's project entry could not be added.
 const ENTRY_REFUSED: &str = "entry-refused";
 /// What stays of an ended run: the session, which a resume continues, and the launch notes.
-const KEPT: [&str; 4] = [SESSION_FILE, LAUNCH_NOTES, AUTOMATIC_TRUST, ENTRY_REFUSED];
+const KEPT: [&str; 3] = [SESSION_FILE, LAUNCH_NOTES, ENTRY_REFUSED];
 
 /// The private file plan carried by a prepared run. Only preparation interprets it.
 #[derive(Clone, Default)]
@@ -35,12 +33,6 @@ impl RunFiles {
             folder: Some(runs.join(id).join(name)),
             ..Self::default()
         }
-    }
-
-    /// The file of the run's launch notes, where it has a folder.
-    pub(crate) fn launch_notes(&self) -> Option<PathBuf> {
-        let folder = self.folder.as_ref()?;
-        Some(folder.join(LAUNCH_NOTES))
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -142,16 +134,9 @@ pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
     facade_kernel::interface::session::run_folder(runs, id)
 }
 
-const TRUSTED: &str = "Answered the workspace trust prompt because YOLO was on.";
-
 /// What the launch notes say of a run without Facade Framework's tools.
 pub(super) fn without_tools(why: &str) -> String {
     format!("Could not configure Facade Framework tools for this run: {why}.")
-}
-
-/// Adds to the launch notes in `file` that the CLI took Facade's answer to its trust question.
-pub(crate) fn note_automatic_trust(file: &Path) -> io::Result<()> {
-    add_note(file, TRUSTED.into())
 }
 
 /// Adds `note` to the launch notes in `file`. The file is replaced whole, so that a reader never
@@ -169,9 +154,6 @@ pub(super) fn launch_notes(run: &Path) -> Vec<String> {
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
-    if run.join(AUTOMATIC_TRUST).is_file() {
-        notes.push(TRUSTED.into());
-    }
     if let Ok(why) = std::fs::read_to_string(run.join(ENTRY_REFUSED)) {
         notes.push(without_tools(&why));
     }
@@ -233,30 +215,29 @@ mod tests {
         names
     }
 
-    /// START-19: what happens to a run as it starts joins its launch notes, in their one file.
+    /// START-19. A warning raised during startup goes into the same file as the run's other launch
+    /// notes.
     #[test]
-    fn what_happens_as_a_run_starts_joins_its_launch_notes() {
+    fn a_warning_as_a_run_starts_joins_its_launch_notes() {
         let run = TestFolder::new("run-notes");
         let file = run.join(LAUNCH_NOTES);
-        std::fs::write(&file, r#"["Uses the facade server."]"#).unwrap();
+        std::fs::write(&file, r#"["YOLO is off."]"#).unwrap();
         let why = "the file is not a JSON object that Facade Framework can read";
         add_note(&file, without_tools(why)).unwrap();
-        note_automatic_trust(&file).unwrap();
         assert_eq!(
             launch_notes(&run),
             [
-                "Uses the facade server.",
+                "YOLO is off.",
                 "Could not configure Facade Framework tools for this run: the file is not a JSON object that Facade Framework can read.",
-                "Answered the workspace trust prompt because YOLO was on.",
             ]
         );
         assert_eq!(names(&run), [LAUNCH_NOTES]);
     }
 
-    /// START-55, START-56: an ended run keeps its session and its launch notes, also those that an
-    /// earlier version kept in files of their own. The rest goes, even where a driver cannot read
-    /// its own record there. A link goes and what it leads to stays, as does what the keeper noted
-    /// of the run beside its folder.
+    /// START-55, START-56. When a run ends, it keeps its session and launch notes, including any
+    /// warning an earlier version stored separately in `entry-refused`. The rest goes, even where a
+    /// driver cannot read its own record there. A link goes and what it leads to stays, as does
+    /// what the keeper noted of the run beside its folder.
     #[test]
     fn an_ended_run_keeps_only_its_session_and_launch_notes() {
         let folder = TestFolder::new("run-ended");
@@ -268,12 +249,13 @@ mod tests {
             "mcp.json",
             "plugin/hooks/hooks.json",
             ".session.7.0",
+            "automatic-trust",
             "workspace-file.json",
         ];
-        for name in own.iter().chain(&[SESSION_FILE, AUTOMATIC_TRUST]) {
+        for name in own.iter().chain(&[SESSION_FILE]) {
             std::fs::write(run.join(name), "").unwrap();
         }
-        std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
+        std::fs::write(run.join(LAUNCH_NOTES), r#"["YOLO is off."]"#).unwrap();
         std::fs::write(run.join(ENTRY_REFUSED), "it is not JSON").unwrap();
         std::fs::write(theirs.join("file"), "theirs").unwrap();
         std::fs::write(folder.join("a1/creator-stop"), "").unwrap();
@@ -291,8 +273,7 @@ mod tests {
         assert_eq!(
             launch_notes(&run),
             [
-                "Uses the facade server.",
-                "Answered the workspace trust prompt because YOLO was on.",
+                "YOLO is off.",
                 "Could not configure Facade Framework tools for this run: it is not JSON.",
             ]
         );

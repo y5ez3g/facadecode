@@ -587,36 +587,19 @@ impl Stand {
             json!(self.home.path),
             "{server}"
         );
+        // START-19. The launch notes omit what Facade Framework added. For Grok Build, they warn
+        // that it skipped imports from Cursor because Cursor's configuration also defines a
+        // `facade` server.
         let inspection = self.home.inspect_agent(name);
-        let notes = inspection["launch_notes"].as_array().unwrap();
-        let describes = |fragment: &str| {
-            notes
-                .iter()
-                .any(|line| line.as_str().unwrap().contains(fragment))
+        let warnings = match provider.native {
+            Native::Grok => json!([
+                "Grok Build skipped all MCP server imports from Cursor's mcp.json because the file \
+                 also defines a facade server. Any other MCP servers in that file are unavailable \
+                 for this run."
+            ]),
+            _ => Value::Null,
         };
-        assert!(describes("Set FACADE_HOME "), "{inspection}");
-        assert!(
-            describes("Configured the ") && describes(" MCP server to "),
-            "{inspection}"
-        );
-        for word in provider.launch.iter().chain(with) {
-            if word.starts_with("--") {
-                assert!(describes(word), "{word}: {inspection}");
-            }
-        }
-        if provider.native == Native::Kiro {
-            assert!(
-                describes("Added the shared facade agent profile at .kiro/agents/facade.json"),
-                "{inspection}"
-            );
-        }
-        if let Some(credential) = server["args"]
-            .as_array()
-            .and_then(|args| args.windows(2).find(|pair| pair[0] == "--run-credential"))
-            .and_then(|pair| pair[1].as_str())
-        {
-            assert!(!describes(credential));
-        }
+        assert_eq!(inspection["launch_notes"], warnings, "{inspection}");
         let initialize = self.mcp_initialize_file();
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply: Value =

@@ -19,7 +19,6 @@ use facade_base::{
     model::machine::location_id,
     model::message::{Message, Sender},
 };
-use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::runtime::{LaunchRequest, RunRequest, StartSlot};
 use tokio::sync::watch;
 
@@ -58,6 +57,15 @@ impl Drop for SessionClaim<'_> {
             .unwrap()
             .remove(&self.key);
     }
+}
+
+/// Who requested a launch, including one that reopens a native session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LaunchOrigin {
+    /// A person using Shell or VS Code.
+    Person,
+    /// An agent using an MCP tool.
+    Agent,
 }
 
 pub(super) struct StartOrigin {
@@ -466,7 +474,7 @@ impl Control {
         } else {
             None
         };
-        let (settings, configured, destination) = self.check_local_start(&args, by_model).await?;
+        let (settings, configured, destination) = self.check_local_start(&args).await?;
         api::effect_time_left(origin.deadline)?;
         let slot = match reservation {
             Some(slot) => slot,
@@ -521,7 +529,6 @@ impl Control {
     async fn check_local_start(
         &self,
         args: &StartRequest,
-        by_model: bool,
     ) -> Result<(facade_base::settings::Settings, Configured, Destination), ErrorBody> {
         let folder = args
             .folder
@@ -529,7 +536,7 @@ impl Control {
             .ok_or_else(|| ErrorBody::internal("Could not resolve the starting folder"))?;
         launch::check_size(args.cols, args.rows)?;
         let settings = launch::read_settings()?;
-        let configured = launch::configure(&settings, args, folder, by_model)?;
+        let configured = launch::configure(&settings, args, folder)?;
         if let Some(prompt) = args.prompt.as_deref() {
             facade_base::model::message::check_message_text(prompt).map_err(|why| {
                 ErrorBody::invalid_argument(format!(
@@ -643,7 +650,6 @@ impl Control {
                 let launch = LaunchRequest {
                     run: RunRequest {
                         program,
-                        origin: origin.launch,
                         unattended: origin.unattended,
                         yolo,
                         session: session.as_deref(),

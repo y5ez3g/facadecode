@@ -386,10 +386,10 @@
 							"gives": [
 								{
 									"to": ["kernel/runtime/agent"],
-									"for": "Check whether the CLI received Facade Framework's tools and record when the CLI accepts an automatic answer to a workspace trust prompt.",
-									"names": ["runtime::runs::note_automatic_trust", "runtime::runs::ToolsGiven"],
-									"promises": "`note_automatic_trust` adds one entry to the run's launch notes.",
-									"on_error": "If `note_automatic_trust` fails, it returns the I/O error and leaves the existing launch notes unchanged."
+									"for": "Check whether the CLI received Facade Framework's tools.",
+									"names": ["runtime::runs::ToolsGiven"],
+									"promises": "`ToolsGiven` indicates whether the run has the tools, the run does not use them or Facade Framework could not configure them.",
+									"on_error": "Checking the value of `ToolsGiven` cannot fail."
 								}
 							],
 							"islands": {
@@ -425,9 +425,8 @@
 							"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
 							"names": [
 								"interface::Catalog", "interface::Cli", "interface::entries",
-								"interface::history::SavedSession", "interface::launch::LaunchOrigin",
-								"interface::mcp::RUN_CREDENTIAL_ARG", "interface::tools::NativeRelay",
-								"interface::tools::RelayOwner"
+								"interface::history::SavedSession", "interface::mcp::RUN_CREDENTIAL_ARG",
+								"interface::tools::NativeRelay", "interface::tools::RelayOwner"
 							],
 							"promises": "`facade` installs the catalog once at startup, before the daemon uses it. Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. These queries leave the data unchanged.",
 							"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
@@ -440,20 +439,17 @@
 								"interface::Env", "interface::history", "interface::hooks::Hook",
 								"interface::hooks::hook_transcript", "interface::hooks::HookHost",
 								"interface::hooks::HookOutcome", "interface::hooks::session_start",
-								"interface::launch::FilePart", "interface::launch::GivenTools",
 								"interface::launch::INSTRUCTIONS_FILE", "interface::launch::Launch",
-								"interface::launch::LaunchOrigin", "interface::launch::LaunchPlan",
-								"interface::launch::NoteAt", "interface::launch::Run",
-								"interface::launch::RunServer", "interface::launch::Setting", "interface::mcp",
-								"interface::Profile", "interface::Program", "interface::reading",
-								"interface::Registration", "interface::session::LastSession",
-								"interface::session::Reported", "interface::session::Resume",
-								"interface::session::Session", "interface::session::SESSION_FILE",
-								"interface::session::SessionChange", "interface::tools::check_entry",
-								"interface::tools::NativeRelay", "interface::tools::ProjectEntries",
-								"interface::tools::ProjectEntry", "interface::tools::RecoveredProject",
-								"interface::tools::RelayOwner", "interface::tools::shared_entry",
-								"interface::tools::Tools"
+								"interface::launch::LaunchPlan", "interface::launch::Run",
+								"interface::launch::Setting", "interface::mcp", "interface::Profile",
+								"interface::Program", "interface::reading", "interface::Registration",
+								"interface::session::LastSession", "interface::session::Reported",
+								"interface::session::Resume", "interface::session::Session",
+								"interface::session::SESSION_FILE", "interface::session::SessionChange",
+								"interface::tools::check_entry", "interface::tools::NativeRelay",
+								"interface::tools::ProjectEntries", "interface::tools::ProjectEntry",
+								"interface::tools::RecoveredProject", "interface::tools::RelayOwner",
+								"interface::tools::shared_entry", "interface::tools::Tools"
 							],
 							"promises": "Each CLI's `Driver` must implement `Launch::prepare` and `Session::history`. Every other method in the five traits has a default implementation. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder. The shared functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
 							"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run. A missing file is not an error. If a driver cannot read session history, `store_error` returns an `ErrorBody` that identifies the affected path. If an entry cannot be added to a project file, `check_entry` returns the reason."

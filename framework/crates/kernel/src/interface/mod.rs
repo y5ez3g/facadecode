@@ -666,7 +666,7 @@ mod tests {
             ),
             (
                 variables(json!([{ "name": "A" }])),
-                "needs a value, a note or per_run set to true",
+                "needs a value or per_run set to true",
             ),
             (
                 variables(json!([{ "name": "A", "set": "1" }, { "name": "A", "set": "2" }])),

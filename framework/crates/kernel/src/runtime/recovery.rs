@@ -407,8 +407,6 @@ impl Runtime {
                 launch_command: None,
                 deliveries: self.0.ledger.clone(),
                 state: StateStart {
-                    trust_note: None,
-                    tools_config: None,
                     folder,
                     kept,
                     keeper_stopping,

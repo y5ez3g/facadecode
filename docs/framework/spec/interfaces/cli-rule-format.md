@@ -62,22 +62,6 @@ How the CLI starts.
 | `launch.env.variables[].set` | string | none | The value every start and resume sets for the run alone. |
 | `launch.env.variables[].unattended` | string | none | The value an unattended run sets. |
 | `launch.env.variables[].conditional` | string | none | The value a run sets where giving it Facade Framework's tools needs it. |
-| `launch.env.variables[].note` | string | none | What the launch notes say of the value. |
-| `launch.notes` | object | `{}` | What the launch notes say of this CLI. |
-| `launch.notes.argument_tail` | whole number | none | How many of the last settings arguments the notes describe. All without it. |
-| `launch.notes.arguments` | object | `{}` | What an argument does, by the argument. |
-| `launch.notes.values` | object | `{}` | The values that the notes show, by option. Any other value is left out. |
-| `launch.notes.keys` | list of strings | `[]` | The configuration keys that the notes show, besides the reserved ones. |
-| `launch.notes.precedence` | string | none | What the CLI does where the person configures the same server. |
-| `launch.notes.tools` | list of strings | `[]` | Said when the run gets the tools. |
-| `launch.notes.tools_settings` | list of strings | `[]` | Said when the run gets the tools through merged settings. |
-| `launch.notes.capture` | list of strings | none | Said when the run reports its session, in place of the general sentence. |
-| `launch.notes.new_session` | string | none | Said when Facade Framework picks the new session's ID. |
-| `launch.notes.permission` | [Permission](#permission) | `"none"` | When the notes say that Facade Framework's tools need no approval. |
-| `launch.notes.configured_tools` | string | none | Said when merged settings give the run its tools. |
-| `launch.notes.unattended` | string | none | Said for an unattended run with merged settings. |
-| `launch.notes.trust` | list of strings | `[]` | Said when the run trusts its starting folder. |
-| `launch.notes.trust_settings` | list of strings | `[]` | Said when merged settings trust the starting folder. |
 
 ## `tools`
 
@@ -87,8 +71,6 @@ How the CLI receives Facade Framework's tools and managed instructions.
 | --- | --- | --- | --- |
 | `tools.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
 | `tools.deferred_tool_list` | boolean | `false` | Whether the CLI starts the relay at launch and defers requesting the tool list until the model first needs a Facade Framework tool. If so, Facade Framework treats the tools as available as soon as the relay answers `initialize` (START-46). |
-| `tools.reconnect_command` | string | none | What a person types in the CLI to reload its MCP servers. |
-| `tools.project_guest` | string | none | The client name that identifies a Guest using this CLI's project server. |
 | `tools.entry_args` | list of strings | `[]` | The arguments that select the shared project entry. A run whose entry cannot be added starts without them. |
 
 ## `session`
@@ -101,8 +83,6 @@ How the CLI's session is reported and resumed.
 | `session.new` | list of strings | none | The arguments for starting a session with a UUID chosen by Facade Framework. They must contain exactly one `${session_id}` placeholder and require `session.resume`. |
 | `session.options` | list of strings | `[]` | The options that choose a session at start, in every spelling (START-64). |
 | `session.prompt` | list of strings | none | The options that take the start prompt as their value. Include the leading dashes in each option name. An entry of `--` means that everything after `--` is the prompt. The arguments saved for a resume omit the prompt (START-64). If this field is absent, all positional arguments form the prompt. |
-| `session.report` | object | `{}` | How the launch notes describe the argument that sets up the session hook. |
-| `session.report.hook_settings` | boolean | `false` | Whether the hook's launch argument counts as merged settings in the launch notes. |
 
 ## `typing`
 
@@ -171,18 +151,6 @@ How the CLI's screen and reports are read.
 Fields specific to this CLI. The `Driver` struct in `framework/crates/drivers/src/<cli>/mod.rs` defines and documents them. The driver rejects unknown fields and reports missing required fields.
 
 ## Words
-
-### Permission
-
-When the notes say that Facade Framework's tools need no approval.
-
-| Word | Meaning |
-| --- | --- |
-| `none` | Never. |
-| `tools` | When the run gets the tools. |
-| `settings` | When merged settings give the run its tools. |
-| `entry` | When a project entry gives the run its tools. |
-| `attended` | For an attended run that gets the tools. |
 
 ### WindowsMode
 

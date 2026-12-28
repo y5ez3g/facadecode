@@ -130,16 +130,12 @@ fn managed_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::launch::LaunchOrigin;
     use facade_kernel::interface::mcp::Relay;
     use serde_json::Value;
 
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;
-    use crate::test_support::{
-        describes, facade_server, noted_values, notes_native_effect, reporting,
-        reports_its_session, resumes_the_recorded_session,
-    };
+    use crate::test_support::{reporting, reports_its_session, resumes_the_recorded_session};
 
     /// START-36, START-39, SEC-42, SEC-43: two runs share the entry and carry separate credentials.
     #[test]
@@ -153,7 +149,6 @@ mod tests {
                 program: &["kiro-cli".into()],
                 words: &[],
                 resume: None,
-                origin: LaunchOrigin::Person,
                 unattended: false,
                 yolo: false,
                 cwd: &project,
@@ -286,50 +281,10 @@ mod tests {
         });
     }
 
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("kiro-cli", true, true),
-            ["Selected the chat subcommand."]
-        );
-    }
-
-    #[test]
-    fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
-        let effect = "migrate existing V2 agent profiles";
-        notes_native_effect("kiro-cli", effect, |_, _| true);
-    }
-
     /// START-64: a resume leaves out of the saved words the session they chose, as an earlier
     /// version saved them, and names the recorded session once, with the rule's resume arguments.
     #[test]
     fn a_resume_leaves_out_the_session_the_saved_words_chose() {
         resumes_the_recorded_session("kiro-cli", &["--resume"], "--resume-id", &[]);
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "kiro-cli",
-            "--agent",
-            None,
-            &[
-                "Added --agent.",
-                "SessionStart",
-                "Configured the facade MCP server",
-                "Added the shared facade agent profile",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-            let entry = launch.entries.tools.as_ref().unwrap();
-            let content = entry.add(&entry.file, None).unwrap().unwrap();
-            let profile: Value = serde_json::from_str(&content).unwrap();
-            assert_eq!(profile["name"], "facade");
-            assert!(profile["mcpServers"]["facade"].is_object());
-            assert!(profile["hooks"].to_string().contains("SessionStart"));
-        }
     }
 }

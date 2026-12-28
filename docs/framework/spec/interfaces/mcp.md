@@ -61,9 +61,7 @@ managed agent whose run started the relay, or a Guest that the connection become
    with `data` when there are facts, or `{"status": "failure", "reason", "message"}` with optional `data`. A
    failure sets `isError`. The message says what went wrong, whether anything was done and what to do next.
    A reconnect without a saved or recoverable native binding gets a refusal with instructions to reopen the MCP
-   server or to run `facade stop AGENT` followed by `facade resume -d AGENT`. The daemon
-   includes a reload command only if it can trace the relay through the expected process chain to a managed run
-   and the CLI defines a command. For Qoder, the command is `/mcp reload` (SEC-25).
+   server or to run `facade stop AGENT` followed by `facade resume -d AGENT`.
 7. **MCP-7** The relay gives each call a request ID made of its process and the call's ID, so a call it repeats to
    a new daemon joins the original start or send. Tools take no request ID from the model.
 8. **MCP-8** `start_agent` returns at launch with `data.id` (the address), `name`, `folder` and `machine_id`, and
@@ -251,6 +249,9 @@ to Ctrl+Z, or one non-control character; names ignore case.
   - A Copilot child that a run starts into another Facade home keeps the parent's instructions folder beside its own
     (START-57).
   - An explicitly empty `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` gets an empty first entry before the run's folder.
+- **Qoder's reload command is missing from the error (known issue in 0.1.2).** If Facade Framework refuses a tool call
+  because it no longer recognizes the MCP connection, the error tells you to reload the Facade Framework MCP server.
+  In Qoder, the command is `/mcp reload` (MCP-6).
 - Known issues of 0.0.4 (owner decision 2026-12-02: keep them, work on them in 0.0.5). Each CLI ran its cheapest
   model, about 5 runs per case on 2026-12-02. In brackets: 0.0.3 on the same day, machine and model.
   - Some CLIs answer an addressed 📨 message in their terminal instead of calling send_message, so the sender gets no

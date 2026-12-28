@@ -28,7 +28,7 @@ pub(super) fn build(
     home: &Path,
     id: &str,
     own: &BTreeMap<String, String>,
-) -> (BTreeMap<String, String>, Vec<String>) {
+) -> BTreeMap<String, String> {
     let replace_logon =
         |env: &mut BTreeMap<_, _>| facade_base::system::replace_logon_variables(env, own);
     environment::build(inherited, cwd, home, id, catalog(), replace_logon)
@@ -81,7 +81,7 @@ mod tests {
     fn net_57_a_run_has_the_daemon_s_ssh_variables_on_windows() {
         let inherited = BTreeMap::from([("SSH_TTY".to_owned(), "the command's".to_owned())]);
         let own = BTreeMap::from([("SSH_TTY".to_owned(), "the daemon's".to_owned())]);
-        let (env, _) = build(inherited, "/work", Path::new("/me/.facade"), "a3", &own);
+        let env = build(inherited, "/work", Path::new("/me/.facade"), "a3", &own);
         let expected = match SYSTEM {
             System::Windows => "the daemon's",
             System::Unix => "the command's",
@@ -114,20 +114,7 @@ mod tests {
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
         let home = Path::new("/Users/me/.facade");
-        let (env, notes) = build(inherited, "/work", home, "a3", &BTreeMap::new());
-        for name in ["TERM", "COLORTERM", "PWD", "FACADE_HOME", "FACADE_AGENT"] {
-            assert!(
-                notes
-                    .iter()
-                    .any(|note| note.starts_with(&format!("Set {name} ")))
-            );
-        }
-        assert!(
-            notes
-                .iter()
-                .any(|note| note.starts_with("Removed inherited"))
-        );
-        assert!(!notes.join("\n").contains("ANTHROPIC_API_KEY"));
+        let env = build(inherited, "/work", home, "a3", &BTreeMap::new());
         let names: Vec<&str> = env.keys().map(String::as_str).collect();
         assert_eq!(
             names,
@@ -147,8 +134,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            (env["TERM"].as_str(), env["PWD"].as_str()),
-            ("xterm-256color", "/work")
+            ["TERM", "COLORTERM", "PWD"].map(|name| env[name].as_str()),
+            ["xterm-256color", "truecolor", "/work"]
         );
         assert_eq!(
             (env["FACADE_HOME"].as_str(), env["FACADE_AGENT"].as_str()),
@@ -163,13 +150,15 @@ mod tests {
         let key = "DISABLE_AUTOUPDATER";
         let given = BTreeMap::from([(key.to_owned(), "0".to_owned())]);
         let (home, own) = (Path::new("/me/.facade"), BTreeMap::new());
-        let (mut run, _) = build(given.clone(), "/work", home, "a3", &own);
-        assert!(environment::entry_changes(&mut run, &given, &[key.to_owned()]).is_some());
+        let mut run = build(given.clone(), "/work", home, "a3", &own);
+        environment::entry_changes(&mut run, &given, &[key.to_owned()]);
+        assert!(run.contains_key(ENTRY_ENV));
         let added = RunVariables {
             settings: BTreeMap::from([(key.to_owned(), "1".to_owned())]),
             ..RunVariables::default()
         };
-        assert!(environment::apply(&mut run, added).is_some());
+        environment::apply(&mut run, added);
+        assert!(run.contains_key(LAUNCH_ENV));
         assert_eq!(run[key], "1");
 
         let mut child = run.clone();
@@ -199,7 +188,7 @@ mod tests {
         .collect();
         let env = from_creator(read);
         assert!(!env.contains_key("FACADE_AGENT"));
-        let (next, _) = build(
+        let next = build(
             env,
             "/work",
             Path::new("/me/.facade"),

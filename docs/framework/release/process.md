@@ -245,7 +245,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/daemon/src/access/mod.rs` | Errors when the daemon refuses a request, including during shutdown |
 | `framework/crates/daemon/src/access/calls.rs` | Errors the daemon gives a person, such as a removal's |
 | `framework/crates/daemon/src/access/topics.rs` | Subscription and terminal viewer errors |
-| `framework/crates/daemon/src/control/start.rs` | Agent startup errors |
+| `framework/crates/daemon/src/control/start.rs` | Agent startup errors and the launch note for a run without YOLO |
 | `framework/crates/daemon/src/control/launch/mod.rs` | CLI, folder and terminal size errors when starting or resuming an agent |
 | `framework/crates/daemon/src/network/machines.rs` | Machine errors |
 | `framework/crates/daemon/src/network/directory.rs` | Agent lookup errors and errors from calls to other machines |
@@ -255,7 +255,14 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/daemon/src/bus/messages/format.rs` | Agent start results |
 | `framework/crates/daemon/src/bus/notices.rs` | Notices when an agent is waiting, is in Error or has ended, or when message delivery fails |
 | `framework/crates/kernel/src/runtime/agent/state.rs` | State reasons |
-| `framework/crates/kernel/src/interface/environment.rs` | Launch notes in an agent's status |
+| `framework/crates/kernel/src/interface/launch.rs` | Launch notes in an agent's status |
+| `framework/crates/kernel/src/runtime/runs/preparation/` | Launch notes when a run lacks tools or a session hook |
+| `framework/crates/drivers/src/agy/launch.rs` | Launch notes for Antigravity |
+| `framework/crates/drivers/src/copilot/launch.rs` | Launch notes for GitHub Copilot CLI |
+| `framework/crates/drivers/src/devin/launch.rs` | Launch notes for Devin |
+| `framework/crates/drivers/src/grok/launch.rs` | Launch notes for Grok Build |
+| `framework/crates/drivers/src/muse/launch.rs` | Launch notes for Muse Code |
+| `framework/crates/drivers/src/omp/` | Launch notes for Oh My Pi |
 | `framework/crates/kernel/src/runtime/agent/typist/` | Text typed into a CLI, including the message header |
 | `framework/crates/daemon/src/network/ssh.rs` | Connection and SSH errors |
 | `framework/crates/daemon/src/network/session.rs` | Machine connection errors, including reasons for SSH failures |

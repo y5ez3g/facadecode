@@ -520,10 +520,9 @@ mod tests {
     use super::*;
     use crate::test_support::{
         ID, OwnServer, PERSON, RUN_TOKEN, SessionReport, adds_to_environment, built_in,
-        built_in as rule, by_system, choice_args, chosen, describes, facade_server, given_tools,
-        hook, hooks_word, launch, launch_in, noted_values, refused, report, reports_its_session,
-        resume, resumes_the_recorded_session, scratch, start, starts_with_report, words, write,
-        yolo_adds,
+        built_in as rule, by_system, choice_args, chosen, given_tools, hook, hooks_word, launch,
+        launch_in, refused, report, reports_its_session, resume, resumes_the_recorded_session,
+        scratch, start, starts_with_report, words, write, yolo_adds,
     };
 
     /// MCP-2. Before loading the tools, Codex shows only the first line of the server's
@@ -1063,22 +1062,6 @@ mod tests {
         );
     }
 
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("codex", true, true),
-            [
-                "Selected the resume subcommand.",
-                "Set hooks with -c.",
-                "Set check_for_update_on_startup with -c.",
-                "Set projects with -c.",
-                "Set notice.model_migrations with -c."
-            ]
-        );
-    }
-
     /// START-64: a resume leaves out of the saved words the session they chose, as an earlier
     /// version saved them, and names the recorded session once, with the rule's resume arguments.
     #[test]
@@ -1089,23 +1072,6 @@ mod tests {
             "resume",
             &["-m", "gpt-5"],
         );
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "codex",
-            "--no-daemon",
-            None,
-            &[
-                "Added --no-daemon.",
-                "SessionStart",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-        }
     }
 
     #[test]
@@ -1126,8 +1092,6 @@ mod tests {
             captures: false,
             new_session: None,
             tools: GivenTools::NotInjected,
-            uses_run_credential: false,
-            notes: vec!["Added --no-daemon.".into()],
             warnings: Vec::new(),
         };
         assert!(launch == launched, "{:?}", launch.command);
@@ -1194,7 +1158,7 @@ mod tests {
                 "{given:?}"
             );
         }
-        assert_eq!(codex_tools(&cwd, &[], &home), facade_server());
+        assert_eq!(codex_tools(&cwd, &[], &home), GivenTools::Injected);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1229,7 +1193,7 @@ mod tests {
             ))
         );
         trust("untrusted");
-        assert_eq!(codex_tools(&cwd, &[], &home), facade_server());
+        assert_eq!(codex_tools(&cwd, &[], &home), GivenTools::Injected);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

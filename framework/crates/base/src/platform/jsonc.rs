@@ -1,5 +1,4 @@
-//! Parses JSON with comments and optionally allows trailing commas. Reads JSON from files and
-//! merges JSON values.
+//! Parses JSON with comments and trailing commas. Reads JSON from files and merges JSON values.
 
 use std::path::Path;
 
@@ -14,12 +13,7 @@ pub fn read(file: &Path) -> Option<Value> {
 /// `}` or `]`. Leaves the contents of strings unchanged.
 pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    serde_json::from_str(&strict_json(text, true))
-}
-
-/// Parses `text` as JSON with comments as the only extension.
-pub fn parse_strict(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(&strict_json(text, false))
+    serde_json::from_str(&strict_json(text))
 }
 
 /// Merges `ours` into `theirs`. Merges objects by key, appends missing array items and replaces
@@ -49,8 +43,9 @@ pub fn merge(theirs: &mut Value, ours: &Value) {
     }
 }
 
-/// Each comment becomes one space, so the tokens on either side stay apart.
-fn strict_json(text: &str, trailing_commas: bool) -> String {
+/// Removes trailing commas from `text` and replaces each comment with a single space to keep
+/// adjacent tokens separate.
+fn strict_json(text: &str) -> String {
     let mut strict = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -81,7 +76,7 @@ fn strict_json(text: &str, trailing_commas: bool) -> String {
                 }
                 strict.push(' ');
             }
-            ('}' | ']', _) if trailing_commas => {
+            ('}' | ']', _) => {
                 let end = strict.trim_end().len();
                 if strict[..end].ends_with(',') {
                     strict.truncate(end - 1);

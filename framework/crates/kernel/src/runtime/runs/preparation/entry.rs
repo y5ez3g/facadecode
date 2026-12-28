@@ -585,7 +585,6 @@ mod tests {
                 ".grok/hooks/facade.json",
                 json!({ "hooks": { "SessionStart": [] } }),
                 "is another profile",
-                "Added the profile.",
             ),
         ]
     }

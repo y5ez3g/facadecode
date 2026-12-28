@@ -21,7 +21,7 @@ use crate::interface::config::toml_string;
 use crate::interface::environment::RUN_FOLDER;
 use crate::interface::hooks::{Hook, HookHost, HookOutcome, session_start};
 use crate::interface::mcp::{RUN_TOKEN, SERVER, launcher};
-use crate::interface::rule_text::{Wrong, given, is_literal};
+use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::{Catalog, Cli, Env, Profile};
 
 /// How the CLI receives Facade Framework's tools and managed instructions.
@@ -36,22 +36,6 @@ pub struct ToolsRule {
     /// available as soon as the relay answers `initialize` (START-46).
     #[serde(default)]
     pub(crate) deferred_tool_list: bool,
-    /// What a person types in the CLI to reload its MCP servers.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) reconnect_command: Option<String>,
-    /// The client name that identifies a Guest using this CLI's project server.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) project_guest: Option<String>,
     /// The arguments that select the shared project entry. A run whose entry cannot be added
     /// starts without them.
     #[serde(default)]
@@ -95,12 +79,6 @@ pub trait Tools {
         _host: HookHost<'_>,
     ) -> RecoveredProject {
         RecoveredProject::default()
-    }
-
-    /// Returns a daemon log warning explaining why a relay from `project` joined as a Guest
-    /// alongside the managed run's own relay.
-    fn guest_warning(&self, _project: &Path, _home: &Path) -> Option<String> {
-        None
     }
 
     /// The projects that hold what an earlier version placed for every run there, by their records
@@ -180,8 +158,9 @@ pub struct ProjectEntry {
     /// The entry as earlier versions wrote it, latest first, which still belongs to this home
     /// (SEC-42).
     previous: Vec<Value>,
-    /// A program that owns a whole profile supplies its conflict reason and launch note.
-    profile: Option<ProfileTexts>,
+    /// For a profile that occupies an entire file, the reason a different profile at the same path
+    /// prevents the run from using its own.
+    conflict: Option<&'static str>,
     /// See [`selected_by`](Self::selected_by).
     selection: Option<Vec<String>>,
 }
@@ -196,7 +175,7 @@ impl ProjectEntry {
             value: server,
             table: &[],
             previous: Vec::new(),
-            profile: None,
+            conflict: None,
             selection: None,
         }
     }
@@ -226,16 +205,11 @@ impl ProjectEntry {
         }
     }
 
-    /// A whole file that is a profile of the CLI: why a run cannot have it where the project has
-    /// another, `conflict`, and what the launch notes say of it, `note`.
-    pub fn profile(
-        file: impl Into<PathBuf>,
-        value: Value,
-        conflict: &'static str,
-        note: &'static str,
-    ) -> Self {
+    /// Creates a project entry for a CLI profile that occupies an entire file. `conflict` explains
+    /// why the run cannot use the profile if the project already has a different one at `file`.
+    pub fn profile(file: impl Into<PathBuf>, value: Value, conflict: &'static str) -> Self {
         Self {
-            profile: Some(ProfileTexts { conflict, note }),
+            conflict: Some(conflict),
             format: EntryFormat::Whole,
             ..Self::json(file, value)
         }
@@ -276,12 +250,7 @@ impl ProjectEntry {
 
     /// LIFE-48: whether this is a whole native hook file.
     pub fn is_session_hook(&self) -> bool {
-        self.format == EntryFormat::Whole && self.profile.is_none()
-    }
-
-    /// What the launch notes say of an entry that is a whole profile.
-    pub(crate) fn launch_note(&self) -> Option<&'static str> {
-        self.profile.as_ref().map(|p| p.note)
+        self.format == EntryFormat::Whole && self.conflict.is_none()
     }
 
     /// Whether `value` is this entry, as this version or an earlier one writes it.
@@ -330,8 +299,8 @@ impl ProjectEntry {
             EntryFormat::Whole => match bytes {
                 None => Ok(Some(format!("{:#}\n", self.value))),
                 Some(bytes) if self.is_in(bytes) => Ok(None),
-                Some(_) => match &self.profile {
-                    Some(profile) => Err(refused(profile.conflict)),
+                Some(_) => match self.conflict {
+                    Some(conflict) => Err(refused(conflict)),
                     None => Err(format!(
                         "The existing file at {} does not match the required session hook configuration. The file was left unchanged.",
                         file.display()
@@ -466,12 +435,6 @@ impl std::fmt::Debug for ProjectEntry {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct ProfileTexts {
-    conflict: &'static str,
-    note: &'static str,
-}
-
 /// How a project file holds the entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryFormat {
@@ -573,14 +536,6 @@ pub fn recover(
     (cli.driver()).recover(cli.profile(), run, program, host)
 }
 
-impl Catalog {
-    /// The CLI whose project server a session of `guest` can use as a Guest.
-    pub fn project_host(&self, guest: &str) -> Option<&Cli> {
-        (self.clis().iter().copied())
-            .find(|cli| cli.profile().tools.project_guest.as_deref() == Some(guest))
-    }
-}
-
 impl Cli {
     /// See [`Tools::on_hook`].
     pub fn on_hook(&self, hook: &Hook<'_>) -> HookOutcome {
@@ -603,17 +558,6 @@ impl Cli {
     /// available as soon as the relay answers `initialize` (START-46).
     pub fn defers_tool_list(&self) -> bool {
         self.profile().tools.deferred_tool_list
-    }
-
-    /// What a person types in the CLI to reload its MCP servers, where it has such a command.
-    pub fn reconnect_command(&self) -> Option<&str> {
-        self.profile().tools.reconnect_command.as_deref()
-    }
-
-    /// Returns the warning from [`Tools::guest_warning`] for `project` and the run's Facade home
-    /// `home`. This call blocks.
-    pub fn guest_warning(&self, project: &Path, home: &Path) -> Option<String> {
-        self.driver().guest_warning(project, home)
     }
 }
 
@@ -1002,7 +946,6 @@ mod tests {
             file,
             json!({ "name": "facade", "description": "Facade" }),
             "is another profile",
-            "Added the profile.",
         );
         let created = entry.add(file, None).unwrap().unwrap();
         let reformatted = br#" { "description":"Facade", "name":"facade" } "#;

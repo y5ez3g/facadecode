@@ -103,13 +103,6 @@ fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
         file,
         value,
         "is an existing Kiro agent profile that does not match this Facade Framework installation",
-        concat!(
-            "Added the shared facade agent profile at .kiro/agents/facade.json where it was ",
-            "missing. Kiro reads agent profiles from its own and the project's folders. Sessions ",
-            "launched outside Facade Framework can see this profile, but its MCP server starts ",
-            "only in a Facade Framework run. After the last run using it in this folder ends, ",
-            "Facade Framework removes the file it added if it has not been changed.",
-        ),
     )
 }
 

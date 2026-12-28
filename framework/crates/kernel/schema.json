@@ -279,106 +279,6 @@
       },
       "description": "How to type into a CLI on Windows. Only `mode` and `drop_final_breaks` apply to all modes. The\nother fields apply only to `console` mode."
     },
-    "Descriptions": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "argument_tail": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "How many of the last settings arguments the notes describe. All without it."
-        },
-        "arguments": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "What an argument does, by the argument.",
-          "default": {}
-        },
-        "values": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "description": "The values that the notes show, by option. Any other value is left out.",
-          "default": {}
-        },
-        "keys": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The configuration keys that the notes show, besides the reserved ones.",
-          "default": []
-        },
-        "precedence": {
-          "type": "string",
-          "description": "What the CLI does where the person configures the same server."
-        },
-        "tools": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Said when the run gets the tools.",
-          "default": []
-        },
-        "tools_settings": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Said when the run gets the tools through merged settings.",
-          "default": []
-        },
-        "capture": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Said when the run reports its session, in place of the general sentence."
-        },
-        "new_session": {
-          "type": "string",
-          "description": "Said when Facade Framework picks the new session's ID."
-        },
-        "permission": {
-          "$ref": "#/$defs/Permission",
-          "description": "When the notes say that Facade Framework's tools need no approval.",
-          "default": "none"
-        },
-        "configured_tools": {
-          "type": "string",
-          "description": "Said when merged settings give the run its tools."
-        },
-        "unattended": {
-          "type": "string",
-          "description": "Said for an unattended run with merged settings."
-        },
-        "trust": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Said when the run trusts its starting folder.",
-          "default": []
-        },
-        "trust_settings": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Said when merged settings trust the starting folder.",
-          "default": []
-        }
-      },
-      "description": "What the launch notes say of this CLI."
-    },
     "Dialogs": {
       "type": "object",
       "additionalProperties": false,
@@ -534,26 +434,12 @@
           "default": {
             "variables": []
           }
-        },
-        "notes": {
-          "$ref": "#/$defs/Descriptions",
-          "description": "What the launch notes say of this CLI.",
-          "default": {
-            "arguments": {},
-            "values": {},
-            "keys": [],
-            "tools": [],
-            "tools_settings": [],
-            "permission": "none",
-            "trust": [],
-            "trust_settings": []
-          }
         }
       },
       "required": [
         "arguments"
       ],
-      "description": "How the CLI starts: its arguments, its environment and what the launch notes say."
+      "description": "The arguments and environment settings used to start the CLI."
     },
     "LineBreakKey": {
       "oneOf": [
@@ -619,36 +505,6 @@
       ],
       "description": "What a menu waits for."
     },
-    "Permission": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "description": "Never."
-        },
-        {
-          "type": "string",
-          "const": "tools",
-          "description": "When the run gets the tools."
-        },
-        {
-          "type": "string",
-          "const": "settings",
-          "description": "When merged settings give the run its tools."
-        },
-        {
-          "type": "string",
-          "const": "entry",
-          "description": "When a project entry gives the run its tools."
-        },
-        {
-          "type": "string",
-          "const": "attended",
-          "description": "For an attended run that gets the tools."
-        }
-      ],
-      "description": "When the notes say that Facade Framework's tools need no approval."
-    },
     "ProgramRule": {
       "type": "object",
       "additionalProperties": false,
@@ -712,18 +568,6 @@
       },
       "description": "What differs on Windows."
     },
-    "ReportRule": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "hook_settings": {
-          "type": "boolean",
-          "description": "Whether the hook's launch argument counts as merged settings in the launch notes.",
-          "default": false
-        }
-      },
-      "description": "How the launch notes describe the argument that sets up the session hook."
-    },
     "RunOptions": {
       "type": "object",
       "additionalProperties": false,
@@ -771,13 +615,6 @@
             "type": "string"
           },
           "description": "The options that take the start prompt as their value. Include the leading dashes in each\noption name. An entry of `--` means that everything after `--` is the prompt. The arguments\nsaved for a resume omit the prompt (START-64). If this field is absent, all positional\narguments form the prompt."
-        },
-        "report": {
-          "$ref": "#/$defs/ReportRule",
-          "description": "How the launch notes describe the argument that sets up the session hook.",
-          "default": {
-            "hook_settings": false
-          }
         }
       },
       "description": "How the CLI's session is reported and resumed."
@@ -890,14 +727,6 @@
           "description": "Whether the CLI starts the relay at launch and defers requesting the tool list until the\nmodel first needs a Facade Framework tool. If so, Facade Framework treats the tools as\navailable as soon as the relay answers `initialize` (START-46).",
           "default": false
         },
-        "reconnect_command": {
-          "type": "string",
-          "description": "What a person types in the CLI to reload its MCP servers."
-        },
-        "project_guest": {
-          "type": "string",
-          "description": "The client name that identifies a Guest using this CLI's project server."
-        },
         "entry_args": {
           "type": "array",
           "items": {
@@ -1004,10 +833,6 @@
         "conditional": {
           "type": "string",
           "description": "The value a run sets where giving it Facade Framework's tools needs it."
-        },
-        "note": {
-          "type": "string",
-          "description": "What the launch notes say of the value."
         }
       },
       "required": [

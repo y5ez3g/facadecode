@@ -119,19 +119,7 @@
 				{ "name": "CLAUDE_PLUGIN_ROOT", "per_run": true },
 				{ "name": "CLAUDE_PROJECT_DIR", "per_run": true },
 				{ "name": "CLAUDE_ENV_FILE", "per_run": true },
-				{
-					"name": "DISABLE_AUTOUPDATER",
-					"unattended": "1",
-					"note": "to disable startup updates or version checks for this run"
-				}
-			]
-		},
-		"notes": {
-			"precedence": "This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.",
-			"permission": "tools",
-			"configured_tools": "Set disabledMcpjsonServers for this run so Claude Code uses the managed facade entry.",
-			"trust_settings": [
-				"Configured Claude Code to skip the dangerous mode confirmation because YOLO is on."
+				{ "name": "DISABLE_AUTOUPDATER", "unattended": "1" }
 			]
 		}
 	},
@@ -149,8 +137,7 @@
 			"--resume-session-at",
 			"--from-pr",
 			"--teleport"
-		],
-		"report": { "hook_settings": true }
+		]
 	},
 	"typing": {},
 	"reading": {

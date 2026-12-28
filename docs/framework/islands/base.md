@@ -314,7 +314,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `read_small(path, limit)`, `metadata`, `if_present`, `directory_entries` and `open_database` include the path in any
   `ReadError` they return. `open_database` opens SQLite databases in read-only mode. `file_url` converts a `file:` URL
   to an absolute path.
-- `jsonc::{read, parse, parse_strict}` read JSON with comments, and `jsonc::merge` merges JSON values.
+- `jsonc::{read, parse}` read JSON with comments, and `jsonc::merge` merges JSON values.
   `jsonl::read(path, tail)` reads records from a file with one JSON object per line.
 - `settings::{read, settings_file, shown, location_in, Settings, SourceLocation}`. The settings path
   is available before the file exists.

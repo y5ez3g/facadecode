@@ -22,7 +22,7 @@ use facade_base::model::terminal::TerminalColors;
 use facade_base::settings::Settings;
 use facade_base::task::blocking_in_place;
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::interface::entries::{self, Entry, LaunchOptions};
 use facade_kernel::runtime::{ProgramRequest, Runtime};
 
 use crate::control::Control;
@@ -90,7 +90,6 @@ pub(super) fn configure(
     settings: &Settings,
     args: &StartRequest,
     folder: &str,
-    by_model: bool,
 ) -> Result<Configured, ErrorBody> {
     let entries = entries::read(catalog(), settings);
     let folder = Path::new(folder);
@@ -103,12 +102,7 @@ pub(super) fn configure(
         error
     })?;
     let (model, effort) = (args.model.as_deref(), args.effort.as_deref());
-    let wording = if by_model {
-        ChoiceWording::Mcp
-    } else {
-        ChoiceWording::CommandLine
-    };
-    if let Some(message) = entry.choice_refusal(model, effort, wording) {
+    if let Some(message) = entry.choice_refusal(model, effort) {
         return Err(ErrorBody::new(Reason::Unsupported, message));
     }
     let options = entry.launch_options(model, effort, &args.args)?;

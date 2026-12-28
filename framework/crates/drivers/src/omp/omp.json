@@ -83,18 +83,9 @@
 		"yolo": { "work": { "args": ["--approval-mode", "yolo"] } },
 		"env": {
 			"variables": [{ "name": "PI_SESSION_ID", "per_run": true }]
-		},
-		"notes": {
-			"argument_tail": 2,
-			"values": { "--approval-mode": ["always-ask", "yolo"] },
-			"capture": [
-				"Added session_start, session_switch and session_branch hooks to track the CLI session."
-			],
-			"permission": "settings",
-			"unattended": "Disabled Oh My Pi's update check, automatic updates, and marketplace plugin updates for this run."
 		}
 	},
-	"tools": { "project_guest": "omp-coding-agent" },
+	"tools": {},
 	"session": {
 		"resume": ["--session", "${session_id}"],
 		"options": [

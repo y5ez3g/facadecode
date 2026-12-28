@@ -1,6 +1,6 @@
-//! Builds the command line, environment changes, file contents and launch notes for a start or
-//! resume. The kernel combines the CLI's `launch` rules, session arguments, the driver's additions
-//! and the person's arguments. The daemon writes the files.
+//! Builds the command line, environment changes, file contents and warnings for a start or resume.
+//! The kernel combines the CLI's `launch` rules, session arguments, the driver's additions and the
+//! person's arguments. The daemon writes the files.
 //!
 //! The kernel parses the CLI's options and their values. The driver identifies what each option
 //! sets, such as the model in `-c model=…`, and which options a managed run cannot use.
@@ -8,19 +8,17 @@
 //! If the plan includes tools but the relay program is missing, the kernel rebuilds the plan
 //! without the relay so that no settings or permissions for those tools remain.
 
-use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::system::env_var;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::interface::arguments::{Added, ArgsGrammar, Choices, Found, chooses_session};
+use crate::interface::arguments::{ArgsGrammar, Choices, Found, chooses_session};
 use crate::interface::environment::{EnvironmentRule, RunVariables, Variable};
-use crate::interface::mcp::{Relay, SERVER};
-use crate::interface::rule_text::{Wrong, given, is_literal};
+use crate::interface::mcp::Relay;
+use crate::interface::rule_text::{Wrong, is_literal};
 use crate::interface::session;
 use crate::interface::tools::ProjectEntries;
 use crate::interface::{Catalog, Cli, Env, Profile};
@@ -28,7 +26,7 @@ use crate::interface::{Catalog, Cli, Env, Profile};
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
 
-/// How the CLI starts: its arguments, its environment and what the launch notes say.
+/// The arguments and environment settings used to start the CLI.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchRule {
@@ -46,9 +44,6 @@ pub struct LaunchRule {
     /// The environment variables the CLI reads or a run sets.
     #[serde(default)]
     pub(crate) env: EnvironmentRule,
-    /// What the launch notes say of this CLI.
-    #[serde(default)]
-    pub(crate) notes: Descriptions,
 }
 
 /// What YOLO adds to a launch.
@@ -70,101 +65,6 @@ pub struct RunOptions {
     /// The arguments to add.
     #[serde(default)]
     pub(crate) args: Vec<String>,
-}
-
-/// What the launch notes say of this CLI.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Descriptions {
-    /// How many of the last settings arguments the notes describe. All without it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "usize")]
-    pub(crate) argument_tail: Option<usize>,
-    /// What an argument does, by the argument.
-    #[serde(default)]
-    pub(crate) arguments: BTreeMap<String, String>,
-    /// The values that the notes show, by option. Any other value is left out.
-    #[serde(default)]
-    pub(crate) values: BTreeMap<String, Vec<String>>,
-    /// The configuration keys that the notes show, besides the reserved ones.
-    #[serde(default)]
-    pub(crate) keys: Vec<String>,
-    /// What the CLI does where the person configures the same server.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) precedence: Option<String>,
-    /// Said when the run gets the tools.
-    #[serde(default)]
-    pub(crate) tools: Vec<String>,
-    /// Said when the run gets the tools through merged settings.
-    #[serde(default)]
-    pub(crate) tools_settings: Vec<String>,
-    /// Said when the run reports its session, in place of the general sentence.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "Vec<String>")]
-    pub(crate) capture: Option<Vec<String>>,
-    /// Said when Facade Framework picks the new session's ID.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) new_session: Option<String>,
-    /// When the notes say that Facade Framework's tools need no approval.
-    #[serde(default)]
-    pub(crate) permission: Permission,
-    /// Said when merged settings give the run its tools.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) configured_tools: Option<String>,
-    /// Said for an unattended run with merged settings.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) unattended: Option<String>,
-    /// Said when the run trusts its starting folder.
-    #[serde(default)]
-    pub(crate) trust: Vec<String>,
-    /// Said when merged settings trust the starting folder.
-    #[serde(default)]
-    pub(crate) trust_settings: Vec<String>,
-}
-
-/// When the notes say that Facade Framework's tools need no approval.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Permission {
-    /// Never.
-    #[default]
-    None,
-    /// When the run gets the tools.
-    Tools,
-    /// When merged settings give the run its tools.
-    Settings,
-    /// When a project entry gives the run its tools.
-    Entry,
-    /// For an attended run that gets the tools.
-    Attended,
 }
 
 impl LaunchRule {
@@ -349,15 +249,6 @@ impl Cli {
     }
 }
 
-/// Who requested a launch, including one that reopens a native session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LaunchOrigin {
-    /// A person using Shell or VS Code.
-    Person,
-    /// An agent using an MCP tool.
-    Agent,
-}
-
 /// One run of a CLI, as it is asked for.
 #[derive(Clone, Copy)]
 pub struct Run<'a> {
@@ -371,8 +262,6 @@ pub struct Run<'a> {
     pub words: &'a [String],
     /// The session to resume. None for a new one.
     pub resume: Option<&'a str>,
-    /// Who requested the start or resume.
-    pub origin: LaunchOrigin,
     /// Whether the run starts without a person present: an MCP start, or a detached Shell start or
     /// resume.
     pub unattended: bool,
@@ -429,8 +318,8 @@ pub struct LaunchPlan {
     pub args: Arguments,
     /// The environment variables that the driver sets.
     pub env: RunVariables,
-    /// The files in the run folder, each with its purpose, relative path and contents.
-    pub files: Vec<(FilePart, (String, String))>,
+    /// The relative path and contents of each file in the run's folder.
+    pub files: Vec<(String, String)>,
     /// The entries shared by runs in the same project. They contain no run identity. For the same
     /// programs, these entries must match those that
     /// [`Tools::recover`](crate::interface::tools::Tools::recover) reconstructs after a restart.
@@ -441,12 +330,11 @@ pub struct LaunchPlan {
     /// The session ID known before launch, either chosen by Facade Framework for a new session or
     /// supplied in the launch arguments. `None` means the CLI reports the ID.
     pub session: Option<String>,
-    /// How the CLI is given the tools. [`give_tools`](Self::give_tools) sets it, and a driver then
-    /// adds the server's name or the person's configuration file where the run has them.
+    /// How the CLI gets Facade Framework's tools or why it runs without them.
+    /// [`give_tools`](Self::give_tools) sets this field.
     pub tools: GivenTools,
-    /// What the launch notes say beyond what the kernel can tell from the rest of the plan, each
-    /// with its place among them.
-    pub notes: Vec<(NoteAt, String)>,
+    /// Warnings to include in this run's launch notes.
+    pub warnings: Vec<String>,
     /// The arguments immediately after the program, including the rule's arguments and any that
     /// resume a session or start a new one.
     first: Vec<String>,
@@ -463,18 +351,15 @@ impl LaunchPlan {
     ) -> Option<T> {
         let built = build(run.relay?);
         self.tools = match &built {
-            Ok(_) => GivenTools::Injected {
-                server: RunServer::Default,
-                config: None,
-            },
+            Ok(_) => GivenTools::Injected,
             Err(why) => GivenTools::NotGiven(why.clone()),
         };
         built.ok()
     }
 
-    /// Adds a launch note.
-    pub fn note(&mut self, at: NoteAt, text: impl Into<String>) {
-        self.notes.push((at, text.into()));
+    /// Adds a warning to the run's launch notes and the daemon log.
+    pub fn warn(&mut self, text: impl Into<String>) {
+        self.warnings.push(text.into());
     }
 
     /// Chooses a new session ID and adds the arguments that pass it to the CLI if the rule
@@ -512,45 +397,12 @@ pub struct Arguments {
     /// Arguments that give the CLI its tools and, with YOLO off, set the approval mode if the CLI
     /// requires an explicit choice.
     pub tools: Vec<String>,
-    /// The option among `tools` whose last value wins: where the person gives it too, ours goes
-    /// after theirs.
-    pub last_wins: Option<&'static str>,
     /// They carry the run's settings merged with the person's.
     pub settings: Vec<String>,
     /// They have the CLI report its session.
     pub report: Vec<String>,
     /// They go at the end of the person's options, before their `--`.
     pub late: Vec<String>,
-    /// Whether a note of the driver's describes `late`, which then gets no general one.
-    pub late_noted: bool,
-}
-
-/// The purpose of a file in the run folder. The launch notes list the files in this order. Facade
-/// Framework deletes the file when the run ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FilePart {
-    /// It gives the CLI the tools.
-    Tools,
-    /// It has the CLI report its session.
-    Report,
-    /// It holds the run's settings.
-    Settings,
-    /// A file without a generic launch note. Either the driver provides its own note or the file is
-    /// used only for child launches.
-    Noted,
-}
-
-/// The place of a driver's note among the launch notes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoteAt {
-    /// After what the kernel says of the session report.
-    Report,
-    /// After what the kernel says of the CLI's configuration.
-    Settings,
-    /// After the notes on the settings. The daemon log holds it too.
-    Warning,
-    /// After every other note.
-    End,
 }
 
 /// How a run's CLI was given Facade Framework's tools.
@@ -560,13 +412,7 @@ pub enum GivenTools {
     #[default]
     NotInjected,
     /// Given: the CLI starts the server.
-    Injected {
-        /// Which server gives the run its tools.
-        server: RunServer,
-        /// A configuration file of the person's that names a Facade server. Only connection
-        /// diagnostics use it.
-        config: Option<PathBuf>,
-    },
+    Injected,
     /// The driver gives them, but this run cannot have them, for this reason.
     NotGiven(String),
 }
@@ -574,30 +420,7 @@ pub enum GivenTools {
 impl GivenTools {
     /// Whether the CLI starts the server.
     pub fn given(&self) -> bool {
-        matches!(self, Self::Injected { .. })
-    }
-}
-
-/// The server that gives a run its tools.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum RunServer {
-    /// The run's own, named [`SERVER`].
-    #[default]
-    Default,
-    /// The run's own, by the name it has in the CLI.
-    Named(String),
-    /// The server of the person's configuration. The run adds none, so none holds its credential.
-    Reused,
-}
-
-impl RunServer {
-    /// The name of the run's own server.
-    pub fn name(&self) -> Option<&str> {
-        match self {
-            Self::Default => Some(SERVER),
-            Self::Named(name) => Some(name),
-            Self::Reused => None,
-        }
+        *self == Self::Injected
     }
 }
 
@@ -619,11 +442,7 @@ pub struct CommandLine {
     pub new_session: Option<String>,
     /// How the CLI gets Facade Framework's tools or why it runs without them.
     pub tools: GivenTools,
-    /// Whether the relay configuration that the command loads holds the run's credential.
-    pub uses_run_credential: bool,
-    /// Visible descriptions of the changes made for this launch.
-    pub notes: Vec<String>,
-    /// Those of `notes` that the daemon log holds too.
+    /// Warnings for the run's launch notes and the daemon log.
     pub warnings: Vec<String>,
 }
 
@@ -633,7 +452,6 @@ impl fmt::Debug for CommandLine {
         formatter
             .debug_struct("CommandLine")
             .field("captures", &self.captures)
-            .field("uses_run_credential", &self.uses_run_credential)
             .finish_non_exhaustive()
     }
 }
@@ -643,8 +461,8 @@ impl fmt::Debug for CommandLine {
 /// `installed` says whether the relay's program exists. The kernel calls `installed` at most once,
 /// and only if the launch would provide tools or the driver refuses the launch. If the program is
 /// missing, the kernel discards the first result and prepares the launch again without the relay.
-/// No tool arguments, files, permissions, environment variables, notes or refusals carry over from
-/// the first attempt (START-18).
+/// The second attempt discards all tool arguments, files, permissions, environment variables,
+/// warnings and refusals from the first attempt (START-18).
 pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, ErrorBody> {
     let launch = compose(run);
     let relay = match &launch {
@@ -729,23 +547,20 @@ fn compose(run: &Run) -> Result<CommandLine, ErrorBody> {
     plan.args.words = run.words.to_vec();
     run.cli.driver().prepare(&run, &mut plan)?;
     plan.env.settings = settings_variables(&run, std::mem::take(&mut plan.env.settings));
-    plan.files.sort_by_key(|(part, _)| *part);
-    let command = plan.command(&run);
-    let uses_run_credential = holds_credential(&run, &plan.tools);
-    let notes = launch_notes(&run, &plan);
-    let files = plan.files.into_iter().map(|(_, file)| file);
-    let warnings = (plan.notes.into_iter()).filter(|(at, _)| *at == NoteAt::Warning);
+    if run.session_file.is_some() && !plan.captures {
+        plan.warn(
+            "Kept the CLI's settings because Facade Framework could not add CLI session reporting.",
+        );
+    }
     Ok(CommandLine {
-        command,
+        command: plan.command(&run),
         env: plan.env,
-        files: files.collect(),
+        files: plan.files,
         entries: plan.entries,
         captures: plan.captures || plan.session.is_some(),
         new_session: plan.session,
         tools: plan.tools,
-        uses_run_credential,
-        notes,
-        warnings: warnings.map(|(_, note)| note).collect(),
+        warnings: plan.warnings,
     })
 }
 
@@ -757,12 +572,6 @@ fn rule_args(run: &Run) -> Vec<String> {
         args.extend_from_slice(&launch.yolo.work.args);
     }
     args
-}
-
-/// Whether the run's own server gives it `tools` and holds its credential.
-fn holds_credential(run: &Run, tools: &GivenTools) -> bool {
-    let own = matches!(tools, GivenTools::Injected { server, .. } if *server != RunServer::Reused);
-    own && run.relay.is_some_and(|relay| !relay.credential.is_empty())
 }
 
 /// Builds the run's environment settings. Applies the rule's `set` values first, then `unattended`
@@ -814,220 +623,9 @@ fn arguments(run: &Run, plan: &LaunchPlan) -> Vec<String> {
     let precede_words = args.settings.is_empty() && after.is_empty();
     if precede_words && grammar.takes_what_follows(&tools) {
         add_late(&std::mem::take(&mut tools));
-    } else if let Some(option) = args.last_wins
-        && !grammar.found(&args.words, option).is_empty()
-        && let Some(ours) = grammar.found(&tools, option).first()
-    {
-        let ours: Vec<_> = (tools.drain(ours.index..ours.index + ours.span)).collect();
-        add_late(&ours);
     }
     add_late(startup_args(run));
     [before, &tools, &args.settings, after, &words].concat()
-}
-
-/// Builds the launch notes for `plan`.
-fn launch_notes(run: &Run, plan: &LaunchPlan) -> Vec<String> {
-    let profile = run.profile();
-    let rule = &profile.launch;
-    let resume = profile.session.resume.iter().flatten();
-    // Some overlays keep the person's options first and append their own.
-    let settings = &plan.args.settings;
-    let described = rule.notes.argument_tail.unwrap_or(settings.len());
-    let mut notes = Notes {
-        rule,
-        run,
-        plan,
-        subcommands: rule.args.iter().chain(resume).map(String::as_str).collect(),
-        settings_applied: !settings.is_empty()
-            || (!plan.args.report.is_empty() && profile.session.report.hook_settings),
-        lines: Vec::new(),
-    };
-    notes.arguments(&plan.first);
-    notes.arguments(&plan.args.report);
-    notes.arguments(&plan.args.tools);
-    notes.arguments(&settings[settings.len().saturating_sub(described)..]);
-    if !plan.args.late_noted {
-        notes.arguments(&plan.args.late);
-    }
-    notes.arguments(startup_args(run));
-    notes.environment_changes();
-    notes.server();
-    notes.hooks();
-    notes.driver(NoteAt::Report);
-    notes.report_missing();
-    notes.files();
-    notes.configuration();
-    notes.driver(NoteAt::Warning);
-    notes.driver(NoteAt::End);
-    notes.lines
-}
-
-struct Notes<'a> {
-    rule: &'a LaunchRule,
-    run: &'a Run<'a>,
-    plan: &'a LaunchPlan,
-    /// The words that the rule's own arguments start or resume a session with.
-    subcommands: Vec<&'a str>,
-    settings_applied: bool,
-    lines: Vec<String>,
-}
-
-impl Notes<'_> {
-    fn push(&mut self, message: impl Into<String>) {
-        self.lines.push(message.into());
-    }
-
-    fn driver(&mut self, at: NoteAt) {
-        let notes = self.plan.notes.iter().filter(|(place, _)| *place == at);
-        self.lines.extend(notes.map(|(_, note)| note.clone()));
-    }
-
-    fn arguments(&mut self, added: &[String]) {
-        let (grammar, shown) = (self.run.profile().arguments(), &self.rule.notes);
-        let key = |option: &str, value: &str| self.key(option, value);
-        let added = grammar.describe_added(added, &shown.values, key, &self.subcommands);
-        self.lines.extend(added.into_iter().map(|part| match part {
-            Added::Option {
-                name,
-                value: Some(value),
-            } => format!("Set {name} to {value}."),
-            Added::Option { name, value: None } => format!("Added {name}."),
-            Added::Key { name, key } => format!("Set {key} with {name}."),
-            Added::Subcommand(word) => format!("Selected the {word} subcommand."),
-        }));
-    }
-
-    /// Returns the key from the `key=value` pair in `value` if the rule allows the launch notes to
-    /// show it or Facade Framework manages the key for `option`. The key may contain only ASCII
-    /// letters, digits, dots, hyphens and underscores.
-    fn key(&self, option: &str, value: &str) -> Option<String> {
-        let (key, _) = value.split_once('=')?;
-        let shown = self.rule.notes.keys.iter().any(|shown| shown == key)
-            || self.run.cli.managed_key(option, value).is_some();
-        let plain = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-');
-        (shown && key.bytes().all(plain)).then(|| key.to_owned())
-    }
-
-    fn environment_changes(&mut self) {
-        let mut variables = self.plan.env.own.clone();
-        variables.extend(self.plan.env.settings.clone());
-        for (name, value) in &variables {
-            if env_var(self.run.env, name) == Some(value) {
-                continue;
-            }
-            let purpose = match name.to_ascii_uppercase().as_str() {
-                "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
-                _ => (self.run.profile().variables().variables.iter())
-                    .filter(|variable| variable.name.eq_ignore_ascii_case(name))
-                    .find_map(|variable| variable.note.as_deref())
-                    .unwrap_or("for the run's CLI configuration"),
-            };
-            self.push(format!("Set {name} {purpose}."));
-        }
-    }
-
-    fn server(&mut self) {
-        let GivenTools::Injected { server, .. } = &self.plan.tools else {
-            return;
-        };
-        if let Some(server) = server.name() {
-            self.push(format!(
-                "Configured the {server} MCP server to start and stop agents, send and read \
-                 messages, and read or type into their terminals."
-            ));
-            self.lines.extend(self.rule.notes.precedence.clone());
-        } else {
-            self.push("Used the existing Facade Framework MCP server from the CLI configuration.");
-        }
-    }
-
-    fn hooks(&mut self) {
-        let notes = &self.rule.notes;
-        if self.plan.tools.given() {
-            self.lines.extend_from_slice(&notes.tools);
-            if self.settings_applied {
-                self.lines.extend_from_slice(&notes.tools_settings);
-            }
-        }
-        if !self.plan.captures {
-            return;
-        }
-        if let Some(lines) = &notes.capture {
-            self.lines.extend_from_slice(lines);
-        } else {
-            self.push("Added a SessionStart hook to track the CLI session.");
-        }
-        if self.plan.session.is_some() {
-            self.lines.extend(notes.new_session.clone());
-        }
-    }
-
-    fn report_missing(&mut self) {
-        if self.run.session_file.is_some() && !self.plan.captures {
-            self.push(
-                "Kept the CLI's settings because Facade Framework could not add CLI session \
-                 reporting.",
-            );
-        }
-    }
-
-    fn files(&mut self) {
-        let files = self.plan.files.iter();
-        for (_, (name, _)) in files.filter(|(part, _)| *part != FilePart::Noted) {
-            self.push(format!(
-                "Wrote {name} in this run's private folder. Facade Framework removes this file \
-                 when the run ends."
-            ));
-        }
-    }
-
-    fn configuration(&mut self) {
-        let notes = &self.rule.notes;
-        let entry = self.plan.entries.tools.as_ref();
-        if self.plan.tools.given() {
-            if self.settings_applied {
-                self.lines.extend(notes.configured_tools.clone());
-            }
-            let permission_applied = match notes.permission {
-                Permission::Settings => self.settings_applied,
-                Permission::Entry => entry.is_some(),
-                Permission::Tools => true,
-                Permission::Attended => !self.run.yolo,
-                Permission::None => false,
-            };
-            if permission_applied {
-                self.push("Configured the CLI to allow Facade Framework tools for this run.");
-            }
-        }
-        if let Some(note) = entry.and_then(|entry| entry.launch_note()) {
-            self.push(note);
-        } else if let Some(entry) = entry {
-            self.push(format!(
-                "Added the facade MCP server to {} where it was missing. Runs of this CLI in this \
-                 folder share the entry because the CLI reads MCP servers only from its own and the \
-                 project's configuration files. The entry contains no run credentials, so its \
-                 server does not start in sessions launched outside Facade Framework. After the \
-                 last run using it ends, Facade Framework restores the original file if it is \
-                 unchanged, or removes only its own entry from an edited file.",
-                entry.file.display()
-            ));
-        }
-        self.driver(NoteAt::Settings);
-        if self.settings_applied && self.run.unattended {
-            self.lines.extend(notes.unattended.clone());
-        }
-        for (arg, note) in &notes.arguments {
-            if self.rule.args.contains(arg) {
-                self.push(note);
-            }
-        }
-        if self.run.trusts_folder() {
-            self.lines.extend_from_slice(&notes.trust);
-            if self.settings_applied {
-                self.lines.extend_from_slice(&notes.trust_settings);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1136,7 +734,6 @@ mod tests {
             program: std::slice::from_ref(&cli.profile().program.name),
             words: &[],
             resume: None,
-            origin: LaunchOrigin::Person,
             unattended: false,
             yolo: false,
             cwd: Path::new("/nowhere/project"),
@@ -1202,10 +799,7 @@ mod tests {
     fn a_launch_without_the_relay_program_is_composed_without_its_tools() {
         let cli = cli(&json!({ "conflict": null }));
         let given = composed(cli, None, true, true);
-        let server = RunServer::Default;
-        let config = None;
-        assert_eq!(given.tools, GivenTools::Injected { server, config });
-        assert!(given.uses_run_credential);
+        assert_eq!(given.tools, GivenTools::Injected);
         let none = composed(cli, None, false, false);
         assert_eq!(none.tools, GivenTools::NotInjected);
         let mut missing = composed(cli, None, true, false);

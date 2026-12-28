@@ -156,15 +156,6 @@ pub struct LaunchOptions {
     pub effort: Option<String>,
 }
 
-/// How to describe an unsupported model or effort choice in a refusal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChoiceWording {
-    /// Use the wording for an MCP tool call.
-    Mcp,
-    /// Use the wording for a command-line request.
-    CommandLine,
-}
-
 /// Reads all CLI entries, using defaults for built-ins omitted from `settings` (SET-6, SET-8,
 /// SET-17). Built-ins with valid rules come first in display order, followed by built-ins with
 /// invalid rules. Added entries come last, in file order.
@@ -329,45 +320,28 @@ impl Entry {
             .is_some_and(|cli| cli.profile().choices().takes(choice))
     }
 
-    /// Explains all the choices this start cannot use, in MCP or command-line wording.
-    pub fn choice_refusal(
-        &self,
-        model: Option<&str>,
-        effort: Option<&str>,
-        wording: ChoiceWording,
-    ) -> Option<String> {
+    /// Returns a message naming the settings the CLI cannot accept (`model`, `effort` or both), or
+    /// `None` if it supports all requested settings (SET-12).
+    pub fn choice_refusal(&self, model: Option<&str>, effort: Option<&str>) -> Option<String> {
         let cli = self.display_name();
-        let (choice, what) = match (
+        let what = match (
             model.is_some() && !self.takes_model(),
             effort.is_some() && !self.takes_effort(),
         ) {
             (false, false) => return None,
-            (true, false) => ("model", "a model"),
-            (false, true) => ("effort", "a reasoning effort"),
-            (true, true) if wording == ChoiceWording::Mcp => {
-                return Some(format!(
-                    "Facade Framework cannot set model or effort for {cli}. Omit `model` and \
-                     `effort` to use the CLI's defaults."
-                ));
-            }
             (true, true) => {
                 return Some(format!(
-                    "Facade Framework cannot set model or effort for {cli}. Omit model and effort \
-                     to use the CLI's defaults"
+                    "Facade Framework cannot set the model or reasoning effort for {cli}. Omit both \
+                     settings to use the CLI's defaults."
                 ));
             }
+            (true, false) => "model",
+            (false, true) => "reasoning effort",
         };
-        Some(if wording == ChoiceWording::Mcp {
-            format!(
-                "Facade Framework cannot set {cli}'s {choice} for this run. Omit `{choice}` to use \
-                 the CLI's default."
-            )
-        } else {
-            format!(
-                "For {cli}, Facade Framework cannot set {what}. Omit {choice} to use the CLI's \
-                 default"
-            )
-        })
+        Some(format!(
+            "Facade Framework cannot set the {what} for {cli}. Omit this setting to use the CLI's \
+             default."
+        ))
     }
 
     /// The arguments that pass its model and effort (SET-12). For each one the start's choice wins,
@@ -396,7 +370,7 @@ impl Entry {
         effort: Option<&str>,
         args: &[String],
     ) -> Result<LaunchOptions, ErrorBody> {
-        if let Some(message) = self.choice_refusal(model, effort, ChoiceWording::Mcp) {
+        if let Some(message) = self.choice_refusal(model, effort) {
             return Err(self.error(Reason::Unsupported, message));
         }
         let mut words = self.choices(model, effort, args);

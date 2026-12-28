@@ -69,14 +69,6 @@
 				{ "name": "CODEX_COMPANION_SESSION_ID", "per_run": true },
 				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "per_run": true }
 			]
-		},
-		"notes": {
-			"keys": ["hooks", "notice.model_migrations"],
-			"permission": "tools",
-			"trust": [
-				"Configured the CLI to trust the starting folder because YOLO is on.",
-				"Set the model migration notice overrides for this run because YOLO is on."
-			]
 		}
 	},
 	"tools": {},

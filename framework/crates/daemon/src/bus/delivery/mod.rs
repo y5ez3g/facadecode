@@ -56,7 +56,7 @@ use serde_json::Value;
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
 
 /// A resolved reply address refers to a message absent from the sender's inbox.
-pub(crate) fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
+fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
     let address = match reply {
         wire::ReplyTo::Address(address) => address.as_str(),
         wire::ReplyTo::Reference(reference) => reference.message_id.as_str(),

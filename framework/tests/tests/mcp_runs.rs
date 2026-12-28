@@ -610,14 +610,17 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         serde_json::from_slice(&std::fs::read(root.join(".agents/plugins.json")).unwrap()).unwrap();
     assert_eq!(discovery, json!({"exclude": ["facade"]}));
     let inspected = wire.call("agent.inspect", json!({ "target": "busy" }));
-    let notes = &inspected["result"]["launch_notes"];
+    let notes = inspected["result"]["launch_notes"].as_array().unwrap();
+    let [Value::String(warning)] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
     assert!(
-        notes.as_array().unwrap().iter().any(|note| {
-            let note = note.as_str().unwrap();
-            note.contains("to exclude the facade plugin")
-                && note.contains("The existing plugin was left unchanged")
-        }),
-        "{notes}"
+        warning.starts_with("Antigravity skipped the facade plugin at ")
+            && warning.ends_with(
+                " for this run because Facade Framework's own plugin provides the tools. The \
+                 existing plugin was left unchanged."
+            ),
+        "{warning}"
     );
     home.run_facade_ok(&["stop", "busy"]);
     assert!(

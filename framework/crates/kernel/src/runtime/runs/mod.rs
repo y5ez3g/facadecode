@@ -34,7 +34,6 @@ use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
-use facade_kernel::interface::launch::LaunchOrigin;
 use facade_kernel::interface::tools::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,7 +45,7 @@ use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
-pub(crate) use preparation::{FirstRead, Follower, SessionReport, note_automatic_trust};
+pub(crate) use preparation::{FirstRead, Follower, SessionReport};
 pub use preparation::{ProgramRequest, ResolvedProgram};
 
 /// The details of a run, including the program, its working folder, the optional session to resume
@@ -55,8 +54,6 @@ pub struct RunRequest<'a> {
     /// The resolved command, arguments, environment and working folder. Facade Framework adds its
     /// own environment variables when preparing the run.
     pub program: ResolvedProgram,
-    /// Who requested the run.
-    pub origin: LaunchOrigin,
     /// Whether it starts without a person present.
     pub unattended: bool,
     /// Whether YOLO is on for it.
@@ -110,8 +107,6 @@ pub(crate) struct PreparedRun {
     /// The CLI reports its session to its run folder.
     pub(crate) captures: bool,
     pub(crate) tools: ToolsGiven,
-    /// Where the CLI reads an existing server it uses for the run.
-    pub(crate) tools_config: Option<PathBuf>,
     /// The run's folder and what goes in it.
     files: RunFiles,
     /// The `facade` server the runs in the run's folder share in a project MCP file.
@@ -120,13 +115,6 @@ pub(crate) struct PreparedRun {
     withdrawal: Withdrawal,
     session_entry: Option<ProjectEntry>,
     credential_digest: Option<[u8; 32]>,
-}
-
-impl PreparedRun {
-    /// Returns the path of the run's launch notes file, if the run has a folder.
-    pub(crate) fn launch_notes_file(&self) -> Option<PathBuf> {
-        self.files.launch_notes()
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -139,7 +127,6 @@ impl PreparedRun {
             env: BTreeMap::new(),
             captures: false,
             tools,
-            tools_config: None,
             files: RunFiles::default(),
             project_entry: None,
             withdrawal: Withdrawal::default(),
@@ -530,7 +517,7 @@ impl Runs {
         self.preparation.current_session(id, recorded).await
     }
 
-    /// Notes recorded in the current run's private folder.
+    /// Returns the launch notes from the current run's private folder.
     pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
         self.preparation.launch_notes(id).await
     }

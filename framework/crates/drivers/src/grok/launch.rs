@@ -3,9 +3,9 @@
 //! session named in its launch arguments or a new session whose ID Facade Framework chooses. Runs
 //! in the same folder share a hook that reports subsequent session changes (LIFE-48).
 //!
-//! Grok Build imports servers from `~/.claude.json` and Cursor's `mcp.json`. Where those name a
-//! `facade` server, the run turns that import off, so that the person's entry does not start a
-//! second server beside the run's.
+//! Grok Build imports servers from Claude Code's `.claude.json` and Cursor's `mcp.json`. Where
+//! those name a `facade` server, the run turns that import off, so that the person's entry does not
+//! start a second server beside the run's.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -53,7 +53,14 @@ impl Launch for Driver {
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
             // Grok Build would import the person's own `facade` server beside the run's.
-            plan.env.settings = imports_off(run.profile(), run.cwd, run.env);
+            let off = imports_off(run.profile(), run.cwd, run.env);
+            for (switch, value) in &off {
+                // The person may already have disabled the import.
+                if env_var(run.env, switch) != Some(value.as_str()) {
+                    plan.warn(skipped_import(switch));
+                }
+            }
+            plan.env.settings = off;
             plan.entries.tools = Some(entry);
         }
         if run.session_file.is_some() {
@@ -110,7 +117,7 @@ fn named_session(run: &Run) -> Option<String> {
         .last()
 }
 
-/// Grok Build's switch for the servers it imports from `~/.claude.json`.
+/// Grok Build's switch for the servers it imports from Claude Code's `.claude.json`.
 const CLAUDE_IMPORT: &str = "GROK_CLAUDE_MCPS_ENABLED";
 
 /// Grok Build's switch for the servers it imports from Cursor's `mcp.json`.
@@ -132,6 +139,18 @@ fn imports_off(
         .filter(|variable| sources.contains(&(variable.name.as_str(), true)))
         .filter_map(|variable| Some((variable.name.clone(), variable.conditional.clone()?)))
         .collect()
+}
+
+/// Returns a warning about the import that `switch` disables for this run.
+fn skipped_import(switch: &str) -> String {
+    let source = match switch {
+        CLAUDE_IMPORT => "Claude Code's .claude.json",
+        _ => "Cursor's mcp.json",
+    };
+    format!(
+        "Grok Build skipped all MCP server imports from {source} because the file also defines a \
+         facade server. Any other MCP servers in that file are unavailable for this run."
+    )
 }
 
 fn names_facade(servers: &Value) -> bool {
@@ -184,16 +203,15 @@ mod tests {
 
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::launch::{GivenTools, LaunchOrigin};
+    use facade_kernel::interface::launch::GivenTools;
     use facade_kernel::interface::mcp::Relay;
     use serde_json::json;
 
     use super::super::tools::PROJECT_ENTRY_FILE;
     use super::*;
     use crate::test_support::{
-        LaunchPolicy, PERSON, YOLO_FOLDER, built_in as rule, describes, entry, facade_server,
-        hooks_name_the_registered_cli, noted_values, notes_native_effect, refused, report, resume,
-        start, test_server,
+        LaunchPolicy, PERSON, YOLO_FOLDER, built_in as rule, entry, home_environment,
+        hooks_name_the_registered_cli, refused, report, resume, start, test_server,
     };
 
     /// A run shares the project entry, whose table passes the run's credential and Facade home
@@ -217,7 +235,6 @@ mod tests {
             program: &["grok".into()],
             words: &[],
             resume: None,
-            origin: LaunchOrigin::Person,
             unattended: false,
             yolo: false,
             cwd: &cwd,
@@ -384,20 +401,12 @@ mod tests {
                 LaunchPolicy {
                     unattended,
                     yolo: Some(folder),
-                    ..PERSON
                 },
             );
             assert!(launch.command.iter().any(|arg| arg == "--always-approve"));
             assert!(!launch.command.iter().any(|arg| arg == "--permission-mode"));
             assert_eq!(
                 launch.command.iter().any(|arg| arg == "--trust"),
-                unattended
-            );
-            assert_eq!(
-                launch
-                    .notes
-                    .iter()
-                    .any(|note| note.contains("trusted_folders.toml")),
                 unattended
             );
         }
@@ -466,34 +475,31 @@ mod tests {
         assert_eq!(refused("grok", &["-s", "x"]), ["0:-s"]);
     }
 
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
+    /// START-19. The launch notes warn about each import the run disables. They omit imports the
+    /// person already disabled.
     #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert!(noted_values("grok", false, false).is_empty());
-    }
-
-    #[test]
-    fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
-        let effect = "trusted_folders.toml in its home folder";
-        notes_native_effect("grok", effect, |unattended, yolo| unattended && yolo);
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "grok",
-            "--rules",
-            None,
-            &[
-                "Added --rules.",
-                "an ID assigned by Facade Framework",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
+    fn start_19_a_run_warns_of_the_imports_it_turns_off() {
+        let folder = TestFolder::new("rules-grok-import-warnings");
+        let (home, cwd) = (folder.join("home"), folder.join("project"));
+        std::fs::create_dir_all(home.join(".cursor")).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let servers = r#"{"mcpServers":{"facade":{"command":"facade-mcp"}}}"#;
+        for file in [".claude.json", ".cursor/mcp.json"] {
+            std::fs::write(home.join(file), servers).unwrap();
         }
+        let warnings = |more: &[(&str, &str)]| {
+            let environment = home_environment(&home, more);
+            let server = test_server(&cwd, &folder);
+            let grok = rule("grok");
+            start(grok, &[], None, Some(&server), &environment, PERSON).warnings
+        };
+        let claude = "Grok Build skipped all MCP server imports from Claude Code's .claude.json \
+                      because the file also defines a facade server. Any other MCP servers in that \
+                      file are unavailable for this run.";
+        let cursor = claude.replace("Claude Code's .claude.json", "Cursor's mcp.json");
+        assert_eq!(warnings(&[]), [claude, &cursor]);
+        assert_eq!(warnings(&[(CLAUDE_IMPORT, "0")]), [cursor.as_str()]);
+        assert_eq!(warnings(&[(CURSOR_IMPORT, "1")]), [claude, &cursor]);
     }
 
     #[test]
@@ -501,11 +507,7 @@ mod tests {
         let session = "019a2b3c-4d5e-4f60-8172-839405a6b7c8";
         for unattended in [false, true] {
             for yolo in [None, Some(Path::new(YOLO_FOLDER))] {
-                let policy = LaunchPolicy {
-                    unattended,
-                    yolo,
-                    ..PERSON
-                };
+                let policy = LaunchPolicy { unattended, yolo };
                 let grok = resume(
                     rule("grok"),
                     session,

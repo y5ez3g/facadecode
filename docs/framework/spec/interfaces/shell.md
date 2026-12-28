@@ -143,8 +143,8 @@ Without an agent: the versions and active agent count; the home, settings file a
 IDs; the Guest MCP launcher path; then, for this machine first and each saved or connected machine after it, the
 CLIs installed there and not turned off by its `facade.json`. A machine it cannot reach shows why. With an agent:
 the Agent State with its reason for `Waiting for you` and `Error`, the folder, `Session` (name or preview),
-`Session ID`, viewers and the **Added by Facade Framework** section that lists what Facade Framework added for
-the launch.
+`Session ID` and viewers. If there are warnings, the **Launch notes** section says what Facade Framework could not
+provide and which of the person's settings do not apply to this run or conflict with it.
 An ended agent reads `Ended (stopped)`, `Ended (code N)`, `Ended (signal <SIGNAL>)` or `Ended`.
 
 #### resume

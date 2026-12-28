@@ -13,7 +13,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::program_name;
 use facade_base::system::{env_var, home_folder_in, remove_env_var, set_env_var};
 use facade_kernel::interface::Env;
-use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use facade_kernel::interface::session::SESSION_FILE;
 use serde::{Deserialize, Serialize};
@@ -28,19 +28,17 @@ impl Launch for Driver {
     /// session.
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| wiring(&relay, run.env));
-        if let Some(config) = tools {
-            keep_input(run, plan, &config);
-            plan.env.own.insert(CONFIG_VARIABLE.into(), config);
-        }
         if let Some(file) = run.session_file
             && let Some(plugin) = plugin(run.folder, file, run.env)
         {
             let (name, value) = plugin.variable;
             plan.env.own.insert(name, value);
-            for file in plugin.files {
-                plan.files.push((FilePart::Report, file));
-            }
+            plan.files.extend(plugin.files);
             plan.captures = true;
+        }
+        if let Some(config) = tools {
+            keep_input(run, plan, &config);
+            plan.env.own.insert(CONFIG_VARIABLE.into(), config);
         }
         Ok(())
     }
@@ -138,8 +136,7 @@ fn keep_input(run: &Run, plan: &mut LaunchPlan, config: &str) {
     let record = json!({ "run": run.folder.to_string_lossy(), "fingerprint": input.fingerprint });
     plan.env.records.insert(CONFIG_VARIABLE.into(), record);
     let input = serde_json::to_string(&input).expect("the original configuration is text");
-    plan.files
-        .push((FilePart::Noted, (WIRING_INPUT.into(), input)));
+    plan.files.push((WIRING_INPUT.into(), input));
 }
 
 /// Finds the record under `runs` whose fingerprint matches that of `value`. Each run adds a unique
@@ -504,10 +501,9 @@ mod tests {
     use super::*;
     use crate::test_support::{
         OwnServer, PERSON, RUN_TOKEN, adds_to_environment, built_in, built_in as rule, by_system,
-        choice_args, chosen, describes, facade_server, file_of, given_tools, home_environment,
-        in_run, json_of, launch, launch_with_server, leave_run, refused, report,
-        reports_its_session, resume, run_variables, scratch, servers, start, test_server, words,
-        write, writes_session, yolo_adds,
+        choice_args, chosen, file_of, given_tools, home_environment, in_run, json_of, launch,
+        launch_with_server, leave_run, refused, report, reports_its_session, resume, run_variables,
+        scratch, servers, start, test_server, words, write, writes_session, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -882,7 +878,7 @@ mod tests {
             &[("OPENCODE_CONFIG_CONTENT", &native.to_string())],
         );
         let inline = config(&projected);
-        assert_eq!(projected.tools, facade_server());
+        assert_eq!(projected.tools, GivenTools::Injected);
         assert_eq!(inline["permission"], native["permission"]);
         assert_eq!(
             inline["permissions"],
@@ -913,7 +909,7 @@ mod tests {
         let blank = launch("opencode", &[], &[("OPENCODE_CONFIG_CONTENT", " \n")]);
         assert_eq!(
             (&blank.tools, config(&blank)),
-            (&facade_server(), alone.clone()),
+            (&GivenTools::Injected, alone.clone()),
             "a blank one is none"
         );
         let unreadable = launch("opencode", &[], &[("OPENCODE_CONFIG_CONTENT", "{not json")]);
@@ -1202,23 +1198,6 @@ mod tests {
     #[test]
     fn person_yolo_adds_the_work_arguments_and_settings() {
         yolo_adds("opencode", &["--auto"], None);
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "opencode",
-            "--standalone",
-            None,
-            &[
-                "Added --standalone.",
-                "session plugin",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-        }
     }
 
     #[test]

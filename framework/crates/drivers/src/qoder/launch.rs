@@ -1,14 +1,14 @@
 //! What a run of Qoder adds: its own MCP file and settings, leaving the person's user and project
 //! files in place. The settings hold the hooks that report the run's session.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::program_name;
 use facade_kernel::interface::Profile;
 use facade_kernel::interface::arguments::{Found, without_spans};
-use facade_kernel::interface::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, SERVER};
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let mut settings = flag_settings(run.profile(), run.words, run.cwd);
         let tools = plan.give_tools(run, |relay| {
-            let config = project_server(run, settings.as_ref())?;
+            check_servers(run, settings.as_ref())?;
             (settings.as_mut())
                 .and_then(|settings| event_hooks(settings, "SessionStart"))
                 .ok_or("Qoder's --settings contains invalid SessionStart hooks")?;
@@ -33,16 +33,12 @@ impl Launch for Driver {
                 "timeout": 3_660_000,
             });
             let servers = json!({ "mcpServers": { SERVER: entry } });
-            Ok(((MCP_CONFIG.into(), format!("{servers:#}\n")), config))
+            Ok((MCP_CONFIG.into(), format!("{servers:#}\n")))
         });
-        if let Some((file, config)) = tools {
+        if let Some(file) = tools {
             let path = run.folder.join(MCP_CONFIG);
             plan.args.tools = vec!["--mcp-config".into(), path.to_string_lossy().into_owned()];
-            plan.files.push((FilePart::Tools, file));
-            plan.tools = GivenTools::Injected {
-                server: RunServer::Default,
-                config,
-            };
+            plan.files.push(file);
         }
         if let Some(file) = run.session_file
             && let Some(mut settings) = settings
@@ -88,11 +84,10 @@ fn event_hooks<'a>(settings: &'a mut Value, event: &str) -> Option<&'a mut Vec<V
         .as_array_mut()
 }
 
-/// The project's MCP file, where it alone defines Facade Framework's server. The native project
-/// approval names this entry. Keep its path for the connection deadline. `flag` is what the
-/// person's `--settings` gives, None where it cannot be read. The error is the first reason why the
-/// run cannot have the tools, from the person's settings files, then from their `--settings`.
-fn project_server(run: &Run, flag: Option<&Value>) -> Result<Option<PathBuf>, String> {
+/// Rejects the first `facade` server that does not belong to Facade Framework. Checks the person's
+/// settings file first, then the project files, then the `--settings` value in `flag`. If `flag` is
+/// `None`, reports that the driver could not read `--settings`.
+fn check_servers(run: &Run, flag: Option<&Value>) -> Result<(), String> {
     let cwd = run.cwd;
     // Check each folder from `cwd` up to and including the repository root. Outside a repository,
     // check only `cwd`.
@@ -111,36 +106,18 @@ fn project_server(run: &Run, flag: Option<&Value>) -> Result<Option<PathBuf>, St
             ]
             .map(|name| folder.join(name))
         }));
-    let project_mcp = cwd.join(".mcp.json");
-    let mut configured_files = 0;
-    let mut project_entry = None;
     for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let Ok(settings) = jsonc::parse(&text) else {
-            continue;
-        };
-        let Some(server) = settings["mcpServers"].get(SERVER) else {
-            continue;
-        };
-        check_server(&file.display().to_string(), server)?;
-        configured_files += 1;
-        // Qoder ignores a project file with a trailing comma, so such a file supplies no server.
-        if file == project_mcp
-            && server["command"].is_string()
-            && server.get("type").is_none_or(|kind| kind == "stdio")
-            && jsonc::parse_strict(&text).is_ok()
+        if let Some(settings) = jsonc::read(&file)
+            && let Some(server) = settings["mcpServers"].get(SERVER)
         {
-            project_entry = Some(file);
+            check_server(&file.display().to_string(), server)?;
         }
     }
     let flag = flag.ok_or("Facade Framework could not read Qoder's --settings")?;
-    let flag_server = flag["mcpServers"].get(SERVER);
-    if let Some(server) = flag_server {
-        check_server("its --settings", server)?;
+    match flag["mcpServers"].get(SERVER) {
+        Some(server) => check_server("its --settings", server),
+        None => Ok(()),
     }
-    Ok(project_entry.filter(|_| configured_files == 1 && flag_server.is_none()))
 }
 
 /// Refuses `server`, which `place` defines under Facade Framework's name, where it is not Facade
@@ -187,7 +164,7 @@ fn add_hooks(run: &Run, plan: &mut LaunchPlan, file: &Path, mut settings: Value)
     let path = run.folder.join(RUN_FILE);
     plan.args.report = vec!["--settings".into(), path.to_string_lossy().into_owned()];
     let file = (RUN_FILE.into(), format!("{settings:#}\n"));
-    plan.files.push((FilePart::Report, file));
+    plan.files.push(file);
     plan.captures = true;
 }
 
@@ -196,12 +173,12 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
+    use facade_kernel::interface::launch::GivenTools;
     use serde_json::{Value, json};
 
     use crate::test_support::{
-        LaunchPolicy, PERSON, SESSION, YOLO_FOLDER, after, built_in as rule, describes,
-        facade_server, facade_server_beside, given_file, given_tools,
-        hooks_name_the_registered_cli, in_run, json_of, launch_in, noted_values,
+        LaunchPolicy, PERSON, SESSION, YOLO_FOLDER, after, built_in as rule, given_file,
+        given_tools, hooks_name_the_registered_cli, in_run, json_of, launch_in,
         passed_settings as settings, refused, report, reports_its_session, resume, scratch,
         second_values_refused, start, words, write,
     };
@@ -309,69 +286,43 @@ mod tests {
         }
     }
 
+    /// The run gets its own server even if the person's settings or a project file already defines
+    /// a `facade` server for Facade Framework. If another program uses that name, the run starts
+    /// without the tools and the reason identifies the file.
     #[test]
-    fn qoder_keeps_the_project_mcp_path_for_an_unverified_connection() {
-        let root = scratch("qoder-project-mcp");
+    fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts() {
+        let root = scratch("qoder-own-server");
         let (home, cwd) = (root.join("home"), root.join("project"));
-        let entry = r#"{"mcpServers":{"facade":{"command":"/elsewhere/facade-mcp"}}}"#;
-        let start = || launch_in(&cwd, "qoder", &[], &[("HOME", home.to_str().unwrap())]);
-        write(cwd.join(".cursor/mcp.json"), entry);
-        assert_eq!(start().tools, facade_server());
+        let environment = ["HOME", "USERPROFILE"].map(|name| (name, home.to_str().unwrap()));
+        let start = || launch_in(&cwd, "qoder", &[], &environment);
+        let servers = |program: &str| {
+            json!({ "mcpServers": { "facade": { "command": program } } }).to_string()
+        };
+        // Build each path as the driver does so the reason matches exactly. Join the folder and
+        // file name separately for the user's settings. For project files, join the relative path
+        // in one call so Windows keeps the forward slash in paths like `.qoder/settings.json`.
+        for file in [
+            home.join(".qoder").join("settings.json"),
+            cwd.join(".qoder/settings.json"),
+            cwd.join(".mcp.json"),
+            cwd.join(".qoder/settings.local.json"),
+        ] {
+            let relay = servers("/elsewhere/facade-mcp");
+            write(file.clone(), &format!("// mine\n{relay}"));
+            let launch = start();
+            assert_eq!(launch.tools, GivenTools::Injected, "{}", file.display());
+            assert_eq!(after(&launch, "--mcp-config"), in_run("mcp.json"));
+            assert!(launch.captures);
 
-        let file = cwd.join(".mcp.json");
-        write(file.clone(), entry);
-        let launch = start();
-        assert_eq!(launch.tools, facade_server_beside(&file));
-        assert!(launch.uses_run_credential && launch.captures);
-        assert_eq!(after(&launch, "--mcp-config"), in_run("mcp.json"));
-
-        write(file.clone(), &format!("// project MCP\n{entry}"));
-        assert_eq!(start().tools, facade_server_beside(&file));
-
-        write(
-            file.clone(),
-            &format!("{},}}", entry.strip_suffix('}').unwrap()),
-        );
-        assert_eq!(
-            start().tools,
-            facade_server(),
-            "Qoder ignores the trailing comma"
-        );
-
-        write(file, entry);
-        write(cwd.join(".qoder/settings.local.json"), entry);
-        assert_eq!(
-            start().tools,
-            facade_server(),
-            "multiple settings name the server"
-        );
-    }
-
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("qoder", true, false),
-            ["Set --permission-mode to bypass_permissions."]
-        );
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "qoder",
-            "--settings",
-            Some("settings.json"),
-            &[
-                "Added --settings.",
-                "Added a SessionStart hook to track the CLI session.",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
+            write(file.clone(), &servers("their-server"));
+            let why = format!(
+                "{} defines a facade server that does not belong to Facade Framework",
+                file.display()
+            );
+            assert_eq!(start().tools, GivenTools::NotGiven(why));
+            std::fs::remove_file(file).unwrap();
         }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -383,11 +334,7 @@ mod tests {
         ]);
         for unattended in [false, true] {
             for yolo in [None, Some(Path::new(YOLO_FOLDER))] {
-                let policy = LaunchPolicy {
-                    unattended,
-                    yolo,
-                    ..PERSON
-                };
+                let policy = LaunchPolicy { unattended, yolo };
                 let qoder = resume(
                     rule("qoder"),
                     session,

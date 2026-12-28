@@ -2434,7 +2434,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Facade's launch changes and configuration notices for this run, one item per line."
+          "description": "Launch warnings for this run, one per line. They say what Facade Framework could not provide\nand which of the person's settings do not apply to this run or conflict with it."
         },
         "session_name": {
           "type": "string"

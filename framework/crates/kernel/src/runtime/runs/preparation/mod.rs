@@ -17,20 +17,19 @@ use facade_base::install::HeldPrograms;
 use facade_base::model::agent::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::display_command;
+use facade_kernel::interface::Cli;
 use facade_kernel::interface::hooks::HookHost;
 use facade_kernel::interface::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::tools::{
     self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal,
 };
-use facade_kernel::interface::{Cli, session as cli_session};
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
 use crate::runtime::catalog;
 use crate::runtime::runs::RunRequest;
 
 pub(super) use folder::RunFiles;
-pub(crate) use folder::note_automatic_trust;
 pub use program::{ProgramRequest, ResolvedProgram};
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
@@ -118,15 +117,11 @@ impl Preparation {
         let home = &self.home;
         let found = &request.program;
         let inherited = found.env.clone();
-        let (mut env, built) = environment::build(inherited, &found.folder, home, id, &self.own);
-        let mut notes = request.notes.clone();
-        notes.extend(built);
+        let mut env = environment::build(inherited, &found.folder, home, id, &self.own);
         let changed: Vec<_> = (found.entry.env.iter())
             .map(|(name, _)| name.clone())
             .collect();
-        notes.extend(facade_kernel::interface::environment::entry_changes(
-            &mut env, &found.env, &changed,
-        ));
+        facade_kernel::interface::environment::entry_changes(&mut env, &found.env, &changed);
         let Some(cli) = found.cli() else {
             let launch = found.started_with(found.words.clone());
             return Ok(PreparedRun {
@@ -135,7 +130,6 @@ impl Preparation {
                 env,
                 captures: false,
                 tools: ToolsGiven::NotInjected,
-                tools_config: None,
                 files: RunFiles::default(),
                 project_entry: None,
                 withdrawal: Withdrawal::default(),
@@ -154,7 +148,6 @@ impl Preparation {
             program: &found.command,
             words: &found.words,
             resume: request.session,
-            origin: request.origin,
             unattended: request.unattended,
             yolo: request.yolo,
             cwd: Path::new(&found.folder),
@@ -172,14 +165,7 @@ impl Preparation {
             }),
         };
         let composed = launch::plan(&run, || mcp.is_file())?;
-        notes.extend_from_slice(&composed.notes);
-        notes.extend(facade_kernel::interface::environment::apply(
-            &mut env,
-            composed.env,
-        ));
-        if let GivenTools::NotGiven(why) = &composed.tools {
-            notes.push(folder::without_tools(&redacted(why, &credential)));
-        }
+        facade_kernel::interface::environment::apply(&mut env, composed.env);
         let launch = LaunchCommand::from_words(composed.command, found.folder.clone());
         // A chosen saved session belongs to this run until the CLI reports a change, as does the
         // new session Facade picked for a CLI that takes one.
@@ -187,10 +173,24 @@ impl Preparation {
             Some(session) => Some(Some(session)),
             None => (composed.captures).then_some(composed.new_session.as_deref()),
         };
-        if session.is_some() {
-            notes.push(format!("Wrote {} in this run's private folder to track the CLI session. Facade Framework removes it when the agent resumes or is removed.", cli_session::SESSION_FILE));
+        for warning in &composed.warnings {
+            facade_base::log::write("daemon", "warn", &format!("#{id}: {warning}"));
         }
-        notes.push(format!("Wrote {} in this run's private folder to record the launch notes. Facade Framework removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
+        let mut notes = [request.notes.as_slice(), &composed.warnings].concat();
+        let tools = match composed.tools {
+            GivenTools::Injected => ToolsGiven::Injected,
+            GivenTools::NotInjected => ToolsGiven::NotInjected,
+            GivenTools::NotGiven(why) => {
+                let why = redacted(&why, &credential);
+                facade_base::log::write(
+                    "daemon",
+                    "warn",
+                    &format!("#{id}'s CLI was not given Facade's tools: {why}"),
+                );
+                notes.push(folder::without_tools(&why));
+                ToolsGiven::NotGiven
+            }
+        };
         let mut contents = composed.files;
         contents.push((
             folder::LAUNCH_NOTES.into(),
@@ -198,30 +198,8 @@ impl Preparation {
         ));
         files.fill(session, contents);
         let launch_command = shown_command(&launch, &env, Some(&credential));
-        for note in &composed.warnings {
-            facade_base::log::write("daemon", "warn", &format!("#{id}: {note}"));
-        }
-        let mut tools_config = None;
-        let tools = match composed.tools {
-            GivenTools::Injected { config, .. } => {
-                tools_config = config;
-                ToolsGiven::Injected
-            }
-            GivenTools::NotInjected => ToolsGiven::NotInjected,
-            GivenTools::NotGiven(why) => {
-                facade_base::log::write(
-                    "daemon",
-                    "warn",
-                    &format!(
-                        "#{id}'s CLI was not given Facade's tools: {}",
-                        redacted(&why, &credential)
-                    ),
-                );
-                ToolsGiven::NotGiven
-            }
-        };
         let credential_digest =
-            (composed.uses_run_credential).then(|| credential_digest(&credential));
+            (tools == ToolsGiven::Injected).then(|| credential_digest(&credential));
         let project_entry = composed.entries.tools;
         let withdrawal = (project_entry.as_ref())
             .map(Withdrawal::of)
@@ -232,7 +210,6 @@ impl Preparation {
             env,
             captures: composed.captures,
             tools,
-            tools_config,
             files,
             project_entry,
             withdrawal,
@@ -288,17 +265,14 @@ impl Preparation {
     /// session hook leaves it without session-change tracking. Returns whether it has the entry.
     /// Blocking.
     pub(crate) fn hold_entry(&self, id: &str, cwd: &Path, entry: &ProjectEntry) -> bool {
-        let result = self.entries.hold(id, cwd, entry);
-        if let Err(why) = &result {
-            facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
-        }
-        let note = match (&result, entry.is_session_hook()) {
-            (Ok(()), false) => return true,
-            (Ok(()), true) => "Added a SessionStart hook to track the CLI session.".into(),
-            (Err(why), false) => folder::without_tools(why),
-            (Err(why), true) => {
-                format!("Facade Framework will not track CLI session changes for this run: {why}")
-            }
+        let Err(why) = self.entries.hold(id, cwd, entry) else {
+            return true;
+        };
+        facade_base::log::write("daemon", "warn", &format!("#{id}: {why}"));
+        let note = if entry.is_session_hook() {
+            format!("Facade Framework will not track CLI session changes for this run: {why}")
+        } else {
+            folder::without_tools(&why)
         };
         if let Some(run) = folder::find(&self.folders, id)
             && let Err(error) = folder::add_note(&run.join(folder::LAUNCH_NOTES), note)
@@ -309,7 +283,7 @@ impl Preparation {
                 &format!("#{id}: could not add a launch note: {error}"),
             );
         }
-        result.is_ok()
+        false
     }
 
     /// Ends a run's use of what an earlier version placed and of the project entry, and removes
@@ -391,7 +365,7 @@ impl Preparation {
             .unwrap_or(recorded)
     }
 
-    /// Configuration notes recorded in the current run's private folder.
+    /// Returns the launch notes from the current run's private folder.
     pub(crate) async fn launch_notes(&self, id: &str) -> Vec<String> {
         let (runs, id) = (self.folders.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
@@ -439,7 +413,7 @@ fn new_credential() -> String {
 mod tests {
     use facade_kernel::interface::Catalog;
     use facade_kernel::interface::hooks::save_session;
-    use facade_kernel::interface::session::{Reported, SessionChange};
+    use facade_kernel::interface::session::{self as cli_session, Reported, SessionChange};
 
     use super::*;
 
@@ -529,7 +503,6 @@ mod tests {
     fn request(found: ResolvedProgram) -> RunRequest<'static> {
         RunRequest {
             program: found,
-            origin: launch::LaunchOrigin::Person,
             unattended: false,
             yolo: false,
             session: None,
@@ -604,6 +577,29 @@ mod tests {
         assert_eq!(child.get(key), None);
     }
 
+    /// SEC-18. The daemon keeps a digest of the credential the run's relay presents. A run without
+    /// tools has no digest.
+    #[test]
+    fn sec_18_only_a_run_with_tools_has_the_digest_of_its_credential() {
+        let home = facade_base::test_support::TestFolder::new("preparation-credential-digest");
+        let preparation = preparation(&home);
+        let prepared = |cli: &str, words: &[&str]| {
+            program(&home, cli);
+            let mut found = resolved("{}", cli, &home, &[("PATH", home.to_str().unwrap())]);
+            found.words = words.iter().map(|word| word.to_string()).collect();
+            preparation.prepare("a1", &request(found)).unwrap()
+        };
+        let given = prepared("opencode", &[]);
+        let config: serde_json::Value =
+            serde_json::from_str(&given.env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        let credential = config["mcp"]["facade"]["command"][2].as_str().unwrap();
+        assert_eq!(given.credential_digest, Some(credential_digest(credential)));
+
+        let without = prepared("kiro-cli", &["--agent", "mine"]);
+        assert_eq!(without.tools, ToolsGiven::NotGiven);
+        assert_eq!(without.credential_digest, None);
+    }
+
     /// Checks that an agent started from a shell inside an OpenCode run never inherits that run's
     /// credential, whether the server entry is in `mcp` or `mcp.servers` (SEC-22, START-57). The
     /// driver restores the original configuration even when `runs` is a symbolic link. Without the
@@ -638,7 +634,7 @@ mod tests {
             let child = || {
                 let mut shell = run.env.clone();
                 preparation.restore_environment(&mut shell);
-                let (child, _) = environment::build(shell, named, &home, "a2", &preparation.own);
+                let child = environment::build(shell, named, &home, "a2", &preparation.own);
                 assert!(!child.values().any(|value| value.contains(credential)));
                 child
             };
@@ -865,8 +861,10 @@ mod tests {
         );
     }
 
-    /// START-19, LIFE-48: the actual hook outcome says only what happened to session tracking.
-    /// MCP remains held on conflict, I/O failure or a linked hook file or parent.
+    /// START-19, LIFE-48. If the daemon cannot add a session hook, the warning covers only the loss
+    /// of session tracking. The MCP entry stays in place after a conflict or an I/O error, or if
+    /// the hook file or its parent folder is a symbolic link. Adding the hook successfully produces
+    /// no warning.
     #[test]
     fn session_hook_notes_describe_the_outcome_without_disabling_mcp() {
         #[cfg(not(unix))]
@@ -920,15 +918,14 @@ mod tests {
                 _ => unreachable!(),
             };
             assert_eq!(preparation.hold_entry("a1", &cwd, &hook), why.is_none());
-            let expected = why.map_or_else(
-                || "Added a SessionStart hook to track the CLI session.".to_string(),
-                |why| {
+            let expected: Vec<_> = (why.iter())
+                .map(|why| {
                     format!(
                         "Facade Framework will not track CLI session changes for this run: {why}"
                     )
-                },
-            );
-            assert_eq!(folder::launch_notes(&run), [expected], "{case}");
+                })
+                .collect();
+            assert_eq!(folder::launch_notes(&run), expected, "{case}");
             assert_eq!(std::fs::read(cwd.join(&mcp.file)).unwrap(), mcp_bytes);
             match case {
                 "success" => assert!(hook.is_in(&std::fs::read(file).unwrap())),

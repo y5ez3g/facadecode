@@ -4,7 +4,7 @@
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::{encoded_powershell, powershell_word, shell_word};
 use facade_base::system::{SYSTEM, System};
-use facade_kernel::interface::launch::{FilePart, Launch, LaunchPlan, Run};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, SERVER};
 use serde_json::json;
 
@@ -29,7 +29,7 @@ impl Launch for Driver {
         if let Some(config) = config {
             let file = run.folder.join(MCP_CONFIG);
             plan.args.tools = vec!["--mcp-config".into(), file.to_string_lossy().into_owned()];
-            plan.files.push((FilePart::Tools, config));
+            plan.files.push(config);
         }
         if let Some(file) = run.session_file {
             let hook = session_hook(run, &file.to_string_lossy());
@@ -69,8 +69,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::test_support::{
-        ID, PERSON, RUN_TOKEN, adds_to_environment, after, built_in, facade_server, given_tools,
-        hook, in_run, launch, report, reports_its_session, resumes_with, start, words,
+        ID, PERSON, RUN_TOKEN, adds_to_environment, after, built_in, given_tools, hook, in_run,
+        launch, report, reports_its_session, resumes_with, start, words,
     };
 
     /// START-18. The tools are part of its start.
@@ -92,8 +92,7 @@ mod tests {
     #[test]
     fn the_test_cli_runs_the_server_itself() {
         let fake = launch("fake", &[], &[]);
-        assert_eq!(fake.tools, facade_server());
-        assert!(fake.uses_run_credential);
+        assert_eq!(fake.tools, GivenTools::Injected);
         assert_eq!(after(&fake, "--mcp-config"), in_run("mcp.json"));
         let (name, text) = &fake.files[0];
         assert_eq!(name, "mcp.json");

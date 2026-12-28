@@ -43,16 +43,6 @@
 		"yolo": {
 			"work": { "args": ["--permission-mode", "dangerous"] },
 			"startup": { "args": ["--respect-workspace-trust=false"] }
-		},
-		"notes": {
-			"values": {
-				"--process-model": ["in-process"],
-				"--permission-mode": ["dangerous"],
-				"--respect-workspace-trust": ["false"]
-			},
-			"permission": "settings",
-			"unattended": "Disabled automatic CLI updates for this run.",
-			"trust": ["Bypassed Devin's workspace trust check because YOLO is on."]
 		}
 	},
 	"tools": { "deferred_tool_list": true },

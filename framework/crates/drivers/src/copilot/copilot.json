@@ -66,18 +66,9 @@
 		"yolo": { "work": { "args": ["--allow-all"] } },
 		"env": {
 			"variables": [
-				{
-					"name": "COPILOT_CUSTOM_INSTRUCTIONS_DIRS",
-					"note": "to load Facade Framework instructions for managed agents from this run's private folder"
-				},
-				{
-					"name": "COPILOT_AUTO_UPDATE",
-					"unattended": "false",
-					"note": "to disable startup updates or version checks for this run"
-				}
+				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" }
 			]
-		},
-		"notes": { "permission": "tools" }
+		}
 	},
 	"tools": { "managed_instructions_from_hook": true },
 	"session": {

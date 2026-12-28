@@ -180,8 +180,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         screen_start: Some(screen),
         state: tracker,
         startup_diagnostic: StartupDiagnostic::default(),
-        tools_config: state.tools_config,
-        trust_note: state.trust_note,
         input_gate,
         glyph: Glyph::new(cli),
         narrow_selector: super::narrows_selector(rule.as_deref()),
@@ -260,9 +258,6 @@ struct Actor {
     screen_start: Option<ScreenStart>,
     state: StateTracker,
     startup_diagnostic: StartupDiagnostic,
-    /// The run's configured server file, kept until a connection deadline is reported.
-    tools_config: Option<PathBuf>,
-    trust_note: Option<PathBuf>,
     input_gate: InputGate,
     glyph: Glyph,
     /// Whether this CLI's screen counts columns as the CLI does (TERM-45).
@@ -790,10 +785,8 @@ impl Actor {
                 captures,
                 launch_command,
                 tools,
-                tools_config,
                 colors,
                 allow_auto_trust,
-                trust_note,
                 reply,
             } => {
                 let Some((_, Size { cols, rows })) =
@@ -830,8 +823,6 @@ impl Actor {
                 self.start_process = birth.map(|birth| ProcessIdentity { pid, birth });
                 self.start_slot = start_slot;
                 self.startup_diagnostic = StartupDiagnostic::default();
-                self.tools_config = tools_config;
-                self.trust_note = trust_note;
                 self.input_gate = InputGate::default();
                 self.glyph.restart();
                 self.glyph_at = None;
@@ -1027,8 +1018,6 @@ mod tests {
             launch_command: None,
             deliveries: messages.delivery_handle(),
             state: StateStart {
-                trust_note: None,
-                tools_config: None,
                 folder: folder.to_owned(),
                 kept: Kept::read(folder),
                 keeper_stopping: false,
@@ -1133,8 +1122,6 @@ mod tests {
             launch_command: None,
             deliveries,
             state: StateStart {
-                trust_note: None,
-                tools_config: None,
                 folder: folder.to_owned(),
                 kept: Kept::default(),
                 keeper_stopping: false,
@@ -1208,10 +1195,8 @@ mod tests {
             captures: false,
             launch_command: None,
             tools: crate::runtime::runs::ToolsGiven::NotInjected,
-            tools_config: None,
             colors: None,
             allow_auto_trust: false,
-            trust_note: None,
             reply,
         };
         assert!(actor.take_command(install).await);
@@ -1920,8 +1905,6 @@ mod tests {
             let dir = home.join("screens").join("a1");
             let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
             let state = StateStart {
-                trust_note: None,
-                tools_config: None,
                 folder: dir.clone(),
                 kept,
                 keeper_stopping: false,
@@ -2159,10 +2142,8 @@ mod tests {
                 captures: false,
                 launch_command: None,
                 tools,
-                tools_config: None,
                 colors: Default::default(),
                 allow_auto_trust: false,
-                trust_note: None,
                 reply,
             })
             .await;

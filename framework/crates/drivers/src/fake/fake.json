@@ -22,14 +22,9 @@
 		},
 		"env": {
 			"variables": [
-				{
-					"name": "FAKECLI_SESSION_HOOK",
-					"per_run": true,
-					"note": "to record the test CLI's native session"
-				}
+				{ "name": "FAKECLI_SESSION_HOOK", "per_run": true }
 			]
-		},
-		"notes": { "capture": ["Added a test hook to record the native conversation."] }
+		}
 	},
 	"tools": {},
 	"session": {

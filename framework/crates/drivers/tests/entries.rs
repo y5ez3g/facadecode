@@ -13,7 +13,7 @@ use facade_base::model::error::ProgramNotOnPath;
 use facade_base::model::error::Reason;
 #[cfg(any(debug_assertions, feature = "perf"))]
 use facade_base::system::LoginPath;
-use facade_kernel::interface::entries::{ChoiceWording, LaunchOptions, ROBOTS, select, setting_of};
+use facade_kernel::interface::entries::{LaunchOptions, ROBOTS, select, setting_of};
 
 #[test]
 fn a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name() {
@@ -755,10 +755,7 @@ fn a_start_s_choice_wins_and_a_type_without_one_refuses_it() {
             "model_reasoning_effort=\"low\""
         ]
     );
-    assert_eq!(
-        codex.choice_refusal(Some("m"), Some("low"), ChoiceWording::Mcp),
-        None
-    );
+    assert_eq!(codex.choice_refusal(Some("m"), Some("low")), None);
     let grok = entry("grok", r#"{"grok":{"model":"grok-model"}}"#);
     assert_eq!(grok.choices(None, None, &[]), ["--model", "grok-model"]);
     let kiro = entry(
@@ -795,18 +792,27 @@ fn a_start_s_choice_wins_and_a_type_without_one_refuses_it() {
     );
     assert_eq!(
         entry("opencode", "{}")
-            .choice_refusal(None, Some("low"), ChoiceWording::Mcp)
+            .choice_refusal(None, Some("low"))
             .as_deref(),
         Some(
-            "Facade Framework cannot set OpenCode's effort for this run. Omit `effort` to use \
-             the CLI's default."
+            "Facade Framework cannot set the reasoning effort for OpenCode. Omit this setting to \
+             use the CLI's default."
+        )
+    );
+    let tool = entry("tool", r#"{"tool": {"type": "custom", "command": "tool"}}"#);
+    assert_eq!(
+        tool.choice_refusal(Some("m"), None).as_deref(),
+        Some(
+            "Facade Framework cannot set the model for tool. Omit this setting to use the CLI's \
+             default."
         )
     );
     assert_eq!(
-        entry("tool", r#"{"tool": {"type": "custom", "command": "tool"}}"#)
-            .choice_refusal(Some("m"), None, ChoiceWording::CommandLine)
-            .as_deref(),
-        Some("For tool, Facade Framework cannot set a model. Omit model to use the CLI's default")
+        tool.choice_refusal(Some("m"), Some("low")).as_deref(),
+        Some(
+            "Facade Framework cannot set the model or reasoning effort for tool. Omit both settings \
+             to use the CLI's defaults."
+        )
     );
 
     let replay = codex.launch_options(None, Some("low"), &[]).unwrap();

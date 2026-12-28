@@ -5,13 +5,11 @@ use std::path::Path;
 
 use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
-use facade_kernel::interface::launch::{
-    FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer, Setting,
-};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Map, Value, json};
 
-use super::{Driver, TOOL_PREFIX, imported_relay};
+use super::{Driver, TOOL_PREFIX, guest_warning, imports_relay};
 
 const PLUGIN: &str = "omp-facade";
 const PLUGIN_NAME: &str = "facade-managed";
@@ -28,26 +26,17 @@ impl Launch for Driver {
         let tools = plan.give_tools(run, Ok);
         let mut additions = json!({});
         if let Some(relay) = tools {
-            plan.tools = GivenTools::Injected {
-                server: RunServer::Named(format!("{PLUGIN_NAME}:{SERVER}")),
-                config: None,
-            };
             let folder = run.folder.join(PLUGIN);
             plan.args
                 .tools
                 .extend(["--plugin-dir".into(), folder.to_string_lossy().into_owned()]);
-            for file in plugin(&relay) {
-                plan.files.push((FilePart::Tools, file));
-            }
+            plan.files.extend(plugin(&relay));
             additions = json!({ "tools": { "approval": approval() } });
         }
         if let Some(file) = run.session_file {
             let path = run.folder.join(EXTENSION);
             plan.args.report = vec!["--extension".into(), path.to_string_lossy().into_owned()];
-            plan.files.push((FilePart::Report, extension(file)));
-            if plan.tools.given() {
-                plan.note(NoteAt::Report, REPORT_NOTE);
-            }
+            plan.files.push(extension(file));
             plan.captures = true;
         }
         if run.relay.is_some() || run.session_file.is_some() {
@@ -102,10 +91,6 @@ fn approval() -> Map<String, Value> {
 
 /// The extension, in the run's folder.
 const EXTENSION: &str = "facade-omp.mjs";
-
-/// What the launch notes say of the extension, for a run that has the server.
-const REPORT_NOTE: &str =
-    "Added an MCP connection hook to suppress notices for the managed server.";
 
 /// The extension that reports to the session file `file`: its name, and its text.
 fn extension(file: &Path) -> (String, String) {
@@ -168,26 +153,20 @@ fn overlay(run: &Run, additions: &Value, plan: &mut LaunchPlan) {
         "paste": { "largeMenuThreshold": 0 },
         "terminal": { "programStatus": true }
     });
-    // An imported Facade relay has no run credential and would join as a Guest. Oh My Pi names
-    // an MCP server's extension `mcp:<name>` and does not merge this list, so it replaces one of
-    // the person's.
-    let mut notes: Vec<String> = vec![
-        "Set mcp.shared to false so MCP servers run inside this Oh My Pi process.".into(),
-        "Set mcp.idleStopMinutes to 0 for this Oh My Pi run. All MCP servers in this process stay running while idle, including configured and imported servers.".into(),
-        "Set paste.largeMenuThreshold to 0 so long pastes go directly into the Oh My Pi editor as attachments.".into(),
-        "Set terminal.programStatus to true so Facade Framework can read the state Oh My Pi reports to the terminal.".into(),
-    ];
-    if imported_relay(run.cwd).is_some() {
+    // An imported Facade relay cannot act for this run. Without a run credential, it would join as
+    // a Guest. Oh My Pi names an MCP server's extension `mcp:<name>` and does not merge this list,
+    // so it replaces one of the person's.
+    if imports_relay(run.cwd) {
         settings["disabledExtensions"] = json!([format!("mcp:{SERVER}")]);
-        notes.push(
-            concat!(
-                "Set disabledExtensions to mcp:facade to prevent Oh My Pi from starting the facade ",
-                "server imported from .codex/config.toml in the starting folder. That server would ",
-                "join as a guest. For this run, this list replaces any disabledExtensions list in ",
-                "your Oh My Pi settings."
-            )
-            .into(),
+        plan.warn(
+            "Oh My Pi skipped the facade server imported from .codex/config.toml in the starting \
+             folder because that server would not act as this managed agent. For this run, Oh My \
+             Pi ignores any disabledExtensions list in your settings.",
         );
+    } else {
+        let tools = run.relay.is_some();
+        plan.warnings
+            .extend(guest_warning(run.cwd, run.home, tools));
     }
     jsonc::merge(&mut settings, additions);
     if run.unattended {
@@ -211,10 +190,7 @@ fn overlay(run: &Run, additions: &Value, plan: &mut LaunchPlan) {
     plan.args.settings = args;
     plan.args.words = rest;
     let overlay = (SETTINGS_FILE.into(), format!("{settings:#}\n"));
-    plan.files.push((FilePart::Settings, overlay));
-    for note in notes {
-        plan.note(NoteAt::Settings, note);
-    }
+    plan.files.push(overlay);
 }
 
 #[cfg(test)]
@@ -227,9 +203,9 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        PERSON, RUN_TOKEN, argument_problems, built_in, check_arguments, describes, given_file,
-        given_tools, launch, launch_in, noted_values, notes_native_effect, refused, report,
-        reports_its_session, resume, scratch, server_named, test_server, write, writes_session,
+        LaunchPolicy, PERSON, YOLO_FOLDER, argument_problems, built_in, check_arguments, file_of,
+        given_file, given_tools, in_run, json_of, launch_in, refused, report, reports_its_session,
+        resume, scratch, start, test_server, words, write, writes_session,
     };
 
     /// START-18. The tools are part of its start.
@@ -247,92 +223,69 @@ mod tests {
         });
     }
 
+    /// Returns the settings overlay for `launch`.
+    fn overlay_of(launch: &CommandLine) -> Value {
+        json_of(file_of(launch, SETTINGS_FILE).unwrap())
+    }
+
+    /// Builds start and resume commands for Oh My Pi with Facade Framework's tools, the arguments
+    /// in `given` and the launch policy in `policy`.
+    fn start_and_resume(given: &[&str], policy: LaunchPolicy) -> [CommandLine; 2] {
+        let (cli, given, report) = (built_in("omp"), words(given), report());
+        let server = test_server(Path::new("/nowhere/project"), report.folder());
+        let (session, server, env) = (Some(&report), Some(&server), BTreeMap::new());
+        let resumed = resume(cli, "s1", &given, session, server, &env, policy).unwrap();
+        [start(cli, &given, session, server, &env, policy), resumed]
+    }
+
+    /// START-33. Starting or resuming Oh My Pi enables its state reports and keeps its MCP servers
+    /// running while the CLI is idle. The run's settings overlay follows the person's.
     #[test]
-    fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_removed_settings()
-     {
-        let launch = launch("omp", &["--config", "/tmp/person-private-overlay"], &[]);
-        let notes = launch.notes.join("\n");
-        assert_eq!(notes.matches("Added --config.").count(), 1);
-        assert!(!notes.contains("person-private-overlay"));
-        assert!(
-            launch
-                .command
-                .contains(&"/tmp/person-private-overlay".to_owned())
-        );
-
-        let rule = built_in("omp");
-        let server = test_server(Path::new("/nowhere/project"), Path::new("/tmp/runs/a3/run"));
-        let resumed = resume(
-            rule,
-            "private-native-session",
-            &[],
-            Some(&report()),
-            Some(&server),
-            &BTreeMap::new(),
-            PERSON,
-        )
-        .unwrap();
-        assert!(
-            resumed
-                .command
-                .contains(&"private-native-session".to_owned())
-        );
-        let notes = resumed.notes.join("\n");
-        assert!(notes.contains("Added --session."));
-        assert!(notes.contains("Added --extension."));
-        assert!(notes.contains("Added --config."));
-        assert!(!notes.contains("private-native-session"));
-        assert!(!notes.contains(RUN_TOKEN));
-
-        for run in [&launch, &resumed] {
-            let (_, overlay) = run
-                .files
-                .iter()
-                .find(|(name, _)| name == "omp-settings.yaml")
-                .unwrap();
-            let settings: Value = serde_json::from_str(overlay).unwrap();
+    fn a_run_turns_oh_my_pi_s_own_state_reports_on() {
+        let theirs = "/tmp/person-overlay.yaml";
+        for launch in start_and_resume(&["--config", theirs], PERSON) {
+            let command = &launch.command;
+            let overlays = command.windows(2).filter(|pair| pair[0] == "--config");
+            assert_eq!(
+                overlays.map(|pair| pair[1].as_str()).collect::<Vec<_>>(),
+                [theirs, &in_run(SETTINGS_FILE)],
+                "{command:?}"
+            );
+            let settings = overlay_of(&launch);
+            assert_eq!(settings["terminal"], json!({"programStatus": true}));
             assert_eq!(
                 settings["mcp"],
                 json!({"shared": false, "idleStopMinutes": 0})
             );
-            let idle_note = run
-                .notes
-                .iter()
-                .find(|note| note.starts_with("Set mcp.idleStopMinutes to 0"))
-                .unwrap();
-            assert!(idle_note.contains("for this Oh My Pi run"));
-            assert!(idle_note.contains("All MCP servers in this process stay running while idle"));
-            assert!(idle_note.contains("including configured and imported servers"));
         }
     }
 
-    /// START-33. Both starts and resumes must enable Oh My Pi's state reports and include the
-    /// corresponding launch note.
+    /// START-11. On both start and resume, Oh My Pi's approval mode is `yolo` with YOLO on and
+    /// `always-ask` with YOLO off.
     #[test]
-    fn a_run_turns_oh_my_pi_s_own_state_reports_on() {
-        let note = "Set terminal.programStatus to true so Facade Framework can read the state Oh My \
-                    Pi reports to the terminal.";
-        for launch in describes("omp", "--config", Some("omp-settings.yaml"), &[note]) {
-            let (_, overlay) = (launch.files.iter())
-                .find(|(name, _)| name == "omp-settings.yaml")
-                .unwrap();
-            let settings: Value = serde_json::from_str(overlay).unwrap();
-            assert_eq!(settings["terminal"], json!({"programStatus": true}));
+    fn start_11_the_approval_mode_follows_yolo() {
+        let on = LaunchPolicy {
+            yolo: Some(Path::new(YOLO_FOLDER)),
+            ..PERSON
+        };
+        for (policy, mode) in [(PERSON, "always-ask"), (on, "yolo")] {
+            for launch in start_and_resume(&[], policy) {
+                let command = &launch.command;
+                let modes = command
+                    .windows(2)
+                    .filter(|pair| pair[0] == "--approval-mode");
+                assert_eq!(
+                    modes.map(|pair| pair[1].as_str()).collect::<Vec<_>>(),
+                    [mode],
+                    "{command:?}"
+                );
+            }
         }
     }
 
     #[test]
     fn oh_my_pi_does_not_start_the_codex_facade_entry_it_imports_in_the_home_folder() {
         let home = scratch("omp-codex-disabled");
-        let overlay = |launch: &CommandLine| -> Value {
-            let (_, text) = launch
-                .files
-                .iter()
-                .find(|(name, _)| name == "omp-settings.yaml")
-                .unwrap();
-            serde_json::from_str(text).unwrap()
-        };
-        let note = "Set disabledExtensions to mcp:facade";
         let codex = home.join(".codex/config.toml");
         let other = "[mcp_servers.node_repl]\ncommand = \"node_repl\"\n";
         let relay = home
@@ -354,11 +307,11 @@ mod tests {
             }
             let launch = launch_in(&home, "omp", &[], &[]);
             assert_eq!(
-                overlay(&launch).get("disabledExtensions"),
+                overlay_of(&launch).get("disabledExtensions"),
                 None,
                 "{contents:?}"
             );
-            assert!(!launch.notes.join("\n").contains(note));
+            assert_eq!(launch.warnings, [""; 0], "{contents:?}");
         }
 
         let facade = format!(
@@ -367,14 +320,16 @@ mod tests {
         );
         write(codex, &facade);
         let launch = launch_in(&home, "omp", &[], &[]);
-        let settings = overlay(&launch);
+        let settings = overlay_of(&launch);
         assert_eq!(settings["disabledExtensions"], json!(["mcp:facade"]));
         assert!(settings["tools"]["approval"].is_object());
-        let notes = launch.notes.join("\n");
-        assert!(notes.contains(note), "{notes}");
-        assert!(
-            notes.contains("For this run, this list replaces any disabledExtensions list in your Oh My Pi settings."),
-            "{notes}"
+        assert_eq!(
+            launch.warnings,
+            [
+                "Oh My Pi skipped the facade server imported from .codex/config.toml in the \
+                 starting folder because that server would not act as this managed agent. For this \
+                 run, Oh My Pi ignores any disabledExtensions list in your settings."
+            ]
         );
     }
 
@@ -419,48 +374,5 @@ mod tests {
             check_arguments("omp", &["--extension", "./mine.mjs"]),
             Ok(())
         );
-    }
-
-    /// START-11, SEC-23. On both start and resume, the launch notes show Oh My Pi's approval mode
-    /// as `yolo` with YOLO on and `always-ask` with YOLO off.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        for resumed in [false, true] {
-            assert_eq!(
-                noted_values("omp", false, resumed),
-                ["Set --approval-mode to always-ask."]
-            );
-            assert_eq!(
-                noted_values("omp", true, resumed),
-                ["Set --approval-mode to yolo."]
-            );
-        }
-    }
-
-    #[test]
-    fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
-        let effect = "marketplace plugin updates for this run";
-        notes_native_effect("omp", effect, |unattended, _| unattended);
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session. Oh My Pi names
-    /// a plugin's server after the plugin.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "omp",
-            "--config",
-            Some("omp-settings.yaml"),
-            &["Added --config.", "session_switch"],
-        ) {
-            let manifest = (launch.files.iter())
-                .find(|(name, _)| name.ends_with("/.claude-plugin/plugin.json"))
-                .unwrap();
-            let manifest: Value = serde_json::from_str(&manifest.1).unwrap();
-            let server = format!("{}:facade", manifest["name"].as_str().unwrap());
-            let note = format!("Configured the {server} MCP server");
-            assert!(launch.notes.iter().any(|said| said.contains(&note)));
-            assert_eq!(launch.tools, server_named(&server));
-        }
     }
 }

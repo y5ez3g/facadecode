@@ -175,9 +175,8 @@ delegates CLI-specific operations to methods on `Driver`.
   `program_not_on_path` field of that error. If the driver rejects the CLI's version, `Entry::check_version` returns an
   error with the driver's reason. `Entry::launch_options` returns the literal arguments to save and replay, with their
   model and effort when known. Those values are separate from what a run adds for YOLO, session reporting and MCP.
-  `Entry::choice_refusal` names every unsupported choice in MCP or command-line wording.
-- `Catalog::project_host(guest)` and `Cli::guest_warning(project, home)`: the managed CLI whose project relay can join
-  as a Guest beside its run (Oh My Pi), and the warning the daemon logs for such a Guest.
+  If the CLI does not support a requested setting, `Entry::choice_refusal` identifies it in the error message (`model`,
+  `effort` or both).
 - `Cli::instructs_by_hook()` identifies the CLIs whose managed runs get their instructions from a hook, extension or
   CLI-specific instructions file.
 
@@ -198,14 +197,13 @@ delegates CLI-specific operations to methods on `Driver`.
   resuming sessions. The driver configures the run through `Launch::prepare`. The kernel calls `installed` to check for
   `facade-mcp` only if the launch would provide tools or the driver refuses the launch. If `facade-mcp` is missing, the
   kernel discards the first result, even if it was a refusal, and prepares the launch again without tools. The result
-  includes any shared project entries in `entries`.
-  `GivenTools` records whether the run gets Facade Framework's tools and, if configuration fails, why. When
-  `uses_run_credential` is true, `runtime` gives the daemon a digest of the run credential to save. The `notes` field
-  describes the options, environment changes and configuration for the run. `runtime` adds its own file and environment
-  changes and records confirmed startup answers. The Shell can display these notes without exposing credentials.
-  `Run::program` holds the resolved program. The driver can check it and refuse the launch before `runtime` writes any
-  launch files or asks the keeper to start the program. Muse Code's driver does this when a batch wrapper cannot pass
-  the run's arguments (START-21, START-30).
+  includes any shared project entries in `entries`. `GivenTools` records whether the run gets Facade Framework's tools
+  and, if configuration fails, why. If the run gets the tools, `runtime` gives the daemon a digest of the run credential
+  to save. The `warnings` field says what Facade Framework could not provide and which of the person's settings do not
+  apply to this run or conflict with it. `runtime` adds these warnings to the run's launch notes and the daemon log. The
+  Shell can display the notes without exposing credentials. `Run::program` holds the resolved program. The driver can
+  check it and refuse the launch before `runtime` writes any launch files or asks the keeper to start the program. Muse
+  Code's driver does this when a batch wrapper cannot pass the run's arguments (START-21, START-30).
 - On resume, `Cli::refused_option(&[String]) -> Option<String>` returns the driver's reason for rejecting the first
   option the run cannot use. `Entry::launch_options` uses the same check on start.
 - `Cli::command(file, env, folder) -> Vec<String>` returns the command the driver chooses to run the program at `file`.
@@ -312,7 +310,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     - `cli()`, which returns the built-in CLI for this entry, or `None` for a custom program;
     - `display_name()`;
     - `takes("model" | "effort")`;
-    - `choice_refusal(model, effort, wording)`;
+    - `choice_refusal(model, effort)`;
     - `launch_options(model, effort, args)`;
     - `environment(env)`, which fills each `${env:NAME}` from the start's environment;
     - `problems_with(env)`;
@@ -583,16 +581,15 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
     When a hand-configured Facade Framework entry uses that name, the run's extension registers its
     managed server under a different name and gives the model the managed tool names. The
     hand-configured Pi relay joins as a Guest.
-  - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade`
-    server. The project reply diagnostic uses the path of a matching Facade entry in the current
-    project's `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json`, `.mcp.json` or
-    `.codex/config.toml`, and names the managed command. An entry without `FACADE_HOME` counts,
-    because it uses the run's home. Oh My Pi reads that Codex file from the folder it starts in,
-    which in the home folder is the person's own Codex configuration. Where the file names an
-    enabled `facade` server that runs `facade-mcp`, the run's settings overlay sets
-    `disabledExtensions` to `["mcp:facade"]`, so Oh My Pi does not start that relay, which has no
-    run credential and would join as a Guest. Oh My Pi does not merge this list: the run's
-    replaces a `disabledExtensions` list in the person's own settings, as the launch notes say.
+  - Oh My Pi can expose a project's `facade` server alongside the run's `facade-managed:facade` server. If the project's
+    `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json` or `.mcp.json` defines a relay that would join as
+    a Guest, the launch notes identify the file and the tool for sending messages as the managed agent. An entry without
+    `FACADE_HOME` counts, because it uses the run's home. Oh My Pi reads `.codex/config.toml` in its starting folder. If
+    it starts in the person's home folder, this file is the person's own Codex configuration. Where the file names an
+    enabled `facade` server that runs `facade-mcp`, the run's settings overlay sets `disabledExtensions` to
+    `["mcp:facade"]`, so Oh My Pi does not start that relay, which has no run credential and would join as a Guest. Oh
+    My Pi does not merge this list: the run's replaces a `disabledExtensions` list in the person's own settings, as the
+    launch notes say.
   - OpenCode gives the managed run's `facade` server priority through `OPENCODE_CONFIG_CONTENT`.
     Its tool allowance follows the user's rules in the run's inline configuration, in `permissions`
     when that configuration uses OpenCode's native list or `permission` for the legacy map.
@@ -657,13 +654,12 @@ reporting. The driver writes the CLI's MCP server entry and Facade Framework's h
   folders the caller supplies.
 - **Interface:**
   - `launch::plan` calls the driver's `Launch::prepare` to fill in a `LaunchPlan`. The driver groups arguments by
-    purpose and supplies variables, files, shared entries and notes as needed. Without a relay,
+    purpose and supplies variables, files, shared entries and warnings as needed. Without a relay,
     `LaunchPlan::give_tools` returns `None` without changing the plan. Otherwise it calls the driver's builder. On
     success, it marks the tools as available and returns the value the driver built. On failure, it records the reason
     and returns `None`. If the plan includes tools but `facade-mcp` is missing, `launch::plan` rebuilds the launch
     without the relay and records why (START-18). The driver sets `captures` when it configures session reporting. The
-    kernel also sets it when the launch determines the new session's ID. `RunServer` says which
-    server gives the run its tools. The kernel orders the arguments and determines whether the run uses a credential.
+    kernel also sets it when the launch determines the new session's ID. The kernel orders the arguments.
   - `runtime` supplies a `Run` and writes the files for the run, including Antigravity's private plugin when needed. At
     the end of the run, `launch::end_run` asks every driver to remove what the run left outside its folder. `runtime`
     then deletes the files that only the running CLI needed (START-55, START-56). For shared files installed by

@@ -20,9 +20,7 @@ use facade_base::programs::{
 };
 use facade_base::system::{SYSTEM, System, env_var, remove_env_var, same_variable, set_env_var};
 use facade_kernel::interface::Env;
-use facade_kernel::interface::launch::{
-    FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
-};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::interface::mcp::{RUN_TOKEN, Relay, SERVER};
 use facade_kernel::interface::tools::{ProjectEntry, check_entry};
 use serde_json::{Value, json};
@@ -42,13 +40,7 @@ impl Launch for Driver {
                 .own
                 .insert(RUN_TOKEN.into(), relay.credential.into());
             plan.entries.tools = tools.entry;
-            plan.tools = GivenTools::Injected {
-                server: RunServer::Default,
-                config: tools.config,
-            };
-            for note in tools.notes {
-                plan.note(NoteAt::Warning, note);
-            }
+            plan.warnings.extend(tools.warnings);
             settings = Some(tools.settings);
         }
         let hook = run
@@ -59,7 +51,7 @@ impl Launch for Driver {
         {
             let path = run.folder.join(&file.0).to_string_lossy().into_owned();
             plan.args.settings = vec!["--config".into(), path];
-            plan.files.push((FilePart::Settings, file));
+            plan.files.push(file);
             plan.captures = run.session_file.is_some();
         }
         Ok(())
@@ -94,20 +86,16 @@ fn session_hook(run: &Run, file: &str) -> String {
 struct Tools {
     /// The person's settings, with the tools allowed.
     settings: Value,
-    /// The entry the runs in the folder share. None where `config` serves the run.
+    /// The entry shared by runs in the same folder, or `None` if the run uses the project's own
+    /// `facade` server.
     entry: Option<ProjectEntry>,
-    /// The project file whose own Facade server serves the run.
-    config: Option<PathBuf>,
-    notes: Vec<String>,
+    warnings: Vec<String>,
 }
 
 /// The tools of `run`, with the person's settings in `config_dir`.
 fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools, String> {
     let (mut settings, mcp) = user_settings(run.cwd, config_dir)?;
-    let Source {
-        file: config,
-        notes,
-    } = source(run, relay, mcp["mcpServers"].get(SERVER), &mut settings)?;
+    let source = source(run, relay, mcp["mcpServers"].get(SERVER), &mut settings)?;
     hooks(&mut settings)?;
     let permissions = object_at(&mut settings, "permissions", "the user configuration")?;
     let allow = permissions.entry("allow").or_insert_with(|| json!([]));
@@ -120,9 +108,9 @@ fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools,
     }
     // A Facade server the project already gives the run serves it through Devin's child MCP host;
     // otherwise the runs here share the project entry, which has to fit in its file.
-    let entry = match config {
-        Some(_) => None,
-        None => Some(check_entry(
+    let entry = match source.in_project {
+        true => None,
+        false => Some(check_entry(
             project_entry(relay.program, relay.home),
             run.cwd,
         )?),
@@ -130,8 +118,7 @@ fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools,
     Ok(Tools {
         settings,
         entry,
-        config,
-        notes,
+        warnings: source.warnings,
     })
 }
 
@@ -298,21 +285,20 @@ const PROJECT_MCP: &[(&str, Option<Import>)] = &[
     (".zed/settings.json", Some(ZED)),
 ];
 
-/// Where the run's server comes from, and what the launch notes say of the imports the run turned
-/// off.
+/// The source of the run's server and any warnings about imports disabled for this run.
 struct Source {
-    /// The project file whose `facade` server, a Facade Framework relay, serves the run through
-    /// Devin's child MCP host; none where the runs in the folder share the project entry.
-    file: Option<PathBuf>,
-    /// The launch notes for the imports the run turned off.
-    notes: Vec<String>,
+    /// Whether Devin's child MCP host uses a `facade` relay defined in a project file for this run.
+    /// Otherwise, runs in the folder share a project entry.
+    in_project: bool,
+    /// Warnings about imports disabled for this run.
+    warnings: Vec<String>,
 }
 
 /// Where the run's `facade` server comes from: a project file whose `facade` server is a Facade
-/// Framework relay, or else the entry the runs in the folder share. An import whose `facade` entry
-/// points to another installation is turned off in the run's `settings`, with a note. A `facade`
-/// server Devin would take first that the project turns off or that is the person's own, in a
-/// project file or in its user MCP file (`user_server`), refuses the run.
+/// Framework relay, or else the entry the runs in the folder share. If an imported `facade` entry
+/// points to another installation, the driver disables that import in the run's `settings` and adds
+/// a warning. A `facade` server Devin would take first that the project turns off or that is the
+/// person's own, in a project file or in its user MCP file (`user_server`), refuses the run.
 fn source(
     run: &Run,
     relay: &Relay,
@@ -320,7 +306,7 @@ fn source(
     settings: &mut Value,
 ) -> Result<Source, String> {
     let (cwd, environment) = (run.cwd, run.env);
-    let mut notes = Vec::new();
+    let mut warnings = Vec::new();
     let mut active_import = None;
     // Check each folder from `cwd` up to and including the repository root. Outside a repository,
     // check only `cwd`.
@@ -365,7 +351,10 @@ fn source(
                     .matches_value(&config["mcpServers"][SERVER])
             {
                 // The entry this installation's runs in the folder share.
-                return Ok(Source { file: None, notes });
+                return Ok(Source {
+                    in_project: false,
+                    warnings,
+                });
             }
             let Some(configured) = ProjectServer::read(&config, import) else {
                 continue;
@@ -394,15 +383,15 @@ fn source(
             };
             let Some(Import { key, label, .. }) = import else {
                 return Ok(Source {
-                    file: Some(file),
-                    notes,
+                    in_project: true,
+                    warnings,
                 });
             };
             let Some(target) = foreign_relay(command, configured.env, relay, environment, cwd)
             else {
                 return Ok(Source {
-                    file: Some(file),
-                    notes,
+                    in_project: true,
+                    warnings,
                 });
             };
             // A refused launch keeps the original configuration and this first import.
@@ -416,7 +405,7 @@ fn source(
             }
             object_at(settings, "read_config_from", "the user configuration")?
                 .insert(key.into(), json!(false));
-            notes.push(format!(
+            warnings.push(format!(
                 "Devin skipped {label} imports for this run because the facade entry in {file:?} points to another Facade Framework relay or home ({target:?}). Other {label} MCP servers and rules are unavailable for this run. Please update or remove that facade entry to restore the import on the next launch."
             ));
         }
@@ -429,7 +418,10 @@ fn source(
             ),
         ));
     }
-    Ok(Source { file: None, notes })
+    Ok(Source {
+        in_project: false,
+        warnings,
+    })
 }
 
 /// Whether the server `entry` runs Facade Framework's relay. The command can be a string or a list
@@ -540,14 +532,14 @@ fn variable<'a>(env: &'a Value, name: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::launch::LaunchOrigin;
+    use facade_kernel::interface::launch::{CommandLine, GivenTools};
 
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;
     use crate::test_support::{
-        self, Server, adds_to_environment, after, describes, facade_server, given_file, in_run,
-        json_of, launch_in, launch_with_server, launcher_text, noted_values, reports_its_session,
-        scratch, starts_with_report, test_server, write,
+        self, Server, adds_to_environment, after, given_file, in_run, json_of, launch_in,
+        launch_with_server, launcher_text, reports_its_session, scratch, starts_with_report,
+        test_server, write,
     };
 
     /// On every system the Devin runs in a folder share one project entry, which holds no run's
@@ -579,7 +571,6 @@ mod tests {
             program: &["devin".into()],
             words: &[],
             resume: None,
-            origin: LaunchOrigin::Person,
             unattended: false,
             yolo: false,
             cwd: &cwd,
@@ -620,10 +611,10 @@ mod tests {
             wired.env.own,
             BTreeMap::from([(RUN_TOKEN.to_string(), token.clone())])
         );
-        let [(part, (_, text))] = &wired.files[..] else {
+        let [(name, text)] = &wired.files[..] else {
             panic!("the run has files beside its settings");
         };
-        assert_eq!(*part, FilePart::Settings);
+        assert_eq!(name, RUN_SETTINGS);
         let settings: Value = serde_json::from_str(text).unwrap();
         assert_eq!(settings["permissions"]["allow"], json!(["mcp__facade__*"]));
 
@@ -721,8 +712,8 @@ mod tests {
             !added.contains(test_support::RUN_TOKEN) && !launcher.contains(test_support::RUN_TOKEN)
         );
         assert_eq!(launch.env.own["FACADE_RUN_TOKEN"], test_support::RUN_TOKEN);
-        assert_eq!(launch.tools, test_support::facade_server());
-        assert!(launch.uses_run_credential && launch.captures);
+        assert_eq!(launch.tools, GivenTools::Injected);
+        assert!(launch.captures);
         assert_eq!(std::fs::read_to_string(cursor).unwrap(), old);
     }
 
@@ -731,37 +722,6 @@ mod tests {
     #[test]
     fn what_a_launch_added_to_the_environment_comes_out_again() {
         assert!(adds_to_environment("devin", &[("PATH", "/bin")]));
-    }
-
-    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
-    /// and the subcommand that starts or resumes the CLI.
-    #[test]
-    fn launch_notes_show_the_values_and_keys_the_rule_names() {
-        assert_eq!(
-            noted_values("devin", true, false),
-            [
-                "Set --process-model to in-process.",
-                "Set --permission-mode to dangerous.",
-                "Set --respect-workspace-trust to false."
-            ]
-        );
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "devin",
-            "--config",
-            Some("devin-settings.json"),
-            &[
-                "Added --config.",
-                "SessionStart",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, facade_server());
-        }
     }
 
     /// A `facade` entry is this installation's where its program is the run's relay, by any path
@@ -872,11 +832,10 @@ mod tests {
                 serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
                 json!({key: false})
             );
-            assert_eq!(result.tools, test_support::facade_server());
+            assert_eq!(result.tools, GivenTools::Injected);
             let [note] = result.warnings.as_slice() else {
                 panic!("missing import warning")
             };
-            assert!(result.notes.contains(note));
             assert!(note.contains(&format!("Devin skipped {label} imports")));
             assert!(note.contains(&format!("{config:?}")));
             assert!(note.contains(relay));
@@ -886,6 +845,12 @@ mod tests {
             assert!(note.contains("Please update or remove that facade entry"));
             assert_eq!(std::fs::read_to_string(config).unwrap(), original);
         }
+    }
+
+    /// Whether the run described by `launch` uses the project's own `facade` server. Such a run
+    /// needs no shared entry.
+    fn served_by_the_project(launch: &CommandLine) -> bool {
+        launch.tools == GivenTools::Injected && launch.entries.tools.is_none()
     }
 
     #[test]
@@ -913,7 +878,7 @@ mod tests {
             launch_with_server("devin", &[], server, &[("HOME", home.to_str().unwrap())])
         };
         let launch = start();
-        assert_eq!(launch.tools, test_support::facade_server_beside(&personal));
+        assert!(served_by_the_project(&launch), "{launch:?}");
         assert!(launch.warnings.is_empty());
         assert_eq!(std::fs::read_to_string(&personal).unwrap(), entry);
 
@@ -958,7 +923,7 @@ mod tests {
 
         let own = json!({"mcpServers": {"facade": {"command": relay}}}).to_string();
         write(file.clone(), &own);
-        assert_eq!(start().tools, test_support::facade_server_beside(&file));
+        assert!(served_by_the_project(&start()));
     }
 
     #[test]
@@ -1000,7 +965,7 @@ mod tests {
             )
         };
         let launch = start();
-        assert_eq!(launch.tools, test_support::facade_server_beside(&opencode));
+        assert!(served_by_the_project(&launch), "{launch:?}");
         let [warning] = launch.warnings.as_slice() else {
             panic!("expected one warning, got {:?}", launch.warnings);
         };
@@ -1021,12 +986,7 @@ mod tests {
                 "{reason}"
             );
             assert!(reason.contains(blocker), "{reason}");
-            assert!(
-                launch
-                    .notes
-                    .iter()
-                    .all(|note| !note.contains("skipped Cursor"))
-            );
+            assert_eq!(launch.warnings, [""; 0]);
             assert!(
                 !launch
                     .files
@@ -1072,14 +1032,8 @@ mod tests {
             };
             write(path.clone(), &imported);
             let available = launch();
-            assert_eq!(available.tools, test_support::facade_server_beside(&path));
-            assert!(available.warnings.is_empty());
-            assert!(
-                available
-                    .notes
-                    .iter()
-                    .all(|note| !note.contains("Devin skipped"))
-            );
+            assert!(served_by_the_project(&available), "{available:?}");
+            assert_eq!(available.warnings, [""; 0]);
             assert!(available.captures);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), imported);
 

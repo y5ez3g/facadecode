@@ -1,9 +1,9 @@
-//! Shared tests for start prompts, launch notes, session reporting and how each CLI starts or
+//! Shared tests for start prompts, launch warnings, session reporting and how each CLI starts or
 //! resumes without Facade Framework's tools.
 
 use facade_drivers::catalog;
 use facade_drivers::test_support::{
-    Asked, PERSON, PERSON_OPTION, RUN_TOKEN, SessionReport, built_in, described_launches, report,
+    Asked, ID, LaunchPolicy, PERSON, RUN_TOKEN, SessionReport, built_in, home_environment, report,
     resume, scratch, start, start_in_a_project, test_server, words, write,
 };
 use facade_kernel::interface::launch::{CommandLine, GivenTools};
@@ -61,38 +61,49 @@ fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
     }
 }
 
-/// The launch notes of every CLI that ships name its MCP server, the run's files and the variables
-/// it sets, and hold neither the run's credential nor the person's words. Each CLI's own tests say
-/// what else its notes describe.
+/// START-19. When a CLI gets tools and session reporting, it starts and resumes without warnings.
+/// The command keeps the person's option. Both checks apply with YOLO on or off and with or without
+/// a person present.
 #[test]
-fn every_builtin_describes_the_launch_it_composes() {
+fn start_19_a_launch_that_gets_all_it_asks_for_has_no_warnings() {
+    let root = scratch("no-warnings");
+    let (cwd, home) = (root.join("project"), root.join("home"));
+    for folder in [&cwd, &home] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let report = SessionReport {
+        cwd: &cwd,
+        ..report()
+    };
+    let server = test_server(&cwd, report.folder());
+    let environment = home_environment(&home, &[]);
+    let option = "--person-option=mine".to_owned();
     for cli in catalog().shipping() {
-        for launch in described_launches(built_in(cli)) {
-            let notes = launch.notes.join("\n");
-            let GivenTools::Injected { server, .. } = &launch.tools else {
-                panic!("{cli}: {:?}: {notes}", launch.tools);
-            };
-            let mcp = server.name().expect("a server of the run's own");
-            assert!(launch.captures, "{cli}: {notes}");
-            assert!(launch.command.contains(&PERSON_OPTION.into()), "{cli}");
-            assert!(
-                notes.contains(&format!("Configured the {mcp} MCP server")),
-                "{cli}: {notes}"
-            );
-            // Each file without a generic launch note should have one corresponding record for
-            // child launches.
-            let files = launch.files.iter().map(|(name, _)| name);
-            let unnoted: Vec<_> = files
-                .filter(|name| !notes.contains(&format!("Wrote {name} ")))
-                .collect();
-            let records = launch.env.records.len();
-            assert_eq!(unnoted.len(), records, "{cli}: {unnoted:?}: {notes}");
-            for name in launch.env.own.keys().chain(launch.env.settings.keys()) {
-                assert!(notes.contains(&format!("Set {name} ")), "{cli}: {notes}");
+        for session in [None, Some(ID)] {
+            for (unattended, yolo) in [(false, false), (false, true), (true, false), (true, true)] {
+                let asked = Asked {
+                    cli: built_in(cli),
+                    resume: session,
+                    words: std::slice::from_ref(&option),
+                    session: Some(&report),
+                    server: Some(&server),
+                    env: &environment,
+                    policy: LaunchPolicy {
+                        unattended,
+                        yolo: yolo.then_some(cwd.as_path()),
+                    },
+                };
+                let launch = asked.compose(|| true).unwrap();
+                let case = format!("{cli}, {session:?}, unattended {unattended}, YOLO {yolo}");
+                assert!(launch.command.contains(&option), "{case}");
+                // A resume can keep the agent profile saved with the session, which gets no tools.
+                if session.is_some() && !launch.tools.given() {
+                    continue;
+                }
+                assert_eq!(launch.tools, GivenTools::Injected, "{case}");
+                assert!(launch.captures, "{case}");
+                assert_eq!(launch.warnings, [""; 0], "{case}");
             }
-            assert!(!notes.contains(RUN_TOKEN), "{cli}: {notes}");
-            assert!(!notes.contains("person-secret"), "{cli}: {notes}");
-            assert!(!notes.contains("--person-option"), "{cli}: {notes}");
         }
     }
 }
@@ -206,10 +217,10 @@ fn start_57_a_child_launch_follows_a_link_to_the_facade_home_only() {
     keeps(&runs, Some("a2"), &places, &places);
 }
 
-/// START-18: where `facade-mcp` is missing, a start and a resume of each CLI are those without the
-/// tools, in arguments, files, permissions, variables and notes, and say why the tools are missing. A
-/// launch that is not given the tools keeps what it has, and the relay is not looked for. Every CLI's
-/// start is given them.
+/// START-18. If `facade-mcp` is missing, each CLI starts and resumes with the same arguments,
+/// files, permissions, environment variables and warnings as a run that did not request tools. The
+/// result also explains why the tools are missing. A launch that is not given the tools keeps what
+/// it has, and the relay is not looked for. Every CLI's start is given them.
 #[test]
 fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
     let cwd = scratch("norelay");
@@ -243,7 +254,7 @@ fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
                 continue;
             };
             match asked.compose(|| true).unwrap().tools {
-                GivenTools::Injected { .. } => starts += usize::from(!resumed),
+                GivenTools::Injected => starts += usize::from(!resumed),
                 refused => {
                     if let GivenTools::NotGiven(why) = &refused {
                         assert!(!why.is_empty(), "{name}, resumed: {resumed}");
@@ -268,7 +279,7 @@ fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
             assert_eq!(missing.command, plain.command, "{name}");
             assert!(missing.env == plain.env, "{name}");
             assert_eq!(missing.files, plain.files, "{name}");
-            assert_eq!(missing.notes, plain.notes, "{name}");
+            assert_eq!(missing.warnings, plain.warnings, "{name}");
             assert!(missing == plain, "{name}, resumed: {resumed}");
             holds_no_tools(name, &missing);
         }
@@ -279,13 +290,12 @@ fn each_cli_starts_as_without_the_tools_where_the_relay_program_is_missing() {
 
 /// That nothing of Facade Framework's tools is left in `launch`, a launch of the CLI `name`.
 fn holds_no_tools(name: &str, launch: &CommandLine) {
-    assert!(!launch.uses_run_credential, "{name}");
     assert!(
         launch.entries.tools.is_none() && !launch.tools.given(),
         "{name}"
     );
     let files = launch.files.iter().map(|(_, text)| text);
-    let texts = (launch.command.iter().chain(files)).chain(&launch.notes);
+    let texts = (launch.command.iter().chain(files)).chain(&launch.warnings);
     for text in texts {
         for tools in [
             "facade-mcp",

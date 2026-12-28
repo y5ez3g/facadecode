@@ -3,12 +3,11 @@
 use facade_base::model::agent::ToolsState;
 use facade_base::model::message::Sender;
 use facade_base::model::terminal::InputState;
-use facade_base::task::blocking_in_place;
 use facade_kernel::interface::reading;
 use tokio::time::Instant;
 
+use super::Actor;
 use super::delivery::settle_answers;
-use super::{Actor, log};
 use crate::runtime::agent::readiness::{Press, StartView};
 use crate::runtime::agent::typist::Typing;
 
@@ -135,19 +134,6 @@ impl Actor {
         if step.answered {
             self.drop_start_rows();
         }
-        if step.trust_confirmed
-            && let Some(path) = &self.trust_note
-            && let Err(error) =
-                blocking_in_place(|| crate::runtime::runs::note_automatic_trust(path))
-        {
-            log(
-                "warn",
-                &format!(
-                    "#{}: could not record the automatic trust answer: {error}",
-                    self.id
-                ),
-            );
-        }
         if step.tools_not_started {
             self.state.tools_not_started();
             self.state_changed = true;
@@ -192,7 +178,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use facade_base::model::agent::{ManagedAgentState, StateReason, ToolsReason, WaitKind};
+    use facade_base::model::agent::{ManagedAgentState, StateReason, WaitKind};
     use facade_base::model::terminal::TerminalColors;
     use facade_base::process::{ProcessExit, ProcessState};
     use facade_base::terminal::{TestCli, test_terminal};
@@ -268,7 +254,10 @@ mod tests {
         let status =
             published(&actor, &mut events).expect("the startup error is reported at the deadline");
         assert_eq!(status.state, ManagedAgentState::Error);
-        assert_eq!(status.tools_reason, Some(ToolsReason::NotConnected));
+        assert_eq!(
+            status.tools_reason,
+            Some(facade_base::model::agent::ToolsReason::NotConnected)
+        );
         let detail = status.state_detail.unwrap();
         assert_eq!(
             (detail.reason, detail.text),
@@ -432,7 +421,10 @@ mod tests {
             status.state_detail.and_then(|detail| detail.how),
             Some(HowEnded::Stopped)
         );
-        assert_eq!(status.tools_reason, Some(ToolsReason::Ended));
+        assert_eq!(
+            status.tools_reason,
+            Some(facade_base::model::agent::ToolsReason::Ended)
+        );
     }
 
     /// START-46: Losing a verified relay while the CLI runs keeps the agent as it was for two
@@ -466,7 +458,10 @@ mod tests {
         let status = published(&actor, &mut events).expect("the error is reported");
         assert_eq!(status.state, ManagedAgentState::Error);
         assert_eq!(status.tools_state, ToolsState::Unavailable);
-        assert_eq!(status.tools_reason, Some(ToolsReason::Disconnected));
+        assert_eq!(
+            status.tools_reason,
+            Some(facade_base::model::agent::ToolsReason::Disconnected)
+        );
         drop(keep_clock);
         blocked.await.unwrap();
     }
@@ -1117,8 +1112,6 @@ mod tests {
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
-            trust_note: None,
-            tools_config: None,
             folder: dir.clone(),
             kept: Kept::new_run(ToolsGiven::Injected),
             keeper_stopping: false,
@@ -1173,8 +1166,6 @@ mod tests {
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
-            trust_note: None,
-            tools_config: None,
             folder: dir.clone(),
             kept: Kept::new_run(ToolsGiven::Injected),
             keeper_stopping: false,

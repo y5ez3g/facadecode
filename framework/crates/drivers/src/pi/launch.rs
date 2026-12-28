@@ -9,9 +9,7 @@ use facade_base::jsonc;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::program_name;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::launch::{
-    FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer, Setting,
-};
+use facade_kernel::interface::launch::{Launch, LaunchPlan, Run, Setting};
 use facade_kernel::interface::mcp::{RUN_CREDENTIAL_ARG, Relay, SERVER};
 use serde_json::{Value, json};
 
@@ -21,20 +19,16 @@ impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
         let tools = plan.give_tools(run, |relay| Ok((server_name(run)?, relay)));
         if let Some((name, relay)) = tools {
-            plan.tools = GivenTools::Injected {
-                server: RunServer::Named(name.into()),
-                config: None,
-            };
             let file = run.folder.join(TOOLS_EXTENSION);
             plan.args.tools = vec!["-e".into(), file.to_string_lossy().into_owned()];
             let extension = (TOOLS_EXTENSION.into(), tools_extension(&relay, name));
-            plan.files.push((FilePart::Tools, extension));
+            plan.files.push(extension);
         }
         if let Some(file) = run.session_file {
             let extension = (REPORT_EXTENSION.into(), report_extension(file));
             let file = run.folder.join(REPORT_EXTENSION);
             plan.args.report = vec!["-e".into(), file.to_string_lossy().into_owned()];
-            plan.files.push((FilePart::Report, extension));
+            plan.files.push(extension);
             plan.captures = true;
         }
         Ok(())
@@ -292,13 +286,14 @@ export default function (pi) {{
 mod tests {
     use std::collections::BTreeMap;
 
+    use facade_kernel::interface::launch::{CommandLine, GivenTools};
+
     use super::*;
     use crate::test_support::{
         OwnServer, PERSON, RUN_TOKEN, Server, adds_to_environment, after, argument_problems,
-        built_in, built_in as rule, check_arguments, choice_args, chosen, describes, given_file,
-        given_tools, in_run, launch, launch_in, notes_native_effect, refused, report,
-        reports_its_session, resume, scratch, server_named, start, test_server, words, write,
-        writes_session, yolo_adds,
+        built_in, built_in as rule, check_arguments, choice_args, chosen, given_file, given_tools,
+        in_run, launch, launch_in, refused, report, reports_its_session, resume, scratch, start,
+        test_server, words, write, writes_session, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -420,10 +415,14 @@ mod tests {
 pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID: session } });
 "#;
         write(home.join(".pi/agent/extensions/facade.js"), extension);
-        assert_eq!(
-            launch_in(&cwd, "pi", &[], &[("HOME", home.to_str().unwrap())]).tools,
-            server_named("facade")
-        );
+        let extension_of = |launch: &CommandLine| {
+            assert_eq!(launch.tools, GivenTools::Injected);
+            given_file(launch, "-e", "facade-pi.mjs")
+                .unwrap()
+                .to_owned()
+        };
+        let beside = launch_in(&cwd, "pi", &[], &[("HOME", home.to_str().unwrap())]);
+        assert!(extension_of(&beside).contains(r#"pi.registerMcpServer("facade", "#));
 
         let agent_dir = home.join(".pi/agent");
         let mcp_file = agent_dir.join("mcp.json");
@@ -447,15 +446,7 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
             &environment,
             PERSON,
         );
-        assert_eq!(managed.tools, server_named(MANAGED_SERVER));
-        assert!(managed.uses_run_credential);
-        assert_eq!(after(&managed, "-e"), in_run("facade-pi.mjs"));
-        let extension = &managed
-            .files
-            .iter()
-            .find(|(name, _)| name == "facade-pi.mjs")
-            .unwrap()
-            .1;
+        let extension = extension_of(&managed);
         assert!(extension.contains(r#"pi.registerMcpServer("facade_managed", "#));
         assert!(extension.contains(&format!("\"args\":{}", json!(relay_args))));
         assert_eq!(std::fs::read_to_string(mcp_file).unwrap(), guest_config);
@@ -564,29 +555,6 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
     #[test]
     fn person_yolo_adds_the_work_arguments_and_settings() {
         yolo_adds("pi", &[], None);
-    }
-
-    #[test]
-    fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
-        let effect = "Pi may still check configured extension packages for updates";
-        notes_native_effect("pi", effect, |unattended, _| unattended);
-    }
-
-    /// The launch notes say what gives the run the tools and reports its session.
-    #[test]
-    fn the_notes_describe_the_launch() {
-        for launch in describes(
-            "pi",
-            "-e",
-            Some("facade-pi.mjs"),
-            &[
-                "Added -e.",
-                "session_start",
-                "Configured the facade MCP server",
-            ],
-        ) {
-            assert_eq!(launch.tools, server_named("facade"));
-        }
     }
 
     #[test]

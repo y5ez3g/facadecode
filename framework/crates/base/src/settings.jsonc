@@ -64,14 +64,10 @@
 	//   trust questions for those launches.
 	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade Framework data folder. On macOS and
 	//   Linux, only your account can read them.
-	// - Run configuration: most generated files are kept in the run's folder. Some integrations
-	//   use the workspace: Antigravity's shared plugin in .agents/plugins/facade, Devin's shared
-	//   server in .devin/mcp_config.local.json, Kiro's per-run profile in .kiro/agents, and Grok
-	//   Build's server in .grok/config.toml. The Kiro profile is removed when its run ends.
-	//   Devin and Grok Build restore or remove their temporary entries after the last run
-	//   using them ends. See each CLI's section for the details.
+	// - Run configuration: Facade Framework stores most generated files in the run's folder. Some
+	//   CLIs also need files in the workspace folder. See each CLI's section for details.
 	//
-	// Shared rules for all twelve CLIs, with YOLO on or off:
+	// Shared rules for all CLIs, with YOLO on or off:
 	//
 	// Variables that Facade Framework sets:
 	// Facade Framework sets these variables for every agent, and your own "env" cannot override them:
@@ -139,6 +135,42 @@
 			"enabled": true,
 		},
 
+		// Example: Claude Code on another provider (samples: OpenRouter and Qwen Cloud)
+		// This example connects Claude Code to an alternate provider instead of Anthropic. Claude Code
+		// only speaks Anthropic's API, so this requires a provider that offers an Anthropic-compatible
+		// endpoint. The values below use DeepSeek V4.1 Flash as the example model.
+		// Replace YOUR_API_KEY with your API key and YOUR_PROVIDER_URL with your provider's URL. Check
+		// which model names your provider uses.
+		// "Claude · Other": {
+		// 	"type": "claude",
+		// 	"icon": "facade-blue", // or another icon listed above
+		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
+		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
+		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
+		// 	"model": "deepseek/deepseek-v4.1-flash",
+		// 	"env": {
+		// 		// Claude Code sends every request to this address: the provider's Anthropic-compatible
+		// 		// address, such as https://openrouter.ai/api on OpenRouter or
+		// 		// https://token-plan.maas.qwencloudapi.com/apps/anthropic on Qwen Cloud:
+		// 		"ANTHROPIC_BASE_URL": "YOUR_PROVIDER_URL",
+		// 		// The provider's key, sent with each request:
+		// 		"ANTHROPIC_AUTH_TOKEN": "YOUR_API_KEY",
+		// 		// Setting this to null removes any Anthropic key you set elsewhere, so Claude Code
+		// 		// neither uses it nor sends it to the other provider. Keep this as it is:
+		// 		"ANTHROPIC_API_KEY": null,
+		// 		// Claude Code requests models across three tiers: opus, sonnet, and haiku. It uses
+		// 		// the haiku tier for small background tasks. Each tier must name a model that the
+		// 		// provider serves, or Claude Code will ask for models the provider does not have.
+		// 		// Set the provider's model names; the three tiers may differ:
+		// 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		"ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
+		// 		// including one chosen when starting an agent, set this to its actual context window:
+		// 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000",
+		// 	},
+		// },
+
 		// Codex
 		//
 		// What Facade Framework always adds:
@@ -178,15 +210,56 @@
 			"enabled": true,
 		},
 
+		// Example: Codex on another provider (samples: OpenRouter and Qwen Cloud)
+		// This example connects Codex to an alternate provider using an OpenAI-compatible Responses
+		// API. Codex decides where requests go through a "model provider", which normally lives in
+		// ~/.codex/config.toml. These -c options define and select a provider when the agent starts.
+		// They apply only to this entry's agents: nothing is written to Codex's configuration, and
+		// other Codex agents are not affected. The values below use DeepSeek V4.1 Flash as the example
+		// model.
+		// Replace YOUR_API_KEY with your API key and YOUR_PROVIDER_URL with your provider's URL. Check
+		// which model names your provider uses.
+		// "Codex · Other": {
+		// 	"type": "codex",
+		// 	"icon": "facade-lime", // or another icon listed above
+		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
+		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
+		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
+		// 	"model": "deepseek/deepseek-v4.1-flash",
+		// 	"args": [
+		// 		// Selects the provider defined below. "provider" is only its name; any name works
+		// 		// as long as all lines use the same one:
+		// 		"-c", "model_provider=provider",
+		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
+		// 		// including one chosen when starting an agent, set this to its actual context window:
+		// 		"-c", "model_context_window=1000000",
+		// 		// The display name of the provider. Any name works here:
+		// 		"-c", "model_providers.provider.name=Provider",
+		// 		// The address Codex sends requests to: the provider's OpenAI-compatible address,
+		// 		// such as https://openrouter.ai/api/v1 on OpenRouter or
+		// 		// https://token-plan.maas.qwencloudapi.com/compatible-mode/v1 on Qwen Cloud:
+		// 		"-c", "model_providers.provider.base_url=YOUR_PROVIDER_URL",
+		// 		// Codex talks to the provider in the Responses API format. Keep it as it is:
+		// 		"-c", "model_providers.provider.wire_api=responses",
+		// 		// The name of the environment variable Codex reads the key from, keeping it off
+		// 		// the command line. Any variable name works as long as the entry's "env" uses
+		// 		// the same one:
+		// 		"-c", "model_providers.provider.env_key=PROVIDER_API_KEY",
+		// 	],
+		// 	// Provide your key here. Any variable name works if model_providers.provider.env_key
+		// 	// above uses the same one:
+		// 	"env": { "PROVIDER_API_KEY": "YOUR_API_KEY" },
+		// },
+
 		// Antigravity
 		//
 		// What Facade Framework always adds:
 		// - Facade Framework passes --settings with a run file that allows Facade Framework's tools on top of your existing
 		//   rules. It sets Antigravity's title command to a hook that tells Facade Framework which conversation the
 		//   agent is in; any title command you configured still runs and displays your title.
-		// - Facade Framework writes its plugin to .agents/plugins/facade in the workspace folder, where
-		//   Antigravity finds Facade Framework's server and instructions. The Antigravity agents in that folder
-		//   share it, and FACADE_RUN_TOKEN tells the server which agent is calling.
+		// - Facade Framework writes its plugin to the run's folder and leaves the workspace folder unchanged.
+		//   It uses --add-dir so Antigravity can find the plugin, which provides Facade Framework's server and
+		//   instructions. FACADE_RUN_TOKEN tells the server which agent is calling.
 		// - Facade Framework sets AGY_CLI_DISABLE_AUTO_UPDATE=true for unattended launches.
 		// - To resume an existing agent, Facade Framework passes --conversation <id>.
 		//
@@ -337,6 +410,10 @@
 		//   removes it when the last run there ends: a file you had comes back byte for byte, and a file
 		//   Facade Framework created is deleted. If your file already names a facade server, Facade Framework
 		//   leaves it alone, and the agent starts without Facade Framework's tools.
+		// - Facade Framework writes a hook to .grok/hooks/facade.json in the workspace folder. Grok Build agents
+		//   in that folder share the hook, which records each agent's session ID. When the last run using the
+		//   hook ends, Facade Framework deletes the file only if it created the file and the contents are
+		//   unchanged.
 		// - Facade Framework passes --rules with its instructions, and -s with the new conversation's ID so that
 		//   it knows which conversation the agent is in.
 		// - Facade Framework sets GROK_CLAUDE_MCPS_ENABLED=0 or GROK_CURSOR_MCPS_ENABLED=0 when Claude Code's or
@@ -345,8 +422,9 @@
 		// - Facade Framework passes --no-auto-update for unattended launches.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch,
-		//   Facade Framework also passes --trust.
+		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch with YOLO on,
+		//   Facade Framework also passes --trust. Grok Build saves the starting folder as trusted for future
+		//   sessions.
 		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
 		//   --allow; Grok Build asks for approval of everything else normally.
 		//
@@ -367,11 +445,13 @@
 		// Kiro
 		//
 		// What Facade Framework always adds:
-		// - Facade Framework starts kiro-cli chat --v3.
-		// - Facade Framework passes --agent with a profile it writes for this run alone to .kiro/agents in the
-		//   workspace folder and removes when the run ends. The profile names Facade Framework's server through
-		//   a launcher in the run's folder, allows its tools, and has a session hook that writes down
-		//   which conversation the agent is in.
+		// - Facade Framework runs kiro-cli chat --v3. If automatic agent upgrades are enabled, Kiro can migrate
+		//   your V2 agent profiles and back them up.
+		// - Facade Framework passes --agent facade and writes the profile to .kiro/agents/facade.json in the
+		//   workspace folder. Kiro agents in that folder share the profile, and FACADE_RUN_TOKEN tells the server
+		//   which agent is calling. When the last run using the profile ends, Facade Framework deletes the file
+		//   only if it created the file and the contents are unchanged. The profile specifies Facade Framework's
+		//   server, allows its tools and includes a hook that records the agent's session ID.
 		// - To resume an existing agent, Facade Framework passes --resume-id <id>.
 		//
 		// Approvals and sandboxing:
@@ -428,10 +508,12 @@
 		//
 		// What Facade Framework always adds:
 		// - Facade Framework passes --plugin-dir with a run plugin that gives Oh My Pi Facade Framework's server.
-		// - Facade Framework passes --config with a settings overlay that approves its own tools and lets long
-		//   pastes go directly into the editor as attachments. For unattended launches it disables OMP and marketplace updates.
-		// - Facade Framework passes --extension with one that reports which conversation the agent is in and
-		//   when it works, and quiets connection notices for its own server.
+		// - Facade Framework uses --config to apply a settings overlay. The overlay approves Facade Framework's
+		//   tools, enables Oh My Pi's own status reports and lets long pastes go directly into the editor as
+		//   attachments. For unattended launches, it also disables automatic updates for Oh My Pi and the
+		//   marketplace.
+		// - Facade Framework uses --extension to load an extension that reports which conversation the agent is
+		//   in. The extension suppresses routine connection notices for Facade Framework's server.
 		// - To resume an existing agent, Facade Framework passes --session <id>.
 		//
 		// Approvals and sandboxing:
@@ -481,95 +563,21 @@
 
 		// Adding custom entries:
 		// You can add your own entries under "clis". The key can be any name you like, and New Agent
-		// displays that name. The "type" field is required: choose one of the twelve CLIs above by
-		// its type, or use custom for any other terminal program.
+		// displays that name. The "type" field is required. Use the "type" value of a CLI listed above
+		// or "custom" for any other terminal program.
 		//
 		// An added entry stands on its own and inherits nothing from the built-in entry of the same
 		// type. For example, "Codex · Other" with "type": "codex" does not get the "args" or "env" of
 		// the "codex" entry.
 		//
-		// To use an example below, remove the leading // from each of its lines, replace YOUR_API_KEY
-		// and YOUR_PROVIDER_URL with your provider's, check its model names, and save. Agents started
-		// afterwards can use it.
+		// To use an example, remove the first // from each line of the entry, from its name through the
+		// closing brace, and save the file. You can then start agents with that entry.
 		//
 		// A key written here is stored in plain text in this file. Facade Framework creates this file so that, on
 		// macOS and Linux, only your account can read it. To keep the key out of this file, write
 		// "${env:NAME}" instead: Facade Framework then reads NAME from the environment the agent is started with.
 		//
-		// Example 1: Claude Code on another provider (samples: OpenRouter and Qwen Cloud)
-		// This example connects Claude Code to an alternate provider instead of Anthropic. Claude Code
-		// only speaks Anthropic's API, so this requires a provider that offers an Anthropic-compatible
-		// endpoint. The values below use DeepSeek V4.1 Flash as the example model.
-		// "Claude · Other": {
-		// 	"type": "claude",
-		// 	"icon": "facade-blue", // or another icon listed above
-		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
-		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
-		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
-		// 	"model": "deepseek/deepseek-v4.1-flash",
-		// 	"env": {
-		// 		// Claude Code sends every request to this address: the provider's Anthropic-compatible
-		// 		// address, such as https://openrouter.ai/api on OpenRouter or
-		// 		// https://token-plan.maas.qwencloudapi.com/apps/anthropic on Qwen Cloud:
-		// 		"ANTHROPIC_BASE_URL": "YOUR_PROVIDER_URL",
-		// 		// The provider's key, sent with each request:
-		// 		"ANTHROPIC_AUTH_TOKEN": "YOUR_API_KEY",
-		// 		// Setting this to null removes any Anthropic key you set elsewhere, so Claude Code
-		// 		// neither uses it nor sends it to the other provider. Keep this as it is:
-		// 		"ANTHROPIC_API_KEY": null,
-		// 		// Claude Code requests models across three tiers: opus, sonnet, and haiku. It uses
-		// 		// the haiku tier for small background tasks. Each tier must name a model that the
-		// 		// provider serves, or Claude Code will ask for models the provider does not have.
-		// 		// Set the provider's model names; the three tiers may differ:
-		// 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek/deepseek-v4.1-flash",
-		// 		"ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek/deepseek-v4.1-flash",
-		// 		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek/deepseek-v4.1-flash",
-		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
-		// 		// including one chosen when starting an agent, set this to its actual context window:
-		// 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000",
-		// 	},
-		// },
-		//
-		// Example 2: Codex on another provider (samples: OpenRouter and Qwen Cloud)
-		// This example connects Codex to an alternate provider using an OpenAI-compatible Responses
-		// API. Codex decides where requests go through a "model provider", which normally lives in
-		// ~/.codex/config.toml. These -c options define and select a provider when the agent starts.
-		// They apply only to this entry's agents: nothing is written to Codex's configuration, and
-		// other Codex agents are not affected. The values below use DeepSeek V4.1 Flash as the example
-		// model.
-		// "Codex · Other": {
-		// 	"type": "codex",
-		// 	"icon": "facade-lime", // or another icon listed above
-		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
-		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
-		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
-		// 	"model": "deepseek/deepseek-v4.1-flash",
-		// 	"args": [
-		// 		// Selects the provider defined below. "provider" is only its name; any name works
-		// 		// as long as all lines use the same one:
-		// 		"-c", "model_provider=provider",
-		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
-		// 		// including one chosen when starting an agent, set this to its actual context window:
-		// 		"-c", "model_context_window=1000000",
-		// 		// The display name of the provider. Any name works here:
-		// 		"-c", "model_providers.provider.name=Provider",
-		// 		// The address Codex sends requests to: the provider's OpenAI-compatible address,
-		// 		// such as https://openrouter.ai/api/v1 on OpenRouter or
-		// 		// https://token-plan.maas.qwencloudapi.com/compatible-mode/v1 on Qwen Cloud:
-		// 		"-c", "model_providers.provider.base_url=YOUR_PROVIDER_URL",
-		// 		// Codex talks to the provider in the Responses API format. Keep it as it is:
-		// 		"-c", "model_providers.provider.wire_api=responses",
-		// 		// The name of the environment variable Codex reads the key from, keeping it off
-		// 		// the command line. Any variable name works as long as the entry's "env" uses
-		// 		// the same one:
-		// 		"-c", "model_providers.provider.env_key=PROVIDER_API_KEY",
-		// 	],
-		// 	// Provide your key here. Any variable name works if model_providers.provider.env_key
-		// 	// above uses the same one:
-		// 	"env": { "PROVIDER_API_KEY": "YOUR_API_KEY" },
-		// },
-		//
-		// Example 3: A program Facade Framework does not know (sample: Aider)
+		// Example: A program Facade Framework does not know (sample: Aider)
 		// Setting "type": "custom" runs any terminal program that Facade Framework does not natively support.
 		// Facade Framework only starts the program in a terminal, so none of the built-in features apply:
 		// the program gets no Facade Framework tools (it cannot message or start other agents), no YOLO options

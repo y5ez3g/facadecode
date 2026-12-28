@@ -1110,8 +1110,6 @@ mod tests {
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
-            trust_note: None,
-            tools_config: None,
             folder: dir.clone(),
             kept,
             keeper_stopping,

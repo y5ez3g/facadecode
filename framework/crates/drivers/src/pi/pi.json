@@ -73,19 +73,8 @@
 			"variables": [
 				{ "name": "PI_SESSION_ID", "per_run": true },
 				{ "name": "PI_SESSION_FILE", "per_run": true },
-				{
-					"name": "PI_SKIP_VERSION_CHECK",
-					"unattended": "1",
-					"note": "to skip Pi's version check for this run. Pi may still check configured extension packages for updates"
-				}
+				{ "name": "PI_SKIP_VERSION_CHECK", "unattended": "1" }
 			]
-		},
-		"notes": {
-			"tools": [
-				"Added a before_agent_start hook to provide Facade Framework instructions to the model."
-			],
-			"capture": ["Added a session_start hook to track the CLI session."],
-			"trust": ["Enabled Pi's startup approval option because YOLO is on."]
 		}
 	},
 	"tools": { "managed_instructions_from_hook": true },

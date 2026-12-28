@@ -421,14 +421,6 @@ mod tests {
                 "fix it",
             ])
         );
-        assert!(
-            first
-                .notes
-                .iter()
-                .any(|note| note.contains("an ID assigned by Facade Framework")),
-            "{:?}",
-            first.notes
-        );
         assert_ne!(start(Some(&report)).new_session, Some(id));
         let unreported = start(None);
         assert!(unreported.entries.session.is_none());

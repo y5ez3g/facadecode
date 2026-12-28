@@ -62,21 +62,9 @@
 			"variables": [
 				{ "name": "MUSE_SESSION_ID", "per_run": true },
 				{ "name": "MUSE_THREAD_ID", "per_run": true },
-				{
-					"name": "MUSE_NO_AUTO_UPDATE",
-					"unattended": "1",
-					"note": "to disable startup updates or version checks for this run"
-				},
+				{ "name": "MUSE_NO_AUTO_UPDATE", "unattended": "1" },
 				{ "name": "MUSE_LAUNCHER_INSTALL", "unattended": "0" }
 			]
-		},
-		"notes": {
-			"keys": ["hooks"],
-			"tools_settings": [
-				"Added a SessionStart hook to provide Facade Framework instructions to the model.",
-				"Added a PermissionRequest hook to approve Facade Framework tools."
-			],
-			"trust": ["Configured the CLI to trust the starting folder because YOLO is on."]
 		}
 	},
 	"tools": { "managed_instructions_from_hook": true },

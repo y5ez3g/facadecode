@@ -15,9 +15,7 @@ use facade_base::test_support::TestFolder;
 use facade_kernel::interface::entries::{Entry, find, read, select};
 use facade_kernel::interface::environment::clean_inherited;
 use facade_kernel::interface::hooks::{Hook, HookHost, HookOutcome};
-use facade_kernel::interface::launch::{
-    CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan,
-};
+use facade_kernel::interface::launch::{CommandLine, GivenTools, Run, plan};
 use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
 use facade_kernel::interface::session::{LastSession, Resume, resume_args};
@@ -79,7 +77,6 @@ pub fn built_in(name: &str) -> &'static Cli {
 }
 
 pub const PERSON: LaunchPolicy<'static> = LaunchPolicy {
-    origin: LaunchOrigin::Person,
     unattended: false,
     yolo: None,
 };
@@ -286,47 +283,9 @@ pub fn passed_settings(launch: &CommandLine) -> serde_json::Value {
     serde_json::from_str(file.map_or(given.as_str(), |(_, text)| text.as_str())).unwrap()
 }
 
-/// Two launches of `cli` with Facade Framework's tools and session report, one for a person and one for
-/// an agent with YOLO, each with an option of the person's that holds a secret.
-pub fn described_launches(cli: &Cli) -> Vec<CommandLine> {
-    let root = scratch(&format!("launch-notes-{}", cli.name()));
-    let (cwd, folder, home) = (
-        root.join("project"),
-        root.join("runs/a3/run"),
-        root.join("home"),
-    );
-    std::fs::create_dir_all(&cwd).unwrap();
-    std::fs::create_dir_all(&home).unwrap();
-    let report = SessionReport {
-        cwd: &cwd,
-        ..report()
-    };
-    let environment = home_environment(&home, &[]);
-    let agent = LaunchPolicy {
-        origin: LaunchOrigin::Agent,
-        unattended: true,
-        yolo: Some(&cwd),
-    };
-    let launched = |policy| {
-        start(
-            cli,
-            &words(&[PERSON_OPTION]),
-            Some(&report),
-            Some(&test_server(&cwd, &folder)),
-            &environment,
-            policy,
-        )
-    };
-    vec![launched(PERSON), launched(agent)]
-}
-
-/// The person's option of [`described_launches`].
-pub const PERSON_OPTION: &str = "--person-option=person-secret";
-
-/// Who starts a run, and whether its destination has YOLO on.
+/// Whether the launch is unattended and whether YOLO is on at the destination.
 #[derive(Clone, Copy)]
 pub struct LaunchPolicy<'a> {
-    pub origin: LaunchOrigin,
     pub unattended: bool,
     /// The folder the run starts in, where YOLO is on.
     pub yolo: Option<&'a Path>,
@@ -359,33 +318,6 @@ pub struct Server<'a> {
     pub agent: &'a str,
     /// The Facade home.
     pub home: &'a str,
-}
-
-/// The tools of a run with `server`, and with no file of the person's that names a Facade server.
-pub fn given_by(server: RunServer) -> GivenTools {
-    GivenTools::Injected {
-        server,
-        config: None,
-    }
-}
-
-/// The tools of a run with its own server, by its usual name.
-pub fn facade_server() -> GivenTools {
-    given_by(RunServer::Default)
-}
-
-/// The tools of a run with its own server, by `name`.
-pub fn server_named(name: &str) -> GivenTools {
-    given_by(RunServer::Named(name.into()))
-}
-
-/// The tools of a run with its own server, where the person's configuration file `config` names a
-/// Facade server too.
-pub fn facade_server_beside(config: &Path) -> GivenTools {
-    GivenTools::Injected {
-        server: RunServer::Default,
-        config: Some(config.into()),
-    }
 }
 
 /// What a test asks for: a start, or a resume of a session.
@@ -425,7 +357,6 @@ impl Asked<'_> {
             program: &program,
             words: self.words,
             resume: self.resume,
-            origin: self.policy.origin,
             unattended: self.policy.unattended,
             yolo: self.policy.yolo.is_some(),
             cwd: cwd.unwrap_or(Path::new("/nowhere/project")),
@@ -679,7 +610,6 @@ pub fn given_tools(cli: &str) -> GivenTools {
         program: std::slice::from_ref(&cli.profile().program.name),
         words: &[],
         resume: None,
-        origin: LaunchOrigin::Person,
         unattended: false,
         yolo: false,
         cwd: &home,
@@ -777,8 +707,8 @@ pub fn yolo_adds(cli: &str, added: &[&str], settings: Option<Value>) {
     let started = |policy| {
         let mut launch = start(rule, &[], Some(&report()), None, &environment, policy);
         if let Some(picked) = launch.new_session.replace(ID.into()) {
-            for text in launch.command.iter_mut().chain(&mut launch.notes) {
-                *text = text.replace(&picked, ID);
+            for word in &mut launch.command {
+                *word = word.replace(&picked, ID);
             }
         }
         launch
@@ -832,65 +762,7 @@ fn without_yolo(
         on.command[place + 1] = off.command[place + 1].clone();
         on.files = off.files.clone();
     }
-    on.notes.clone_from(&off.notes);
     on
-}
-
-/// The notes on the fixed values, the configuration keys and the subcommand of a launch of `cli`
-/// with no person present (SEC-23).
-pub fn noted_values(cli: &str, yolo: bool, resumed: bool) -> Vec<String> {
-    let policy = LaunchPolicy {
-        unattended: true,
-        yolo: yolo.then_some(Path::new(YOLO_FOLDER)),
-        ..PERSON
-    };
-    let environment = BTreeMap::new();
-    let report = report();
-    let report = Some(&report);
-    let launch = if resumed {
-        let id = "0199c0de-0000-7000-8000-000000000001";
-        resume(built_in(cli), id, &[], report, None, &environment, policy).unwrap()
-    } else {
-        start(built_in(cli), &[], report, None, &environment, policy)
-    };
-    let named = |note: &String| {
-        note.starts_with("Set --") || note.contains(" with -c.") || note.contains("subcommand")
-    };
-    launch.notes.into_iter().filter(named).collect()
-}
-
-/// That a start and a resume of `cli` each note `fragment` once where `expected`, of whether the run
-/// is unattended and whether YOLO is on, says so, and never elsewhere.
-pub fn notes_native_effect(cli: &str, fragment: &str, expected: impl Fn(bool, bool) -> bool) {
-    let home = TestFolder::new(&format!("launch-notes-native-effects-{cli}"));
-    let report = SessionReport {
-        cwd: &home,
-        ..report()
-    };
-    let environment = home_environment(&home, &[]);
-    for (origin, unattended, yolo) in [
-        (LaunchOrigin::Person, false, Some(&*home)),
-        (LaunchOrigin::Person, true, None),
-        (LaunchOrigin::Person, true, Some(&*home)),
-        (LaunchOrigin::Agent, true, Some(&*home)),
-    ] {
-        let policy = LaunchPolicy {
-            origin,
-            unattended,
-            yolo,
-        };
-        let rule = built_in(cli);
-        let id = "019a2b3c-4d5e-4f60-8172-839405a6b7c8";
-        let started = start(rule, &[], Some(&report), None, &environment, policy);
-        let resumed = resume(rule, id, &[], Some(&report), None, &environment, policy).unwrap();
-        for launch in [started, resumed] {
-            let count = (launch.notes.iter())
-                .filter(|line| line.contains(fragment))
-                .count();
-            let expected = usize::from(expected(unattended, yolo.is_some()));
-            assert_eq!(count, expected, "{:?}", launch.notes);
-        }
-    }
 }
 
 /// START-64: that a resume of `cli` leaves out of `saved`, an earlier start's words, the session they
@@ -921,29 +793,6 @@ pub fn resumes_the_recorded_session(cli: &str, saved: &[&str], resumed: &str, ke
         kept.is_empty() || command.windows(kept.len()).any(|at| at == kept),
         "{command:?}"
     );
-}
-
-/// The launches of [`described_launches`], each with `flag` among its arguments, the run's `file`
-/// where one is named, and `notes` among what it says.
-pub fn describes(cli: &str, flag: &str, file: Option<&str>, notes: &[&str]) -> Vec<CommandLine> {
-    let launches = described_launches(built_in(cli));
-    for launch in &launches {
-        let said = launch.notes.join("\n");
-        assert!(
-            launch.command.iter().any(|arg| arg == flag
-                || arg
-                    .strip_prefix(flag)
-                    .is_some_and(|tail| tail.starts_with('='))),
-            "{flag}"
-        );
-        for note in notes {
-            assert!(said.contains(note), "{note}: {said}");
-        }
-        if let Some(file) = file {
-            assert!(launch.files.iter().any(|(name, _)| name == file), "{file}");
-        }
-    }
-    launches
 }
 
 /// A `facade` entry of the person's own, for another server.
@@ -1188,7 +1037,6 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
         program: std::slice::from_ref(&copied.profile().program.name),
         words: &[],
         resume: None,
-        origin: LaunchOrigin::Person,
         unattended: false,
         yolo: false,
         cwd: &project,

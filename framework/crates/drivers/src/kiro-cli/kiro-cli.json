@@ -53,19 +53,8 @@
 		"env": {
 			"variables": [
 				{ "name": "KIRO_SESSION_ID", "per_run": true },
-				{
-					"name": "KIRO_NO_AUTO_UPDATE",
-					"unattended": "1",
-					"note": "to disable startup updates or version checks for this run"
-				}
+				{ "name": "KIRO_NO_AUTO_UPDATE", "unattended": "1" }
 			]
-		},
-		"notes": {
-			"arguments": {
-				"--v3": "With --v3, Kiro can migrate existing V2 agent profiles and create backups if automatic agent upgrades are enabled."
-			},
-			"permission": "entry",
-			"trust": ["Configured the CLI to trust the starting folder because YOLO is on."]
 		}
 	},
 	"tools": { "entry_args": ["--agent", "facade"] },
