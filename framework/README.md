@@ -41,8 +41,13 @@ CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release -p facade-scenar
 `FACADE_HOME` picks a Facade home: its own services, agents, agent numbers and logs. Without it, the home is
 `~/.facade`. These steps use a temporary home and the test CLI, so they touch no real CLI account or session.
 
-Run them from `framework/` after `cargo build`, in a terminal that is not an agent's. In an agent's terminal, `facade`
-acts for that agent, which a new home does not list; `unset FACADE_AGENT` first.
+After `cargo build`, run these commands from `framework/`. An agent's terminal inherits the run's environment.
+`facade hook` uses `FACADE_AGENT` or `FACADE_RUN` to find the run. MCP server entries can use `FACADE_RUN_TOKEN` to
+authenticate the relay.
+
+In an agent's terminal, clear those three variables before setting `FACADE_HOME`. On macOS or Linux, run
+`unset FACADE_AGENT FACADE_RUN FACADE_RUN_TOKEN`. Leave `FACADE_LAUNCH_ENV` set. The daemon uses it to undo the
+current run's changes to launch settings before starting another agent.
 
 ```sh
 export FACADE_HOME=$(mktemp -d)
@@ -93,7 +98,9 @@ while [ -e "$socket" ]; do sleep 0.2; done
 rm -rf "${FACADE_HOME:?}"
 ```
 
-On Windows, run the same commands in PowerShell with a temporary home:
+On Windows, use the PowerShell commands below. In an agent's terminal, first run
+`Remove-Item Env:FACADE_AGENT, Env:FACADE_RUN, Env:FACADE_RUN_TOKEN -ErrorAction Ignore`. Leave `FACADE_LAUNCH_ENV`
+set.
 
 ```powershell
 $env:FACADE_HOME = Join-Path ([IO.Path]::GetTempPath()) "facade-try-$(Get-Random)"

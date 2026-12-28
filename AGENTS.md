@@ -47,10 +47,16 @@ linked under it, and the page wins where they differ.
 | Check that each commit builds, on macOS or Linux | `scripts/check-each-commit.sh "$(git merge-base origin/main HEAD)" HEAD` |
 | Stress test | `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release -p facade-scenarios --bin facade-stress` |
 
-Reference: [Framework testing](docs/framework/quality/testing.md#commands). To try the programs by hand, use a
-temporary Facade home as [framework/README.md](framework/README.md#try-it-in-a-temporary-facade-home) shows. In an
-agent's terminal, first run `unset FACADE_AGENT`, or `Remove-Item Env:FACADE_AGENT` in PowerShell; otherwise `facade`
-acts for that agent.
+Reference: [Framework testing](docs/framework/quality/testing.md#commands). For manual checks, use a
+[temporary Facade home](framework/README.md#try-it-in-a-temporary-facade-home).
+
+An agent's terminal inherits the run's environment. `facade hook` uses `FACADE_AGENT` or `FACADE_RUN` to find the
+run. MCP server entries can use `FACADE_RUN_TOKEN` to authenticate the relay.
+
+In an agent's terminal, run `unset FACADE_AGENT FACADE_RUN FACADE_RUN_TOKEN` or, in PowerShell,
+`Remove-Item Env:FACADE_AGENT, Env:FACADE_RUN, Env:FACADE_RUN_TOKEN -ErrorAction Ignore`. Then set `FACADE_HOME` to
+the temporary home. Leave `FACADE_LAUNCH_ENV` set. The daemon uses it to undo the current run's changes to launch
+settings before starting another agent.
 
 ### Facade Extension, in `extension/vscode/`
 
