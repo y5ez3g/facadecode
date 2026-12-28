@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use facade_base::console::{ConsoleRead, ConsoleReader};
 use facade_base::model::terminal::TerminalColors;
 
-use super::{ConsoleLease, escapes};
+use super::ConsoleLease;
+use super::display::escapes;
 
 const NAMED_COLORS: usize = 3;
 const QUERIES: [&str; 19] = [

@@ -66,7 +66,7 @@ It never does these:
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/screen/frames.rs` |
 | Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/interface/reading.rs` |
 | Daemon, through the kernel | The fields of `LastLines` | `daemon/src/access/calls.rs` |
-| Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach/mod.rs` |
+| Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach/display.rs` |
 | Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/interface/input_box.rs`, `kernel/src/interface/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
 
@@ -294,7 +294,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 set, the viewer retains its own scrollback. With `include` set, the redraw includes up to `REDRAW_SCROLLBACK_ROWS`
 (1,000) rows of the agent's scrollback. A redraw waits while `synchronized_update_deadline()` is set.
 
-**Shell, Attach** (`facade/src/attach/mod.rs`):
+**Shell, Attach** (`facade/src/attach/display.rs`):
 
 - `Screen::for_viewer(cols, rows)` creates a screen for the viewer to replay a redraw and any subsequent output. It
   keeps up to 1,000 rows of scrollback, the most a redraw can include.
