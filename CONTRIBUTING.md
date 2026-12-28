@@ -88,7 +88,7 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      private module, for example `mod launch;`.
    - In `mod.rs`, implement `Program`, `Project` and `Reading` for `Driver`. Use an empty `impl` for any of these
      traits whose defaults meet the CLI's needs.
-     - `Program` identifies the native command behind a launcher script and checks the CLI's version.
+     - `Program` identifies the native command behind a wrapper and checks the CLI's version.
      - `Project` identifies shared entries during recovery, supplies a warning for the daemon log explaining why a relay
        joined as a Guest and cleans up shared files installed by earlier versions.
      - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient.

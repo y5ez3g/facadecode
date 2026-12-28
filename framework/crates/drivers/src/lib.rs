@@ -1,12 +1,7 @@
-//! Each built-in CLI has a rule file and a driver in the same folder. Facade Framework embeds the
-//! rule file in the program and validates it on first use. The rule describes which program to run,
-//! how the CLI interprets arguments, how it reports and resumes sessions, and how to type text into
-//! it. It also describes how to read the CLI's state and dialogs from its screen and reports and
-//! how to configure Facade Framework's tools and hooks. The driver implements behavior specific to
-//! that CLI.
-//!
-//! A rule's exact name, such as `claude`, selects that rule. Any other word, a path such as
-//! `/opt/bin/claude` included, is a program without a rule.
+//! Each built-in CLI has its own driver folder containing the CLI's rule file and any Rust code
+//! needed to implement behavior the rule file cannot describe.
+
+#![warn(missing_docs, unreachable_pub)]
 
 use facade_kernel::interface::catalog::{Catalog, Registration};
 
@@ -20,6 +15,7 @@ pub fn catalog() -> &'static Catalog {
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[allow(missing_docs, reason = "test helpers are outside the production API")]
 pub mod test_support;
 
 #[cfg(test)]

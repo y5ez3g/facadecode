@@ -20,8 +20,8 @@ use serde::Deserialize;
 pub(super) struct Driver {}
 
 impl Program for Driver {
-    /// Pi's installer puts a launcher script on PATH on Windows; the command it runs stands in its
-    /// place.
+    /// On Windows, Pi's installer puts the `pi.cmd` wrapper on `PATH`. The driver returns the
+    /// wrapper's Node command when Facade Framework can run it directly.
     fn native_command(&self, file: &Path, env: &Env, cwd: &Path) -> Option<Vec<String>> {
         command(file, env, cwd)
     }
