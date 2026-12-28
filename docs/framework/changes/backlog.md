@@ -24,6 +24,8 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | FW-356 | `refactor` | Machines | Keep the daemon's SSH removal with its network code | Proposed |
 | FW-359 | `bugfix` | macOS | Stop logging a refused SIGKILL for a CLI that has just ended | Proposed |
 | FW-420 | `bugfix` | MCP | Keep the agent list accurate when Guests join | Proposed |
+| FW-466 | `bugfix` | Lifecycle | List a new agent even if its creator disconnects during startup | Proposed |
+| FW-467 | `bugfix` | Resume | Ignore an earlier CLI's exit when reporting a resumed agent's state | Proposed |
 
 ## Records
 
@@ -391,3 +393,93 @@ while it joins, the list shows the new name. No text changes.
 
 - 2026-12-27 Proposed. Screen-Mac left the fix out of 0.1.2 because no one has reproduced the problem and the
   disconnect or rename would have to occur within a few milliseconds.
+
+### FW-466 · List a new agent even if its creator disconnects during startup
+
+**Problem.** An agent's CLI can keep running in the project folder even though the agent never appears in the list. A
+person cannot see, stop or remove the agent through Facade Framework.
+
+This can happen when an agent calls `start_agent` and its MCP connection closes before the keeper replies. For example,
+the calling agent's CLI may exit or reconnect to its MCP server. The keeper can still start the new CLI, but the daemon
+never lists the new agent.
+
+The daemon stops the unlisted CLI the next time it connects to a keeper or restarts. The run's private folder and any
+MCP entries written to the project for Devin, Grok Build or Kiro remain until the daemon restarts.
+
+The keeper usually replies within a few milliseconds, so a disconnect during that wait is rare. Versions 0.1.0 and 0.1.1
+have the same problem. It does not affect starts requested from a terminal, an editor or another machine.
+
+**Cause.** The task that handles the relay's call also starts the agent. When the connection closes, `serve()` in
+`access/server/relay.rs` calls `abort_all()`. If `KeeperLink::send_start()` is still waiting for the keeper, the task is
+canceled and no one handles the reply. `Runtime::launch()` cleans up the run's files when a start returns an error.
+Cancellation skips that cleanup.
+
+**Change.** Give the start its own task, as the daemon already does for requests from a terminal, an editor or another
+machine. If the calling agent disconnects, the task continues. The daemon lists the new agent if the start succeeds and
+removes the run's files if it fails.
+
+**Files.** The paths are those of 0.1.2.
+
+- `crates/daemon/src/`: `access/server/relay.rs`, `access/mcp/` and `control/start.rs`
+- `tests/tests/mcp_runs.rs`
+
+**Verification.** CI: Add two scenario tests. In both, delay the keeper's reply to the daemon's start request.
+Disconnect the calling agent's relay, then let the keeper reply.
+
+- If the start succeeds, check that the new agent appears in the list and can be stopped.
+- If the start fails, check that the run folder and the project's MCP entry are gone.
+
+Write both tests first and confirm that they fail before changing the daemon.
+
+**Source.** On 2026-12-28, two reviewers of FW-427 found this by reading the code. No one has observed or reproduced
+it.
+
+**Visible.** Yes. The new agent appears in the list even if its creator disconnects during startup. No text changes.
+
+**History.**
+
+- 2026-12-28 Proposed. The TPM left the fix out of 0.1.2 because the disconnect must occur within a few milliseconds and
+  0.1.1 has the same problem.
+
+### FW-467 · Ignore an earlier CLI's exit when reporting a resumed agent's state
+
+**Problem.** A resumed agent can appear to have ended while its CLI is still running. This can happen after a timeout.
+
+1. A person resumes an agent. After 10 seconds without a reply from the keeper, the daemon reports a timeout. The keeper
+   may still start the CLI.
+2. The person immediately tries to resume the same agent again.
+3. The daemon receives an exit notice for the first CLI while it waits for the keeper to answer the second request.
+
+The daemon attributes that exit to the second run. This is rare because the keeper usually replies within a few
+milliseconds and the exit notice must arrive during that wait. Versions 0.1.0 and 0.1.1 have the same problem.
+
+**Cause.** The keeper's exit notice names the agent without identifying which process exited (KAPI-10). While a start is
+pending, `RunRegistry::exit()` saves the first exit notice it receives for that agent, even if the notice belongs to an
+earlier run. `register()` then copies the exit to the new run.
+
+**Change.** Add one optional field to the keeper's exit notice with the process ID and birth token of the CLI that
+exited. The daemon ignores notices for other processes. If a start is pending, the daemon holds the notice until the
+keeper replies, then compares the process ID and birth token in the notice with those in the reply.
+
+If an older keeper omits the field, the daemon behaves as it does today. The new field changes the keeper API and
+requires the owner's approval (ENG-8).
+
+**Files.** The paths are those of 0.1.2.
+
+- `crates/base/src/protocol/` and `protocol/`: the exit notice
+- `crates/keeper/src/`: the code that reports an exit on each platform
+- `crates/kernel/src/runtime/runs/keeper_link/`: `client.rs`, `mod.rs` and `registry.rs`
+- `docs/framework/spec/interfaces/keeper-api.md`: KAPI-10
+
+**Verification.** CI: Add a unit test in `registry.rs` that reports an earlier process's exit while a start is pending.
+Once the new run is registered, check that it is still marked as running. Add a second test for an exit notice without
+the new field. Run the compatibility checks with the keepers and daemons from versions 0.1.0 and 0.1.1.
+
+**Source.** On 2026-12-28, a reviewer of FW-427 found this by reading the code. No one has observed or reproduced it.
+
+**Visible.** Yes. The resumed agent no longer appears to have ended when the earlier CLI exits. No text changes.
+
+**History.**
+
+- 2026-12-28 Proposed. The TPM left the fix out of 0.1.2 because this sequence of events is rare and 0.1.1 has the same
+  problem.
