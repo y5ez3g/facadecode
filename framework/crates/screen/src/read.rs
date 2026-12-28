@@ -376,6 +376,7 @@ impl AllRows<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RedrawScrollback;
 
     #[test]
     fn reads_text_and_redraws_it_identically() {
@@ -389,7 +390,7 @@ mod tests {
             vec!["hello world", "red line", "wide: 你好"]
         );
         let mut copy = Screen::new(20, 5, 100);
-        copy.feed(&screen.redraw(false, true));
+        copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(copy.text(10), screen.text(10));
         assert_eq!(copy.cursor(), screen.cursor());
     }
@@ -461,7 +462,7 @@ mod tests {
         }
         assert_eq!(screen.text(4), vec!["line 6", "line 7", "line 8", "line 9"]);
         let mut copy = Screen::new(20, 3, 100);
-        copy.feed(&screen.redraw(false, true));
+        copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(copy.text(20), screen.text(20));
     }
 

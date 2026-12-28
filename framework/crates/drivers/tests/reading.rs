@@ -246,7 +246,11 @@ fn rule_only(row: &[VisibleCell]) -> bool {
 }
 
 fn cell(text: &str, column: usize, dim: bool, colored: bool) -> VisibleCell {
-    VisibleCell::new(text, column, false, dim, false, colored)
+    let mut cell = VisibleCell::new(text, column);
+    cell.dim = dim;
+    cell.colored = colored;
+    cell.foreground = u32::from(colored);
+    cell
 }
 
 fn rule_row(cols: usize) -> Vec<VisibleCell> {
@@ -465,7 +469,7 @@ fn dots(view: &ScreenView, anchor: usize, dim: bool) -> Vec<ScreenView> {
             }
             if x >= from && (x * 7 + y * 3) % 11 == 0 && cell.text().trim().is_empty() {
                 let glyph = if (x + y) % 2 == 0 { "·" } else { "." };
-                *cell = VisibleCell::new(glyph, x, false, dim, false, true);
+                *cell = self::cell(glyph, x, dim, true);
             }
         }
     }

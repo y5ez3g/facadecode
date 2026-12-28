@@ -8,7 +8,7 @@ use std::sync::{
 use facade_base::api_v1::Size;
 use facade_base::model::agent::AttachmentInfo;
 use facade_base::process::{ProcessExit, ProcessState};
-use facade_screen::{ParsedOutput, Screen};
+use facade_screen::{ParsedOutput, RedrawScrollback, Screen};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -241,7 +241,10 @@ impl Viewers {
         process: ProcessState,
     ) {
         let snapshot = ViewerSnapshot {
-            redraw: screen.redraw(request.keep_scrollback, request.include_scrollback),
+            redraw: screen.redraw(RedrawScrollback {
+                keep: request.keep_scrollback,
+                include: request.include_scrollback,
+            }),
             cols: screen.cols(),
             rows: screen.rows(),
             exit: exit.cloned(),
@@ -400,7 +403,10 @@ impl Viewer {
         let owes_exit = self.drawing == Drawing::RedrawThenExit;
         self.drawing = Drawing::Current;
         let frame = ViewerChange::Redraw {
-            bytes: screen.redraw(self.keep_scrollback, false),
+            bytes: screen.redraw(RedrawScrollback {
+                keep: self.keep_scrollback,
+                include: false,
+            }),
             cols: screen.cols(),
             rows: screen.rows(),
         };

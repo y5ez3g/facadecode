@@ -30,24 +30,16 @@ pub struct VisibleCell {
 }
 
 impl VisibleCell {
-    /// Builds a cell with the supplied text and attributes, giving colored and default cells
-    /// distinct foregrounds.
-    pub fn new(
-        text: &str,
-        column: usize,
-        bold: bool,
-        dim: bool,
-        inverse: bool,
-        colored: bool,
-    ) -> Self {
+    /// Creates a cell that displays `text` at `column` without attributes or colors.
+    pub fn new(text: &str, column: usize) -> Self {
         Self {
             text: CellText::of(text),
             column,
-            bold,
-            dim,
-            inverse,
-            colored,
-            foreground: u32::from(colored),
+            bold: false,
+            dim: false,
+            inverse: false,
+            colored: false,
+            foreground: 0,
             background: None,
         }
     }

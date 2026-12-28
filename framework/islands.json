@@ -913,7 +913,8 @@
 					"for": "Keep each agent's screen, read it, and redraw it for a viewer.",
 					"names": [
 						"BlockKind", "CursorRowWrites", "FeedEvent", "LastLines", "ParsedOutput", "QueryColors",
-						"ReportedState", "Screen", "ScreenView", "StatusEvent", "StatusReport", "VisibleCell"
+						"RedrawScrollback", "ReportedState", "Screen", "ScreenView", "StatusEvent",
+						"StatusReport", "VisibleCell"
 					],
 					"promises": "The screen processes data in memory. The caller handles all I/O.",
 					"on_error": "The caller can feed the screen any byte sequence and split it at any byte boundary. The screen reports no parsing errors."

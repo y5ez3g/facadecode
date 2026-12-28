@@ -5,9 +5,11 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::grid::{Dimensions, Row};
 use alacritty_terminal::term::cell::Cell;
 
-use crate::SHORT_HISTORY;
 use crate::store::{SCROLLBACK_BUDGET, Store, StoreFeed, lock};
 use crate::terminal::Terminal;
+
+/// How many scrollback rows alacritty itself holds, as full cells. Any older ones are kept compact.
+pub(crate) const SHORT_HISTORY: usize = 100;
 
 /// The rows alacritty sets up ahead each time its scrollback grows: `MAX_CACHE_SIZE` in the
 /// vendored copy.

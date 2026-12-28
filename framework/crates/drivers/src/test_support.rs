@@ -1605,14 +1605,13 @@ pub mod recorded {
                 while index < chars.len() || column < cols {
                     let text = chars.get(index).cloned().unwrap_or_else(|| " ".into());
                     let width = UnicodeWidthStr::width(text.as_str()).max(1);
-                    cells.push(VisibleCell::new(
-                        &text,
-                        column,
-                        within(&row["bold"], index),
-                        within(&row["dim"], index),
-                        within(&row["inverse"], index),
-                        within(&row["colored"], index),
-                    ));
+                    let mut cell = VisibleCell::new(&text, column);
+                    cell.bold = within(&row["bold"], index);
+                    cell.dim = within(&row["dim"], index);
+                    cell.inverse = within(&row["inverse"], index);
+                    cell.colored = within(&row["colored"], index);
+                    cell.foreground = u32::from(cell.colored);
+                    cells.push(cell);
                     column += width;
                     index += 1;
                 }

@@ -400,7 +400,7 @@ stay.
 | scrollback, not history | `HistoryKeeper` (screen) |
 | remove or `delete_`, not forget | `forget_integration_file` |
 | commands, not mailbox | an actor's `mailbox` |
-| resume, not restart | screen's `restart.rs`, `leave_for_restart`, `reset_for_restart` |
+| resume, not restart | screen's `restart.rs`, `restart_output`, `leave_for_restart`, `reset_for_restart` |
 | one meaning for settle | the kernel's `settle_time`, how long a draft must stay still |
 | a name that reads alone | the daemon's `Sender` (who said something), which shares its name with channel senders |
 | `_TIMEOUT`, not `_TIME`, `_WAIT` or `_WITHIN` | `COMMAND_TIME`, `DELIVERY_TIME`, `READY_WAIT`, `RESPONSE_WAIT`, `SAID_WAIT`, `CLOSING_ANSWERED_WITHIN` |

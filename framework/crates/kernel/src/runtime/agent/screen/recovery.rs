@@ -511,6 +511,7 @@ mod tests {
         temp_dir,
     };
     use crate::runtime::agent::screen::{CHECKPOINT_AFTER_BYTES, LoggedScreen, MAX_FEED_BYTES};
+    use facade_screen::RedrawScrollback;
 
     #[test]
     fn a_crash_inside_the_last_record_drops_only_that_record() {
@@ -522,7 +523,7 @@ mod tests {
         let (screen, title) = load(&dir, "a1", false).unwrap();
         assert_eq!(title.as_deref(), Some("checkpoint title"));
         let mut viewer = Screen::new(40, 6, SCROLLBACK_ROWS);
-        let drawn = viewer.feed(&screen.redraw(false, false));
+        let drawn = viewer.feed(&screen.redraw(RedrawScrollback::default()));
         assert_eq!(drawn.title_change.as_deref(), Some("checkpoint title"));
 
         recorder.output(b"first line\r\n\x1b]0;a title\x07");
@@ -558,7 +559,7 @@ mod tests {
         let (screen, title) = load(&copy, "a1", false).unwrap();
         assert_eq!(title.as_deref(), Some("a title"));
         let mut viewer = Screen::new(30, 6, SCROLLBACK_ROWS);
-        let drawn = viewer.feed(&screen.redraw(false, false));
+        let drawn = viewer.feed(&screen.redraw(RedrawScrollback::default()));
         assert_eq!(drawn.title_change.as_deref(), Some("a title"));
     }
 

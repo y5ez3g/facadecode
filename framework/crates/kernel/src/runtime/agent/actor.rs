@@ -1971,10 +1971,9 @@ impl Actor {
             .as_ref()
             .expect("the screen exists while the actor runs");
         self.viewers.finish_run(screen.screen(), exit.as_ref());
-        let leave = self.screen().screen().leave_for_restart();
-        self.feed_own(&leave);
-        let reset = self.screen().screen().reset_for_restart();
-        self.feed_own(&reset);
+        for part in self.screen().screen().restart_output() {
+            self.feed_own(&part);
+        }
         self.resize(cols, rows);
         self.typist.stored = None;
         self.card = CardReader::default();

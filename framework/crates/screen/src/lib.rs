@@ -12,8 +12,8 @@
 //!
 //! Reading: [`Screen::view`] for the visible cells and cursor, [`Screen::read`] and
 //! [`Screen::text`] for the last lines. For a CLI started again in the same terminal,
-//! [`Screen::leave_for_restart`] and [`Screen::reset_for_restart`] give an empty screen and a fresh
-//! terminal's modes.
+//! [`Screen::restart_output`] returns the output that clears the screen and restores the default
+//! terminal modes.
 //!
 //! Alacritty keeps the newest scrollback rows, up to 100. The screen stores older rows in compact
 //! form using the rest of the 2 MiB scrollback budget. Readers see the same content wherever a row
@@ -39,6 +39,7 @@ mod view;
 
 pub use program_status::{BlockKind, ReportedState, StatusEvent, StatusReport};
 pub use read::LastLines;
+pub use redraw::RedrawScrollback;
 pub use selection::SelectionView;
 pub use view::{ScreenView, VisibleCell};
 
@@ -54,9 +55,6 @@ use units::Splitter;
 
 /// How many scrollback rows a redraw for a newly opened viewer replays at most.
 const REDRAW_SCROLLBACK_ROWS: usize = 1000;
-
-/// How many scrollback rows alacritty itself holds, as full cells. Any older ones are kept compact.
-const SHORT_HISTORY: usize = 100;
 
 /// Colors supplied for replies to OSC 4, 10, 11 and 12 queries. An omitted color gets no reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1049,7 +1047,7 @@ mod tests {
                 "{what}: copy"
             );
             let mut copy = Screen::new(20, 3, 0);
-            copy.feed(&screen.redraw(false, true));
+            copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
             assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
             assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
         }
@@ -1235,7 +1233,7 @@ mod tests {
                 "{what}: copy"
             );
             let mut copy = Screen::new(20, 3, 0);
-            copy.feed(&screen.redraw(false, true));
+            copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
             assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
             assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
         }
@@ -1253,7 +1251,7 @@ mod tests {
         let view = screen.selection_view(0);
         assert_eq!(view.text((1, 1), (10, 2)), "123456789❤\u{fe0f}|");
         let mut copy = Screen::new(10, 3, 0);
-        copy.feed(&screen.redraw(false, true));
+        copy.feed(&screen.redraw(RedrawScrollback::INCLUDE));
         assert_eq!(copy.text(2), screen.text(2));
         assert_eq!(copy.cursor(), screen.cursor());
 

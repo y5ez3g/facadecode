@@ -235,7 +235,7 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   `ansi: [Option<[u8; 3]>; 16]`, indexed by OSC 4 color number; its default leaves every color
   `None`. OSC 4, 10, 11 and 12 replies use `rgb:rrrr/gggg/bbbb`, each 8-bit channel written twice,
   and the query's BEL or ST ending. No supplied colors means no color replies.
-- `at_clean_point()`, then `redraw_with_all_scrollback() -> Vec<u8>` for a checkpoint;
+- `at_clean_point()`, then `redraw_for_checkpoint() -> Vec<u8>`, which includes all scrollback rows;
   `on_alternate_screen()` and `has_unfinished_unit()` to say what a forced checkpoint loses.
 - `restore_title(&mut self, title: &str)` seeds the title saved alongside a restored redraw before
   replaying later output. It preserves title eligibility from the redraw and produces no title
@@ -281,17 +281,18 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 - `bracketed_paste()` and `application_cursor_keys()` decide how typed input is encoded.
   `paste_suspended()` distinguishes a mode this run turned off from one it never enabled (MSG-33).
   A checkpoint replays both changes for a suspended mode. A run restart clears this history.
-- `leave_for_restart()` then `reset_for_restart()`: output the actor feeds through the screen, like
-  CLI output, when a new run starts in the same terminal. It closes a synchronized update still
-  holding the display back, not one whose display timed out (TERM-57), and leaves the alternate
-  screen. After restoring the default modes and tab stops, it moves the cursor home and erases the
-  visible rows and scrollback. Log replay applies the same output. The private reset marker
+- `restart_output() -> [Vec<u8>; 2]` returns two parts when a new run starts in the same terminal.
+  The actor feeds them to the screen in order, just as it feeds CLI output. The first part closes a
+  synchronized update only if it is still holding back the display (TERM-57). It also leaves the
+  alternate screen if active. The second part restores the default modes and tab stops, moves the
+  cursor home and clears the visible rows and scrollback. Replaying the log applies the same output.
+  The private reset marker
   `OSC 7501 ; facade-title-reset ST` clears title negotiation and preserves the native title.
   Screen consumes the marker without a status event, query reply or viewer output.
 
-**Kernel, viewers** (`kernel/src/runtime/agent/viewers.rs`): `redraw(keep_scrollback, include_scrollback)`, which
-replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw waits while `synchronized_update_deadline()`
-is set.
+**Kernel, viewers** (`kernel/src/runtime/agent/viewers.rs`): `redraw(RedrawScrollback { keep, include })`. With `keep`
+set, the viewer retains its own scrollback. With `include` set, the redraw includes up to `REDRAW_SCROLLBACK_ROWS`
+(1,000) rows of the agent's scrollback. A redraw waits while `synchronized_update_deadline()` is set.
 
 **Shell, Attach** (`facade/src/attach/mod.rs`):
 
@@ -385,7 +386,7 @@ limits it sets.
   attachment ends. This includes Attach on a console larger or smaller than the shared grid and
   viewers that fell behind.
 - At a clean point (`at_clean_point`: main screen, no unit half-written, no open synchronized
-  update), `redraw_with_all_scrollback` fed to an empty screen of the same size and scrollback
+  update), replaying the output of `redraw_for_checkpoint` on an empty screen of the same size and scrollback capacity
   rebuilds the rows, cursor, pen, nonblank native title, title negotiation, charsets and modes.
 - Query replies and status events come in the order the CLI wrote what caused them. The reply to
   `OSC 7501 ; ?` and replies to supplied terminal color queries stay among alacritty's own replies.

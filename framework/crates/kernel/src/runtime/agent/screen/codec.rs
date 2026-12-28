@@ -32,7 +32,7 @@ impl Checkpoint {
 
     pub(super) fn capture_with_title(screen: &Screen, title: Option<&str>) -> Checkpoint {
         Self {
-            redraw: screen.redraw_with_all_scrollback(),
+            redraw: screen.redraw_for_checkpoint(),
             cols: screen.cols(),
             rows: screen.rows(),
             title: title.map(str::to_owned),

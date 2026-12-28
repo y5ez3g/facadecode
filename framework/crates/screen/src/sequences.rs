@@ -476,8 +476,8 @@ pub(crate) fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Op
 #[cfg(test)]
 mod tests {
 
-    use crate::Screen;
     use crate::kept_modes::ActiveCharset;
+    use crate::{RedrawScrollback, Screen};
 
     fn filtered(chunks: &[&[u8]]) -> Vec<u8> {
         let mut screen = Screen::new(80, 24, 0);
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(screen.set_status_glyph(Some("✳".into())), native);
         assert_eq!(screen.title_output(), native);
         for redraw in [
-            screen.redraw(false, true),
+            screen.redraw(RedrawScrollback::INCLUDE),
             screen.redraw_for_attach(false),
             screen.redraw_visible_rows(),
         ] {
@@ -660,10 +660,10 @@ mod tests {
         screen.restore_title("   ");
         assert!(screen.title_output().is_empty());
         for redraw in [
-            screen.redraw(false, false),
+            screen.redraw(RedrawScrollback::default()),
             screen.redraw_for_attach(false),
             screen.redraw_visible_rows(),
-            screen.redraw_with_all_scrollback(),
+            screen.redraw_for_checkpoint(),
         ] {
             assert!(!redraw.windows(4).any(|bytes| bytes == b"\x1b]2;"));
         }
@@ -716,7 +716,7 @@ mod tests {
         assert!(blocked.viewer_output.is_empty());
         assert_eq!(screen.title_output(), plain);
         for redraw in [
-            screen.redraw(false, true),
+            screen.redraw(RedrawScrollback::INCLUDE),
             screen.redraw_for_attach(false),
             screen.redraw_for_attach(true),
             screen.redraw_visible_rows(),
@@ -724,7 +724,7 @@ mod tests {
             assert!(redraw.ends_with(plain));
         }
 
-        let checkpoint = screen.redraw_with_all_scrollback();
+        let checkpoint = screen.redraw_for_checkpoint();
         let mut restored = Screen::new(20, 4, 100);
         restored.feed(&checkpoint);
         restored.restore_title("claude");

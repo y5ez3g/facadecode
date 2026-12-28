@@ -1030,7 +1030,7 @@ mod tests {
 
     pub(super) fn state(screen: &Screen) -> State {
         State {
-            redraw: screen.redraw_with_all_scrollback(),
+            redraw: screen.redraw_for_checkpoint(),
             text: screen.text(usize::from(screen.rows()) + SCROLLBACK_ROWS),
             cursor: screen.cursor(),
             alternate: screen.on_alternate_screen(),
