@@ -3,13 +3,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::process::ProcessState;
-
-use super::agent::{
-    ANSWER_WAIT, AgentRef, ManagedAgent, ManagedAgentState, StateReason, ToolsState, error_words,
-    exit_words,
-};
-use super::terminal::{display_name, first_control};
+use super::agent::{AgentRef, ManagedAgent};
+use super::terminal::first_control;
 
 /// The most characters (Unicode code points) a message carries.
 pub const MAX_MESSAGE_CHARS: usize = 8000;
@@ -145,119 +140,6 @@ pub struct PromptOutcome {
     pub delivery: Delivery,
 }
 
-/// A start result's words, as Facade Framework's editor extension words them: the agent started, whether its
-/// tools are there, and what became of its prompt, with what of it reached the terminal and, where
-/// it was not delivered, why.
-pub fn start_result_text(outcome: &StartOutcome) -> String {
-    start_result_text_at(outcome, &outcome.agent.agent_id, &outcome.prompt.message_id)
-}
-
-/// Formats a start result using the agent and prompt addresses resolved for the recipient.
-pub fn start_result_text_at(
-    outcome: &StartOutcome,
-    agent_address: &str,
-    prompt_address: &str,
-) -> String {
-    let agent = &outcome.agent;
-    let mut lines = vec![format!(
-        "{} ({agent_address}) has started.",
-        display_name(&agent.name)
-    )];
-    // START-44: for a CLI that has not finished starting, the agent's Error says why.
-    let not_ready =
-        agent.state_detail.as_ref().and_then(|detail| detail.reason) == Some(StateReason::NotReady);
-    match (agent.tools_state, agent.tools_reason) {
-        (ToolsState::Connecting, _) => {
-            lines.push("Its Facade Framework tools are still connecting.".into())
-        }
-        (ToolsState::Unavailable, Some(reason)) if !not_ready => lines.push(format!(
-            "Its Facade Framework tools are unavailable: {}.",
-            agent
-                .state_detail
-                .as_ref()
-                .filter(|detail| detail.reason == Some(StateReason::ToolsUnavailable))
-                .and_then(|detail| detail.text.as_deref())
-                .unwrap_or_else(|| reason.words())
-        )),
-        (ToolsState::Unavailable | ToolsState::NotInjected, _) => {
-            lines.push("Its Facade Framework tools are unavailable.".into())
-        }
-        _ => {}
-    }
-    let delivery = &outcome.prompt.delivery;
-    let untouched =
-        delivery.text_written == TextWritten::None && delivery.enter_written == Some(false);
-    match delivery.status {
-        DeliveryStatus::Success
-            if delivery.delivered_via == Some(DeliveredVia::ReadByRecipient) =>
-        {
-            lines.push(format!(
-                "Your prompt {prompt_address} was read by the recipient through read_messages."
-            ));
-            if !untouched {
-                lines.push(input_words(delivery, false));
-            }
-        }
-        DeliveryStatus::Success => {
-            lines.push(format!("Your prompt {prompt_address} was delivered."))
-        }
-        _ => {
-            lines.push(match untouched {
-                true => format!(
-                    "Your prompt {prompt_address} could not be delivered. {}",
-                    input_words(delivery, true)
-                ),
-                false => format!(
-                    "Delivery of your prompt {prompt_address} could not be confirmed. {}",
-                    input_words(delivery, true)
-                ),
-            });
-            let mut why = delivery.failure_reason(agent_address);
-            if !why.starts_with(agent_address) {
-                let mut letters = why.chars();
-                why = letters
-                    .next()
-                    .map(|first| first.to_uppercase().chain(letters).collect::<String>())
-                    .unwrap_or_default();
-            }
-            why.push('.');
-            lines.push(why);
-            let detail = agent.state_detail.as_ref();
-            if agent.process == ProcessState::Ended || agent.exit.is_some() {
-                let exit = agent.exit.as_ref().map_or_else(
-                    || "ended. Its exit status is unavailable".into(),
-                    |exit| exit_words(exit, detail.and_then(|detail| detail.how)),
-                );
-                lines.push(format!("The agent {exit}."));
-                lines.push(match &agent.session {
-                    Some(session) => format!(
-                        "Facade Framework recorded session {}. Use the CLI command `facade resume` \
-                         to check this session before starting a new agent.",
-                        display_name(session)
-                    ),
-                    None => {
-                        "Facade Framework has no recorded session to resume. Use `read_screen` \
-                             to inspect its terminal before starting a new agent."
-                            .into()
-                    }
-                });
-            } else if agent.state == ManagedAgentState::Error {
-                let error = error_words(detail, agent.tools_reason);
-                lines.push(format!(
-                    "The agent {error}. Use `read_screen` to inspect its terminal."
-                ));
-            } else if agent.state == ManagedAgentState::WaitingForYou
-                && let Some(wait) = detail
-                    .and_then(|detail| detail.kind)
-                    .and_then(|kind| kind.waiting_for())
-            {
-                lines.push(format!("The agent is waiting for {wait}. {ANSWER_WAIT}"));
-            }
-        }
-    }
-    lines.join("\n")
-}
-
 /// What a sender reads when the message and its Enter reached the input but no empty input
 /// confirmed it was submitted: only what is known (MSG-37).
 pub const UNCONFIRMED_SUBMISSION: &str = "Facade Framework could not confirm that the message was \
@@ -271,62 +153,8 @@ pub fn is_unconfirmed_submission(delivery: &Delivery) -> bool {
         && delivery.enter_written == Some(true)
 }
 
-/// A failed Inbox send, including the actual submission facts and a safe next step.
-pub fn send_failure_text(
-    message: &str,
-    target: &str,
-    delivery: &Delivery,
-    withdrawn: bool,
-) -> String {
-    let (typed, submitted) = input_facts(delivery);
-    // MSG-54: what the input showed after Enter, where Facade Framework saw it, makes the reason.
-    if !withdrawn && is_unconfirmed_submission(delivery) {
-        if let Some(after) = delivery.seen.and_then(DeliverySeen::words) {
-            return format!(
-                "Message {message} to {target} failed.\n{typed} {submitted} Submission to {target}'s \
-                 CLI was not confirmed before the deadline ({after}). Check the recipient's \
-                 terminal before resending."
-            );
-        }
-        return format!(
-            "Message {message} to {target} failed.\n{typed} {submitted} {UNCONFIRMED_SUBMISSION}"
-        );
-    }
-    let next = if withdrawn
-        && delivery.text_written == TextWritten::None
-        && delivery.enter_written == Some(false)
-    {
-        // MSG-23. An unrecognized composer can remain blocked after this send ends.
-        if delivery.reason == Some(DeliveryFailure::InputUnknown) {
-            "Facade Framework withdrew the message. Check the recipient's terminal before resending."
-        } else {
-            "Facade Framework withdrew the message. You can resend it."
-        }
-    } else {
-        "Check the recipient's terminal before resending."
-    };
-    let why = delivery.failure_reason(target);
-    format!(
-        "Message {message} to {target} failed.\nDelivery failed because {why}. {typed} {submitted} {next}"
-    )
-}
-
-/// What of a message reached the terminal, then what to check: before sending it again, or, after
-/// it was delivered, for input left over.
-fn input_words(delivery: &Delivery, before_retry: bool) -> String {
-    if delivery.text_written == TextWritten::None && delivery.enter_written == Some(false) {
-        return "Nothing was entered in the terminal.".into();
-    }
-    let (text, submitted) = input_facts(delivery);
-    let check = if before_retry {
-        "Check the recipient's terminal before resending."
-    } else {
-        "Check the recipient's terminal for leftover input."
-    };
-    format!("{text} {submitted} {check}")
-}
-
-fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
+/// What of a message reached the terminal, and whether its submission key did, a sentence each.
+pub fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
     let text = match delivery.text_written {
         TextWritten::None => "No message text was entered.",
         TextWritten::Partial => "Only part of the message was entered.",
@@ -414,7 +242,7 @@ impl Delivery {
 
     /// Why the message to `to` was not delivered, in words:
     /// `the delivery deadline passed before #a2 received the message`.
-    fn failure_reason(&self, to: &str) -> String {
+    pub fn failure_reason(&self, to: &str) -> String {
         match self.reason.unwrap_or(DeliveryFailure::Unknown) {
             DeliveryFailure::Ended => format!("{to} ended before the message was delivered"),
             DeliveryFailure::InputDraft => format!(
@@ -612,7 +440,6 @@ pub struct AgentDeliverStartResultArgs {
 
 #[cfg(test)]
 mod tests {
-    use super::super::agent::{StateDetail, ToolsReason};
     use super::*;
     use serde_json::json;
 
@@ -629,171 +456,6 @@ mod tests {
                 via
             );
         }
-    }
-
-    /// A result shows `🔔`, its first line and its own number, then the rest: no sender's header
-    /// and no reply. Its words say the agent started, whether its tools are there, and what became
-    /// of its prompt: passed on, through a read, or not delivered with what reached the terminal
-    /// and why.
-    #[test]
-    fn a_result_shows_under_a_bell_and_words_what_became_of_the_prompt() {
-        let agent: ManagedAgent = serde_json::from_value(serde_json::json!({
-            "agent_id": "a5", "name": "helper", "cli": "claude", "cwd": "/w",
-            "machine_id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
-            "location_id": "loc-1", "pid": 7, "process": "running",
-            "cols": 80, "rows": 24, "created_at": "2026-11-11T00:00:00.000Z", "root": "a5",
-            "yolo": true, "state": "idle", "tools_state": "available",
-        }))
-        .unwrap();
-        let delivery = |status, reason, text_written, enter_written, delivered_via| Delivery {
-            status,
-            reason,
-            seen: None,
-            text_written,
-            enter_written,
-            deadline: None,
-            delivered_via,
-            delivered_at: None,
-        };
-        let outcome = |agent: &ManagedAgent, delivery: Delivery| StartOutcome {
-            agent: agent.clone(),
-            prompt: PromptOutcome {
-                message_id: "m42".into(),
-                delivery,
-            },
-        };
-        let words = |agent: &ManagedAgent, delivery| start_result_text(&outcome(agent, delivery));
-        let typed = delivery(
-            DeliveryStatus::Success,
-            None,
-            TextWritten::Full,
-            Some(true),
-            Some(DeliveredVia::TypedIntoInput),
-        );
-        assert_eq!(
-            words(&agent, typed.clone()),
-            "helper (a5) has started.\nYour prompt m42 was delivered."
-        );
-        let read = delivery(
-            DeliveryStatus::Success,
-            None,
-            TextWritten::None,
-            Some(false),
-            Some(DeliveredVia::ReadByRecipient),
-        );
-        assert_eq!(
-            words(&agent, read),
-            "helper (a5) has started.\nYour prompt m42 was read by the recipient through \
-             read_messages."
-        );
-        let read_while_typed = delivery(
-            DeliveryStatus::Success,
-            None,
-            TextWritten::Unknown,
-            None,
-            Some(DeliveredVia::ReadByRecipient),
-        );
-        assert_eq!(
-            words(&agent, read_while_typed),
-            "helper (a5) has started.\nYour prompt m42 was read by the recipient through \
-             read_messages.\n\
-             How much text was entered is unknown. Whether the submission key was pressed is \
-             unknown. Check the recipient's terminal for leftover input."
-        );
-        let ended = delivery(
-            DeliveryStatus::Failure,
-            Some(DeliveryFailure::Ended),
-            TextWritten::None,
-            Some(false),
-            None,
-        );
-        assert_eq!(
-            words(&agent, ended.clone()),
-            "helper (a5) has started.\nYour prompt m42 could not be delivered. Nothing \
-             was entered in the terminal.\n\
-             a5 ended before the message was delivered."
-        );
-        assert_eq!(
-            start_result_text_at(&outcome(&agent, ended.clone()), "a5@devbox", "m42@devbox"),
-            "helper (a5@devbox) has started.\nYour prompt m42@devbox could not be delivered. \
-             Nothing was entered in the terminal.\na5@devbox ended before the message was delivered."
-        );
-        let ended_agent = ManagedAgent {
-            process: ProcessState::Ended,
-            state: ManagedAgentState::Ended,
-            ..agent.clone()
-        };
-        assert!(words(&ended_agent, ended.clone()).ends_with(
-            "The agent ended. Its exit status is unavailable.\n\
-             Facade Framework has no recorded session to resume. Use `read_screen` to inspect its \
-             terminal before starting a new agent."
-        ));
-        let ended_with_session = ManagedAgent {
-            exit: Some(crate::model::process::ProcessExit {
-                code: Some(7),
-                signal: None,
-                reason: None,
-                at: agent.created_at.clone(),
-            }),
-            session: Some("recorded-session".into()),
-            ..ended_agent
-        };
-        assert!(words(&ended_with_session, ended).ends_with(
-            "The agent ended with exit code 7.\n\
-             Facade Framework recorded session recorded-session. Use the CLI command `facade \
-             resume` to check this session before starting a new agent."
-        ));
-        let unconfirmed = delivery(
-            DeliveryStatus::Failure,
-            Some(DeliveryFailure::SubmissionUnconfirmed),
-            TextWritten::Full,
-            Some(false),
-            None,
-        );
-        assert_eq!(
-            words(&agent, unconfirmed),
-            "helper (a5) has started.\nDelivery of your prompt m42 could not be \
-             confirmed. The full message was entered. The submission key was not pressed. \
-             Check the recipient's terminal before resending.\nSubmission to a5's CLI was not \
-             confirmed before the deadline."
-        );
-        let unavailable = ManagedAgent {
-            tools_state: ToolsState::Unavailable,
-            tools_reason: Some(ToolsReason::NotConnected),
-            ..agent.clone()
-        };
-        assert_eq!(
-            words(&unavailable, typed.clone()).lines().nth(1),
-            Some(
-                "Its Facade Framework tools are unavailable: its Facade Framework tools did not \
-                 connect within 30 seconds of startup."
-            )
-        );
-        // START-44: an agent whose CLI has not finished starting says that, not its tools.
-        let not_started = ManagedAgent {
-            state: ManagedAgentState::Error,
-            state_detail: Some(StateDetail {
-                reason: Some(StateReason::NotReady),
-                ..Default::default()
-            }),
-            ..unavailable.clone()
-        };
-        let not_taken = delivery(
-            DeliveryStatus::Failure,
-            Some(DeliveryFailure::SubmissionUnconfirmed),
-            TextWritten::Full,
-            Some(false),
-            None,
-        );
-        let text = words(&not_started, not_taken);
-        assert_eq!(
-            text.lines().nth(1),
-            Some("Its Facade Framework tools are unavailable.")
-        );
-        assert!(text.ends_with(
-            "The agent is in Error: its CLI's activity could not be determined within 30 \
-             seconds of startup. Use `read_screen` to inspect its terminal."
-        ));
     }
 
     /// A failed delivery says why, then what of it was typed, never more than its delivery says.
@@ -910,19 +572,6 @@ mod tests {
                 failed(SubmissionUnconfirmed, Some(seen)).failure_reason("#a2"),
                 format!("submission to #a2's CLI was not confirmed before the deadline ({words})")
             );
-            assert_eq!(
-                send_failure_text(
-                    "m1",
-                    "#a2",
-                    &failed(SubmissionUnconfirmed, Some(seen)),
-                    false
-                ),
-                format!(
-                    "Message m1 to #a2 failed.\nThe full message was entered. The submission key \
-                     was pressed. Submission to #a2's CLI was not confirmed before the deadline \
-                     ({words}). Check the recipient's terminal before resending."
-                )
-            );
         }
         assert_eq!(
             failed(InputUnknown, None).failure_reason("#a2"),
@@ -932,12 +581,6 @@ mod tests {
         assert_eq!(
             entered.failure_reason("#a2"),
             "submission to #a2's CLI was not confirmed before the deadline"
-        );
-        assert_eq!(
-            send_failure_text("m1", "#a2", &entered, false),
-            "Message m1 to #a2 failed.\nThe full message was entered. The submission key was \
-             pressed. Facade Framework could not confirm that the message was submitted. \
-             Check the recipient's terminal before resending."
         );
         let unknown: Delivery = serde_json::from_value(serde_json::json!({
             "status": "failure", "reason": "input_unknown", "seen": "a_later_value",
@@ -963,21 +606,13 @@ mod tests {
             delivered_via: None,
             delivered_at: None,
         };
-        let words = delivery.failure_words("#a2");
-        let notice = send_failure_text("m1", "#a2", &delivery, false);
-        for message in [words, notice] {
-            assert!(message.contains(
-                "#a2's CLI opened a question or menu after Facade Framework sent input for \
-                 the message"
-            ));
-            assert!(
-                message.contains(
-                    "The pasted text or submission key may have been treated as an answer"
-                )
-            );
-            assert!(message.contains("The submission key was not pressed"));
-            assert!(message.contains("Check the recipient's terminal"));
-        }
+        assert_eq!(
+            delivery.failure_words("#a2"),
+            "#a2's CLI opened a question or menu after Facade Framework sent input for the \
+             message. The pasted text or submission key may have been treated as an answer. The \
+             full message was entered. The submission key was not pressed. Check the recipient's \
+             terminal"
+        );
         assert_eq!(
             serde_json::to_value(delivery.reason).unwrap(),
             serde_json::json!("interaction_after_write")

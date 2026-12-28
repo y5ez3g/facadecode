@@ -1771,7 +1771,7 @@ mod tests {
             from: facade_base::model::message::FACADE.into(),
             from_name: None,
             to: "a1".into(),
-            text: facade_base::model::message::start_result_text(&outcome),
+            text: "Nova (a2) has started.".into(),
             call_id: Some("7".into()),
             result: Some(outcome),
             ..message(0, "a1")

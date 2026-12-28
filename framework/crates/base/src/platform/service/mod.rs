@@ -689,52 +689,6 @@ impl StartupChannel {
     }
 }
 
-/// When to start a service again, shared by both services. Losing the lock to another process
-/// leaves it as it is; a minute of healthy running starts it over.
-#[derive(Clone, Debug)]
-pub struct RestartBackoff {
-    /// The delay for the next call to [`RestartBackoff::schedule`].
-    pub delay: Duration,
-    /// The time of the next scheduled restart, if any.
-    pub at: Option<Instant>,
-}
-
-impl RestartBackoff {
-    const FIRST_DELAY: Duration = Duration::from_millis(500);
-    const MAX_DELAY: Duration = Duration::from_secs(30);
-    /// How long a service runs before its delay starts over.
-    const HEALTHY_AFTER: Duration = Duration::from_secs(60);
-    /// How long a start waits for the service's report.
-    pub const STARTUP_REPORT_TIMEOUT: Duration = Duration::from_secs(10);
-
-    /// Sets the next start at `now` plus the delay, and returns that delay; each one doubles the
-    /// next, up to `MAX_DELAY`.
-    pub fn schedule(&mut self, now: Instant) -> Duration {
-        let next = (self.delay * 2).min(Self::MAX_DELAY);
-        let delay = std::mem::replace(&mut self.delay, next);
-        self.at = Some(now + delay);
-        delay
-    }
-
-    /// Starts the delay over where the service has run since `since` for
-    /// `HEALTHY_AFTER`.
-    pub fn healthy(&mut self, since: Instant, now: Instant) {
-        if now.saturating_duration_since(since) < Self::HEALTHY_AFTER {
-            return;
-        }
-        self.delay = Self::FIRST_DELAY;
-    }
-}
-
-impl Default for RestartBackoff {
-    fn default() -> RestartBackoff {
-        RestartBackoff {
-            delay: RestartBackoff::FIRST_DELAY,
-            at: None,
-        }
-    }
-}
-
 // The descriptors a service starts with.
 
 /// Closes the descriptors this process inherited above standard error, but those in `keep`, before

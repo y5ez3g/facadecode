@@ -251,7 +251,8 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |
 | `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
 | `framework/crates/daemon/src/bus/delivery/mod.rs` | Errors of a send, and how a message is shown to its reader |
-| `framework/crates/daemon/src/bus/notices.rs` | Notices: an agent waits, is in Error or ended, a send failed, and the result of a start |
+| `framework/crates/daemon/src/bus/messages/format.rs` | Agent start results |
+| `framework/crates/daemon/src/bus/notices.rs` | Notices when an agent is waiting, is in Error or has ended, or when message delivery fails |
 | `framework/crates/kernel/src/runtime/agent/state.rs` | State reasons |
 | `framework/crates/kernel/src/interface/environment.rs` | Launch notes in an agent's status |
 | `framework/crates/kernel/src/runtime/agent/typist/` | Text typed into a CLI, including the message header |

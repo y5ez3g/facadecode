@@ -67,8 +67,8 @@ pub mod install {
 /// Manages locks, startup and shutdown for the keeper and the daemon in a Facade home.
 pub mod service {
     pub use crate::platform::service::{
-        Candidate, Locked, Report, RestartBackoff, Service, ServiceProcess, StartupChannel,
-        StartupReport, active_installation_home, alternate_daemon_socket, authenticate_client,
+        Candidate, Locked, Report, Service, ServiceProcess, StartupChannel, StartupReport,
+        active_installation_home, alternate_daemon_socket, authenticate_client,
         authenticate_server, close_inherited, create_private_home, installed_facade_home,
         live_holder, lock_home, take_startup_lease, termination_requested,
     };

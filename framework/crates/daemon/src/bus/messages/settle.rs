@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use facade_base::model::message::{
     DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE, Message, PromptOutcome,
-    StartOutcome, TextWritten, failure_warning, start_result_text,
+    StartOutcome, TextWritten, failure_warning,
 };
 use facade_base::process::ProcessExit;
 use facade_base::task::blocking_in_place;
@@ -15,6 +15,7 @@ use facade_base::{
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::bus::messages::format::start_result_text;
 use crate::bus::messages::{
     Deliveries, Due, Messages, OpenMap, OwedResult, PostedResult, PromptNotice, PromptWatch,
     RESPONSE_GRACE, Settled, warn,

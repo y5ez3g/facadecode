@@ -186,7 +186,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   published build newer than the one in the note. The check leaves the note available for recovery.
 - `service`: `create_private_home`, `lock_home(framework, Service)`, `live_holder`,
   `Candidate`, a service just started, which gets `home` as its `FACADE_HOME` and its log there,
-  `Candidate::into_process() -> ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
+  `Candidate::into_process() -> ServiceProcess`, `StartupChannel`, `close_inherited(keep)`,
   `authenticate_client(socket, framework, service)`, `authenticate_server(socket, framework, service)`
   and `termination_requested()`.
 - `task::blocking_in_place` runs blocking work inside a task.

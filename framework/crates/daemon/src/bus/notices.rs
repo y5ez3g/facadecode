@@ -12,7 +12,8 @@ use facade_base::model::agent::{
 };
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
-    DeliveryFailure, DeliveryStatus, FACADE, Message, Sender, send_failure_text,
+    Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, FACADE, Message, Sender, TextWritten,
+    UNCONFIRMED_SUBMISSION, input_facts, is_unconfirmed_submission,
 };
 use facade_base::model::terminal::display_name;
 use facade_base::process::{ProcessExit, ProcessState};
@@ -625,5 +626,101 @@ pub(crate) async fn deliver_results(
                 }
             }
         });
+    }
+}
+
+/// A failed Inbox send, including the actual submission facts and a safe next step.
+fn send_failure_text(message: &str, target: &str, delivery: &Delivery, withdrawn: bool) -> String {
+    let (typed, submitted) = input_facts(delivery);
+    // MSG-54: what the input showed after Enter, where Facade Framework saw it, makes the reason.
+    if !withdrawn && is_unconfirmed_submission(delivery) {
+        if let Some(after) = delivery.seen.and_then(DeliverySeen::words) {
+            return format!(
+                "Message {message} to {target} failed.\n{typed} {submitted} Submission to {target}'s \
+                 CLI was not confirmed before the deadline ({after}). Check the recipient's \
+                 terminal before resending."
+            );
+        }
+        return format!(
+            "Message {message} to {target} failed.\n{typed} {submitted} {UNCONFIRMED_SUBMISSION}"
+        );
+    }
+    let next = if withdrawn
+        && delivery.text_written == TextWritten::None
+        && delivery.enter_written == Some(false)
+    {
+        // MSG-23. An unrecognized composer can remain blocked after this send ends.
+        if delivery.reason == Some(DeliveryFailure::InputUnknown) {
+            "Facade Framework withdrew the message. Check the recipient's terminal before resending."
+        } else {
+            "Facade Framework withdrew the message. You can resend it."
+        }
+    } else {
+        "Check the recipient's terminal before resending."
+    };
+    let why = delivery.failure_reason(target);
+    format!(
+        "Message {message} to {target} failed.\nDelivery failed because {why}. {typed} {submitted} {next}"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MSG-54: a failed send's notice says what became of the message and what to do next. After an
+    /// Enter that was not confirmed, it says what the input showed, where Facade Framework saw it.
+    #[test]
+    fn a_failed_send_s_notice_says_what_was_entered_and_what_to_check() {
+        let failed = |reason, seen, enter_written| Delivery {
+            status: DeliveryStatus::Failure,
+            reason: Some(reason),
+            seen,
+            text_written: TextWritten::Full,
+            enter_written: Some(enter_written),
+            deadline: None,
+            delivered_via: None,
+            delivered_at: None,
+        };
+        use DeliveryFailure::{InteractionAfterWrite, SubmissionUnconfirmed};
+        for (seen, words) in [
+            (
+                DeliverySeen::LineBreak,
+                "the input showed a line break after Enter was pressed",
+            ),
+            (
+                DeliverySeen::DraftKept,
+                "the input still showed the message after Enter was pressed",
+            ),
+        ] {
+            assert_eq!(
+                send_failure_text(
+                    "m1",
+                    "#a2",
+                    &failed(SubmissionUnconfirmed, Some(seen), true),
+                    false
+                ),
+                format!(
+                    "Message m1 to #a2 failed.\nThe full message was entered. The submission key \
+                     was pressed. Submission to #a2's CLI was not confirmed before the deadline \
+                     ({words}). Check the recipient's terminal before resending."
+                )
+            );
+        }
+        let entered = failed(SubmissionUnconfirmed, None, true);
+        assert_eq!(
+            send_failure_text("m1", "#a2", &entered, false),
+            "Message m1 to #a2 failed.\nThe full message was entered. The submission key was \
+             pressed. Facade Framework could not confirm that the message was submitted. \
+             Check the recipient's terminal before resending."
+        );
+        let asked = failed(InteractionAfterWrite, None, false);
+        assert_eq!(
+            send_failure_text("m1", "#a2", &asked, false),
+            "Message m1 to #a2 failed.\nDelivery failed because #a2's CLI opened a question or \
+             menu after Facade Framework sent input for the message. The pasted text or \
+             submission key may have been treated as an answer. The full message was entered. The \
+             submission key was not pressed. Check the recipient's terminal before resending."
+        );
     }
 }

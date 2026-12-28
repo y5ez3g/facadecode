@@ -1,6 +1,7 @@
 //! Owns keeper connectivity and terminal ownership. Registry locks precede pending-start locks;
 //! the keeper connection lock is a leaf. No socket request or exit sink runs with those locks held.
 
+mod backoff;
 mod client;
 mod registry;
 
@@ -15,7 +16,7 @@ use facade_base::api_v1::keeper::{HeldAgent, StartArgs, StopArgs, SyncArgs};
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
-use facade_base::service::{self, Report, RestartBackoff, Service};
+use facade_base::service::{self, Report, Service};
 use facade_base::task;
 use facade_base::terminal::PtyMaster;
 use facade_base::test_points;
@@ -26,6 +27,7 @@ use super::{
     Busy, ExitSink, FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, StartedRun,
     StopAccepted,
 };
+use backoff::RestartBackoff;
 use client::{ConnectError, KeeperClient};
 use registry::{Run, RunRegistry, RunRole, StopState};
 

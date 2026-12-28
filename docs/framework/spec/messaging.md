@@ -486,7 +486,7 @@ flowchart TD
 | `ended` | the recipient ended first | no | as above | `framework/crates/daemon/src/bus/delivery/mod.rs` `hand_to_typist()` |
 | `unsupported` | the CLI has no rule for automatic delivery | yes | as above | `framework/crates/kernel/src/runtime/agent/typist/mod.rs` `advance_delivery()` |
 
-The notice text comes from `framework/crates/base/src/model/message.rs` `send_failure_text()`; a withdrawn message with
+The notice text comes from `framework/crates/daemon/src/bus/notices.rs` `send_failure_text()`; a withdrawn message with
 a request ID stays as a hidden receipt with its text cleared (`framework/crates/daemon/src/records/store/messages.rs`
 `hide_withdrawal()`).
 
@@ -644,7 +644,7 @@ an automatic Enter. See [Terminals](terminals.md) for the platform differences.
 - It holds delivery for recognized menus and native questions. Use `type_text` or `press_keys` for a response
   (`framework/crates/base/src/texts/tools.json` `"type_text"`).
 - It does not retry a failed delivery or deliver a withdrawn message later; the sender decides
-  (`framework/crates/base/src/model/message.rs` `send_failure_text()`).
+  (`framework/crates/daemon/src/bus/notices.rs` `send_failure_text()`).
 - The daemon pastes one message at a time. On restart it leaves unfinished pastes untouched (MSG-41).
 - A managed agent cannot wait in `read_messages` (MSG-17), and a plain Shell send is not told of a failure (MSG-2).
 - It holds no route open for ordinary replies or notices; only `-r` holds one (MSG-46, MSG-47).
