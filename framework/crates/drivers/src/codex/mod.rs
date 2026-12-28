@@ -131,6 +131,7 @@ impl Footer {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
     use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
@@ -138,7 +139,7 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        breaks_lines_with, built_in, control, edited, read_over, read_state,
+        breaks_lines_with, built_in, control, edited, read_over, read_state, wait_on,
     };
 
     fn shown(cols: u16, rows: u16, output: &str) -> Option<CliState> {
@@ -201,6 +202,41 @@ mod tests {
     #[test]
     fn msg_30_its_own_control_is_a_dialog_s() {
         assert_eq!(control("codex", &["Enter continue · Esc skip"]), Some(0));
+    }
+
+    /// MSG-59. The hints of the questions that Codex 0.180.0 can ask before it starts or resumes a
+    /// conversation, as its source code draws them: whether to trust the folder, which folder to
+    /// resume in and whether to unarchive the conversation. They name Ctrl+C as macOS, Linux or
+    /// Windows does. The combinations below that Codex does not draw are no hints, nor is a hint
+    /// that follows other text on its row.
+    #[test]
+    fn msg_59_the_hints_of_its_startup_questions_are_waits() {
+        let wait = |row: &str| wait_on("codex", 80, &["", row]);
+        let mut hints = vec!["enter continue · esc cancel".to_string()];
+        for quit in ["⌃c", "^c", "ctrl+c"] {
+            hints.push(format!("enter continue · esc back · {quit} quit"));
+            hints.push(format!("enter continue · esc use session · {quit} quit"));
+            assert_eq!(wait(&format!("  {quit} again to quit")), None, "{quit}");
+        }
+        for hint in hints {
+            assert_eq!(
+                wait(&format!("  {hint}")),
+                Some(WaitKind::Unknown),
+                "{hint}"
+            );
+            assert_eq!(wait(&format!("• {hint}")), None, "{hint}");
+        }
+        for other in [
+            "enter select · esc back · ^c quit",
+            "enter select · esc use session · ⌃c quit",
+            "enter continue · esc use session",
+            "enter select · esc cancel",
+        ] {
+            assert_eq!(wait(&format!("  {other}")), None, "{other}");
+        }
+        // Codex wraps the longest hint in a terminal 40 columns wide.
+        let wrapped = ["  enter continue · esc use session ·", "  ⌃c quit"];
+        assert_eq!(wait_on("codex", 40, &wrapped), Some(WaitKind::Unknown));
     }
 
     #[test]

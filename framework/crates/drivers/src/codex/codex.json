@@ -112,6 +112,8 @@
 			],
 			"controls": [
 				"^enter (?:select|continue) · esc (?:back|skip)(?: · (?:⌃c|ctrl\\+c) quit)?$",
+				"^enter continue · esc (?:back · \\^c|use session · (?:⌃c|\\^c|ctrl\\+c)) quit$",
+				"^enter continue · esc cancel$",
 				"^press enter to confirm or esc to cancel$",
 				"^(?:reverse-i-search:(?: .*)?|type to find · [a-z ]+ · esc cancel)$",
 				"^(?:.+ )?shell mode(?: ·.*)?$"
