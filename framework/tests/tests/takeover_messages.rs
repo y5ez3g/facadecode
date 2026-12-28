@@ -331,6 +331,8 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
     let terminal = home.submitted_messages();
     assert_eq!(terminal.len(), 1, "{terminal:?}");
     assert!(terminal[0].starts_with("🔔"), "{terminal:?}");
+    // MSG-16. The notice appears in the history only after the daemon confirms delivery.
+    home.wait_for_terminal_delivery(2);
     let read = tools.call("read_messages", json!({ "last": 10 }));
     assert_eq!(read["status"], "success", "{read}");
     let rows = read["data"]["messages"].as_array().unwrap();
@@ -450,6 +452,10 @@ fn relay_keeps_the_original_answers_to_a_committed_read_and_key_during_upgrade()
     let key_log = home.project.join("keys");
     let reader = home.start_named_fake("reader", &[]);
     let target = home.start_named_fake("target", &[("FAKECLI_KEYS", key_log.to_str().unwrap())]);
+    // Deliver a message first so the typist knows where the input box is. It then waits for the
+    // draft to clear (MSG-29). Otherwise it would probe the box with 📨 (MSG-33), hiding the next
+    // message from `read_messages` while the paste is pending (MSG-16).
+    home.run_facade_ok(&["send", "reader", "store the box", "-w"]);
     home.release_gate("before-type-input");
     home.run_facade_ok(&["type", "reader", "hold the inbox"]);
     assert!(wait_until(secs(10), || home

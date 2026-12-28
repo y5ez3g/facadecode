@@ -2173,7 +2173,7 @@
       "assertion": "Read back the new name under the original reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:772"
+        "framework/tests/tests/messages.rs:788"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3093,7 +3093,7 @@
       "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1729",
+        "framework/tests/tests/messages.rs:1745",
         "framework/crates/kernel/src/runtime/agent/actor/keys.rs:983",
         "framework/tests/tests/messages.rs",
         "framework/crates/drivers/tests/cases/codex/input/codex.json"
@@ -3187,7 +3187,7 @@
       "assertion": "By default Shell reports the exact inbox receipt while a draft still blocks delivery. After clearing it, the explicit delivery wait returns a distinct receipt and each message is submitted once.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:902"
+        "framework/tests/tests/messages.rs:918"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3546,8 +3546,8 @@
       "assertion": "Observe the installed relay acknowledge the daemon's closing notice with empty params, then complete a pending MCP call across replacement without duplicating its effect.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/takeover_messages.rs:529",
-        "framework/tests/tests/takeover_messages.rs:355"
+        "framework/tests/tests/takeover_messages.rs:535",
+        "framework/tests/tests/takeover_messages.rs:357"
       ]
     },
     {
@@ -3683,7 +3683,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs",
-        "framework/tests/tests/messages.rs:772",
+        "framework/tests/tests/messages.rs:788",
         "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/messages.rs"
       ],

@@ -705,8 +705,9 @@ fn msg_16_last_excludes_a_paste_until_terminal_delivery() {
     );
 }
 
-/// Reading a message that waits for the input delivers it: its sender learns it was read, and it is
-/// never typed.
+/// MSG-16, MSG-33. `read_messages` skips a message while the typist probes the input box with 📨.
+/// Once the typist sees the symbol beside the person's draft and retracts it, reading the message
+/// delivers it. The sender gets a read receipt, and the typist never types the message.
 #[test]
 fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     let home = TestHome::new("sendread");
@@ -720,8 +721,22 @@ fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
             .trim(),
         delivered(&home, &other.id, "m1")
     );
-    let send = begin_send(&home, "worker", "read me", None);
-    wait_pending(&home, 2);
+    // Pause the CLI so it cannot display 📨 before we read the inbox.
+    pause_process(worker.pid);
+    let send = begin_paste(&home, "worker", "read me", 2);
+    let early = read_messages(&mut tools, json!({}));
+    assert!(
+        early.is_empty(),
+        "read_messages returned messages during the paste: {early:?}"
+    );
+    resume_process(worker.pid);
+    assert!(
+        wait_until(secs(30), || kept(&home, 2)
+            .is_some_and(|kept| kept.0 == "pending" && kept.4.is_none())),
+        "m2 did not return to the pending state with no paste in progress: {:?}\n{}",
+        kept(&home, 2),
+        home.daemon_log()
+    );
     let refused = tools.call("read_messages", json!({ "timeout_seconds": 30 }));
     assert_eq!(refused["status"], "failure", "{refused}");
     assert_eq!(refused["reason"], "unsupported", "{refused}");
@@ -731,6 +746,7 @@ fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
          End your turn to receive messages as input."
     );
     let read = read_messages(&mut tools, json!({}));
+    assert_eq!(read.len(), 1, "{read:?}, kept as {:?}", kept(&home, 2));
     assert_eq!(
         read,
         [json!({
