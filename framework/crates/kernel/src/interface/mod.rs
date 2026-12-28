@@ -861,11 +861,11 @@ mod tests {
     }
 
     /// SET-9. The built-in entry and any added entry of the same type report the same rule error.
-    /// Other CLIs remain available, and the list of truncation marks excludes the invalid rule.
+    /// Other CLIs remain available.
     #[test]
     fn set_9_a_rule_that_cannot_be_read_takes_out_its_own_cli_alone() {
         let catalog: &'static Catalog = Box::leak(Box::new(catalog(&[
-            ("one", json!({ "mcp": { "truncation_mark": "[cut]" } })),
+            ("one", json!({})),
             ("two", json!({ "typing": { "odd": 1 } })),
         ])));
         let settings = r#"{"clis": {"two": {"model": "m"}, "mine": {"type": "two"}}}"#;
@@ -892,7 +892,6 @@ mod tests {
             };
             assert!(said.starts_with(&format!("{place}{problem}")), "{said}");
         }
-        assert_eq!(catalog.truncation_marks().collect::<Vec<_>>(), ["[cut]"]);
     }
 
     #[test]

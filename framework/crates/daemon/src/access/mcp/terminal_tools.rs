@@ -7,22 +7,13 @@ use facade_base::model::terminal::first_control;
 use serde_json::{Map, Value, json};
 
 use crate::access::mcp::{Problems, envelope};
-use crate::records::catalog;
 
-/// Refuses cut-off text and control characters before any text is typed.
+/// Refuses control characters before any text is typed.
 pub(super) fn check_text(arguments: &Map<String, Value>, problems: &mut Problems) {
     let Some(text) = arguments.get("text").and_then(Value::as_str) else {
         return;
     };
-    let cut = catalog()
-        .truncation_marks()
-        .find(|mark| text.starts_with(mark));
-    if let Some(mark) = cut {
-        problems.add(format!(
-            "text starts with {mark:?}: its beginning was truncated. Retype the full text in \
-             smaller parts"
-        ));
-    } else if let Some(problem) = first_control(text) {
+    if let Some(problem) = first_control(text) {
         problems.add(format!(
             "{problem}. Use press_keys with Esc or another key name"
         ));

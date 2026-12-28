@@ -833,10 +833,6 @@
         "reconnect_command": {
           "type": "string",
           "description": "What a person types in the CLI to reload its MCP servers."
-        },
-        "truncation_mark": {
-          "type": "string",
-          "description": "What the CLI writes where it cuts a long argument short."
         }
       },
       "description": "What the CLI's MCP client does."

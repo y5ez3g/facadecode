@@ -87,8 +87,7 @@
 		"native_relay_chain": [],
 		"session_meta_key": "antigravity.google/root_conversation_id",
 		"managed_instructions_from_hook": true,
-		"evidence": "metadata_uuid",
-		"truncation_mark": "[Earlier output truncated]"
+		"evidence": "metadata_uuid"
 	},
 	"session": {
 		"capture": "session_start",

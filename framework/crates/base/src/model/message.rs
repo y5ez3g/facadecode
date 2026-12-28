@@ -10,7 +10,7 @@ use super::agent::{
     exit_words,
 };
 use super::machine::WindowRef;
-use super::terminal::{CUT_MARK, display_name, first_control};
+use super::terminal::{display_name, first_control};
 
 /// The most characters (Unicode code points) a message carries.
 pub const MAX_MESSAGE_CHARS: usize = 8000;
@@ -22,8 +22,7 @@ pub const DEFAULT_MESSAGES: u16 = 100;
 pub const MAX_MESSAGES: u16 = 200;
 
 /// Refuses text a message cannot carry, saying why: blank text, more than [`MAX_MESSAGE_CHARS`]
-/// characters or [`MAX_MESSAGE_LINES`] lines, a control character other than tab and line breaks,
-/// or a beginning cut off on its way.
+/// characters or [`MAX_MESSAGE_LINES`] lines, or a control character other than tab and line breaks.
 pub fn check_message_text(text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("text must not be blank".into());
@@ -45,12 +44,6 @@ pub fn check_message_text(text: &str) -> Result<(), String> {
     }
     if let Some(control) = first_control(text) {
         return Err(control);
-    }
-    if text.starts_with(CUT_MARK) {
-        return Err(format!(
-            "text starts with {CUT_MARK:?}: its beginning was truncated. Resend the full message \
-             in smaller parts"
-        ));
     }
     Ok(())
 }
@@ -1149,11 +1142,6 @@ mod tests {
                 .unwrap_err()
                 .contains("U+007F"),
             "DEL too"
-        );
-        assert!(
-            check_message_text("[Earlier output truncated] the rest")
-                .unwrap_err()
-                .contains("its beginning was truncated")
         );
     }
 }

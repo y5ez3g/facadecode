@@ -17,7 +17,7 @@ use crate::interface::config::{encoded_powershell, powershell_word};
 use crate::interface::environment::{EnvironmentRule, Role};
 use crate::interface::history::is_uuid;
 use crate::interface::rule_text::{Wrong, given};
-use crate::interface::{Catalog, Cli, Env};
+use crate::interface::{Cli, Env};
 
 /// The name of Facade Framework's MCP server in each CLI's configuration.
 pub const SERVER: &str = "facade";
@@ -84,14 +84,6 @@ pub struct McpRule {
     )]
     #[schemars(with = "String")]
     pub(crate) reconnect_command: Option<String>,
-    /// What the CLI writes where it cuts a long argument short.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "String")]
-    pub(crate) truncation_mark: Option<String>,
 }
 
 impl McpRule {
@@ -164,14 +156,6 @@ impl NativeRelayHost {
             Self::ManagedExecutable => managed().as_deref() == Some(image),
             Self::Executable(name) => program_name(image) == *name,
         }
-    }
-}
-
-impl Catalog {
-    /// What the CLIs write where they cut a long argument short. A message that holds one was cut
-    /// before Facade Framework got it.
-    pub fn truncation_marks(&self) -> impl Iterator<Item = &str> {
-        (self.clis().iter()).filter_map(|cli| cli.profile().mcp.truncation_mark.as_deref())
     }
 }
 
@@ -429,13 +413,6 @@ fn session_variable(cli: &Cli) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::test_support::catalog;
-
-    #[test]
-    fn truncation_marks_come_from_every_cli_that_has_one() {
-        let marked = json!({ "catalog": { "order": 2 }, "mcp": { "truncation_mark": "[cut]" } });
-        let catalog = catalog(&[("one", json!({})), ("two", marked)]);
-        assert_eq!(catalog.truncation_marks().collect::<Vec<_>>(), ["[cut]"]);
-    }
 
     /// The script that encoded PowerShell's last argument holds.
     fn script_of(args: &[String]) -> String {

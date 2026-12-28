@@ -487,10 +487,6 @@ const SHARED: &[(&str, &str)] = &[
         "a refused relay's answer names the command",
     ),
     (
-        "mcp.truncation_mark",
-        "a message cut by the CLI is recognized",
-    ),
-    (
         "project.project_guest",
         "another CLI's session may use this CLI's project server",
     ),

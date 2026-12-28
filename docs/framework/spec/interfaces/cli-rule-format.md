@@ -121,7 +121,6 @@ What the CLI's MCP client does.
 | `mcp.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
 | `mcp.evidence` | [Evidence](#evidence) | `"none"` | Where a tool call or its relay names the session. |
 | `mcp.reconnect_command` | string | none | What a person types in the CLI to reload its MCP servers. |
-| `mcp.truncation_mark` | string | none | What the CLI writes where it cuts a long argument short. |
 
 ## `session`
 
