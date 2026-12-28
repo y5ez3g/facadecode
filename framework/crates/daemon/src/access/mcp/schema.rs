@@ -1,9 +1,58 @@
-//! A tool call's arguments, normalized against the input schema. Collects missing arguments and
-//! other problems for the caller to report.
+//! Checks arguments against the tool's input schema and applies defaults. Builds one error response
+//! for all problems and provides helpers for reading validated string arguments.
 
 use serde_json::{Map, Number, Value, json};
 
-use crate::access::mcp::Problems;
+use crate::access::mcp::envelope;
+
+/// The problems found in one call's arguments.
+#[derive(Debug, Default)]
+pub(super) struct Problems {
+    missing: Vec<String>,
+    others: Vec<String>,
+}
+
+impl Problems {
+    /// Notes a problem other than a missing argument.
+    pub(super) fn add(&mut self, problem: impl Into<String>) {
+        self.others.push(problem.into());
+    }
+
+    /// Names an extra argument and gives the replacement for a renamed one.
+    fn add_unknown_argument(&mut self, tool: &str, key: &str) {
+        match (tool, key) {
+            ("read_screen", "last") => {
+                self.add("Unknown argument 'last' for read_screen. Use 'lines'")
+            }
+            ("start_agent", "path") => {
+                self.add("Unknown argument 'path' for start_agent. Use 'folder'")
+            }
+            ("start_agent", "location_id") => self.add(
+                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
+                 the target machine",
+            ),
+            _ => self.add(format!("{key} is not an argument of {tool}")),
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.missing.len() + self.others.len()
+    }
+
+    /// MCP-5: Each problem has its own line, followed by the non-execution declaration.
+    pub(super) fn into_failure(self, tool: &str) -> Option<Value> {
+        if self.total() == 0 {
+            return None;
+        }
+        let mut words = Vec::with_capacity(self.total() + 2);
+        if !self.missing.is_empty() {
+            words.push(format!("{tool} requires {}", self.missing.join(", ")));
+        }
+        words.extend(self.others);
+        words.push("The request was not executed.".to_string());
+        Some(envelope::failure("invalid_argument", words.join("\n")))
+    }
+}
 
 /// The arguments `given` to `tool`, read as its input `schema` describes them: each argument left
 /// out takes its default, and absent arguments are none at all. Every problem goes to `problems`.
@@ -51,6 +100,20 @@ pub(super) fn read_arguments(
         }
     }
     read
+}
+
+/// The string argument `key`, which the schema checked, or an empty one where it is optional and
+/// left out.
+pub(super) fn text(arguments: &Map<String, Value>, key: &str) -> String {
+    optional(arguments, key).unwrap_or_default()
+}
+
+/// The string argument `key`, where it was given.
+pub(super) fn optional(arguments: &Map<String, Value>, key: &str) -> Option<String> {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// Reads `field` according to `schema`. Accepts a string, a boolean, an integer or an array of

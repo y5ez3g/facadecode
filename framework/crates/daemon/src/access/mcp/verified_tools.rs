@@ -21,9 +21,10 @@ use crate::access::calls::CallResult;
 use crate::access::mcp::daemon_calls::{
     CALL_TIMEOUT, call as daemon_call, call_stop, query, result,
 };
+use crate::access::mcp::schema::{optional, text};
 use crate::access::mcp::{
     ActorIdentity, InboxAnswer, InboxOutput, Relay, Tool, ToolCall, agent_tools, envelope,
-    message_tools, optional, terminal_tools, text, validate,
+    message_tools, terminal_tools, validate,
 };
 use crate::bus::{InboxRead, SendTurn, read_before_deadline};
 use crate::control::launch_environment;

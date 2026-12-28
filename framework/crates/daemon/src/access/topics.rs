@@ -103,7 +103,7 @@ impl Access {
         args: wire::AttachArgs,
         viewer: u64,
         forwarded: bool,
-        shell: bool,
+        exit_notice: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         crate::network::require_person(caller)?;
         if args.allow_ended && !matches!(args.target, wire::AgentTarget::Reference(_)) {
@@ -134,10 +134,10 @@ impl Access {
                 .await?
         };
         if reference.machine_id != self.records.machine_id() {
-            self.watch_remote_screen(reference, caller.clone(), args, viewer, shell)
+            self.watch_remote_screen(reference, caller.clone(), args, viewer, exit_notice)
                 .await
         } else {
-            self.watch_local_screen(caller, &reference, args, viewer, shell)
+            self.watch_local_screen(caller, &reference, args, viewer, exit_notice)
                 .await
         }
     }
@@ -264,7 +264,7 @@ impl Access {
         reference: &AgentRef,
         args: wire::AttachArgs,
         viewer: u64,
-        shell: bool,
+        exit_notice: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         let operation = OperationTarget::Attach {
             allow_ended: args.allow_ended,
@@ -272,7 +272,7 @@ impl Access {
             shell: matches!(caller, Caller::Terminal { .. }),
         };
         let agent = self.network.local_target(caller, reference, operation)?;
-        self.watch_agent_screen(&agent, caller, args, viewer, shell)
+        self.watch_agent_screen(&agent, caller, args, viewer, exit_notice)
             .await
             .map_err(|error| self.network.with_agent_error(&agent, error))
     }
@@ -283,7 +283,7 @@ impl Access {
         caller: &Caller,
         args: wire::AttachArgs,
         viewer: u64,
-        shell: bool,
+        exit_notice: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         if let Some(size) = args.size {
             check_size(size.cols, size.rows)?;
@@ -307,7 +307,7 @@ impl Access {
             size: args.size,
             keep_scrollback: args.keep_scrollback,
             include_scrollback: args.include_scrollback,
-            exit_notice: shell,
+            exit_notice,
         };
         let attached = tokio::time::timeout(SCREEN_SNAPSHOT_TIMEOUT, agent.runs()?.attach(view));
         let Viewer {
@@ -391,7 +391,7 @@ impl Access {
         caller: Caller,
         args: wire::AttachArgs,
         viewer: u64,
-        shell: bool,
+        exit_notice: bool,
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         self.network
             .open_route(&reference.machine_id, &caller, RemoteStart::WakeOnly)
@@ -417,7 +417,7 @@ impl Access {
             start_result: None,
         };
         let deadline = Some(Instant::now() + SCREEN_SNAPSHOT_TIMEOUT);
-        let (subscription, mut exit) = if shell {
+        let (subscription, mut exit) = if exit_notice {
             let (notice, exit) = oneshot::channel();
             let mut notice = Some(notice);
             let observe = move |at, change: &Value| {
@@ -462,7 +462,7 @@ impl Access {
             changes: sent,
         };
         if ended {
-            if shell {
+            if exit_notice {
                 let (notice, ended) = oneshot::channel();
                 let _ = notice.send(Instant::now());
                 exit = Some(ended);

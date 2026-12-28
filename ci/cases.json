@@ -3565,7 +3565,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/lifecycle.rs:1214",
-        "framework/crates/daemon/src/access/mcp/mod.rs:586"
+        "framework/crates/daemon/src/access/mcp/mod.rs:523"
       ]
     },
     {

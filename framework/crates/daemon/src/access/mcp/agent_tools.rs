@@ -6,7 +6,8 @@ use facade_base::model::error::Reason;
 use facade_base::model::message::check_message_text;
 use serde_json::{Map, Value, json};
 
-use crate::access::mcp::{Problems, envelope};
+use crate::access::mcp::envelope;
+use crate::access::mcp::schema::Problems;
 
 /// Refuses a model, an effort or a prompt that is blank: a start leaves the first two out to use
 /// the configured default and the prompt out to start without a first message. Refuses any other

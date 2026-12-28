@@ -310,7 +310,7 @@ enum Tool {
 
 impl Tool {
     /// The checks beyond the input schema, made before anything is done.
-    fn check(self, arguments: &Map<String, Value>, problems: &mut Problems) {
+    fn check(self, arguments: &Map<String, Value>, problems: &mut schema::Problems) {
         match self {
             Tool::StartAgent => agent_tools::check_start(arguments, problems),
             Tool::SendMessage => message_tools::check_send(arguments, problems),
@@ -358,55 +358,6 @@ impl ToolCall {
     }
 }
 
-/// The problems found in one call's arguments.
-#[derive(Debug, Default)]
-struct Problems {
-    missing: Vec<String>,
-    others: Vec<String>,
-}
-
-impl Problems {
-    /// Notes a problem other than a missing argument.
-    fn add(&mut self, problem: impl Into<String>) {
-        self.others.push(problem.into());
-    }
-
-    /// Names an extra argument and gives the replacement for a renamed one.
-    fn add_unknown_argument(&mut self, tool: &str, key: &str) {
-        match (tool, key) {
-            ("read_screen", "last") => {
-                self.add("Unknown argument 'last' for read_screen. Use 'lines'")
-            }
-            ("start_agent", "path") => {
-                self.add("Unknown argument 'path' for start_agent. Use 'folder'")
-            }
-            ("start_agent", "location_id") => self.add(
-                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
-                 the target machine",
-            ),
-            _ => self.add(format!("{key} is not an argument of {tool}")),
-        }
-    }
-
-    fn total(&self) -> usize {
-        self.missing.len() + self.others.len()
-    }
-
-    /// MCP-5: Each problem has its own line, followed by the non-execution declaration.
-    fn into_failure(self, tool: &str) -> Option<Value> {
-        if self.total() == 0 {
-            return None;
-        }
-        let mut words = Vec::with_capacity(self.total() + 2);
-        if !self.missing.is_empty() {
-            words.push(format!("{tool} requires {}", self.missing.join(", ")));
-        }
-        words.extend(self.others);
-        words.push("The request was not executed.".to_string());
-        Some(envelope::failure("invalid_argument", words.join("\n")))
-    }
-}
-
 /// Reads the arguments as the tool's schema describes them, then checks the tool's extra rules.
 fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Value> {
     let Some(entry) = ToolEntry::named(name) else {
@@ -417,7 +368,7 @@ fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Val
         let message = format!("Unknown tool {name}; available tools: {}", names.join(", "));
         return Err(envelope::failure("unsupported", message));
     };
-    let mut problems = Problems::default();
+    let mut problems = schema::Problems::default();
     let arguments =
         schema::read_arguments(name, &entry.definition["inputSchema"], given, &mut problems);
     entry.action.check(&arguments, &mut problems);
@@ -425,20 +376,6 @@ fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Val
         return Err(failure);
     }
     Ok((entry.action, arguments))
-}
-
-/// The string argument `key`, which the schema checked, or an empty one where it is optional and
-/// left out.
-fn text(arguments: &Map<String, Value>, key: &str) -> String {
-    optional(arguments, key).unwrap_or_default()
-}
-
-/// The string argument `key`, where it was given.
-fn optional(arguments: &Map<String, Value>, key: &str) -> Option<String> {
-    arguments
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::to_string)
 }
 
 #[cfg(test)]
