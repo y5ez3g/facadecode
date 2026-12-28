@@ -10,7 +10,7 @@ use crate::Screen;
 use crate::sequences::TITLE_NEGOTIATION_RESET;
 
 /// Each mode as a fresh terminal has it, in the order sent.
-const FRESH_MODES: [&[u8]; 30] = [
+const FRESH_MODES: [&[u8]; 29] = [
     // Cursor keys and keypad.
     b"\x1b[?1l",
     b"\x1b>",
@@ -50,9 +50,15 @@ const FRESH_MODES: [&[u8]; 30] = [
     b"\x1b[?6l",
     b"\x1b[r",
     b"\x1b7",
-    // No tab stops; the default ones are set after.
-    b"\x1b[3g",
 ];
+
+/// Clears all tab stops and sets one at every eighth column, as in a fresh terminal.
+pub(crate) fn write_default_tab_stops(out: &mut Vec<u8>, cols: u16) {
+    out.extend_from_slice(b"\x1b[3g");
+    for column in (0..cols).step_by(8) {
+        write!(out, "\x1b[1;{}H\x1bH", column + 1).unwrap();
+    }
+}
 
 impl Screen {
     /// Returns the output for a new run in two parts. Feed them to the screen in order. The first
@@ -85,10 +91,7 @@ impl Screen {
     /// clears the screen and scrollback. It keeps the native title with fresh status negotiation.
     fn reset_for_restart(&self) -> Vec<u8> {
         let mut out = FRESH_MODES.concat();
-        let cols = usize::from(self.cols());
-        for column in (0..cols).filter(|column| column.is_multiple_of(8)) {
-            write!(out, "\x1b[1;{}H\x1bH", column + 1).unwrap();
-        }
+        write_default_tab_stops(&mut out, self.cols());
         out.extend_from_slice(TITLE_NEGOTIATION_RESET);
         out.extend_from_slice(b"\x1b[H\x1b[J\x1b[3J");
         out
@@ -117,7 +120,7 @@ mod tests {
         let (cursor, saved) = (&term.grid().cursor, &term.grid().saved_cursor);
         format!(
             "mode {:?}; cursor style {:?}; pen {:?}; charsets {:?}; saved {:?} {:?} {:?}; region \
-             {:?}; active {:?}; keys {:?}; tabs {:?}",
+             {:?}; active {:?}; keys {:?}",
             term.mode(),
             term.cursor_style(),
             cursor.template,
@@ -127,8 +130,7 @@ mod tests {
             saved.charsets,
             screen.modes.scroll_region,
             screen.modes.active_charset,
-            screen.modes.modify_other_keys,
-            screen.tab_stops
+            screen.modes.modify_other_keys
         )
     }
 
@@ -170,6 +172,14 @@ mod tests {
         );
         assert_eq!(screen.modes.active_charset, ActiveCharset::G0);
         assert_eq!(screen.modes.modify_other_keys, ModifyOtherKeys::Initial);
+        for column in [8, 16] {
+            screen.feed(b"\t");
+            assert_eq!(
+                screen.cursor(),
+                (column, 0),
+                "the default tab stops are back"
+            );
+        }
     }
 
     #[test]

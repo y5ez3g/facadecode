@@ -5,9 +5,9 @@
 //! reports what the CLI said about its status ([`StatusEvent`]).
 //!
 //! A viewer joining late gets [`Screen::redraw`]: cells and styles, wraps, both cursors, pen,
-//! charsets and modes, including the ones alacritty keeps private (scrolling region, tab stops,
-//! active charset, modifyOtherKeys, kitty keyboard flags), which the screen follows itself. After
-//! that the viewer takes [`ParsedOutput::viewer_output`], or a new redraw whenever
+//! charsets and modes, including the ones alacritty keeps private (scrolling region, active
+//! charset, modifyOtherKeys, kitty keyboard flags), which the screen follows itself. After that the
+//! viewer takes [`ParsedOutput::viewer_output`], or a new redraw whenever
 //! [`ParsedOutput::redraw_viewers`] asks for one.
 //!
 //! Reading: [`Screen::view`] for the visible cells and cursor, [`Screen::read`] and
@@ -47,7 +47,7 @@ use std::time::Instant;
 
 use alacritty_terminal::term::TermMode;
 
-use kept_modes::{KeptModes, TabStops};
+use kept_modes::KeptModes;
 use scrollback::Scrollback;
 use sequences::{CursorRestore, Mark, TitleNegotiation, title_has_text};
 use terminal::{Size, Terminal};
@@ -150,7 +150,6 @@ pub struct Screen {
     awaiting_cursor_restore: bool,
     splitter: Splitter,
     modes: KeptModes,
-    tab_stops: TabStops,
     scrollback: Scrollback,
     narrow_selector: bool,
 }
@@ -182,7 +181,6 @@ impl Screen {
             splitter: Splitter::default(),
             modes: KeptModes::default(),
             narrow_selector: false,
-            tab_stops: TabStops::new(size.cols),
             scrollback,
         }
     }
@@ -352,13 +350,6 @@ impl Screen {
                 self.timed_out_update = TimedOutUpdate::None;
                 self.terminal.mark_input_boundary();
             }
-            // A tab stop goes where the cursor is: the frame an open synchronized update holds back
-            // is drawn first, and the update opened again after, so that a redraw still waits.
-            let tab_stop = matches!(mark, Mark::SetTabStop | Mark::ClearTabStop);
-            let held_frame = tab_stop && self.synchronized_update_deadline().is_some();
-            if held_frame {
-                self.terminal.end_update();
-            }
             left_alternate |= on_alternate && !self.on_alternate_screen();
             match mark {
                 Mark::BeginSync => {}
@@ -390,7 +381,6 @@ impl Screen {
                 Mark::SwitchScreen => self.discard_timed_out_update(),
                 Mark::Reset => {
                     self.discard_timed_out_update();
-                    self.tab_stops = TabStops::new(self.size().cols);
                     if let Some(observe) = observe.as_deref_mut() {
                         self.terminal.mark_input_boundary();
                         observe(FeedEvent::Status {
@@ -401,9 +391,6 @@ impl Screen {
                     }
                     status.push(StatusEvent::Reset);
                 }
-                Mark::SetTabStop => self.set_tab_stop(true),
-                Mark::ClearTabStop => self.set_tab_stop(false),
-                Mark::ClearAllTabStops => self.tab_stops.clear_all(),
                 Mark::Status(event) => {
                     if event == StatusEvent::Asked {
                         // Queued with alacritty's replies, so that they keep the queries' order.
@@ -418,9 +405,6 @@ impl Screen {
                     }
                     status.push(event);
                 }
-            }
-            if held_frame {
-                self.terminal.reopen_update();
             }
         }
         let on_alternate = self.on_alternate_screen();
@@ -538,11 +522,6 @@ impl Screen {
             return false;
         }
         self.terminal.cursor_row_cells_written()
-    }
-
-    fn set_tab_stop(&mut self, stop: bool) {
-        let column = self.terminal.grid().cursor.point.column.0;
-        self.tab_stops.set(column, stop);
     }
 
     /// Ends an open synchronized update, and gives what the output it held back produced.
@@ -937,9 +916,6 @@ mod tests {
         screen.feed(b"\x1b[?2026l");
         assert!(!screen.is_drawing());
         assert_eq!(screen.text(5), vec!["three"]);
-        // A tab stop shows the frame up to it: the update opened again goes on with that frame.
-        screen.feed(b"\x1b[?2026h\x1b[Hfour\x1bH");
-        assert!(screen.synchronized_update_deadline().is_some() && screen.is_drawing());
     }
 
     #[test]

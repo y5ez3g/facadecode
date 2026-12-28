@@ -36,12 +36,6 @@ pub(crate) enum Mark {
     SwitchScreen,
     /// `ESC c`: a full reset.
     Reset,
-    /// `ESC H`: a tab stop at the cursor.
-    SetTabStop,
-    /// `CSI g`, `CSI 0 g`: no tab stop at the cursor.
-    ClearTabStop,
-    /// `CSI 3 g`: no tab stops.
-    ClearAllTabStops,
     /// The CLI said something of its status (a full reset is [`Mark::Reset`]).
     Status(StatusEvent),
 }
@@ -239,7 +233,6 @@ fn read_piece<'a>(piece: &Piece<'a>, modes: &mut KeptModes, rows: u16) -> (&'a [
                 modes.reset();
                 (bytes, Some(Mark::Reset))
             }
-            [_, b'H'] => (bytes, Some(Mark::SetTabStop)),
             _ => (bytes, None),
         },
         Piece::Csi(bytes) => {
@@ -386,11 +379,6 @@ impl Csi {
                 modes.modify_other_keys = setting;
                 None
             }
-            (None, b'g') => match self.first() {
-                None | Some(0) => Some(Mark::ClearTabStop),
-                Some(3) => Some(Mark::ClearAllTabStops),
-                _ => None,
-            },
             (None, b'r') => {
                 if let Some(region) = self.scroll_region(rows) {
                     modes.scroll_region = region;
@@ -568,7 +556,6 @@ mod tests {
         screen.feed(b"\x1b]7501;?\x07\x1b]2;Old\x07");
         screen.feed(b"\x1b[?2026h");
         assert!(screen.set_status_glyph(Some("*".into())).is_empty());
-        assert_eq!(screen.feed(b"\x1bH").viewer_output, b"\x1bH");
         assert!(screen.synchronized_update_deadline().is_some());
         let held = screen.feed(b"\x1b]2;New\x07");
         assert_eq!(held.viewer_output, b"\x1b]2;* New\x07");

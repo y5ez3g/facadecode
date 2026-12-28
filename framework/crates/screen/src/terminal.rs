@@ -153,13 +153,6 @@ impl Terminal {
         self.parser.sync_timeout().sync_timeout()
     }
 
-    /// Opens a synchronized update again behind a frame it was made to show before its end: what
-    /// follows belongs to that frame.
-    pub(crate) fn reopen_update(&mut self) {
-        self.redrawn();
-        self.parser.resume_sync(&mut self.term);
-    }
-
     /// Whether an open synchronized update holds output back.
     pub(crate) fn holds_output_back(&self) -> bool {
         self.parser.sync_holds_output()

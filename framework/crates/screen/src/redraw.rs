@@ -12,6 +12,7 @@ use alacritty_terminal::vte::ansi::{CharsetIndex, Color, NamedColor, StandardCha
 use crate::kept_modes::{ActiveCharset, ModifyOtherKeys};
 use crate::program_status::STATUS_QUERY;
 use crate::read::{AllRows, cell_text, is_blank, is_spacer};
+use crate::restart::write_default_tab_stops;
 use crate::sequences::{TitleNegotiation, title_has_text, write_title_body};
 use crate::{REDRAW_SCROLLBACK_ROWS, Screen};
 
@@ -203,14 +204,12 @@ impl<'a> Redraw<'a> {
         self.out.extend_from_slice(bytes);
     }
 
-    /// Erase from the top left down so the visible rows stay out of scrollback. Restore tab stops
-    /// and optionally clear the viewer's existing scrollback.
+    /// Erase from the top left down so the visible rows stay out of scrollback. Give the viewer the
+    /// default tab stops and optionally clear its existing scrollback.
     fn start(&mut self, keep_scrollback: bool) {
         self.put(DRAW_SETTINGS);
-        self.put(b"\x1b[H\x1b[J\x1b[3g");
-        for column in self.screen.tab_stops.columns() {
-            write!(self.out, "\x1b[1;{}H\x1bH", column + 1).unwrap();
-        }
+        self.put(b"\x1b[H\x1b[J");
+        write_default_tab_stops(&mut self.out, self.screen.cols());
         self.put(b"\x1b[H");
         if !keep_scrollback {
             self.put(b"\x1b[3J");
@@ -762,21 +761,12 @@ mod tests {
     }
 
     /// Captures the screen state that a redraw must preserve.
-    fn state(
-        screen: &Screen,
-    ) -> (
-        Vec<u8>,
-        bool,
-        Vec<String>,
-        kept_modes::TabStops,
-        kept_modes::ModifyOtherKeys,
-    ) {
+    fn state(screen: &Screen) -> (Vec<u8>, bool, Vec<String>, kept_modes::ModifyOtherKeys) {
         let filter = &screen.modes;
         (
             screen.redraw(RedrawScrollback::INCLUDE),
             screen.on_alternate_screen(),
             screen.text(200),
-            screen.tab_stops.clone(),
             filter.modify_other_keys,
         )
     }
@@ -840,7 +830,7 @@ mod tests {
         let dirty: &[u8] =
             b"\x1b[>4;2m\x1b[3g\x1b[1;3H\x1bH\x1b[?1049h\x1b[33mold\x1b(0\x0e\x1b[2;3r\x1b[?\
           6h\x1b[4h\x1b]8;;http://old\x1b\\x";
-        let streams: [&[u8]; 17] = [
+        let streams: [&[u8]; 16] = [
             // The active pen must keep subsequent text red.
             b"hello \x1b[31mred \x1b[1;4;38;2;1;2;3;48;5;200mmore\x1b[0m plain",
             // Split an escape sequence or UTF-8 character.
@@ -865,16 +855,14 @@ mod tests {
             b"q\x1b[6nr\x1b[cs\x1b]11;?\x07t",
             // Preserve a synchronized update.
             b"\x1b[?2026hframe\r\nline\x1b[?2026l after",
-            // Preserve tab stops after clearing, setting, and clearing them again.
-            b"A\x1b[3g\tZ\r\x1b[5G\x1bH\x1b[8G\x1bH\r\tB\tC\x1b[5G\x1b[g\r\tD",
+            // Give the viewer the default tab stops.
+            b"A\tB\r\n\tC",
             // Apply a shift to G1 immediately, even inside a CSI sequence.
             b"\x1b)0\x1b[\x0emqq\x0fqq",
             // Preserve modifyOtherKeys through set, reset, and disable sequences.
             b"A\x1b[>4;2mB\x1b[>4mC\x1b[>4;1mD\x1b[>4nE\x1b[>4;2mF",
-            // Set tab stops at the cursor position inside synchronized updates, including an update
-            // that returns to the main screen.
-            b"\x1b[?2026h\x1b[3g\x1b[1;6H\x1bH\x1b[?2026l\r\tZ",
-            b"MAIN\x1b[?1049hALT\x1b[?2026h\x1b[?1049l\x1bH\x1b[?2026lTAIL",
+            // Return to the main screen inside a synchronized update.
+            b"MAIN\x1b[?1049hALT\x1b[?2026h\x1b[?1049l\x1b[?2026lTAIL",
         ];
         for stream in streams {
             assert_redraw_at_every_split(stream, 10, 5, b"");
@@ -990,20 +978,6 @@ mod tests {
             String::from_utf8_lossy(&fed.query_replies)
         );
         assert_eq!(fed.viewer_output, b"\x1b[>7u");
-    }
-
-    /// A tab-stop change inside a synchronized update must not expose a partial frame.
-    #[test]
-    fn a_tab_stop_inside_an_update_leaves_the_update_open() {
-        let mut screen = Screen::new(20, 4, 100);
-        screen.feed(b"\x1b[?2026hhalf\x1bH");
-        assert!(
-            screen.synchronized_update_deadline().is_some(),
-            "the update must remain open after setting a tab stop"
-        );
-        screen.feed(b" frame\x1b[?2026l");
-        assert!(screen.synchronized_update_deadline().is_none());
-        assert_eq!(screen.text(1), vec!["half frame"]);
     }
 
     #[test]

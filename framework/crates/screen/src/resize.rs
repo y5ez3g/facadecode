@@ -11,8 +11,8 @@ use crate::store::{self, Store, lock};
 use crate::terminal::Size;
 
 impl Screen {
-    /// Changes the size. The scrollback reflows to the new width, the scrolling region becomes the
-    /// whole screen, and tab stops stay, with the default ones in new columns.
+    /// Changes the size. The scrollback reflows to the new width, and the scrolling region becomes
+    /// the whole screen.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         let (old, new) = (self.size(), Size::new(cols, rows));
         if old == new {
@@ -26,7 +26,6 @@ impl Screen {
         } else {
             self.terminal.term.resize(new);
         }
-        self.tab_stops.resize(new.cols);
         self.modes.scroll_region = None;
     }
 

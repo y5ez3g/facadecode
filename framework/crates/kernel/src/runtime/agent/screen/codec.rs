@@ -289,6 +289,26 @@ mod tests {
         assert_eq!(out.0, records.concat());
     }
 
+    /// Checkpoints written by 0.1.0 and 0.1.1 hold the tab stops a CLI set itself. They still apply
+    /// when this version reads one, and the next checkpoint holds the default stops.
+    #[test]
+    fn tab_stops_in_an_earlier_checkpoint_apply_until_the_next_checkpoint() {
+        let earlier = Checkpoint {
+            cols: 40,
+            rows: 6,
+            title: None,
+            redraw: b"\x1b[?2026l\x1b[?1049l\x1b[r\x1b[H\x1b[J\x1b[3g\x1b[1;6H\x1bH\x1b[H\x1b[3J"
+                .to_vec(),
+        };
+        let read = Checkpoint::decode(&earlier.encode()).expect("the checkpoint must be readable");
+        let mut screen = read.restore(false);
+        screen.feed(b"\tset\r");
+        assert_eq!(screen.text(1), ["     set"]);
+        let mut next = Checkpoint::capture(&screen).restore(false);
+        next.feed(b"\n\tdefault");
+        assert_eq!(next.text(2), ["     set", "        default"]);
+    }
+
     #[test]
     fn a_record_length_too_large_to_add_to_is_a_bad_record() {
         let (_folder, dir) = temp_dir("hugelength");

@@ -70,7 +70,7 @@ The changes in `src/ansi.rs` have no `Facade` markers. Compare that file with th
 |---|---|---|
 | `src/ansi.rs` | `SyncBuffer` stores a synchronized update in blocks of 4 KiB to 1 MiB, with a total capacity of 2 MiB | Upstream allocates a 2 MiB buffer for every parser. On Windows, this commits an extra 2 MiB per screen even when no update is in progress. `SyncBuffer` allocates blocks as needed and frees them all when the update ends. |
 | `src/ansi.rs` | `find_sync_end` scans each read for the escape sequences that start and end synchronized updates. It also checks up to seven preceding bytes from the buffer. | Upstream searches one contiguous buffer. With separate blocks, the parser must still recognize an eight-byte sequence split across reads. |
-| `src/ansi.rs` | `Processor::resume_sync`, `Processor::sync_holds_output` | After applying part of a frame, `facade-screen` can reopen the update to buffer the rest. It can also check whether an open update has buffered output or continues a partial frame. |
+| `src/ansi.rs` | `Processor::sync_holds_output` | `facade-screen` can check whether an open update has buffered output. |
 | `src/lib.rs` | `#![allow(clippy::useless_borrows_in_formatting)]` | Clippy 1.98, the pinned toolchain, finds one case in `ansi.rs`; upstream lints its own code. |
 | `Cargo.toml` | `readme` and the `parselog` example removed | The original vendor omitted both files. |
 

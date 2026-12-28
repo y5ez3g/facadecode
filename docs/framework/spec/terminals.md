@@ -203,6 +203,11 @@ mode it used earlier in the same run. The rest of the message retains its transp
 - No scrollback for a CLI's alternate screen; the wheel there becomes arrow keys.
 - If a CLI asks for the cursor position and then sends an OSC 7501 query in the same synchronized update,
   the reply to the OSC 7501 query arrives first. We found this by reading the code and have not seen it in use.
+- A full redraw restores the default tab stops, eight columns apart. A viewer can get a full redraw when it connects or
+  falls behind, when the terminal is resized, when the CLI leaves the alternate screen or when the daemon restarts. If a
+  custom CLI has set a tab stop (`ESC H`), cleared one (`CSI g`) or cleared them all (`CSI 3 g`), text separated by tabs
+  may no longer line up after the redraw. This can last until the CLI sends the same sequences again. All 12 built-in
+  CLIs use the default tab stops and are unaffected.
 - No F-keys, Insert or Alt combinations through `facade type -k` and `press_keys`.
 - The daemon sends no signal to make a CLI repaint; it only changes the terminal's size.
 - Query replies get no queue of their own: they share the CLI's 1 MiB of waiting input, and a batch that does not
