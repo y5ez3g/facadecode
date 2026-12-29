@@ -9,7 +9,8 @@
         "text": "📨 Message m28 from command line\n测试信：请只回“收到”两个字，不用工具。",
         "symbol": 34,
         "body": 35,
-        "gone": 37
+        "gone": 40,
+        "enter": 37
       }
     ]
   },
@@ -23,7 +24,8 @@
         "text": "📨 Message m17 from command line\n补测的信。请只回两个字：收到。不要用工具。",
         "symbol": 80,
         "body": 82,
-        "gone": 84
+        "gone": 87,
+        "enter": 84
       }
     ],
     "keys": [
@@ -221,7 +223,8 @@
         "text": "📨 Message m10 from command line\n测试信 A：请列出 1 到 300 的平方，每行一个，格式如 3*3=9。直接写出来，不用工具，不要省略。",
         "symbol": 47,
         "body": 48,
-        "gone": 50
+        "gone": 52,
+        "enter": 50
       }
     ]
   },
@@ -235,7 +238,7 @@
         "text": "📨 Message m13 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
         "symbol": 216,
         "body": 222,
-        "gone": 231,
+        "gone": 232,
         "enter": 224
       }
     ],
@@ -256,7 +259,7 @@
         "text": "📨 Message m76 from command line (c76@abroad-macbook-air)\n请在终端里从 1 数到 300，每行一个数，不要用工具；数完再回我一句话。",
         "symbol": 21,
         "body": 28,
-        "gone": 36,
+        "gone": 38,
         "enter": 30
       },
       {
@@ -1153,7 +1156,8 @@
         "text": "📨 Message m28 from command line\n宽屏测试 400 toggle-busy：请从 1 数到 400，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
         "symbol": 51,
         "body": 52,
-        "gone": 55
+        "gone": 57,
+        "enter": 55
       }
     ]
   },
@@ -1167,7 +1171,8 @@
         "text": "📨 Message m9 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 44,
         "body": 45,
-        "gone": 48
+        "gone": 50,
+        "enter": 48
       }
     ]
   }

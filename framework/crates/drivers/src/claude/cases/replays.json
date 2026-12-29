@@ -223,7 +223,8 @@
         "text": "📨 Message m27 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 230,
         "body": 231,
-        "gone": 233
+        "gone": 234,
+        "enter": 233
       }
     ]
   },
@@ -294,7 +295,7 @@
         "text": "📨 Message m83 from command line (c83@abroad-macbook-air)\n测试二：这一行里有按键说明 Enter to confirm · Esc to cancel，它是信的一部分，不是弹框。请只回“收到二”。",
         "symbol": 26,
         "body": 27,
-        "gone": 30,
+        "gone": 31,
         "enter": 29,
         "works": 29
       },

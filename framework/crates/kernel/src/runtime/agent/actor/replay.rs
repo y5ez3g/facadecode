@@ -16,6 +16,8 @@ use facade_base::model::terminal::{TerminalColors, display_line};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::terminal::{TestCli, test_terminal};
 use facade_base::test_support::TestFolder;
+use facade_kernel::interface::Cli;
+use facade_kernel::interface::reading::{CliState, rewrite_report};
 use facade_kernel::interface::typing::drops_final_breaks;
 use serde::Deserialize;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -168,12 +170,13 @@ struct Letter {
     /// None for a recording made before the symbol went first: the player draws it.
     symbol: Option<usize>,
     body: Option<usize>,
-    /// The first record that the CLI wrote after the Enter, where that is before `gone`.
+    /// Hold this record for Enter. Without it, hold the record at `gone`.
     enter: Option<usize>,
-    /// The first record from `enter` on that newly reports work, where that is before `gone`: the
-    /// CLI reported none before. From there the message may count as delivered (MSG-35).
+    /// The first new work report after Enter. It can be the only evidence of delivery
+    /// or precede the complete frame at `gone` (MSG-35).
     works: Option<usize>,
-    /// The first record that shows the input without it.
+    /// The first complete frame showing the original box clear. None if no frame shows it.
+    /// Without `works`, one past the end when the recording stops at Enter.
     gone: Option<usize>,
     /// Why it is not delivered.
     result: Option<DeliveryFailure>,
@@ -643,7 +646,8 @@ async fn play(
 ) -> Wrong {
     let records = parse_log(log);
     assert!(row.last <= records.len(), "the log has fewer records");
-    row.validate(&records);
+    let cli = cli_if_valid(Some(cli_name)).expect("a CLI's folder");
+    row.validate(cli, &records);
     let mut player = Player::start(cli_name, row, checkpoint).await;
     let mut wrong = Wrong::default();
     let whole = play_records(&mut player, cli_name, row, &records, times, &mut wrong).await;
@@ -746,6 +750,12 @@ async fn play_records(
                     if let Err(text) = reached {
                         wrong.push(format!("Delivery: record {at}: {text}"));
                         return false;
+                    }
+                    if stage == Stage::Enter && letter.works.is_some() {
+                        assert!(
+                            !player.actor.state.native_working(),
+                            "already working at Enter"
+                        );
                     }
                     if stage == Stage::Symbol && letter.symbol.is_none() {
                         player.draw_symbol().await;
@@ -964,7 +974,7 @@ fn read_case(cases: &Path, relative: &Path) -> Option<Vec<u8>> {
 }
 
 impl Row {
-    fn validate(&self, records: &[Record<'_>]) {
+    fn validate(&self, cli: &Cli, records: &[Record<'_>]) {
         assert!(self.last > 0);
         assert!(self.card.iter().all(|(at, _)| *at <= self.last));
         assert!(self.state.iter().all(|(at, _)| *at <= self.last));
@@ -994,8 +1004,32 @@ impl Row {
                 assert!(gone < letter.symbol.or(letter.body).unwrap_or(self.last + 1));
             }
             if let Some(at) = letter.works {
+                let enter = letter.enter.expect("work requires an explicit Enter gate");
+                assert!(letter.body.is_some() && enter <= at && at <= self.last);
                 assert!(
-                    letter.enter.unwrap() <= at && at < letter.gone.unwrap() && at <= self.last
+                    letter
+                        .gone
+                        .is_none_or(|gone| at < gone && gone <= self.last)
+                );
+
+                // A report that began before Enter cannot confirm this send. Parse only the
+                // response, including any report split across several output records.
+                let mut screen = facade_screen::Screen::new(80, 24, 0);
+                let first = (enter..=at).find(|&i| {
+                    let Record::Output(bytes) = records[i - 1] else {
+                        return false;
+                    };
+                    screen.feed(bytes).status.iter().any(|event| {
+                        matches!(event, facade_screen::StatusEvent::Report(report)
+                            if report.state == Some(facade_screen::ReportedState::Working)
+                                && rewrite_report(cli, CliState::Working, report.text.as_deref())
+                                    == CliState::Working)
+                    })
+                });
+                assert_eq!(
+                    first,
+                    Some(at),
+                    "expected the first work report after Enter"
                 );
             }
         }

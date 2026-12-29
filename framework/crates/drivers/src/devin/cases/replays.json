@@ -9,7 +9,8 @@
         "text": "📨 Message m39 from command line\n测试信：请只回“收到”两个字，不用工具。",
         "symbol": 15,
         "body": 17,
-        "gone": 18
+        "gone": 19,
+        "enter": 18
       }
     ]
   },
@@ -23,12 +24,12 @@
         "text": "📨 Message m16 from command line\n补测的信。请只回两个字：收到。不要用工具。",
         "symbol": 117,
         "body": 119,
-        "gone": 121,
-        "enter": 120,
         "beside": [
           59,
           61
-        ]
+        ],
+        "gone": 122,
+        "enter": 120
       }
     ],
     "keys": [
@@ -235,7 +236,7 @@
         "text": "📨 Message m7 from command line\n测试信：请只回“收到”两个字，不用工具。",
         "symbol": 35,
         "body": 37,
-        "gone": 39,
+        "gone": 40,
         "enter": 38
       }
     ]
@@ -250,7 +251,7 @@
         "text": "📨 Message m27 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
         "symbol": 233,
         "body": 241,
-        "gone": 249,
+        "gone": 250,
         "enter": 242
       }
     ],
@@ -271,7 +272,7 @@
         "text": "📨 Message m81 from command line (c81@abroad-macbook-air)\n测试三，多行。下一行只有按键说明：\nEnter to confirm · Esc to cancel\n上一行是信的一部分，不是弹框。\n请只回“收到三”。\n这是最后一行。",
         "symbol": 1,
         "body": 3,
-        "gone": 6,
+        "gone": 8,
         "enter": 5
       },
       {
@@ -849,7 +850,8 @@
         "text": "📨 Message m19 from command line\n宽屏测试 400：请从 1 数到 150，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
         "symbol": 20,
         "body": 22,
-        "gone": 25
+        "gone": 29,
+        "enter": 25
       }
     ]
   },
@@ -863,7 +865,7 @@
         "text": "📨 Message m29 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 173,
         "body": 174,
-        "gone": 176,
+        "gone": 179,
         "enter": 175
       }
     ]
@@ -878,7 +880,7 @@
         "text": "📨 Message m12 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 19,
         "body": 21,
-        "gone": 24,
+        "gone": 26,
         "enter": 23
       }
     ]
@@ -894,7 +896,7 @@
         "text": "📨 Message m11 from command line\n20 列补测，idle。请只回“收到”两个字，不要用工具。",
         "symbol": 18,
         "body": 20,
-        "gone": 24,
+        "gone": 29,
         "enter": 23
       }
     ],
@@ -914,7 +916,7 @@
         "text": "📨 Message m11 from command line\n20 列补测，idle。请只回“收到”两个字，不要用工具。",
         "symbol": 18,
         "body": 20,
-        "gone": 24,
+        "gone": 29,
         "enter": 23
       },
       {
@@ -922,12 +924,12 @@
         "text": "📨 Message m32 from command line\n20 列补测，半句删光后才该送到。请只回“收到”两个字，不要用工具。",
         "symbol": 173,
         "body": 175,
-        "gone": 178,
-        "enter": 177,
         "beside": [
           129,
           131
-        ]
+        ],
+        "gone": 180,
+        "enter": 177
       }
     ],
     "keys": [
@@ -1076,7 +1078,7 @@
         "text": "📨 Message m7 from Anvil (a1@green-pc)\n你好 Baud，我是 Anvil，请用 send_message 回我一句话，确认你收到了这条消息。",
         "symbol": 37,
         "body": 39,
-        "gone": 42,
+        "gone": 46,
         "enter": 41
       },
       {
@@ -1163,7 +1165,7 @@
         "text": "📨 Message m48 from command line\n验收长文，请看完后只用一句话回答：这封信最后一行写的暗号是什么。不用做别的事。\n第 02 行：天地玄黄 🙂 𠮷野家 𝒜 line 2 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 03 行：天地玄黄 🙂 𠮷野家 𝒜 line 3 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 04 行：天地玄黄 🙂 𠮷野家 𝒜 line 4 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 05 行：天地玄黄 🙂 𠮷野家 𝒜 line 5 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 06 行：天地玄黄 🙂 𠮷野家 𝒜 line 6 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n\n第 08 行：天地玄黄 🙂 𠮷野家 𝒜 line 8 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 09 行：天地玄黄 🙂 𠮷野家 𝒜 line 9 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 10 行：天地玄黄 🙂 𠮷野家 𝒜 line 10 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 11 行：天地玄黄 🙂 𠮷野家 𝒜 line 11 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 12 行：天地玄黄 🙂 𠮷野家 𝒜 line 12 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 13 行：天地玄黄 🙂 𠮷野家 𝒜 line 13 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 14 行：天地玄黄 🙂 𠮷野家 𝒜 line 14 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 15 行：天地玄黄 🙂 𠮷野家 𝒜 line 15 的内容，用来把正文撑过四 KiB。这里提到 ↑↓ select · ↵ confirm 只是正文的一部分。\n第 16 行：天地玄黄 🙂 𠮷野家 𝒜 line 16 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 17 行：天地玄黄 🙂 𠮷野家 𝒜 line 17 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 18 行：天地玄黄 🙂 𠮷野家 𝒜 line 18 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 19 行：天地玄黄 🙂 𠮷野家 𝒜 line 19 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 20 行：天地玄黄 🙂 𠮷野家 𝒜 line 20 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 21 行：天地玄黄 🙂 𠮷野家 𝒜 line 21 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 22 行：天地玄黄 🙂 𠮷野家 𝒜 line 22 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n\n第 24 行：天地玄黄 🙂 𠮷野家 𝒜 line 24 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 25 行：天地玄黄 🙂 𠮷野家 𝒜 line 25 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 26 行：天地玄黄 🙂 𠮷野家 𝒜 line 26 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 27 行：天地玄黄 🙂 𠮷野家 𝒜 line 27 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 28 行：天地玄黄 🙂 𠮷野家 𝒜 line 28 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 29 行：天地玄黄 🙂 𠮷野家 𝒜 line 29 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 30 行：天地玄黄 🙂 𠮷野家 𝒜 line 30 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 31 行：天地玄黄 🙂 𠮷野家 𝒜 line 31 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 32 行：天地玄黄 🙂 𠮷野家 𝒜 line 32 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 33 行：天地玄黄 🙂 𠮷野家 𝒜 line 33 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 34 行：天地玄黄 🙂 𠮷野家 𝒜 line 34 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 35 行：天地玄黄 🙂 𠮷野家 𝒜 line 35 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 36 行：天地玄黄 🙂 𠮷野家 𝒜 line 36 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 37 行：天地玄黄 🙂 𠮷野家 𝒜 line 37 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 38 行：天地玄黄 🙂 𠮷野家 𝒜 line 38 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 39 行：天地玄黄 🙂 𠮷野家 𝒜 line 39 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 40 行：天地玄黄 🙂 𠮷野家 𝒜 line 40 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n第 41 行：天地玄黄 🙂 𠮷野家 𝒜 line 41 的内容，用来把正文撑过四 KiB。日月盈昃，辰宿列张。\n暗号：lantern",
         "symbol": 194,
         "body": 196,
-        "gone": 198,
+        "gone": 201,
         "enter": 197
       }
     ]

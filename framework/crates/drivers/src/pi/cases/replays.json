@@ -9,7 +9,8 @@
         "text": "📨 Message m21 from command line\n补测的信。请只回两个字：收到。不要用工具。",
         "symbol": 70,
         "body": 71,
-        "gone": 73
+        "gone": 74,
+        "enter": 73
       }
     ]
   },
@@ -23,11 +24,12 @@
         "text": "📨 Message m21 from command line\n补测的信。请只回两个字：收到。不要用工具。",
         "symbol": 70,
         "body": 71,
-        "gone": 73,
         "beside": [
           41,
           42
-        ]
+        ],
+        "gone": 74,
+        "enter": 73
       }
     ],
     "keys": [
@@ -219,7 +221,8 @@
         "text": "📨 Message m31 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 140,
         "body": 141,
-        "gone": 143
+        "gone": 144,
+        "enter": 143
       }
     ]
   },
@@ -267,7 +270,7 @@
         "text": "📨 Message m23 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
         "symbol": 129,
         "body": 136,
-        "gone": 150,
+        "gone": 154,
         "enter": 141
       }
     ],
@@ -288,7 +291,8 @@
         "text": "📨 Message m24 from command line\n宽屏测试 400：请从 1 数到 150，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
         "symbol": 18,
         "body": 19,
-        "gone": 22
+        "gone": 23,
+        "enter": 22
       }
     ]
   },

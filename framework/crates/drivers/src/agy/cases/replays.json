@@ -23,11 +23,13 @@
         "text": "📨 Message m23 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 146,
         "body": 147,
-        "gone": 148,
         "beside": [
           55,
           56
-        ]
+        ],
+        "gone": 150,
+        "enter": 148,
+        "works": 149
       }
     ],
     "keys": [
@@ -219,7 +221,9 @@
         "text": "📨 Message m23 from command line\n20 列的测试信，开头 ALPHA。\n第二行是空行，下面还有两行。\n\nThis line is longer than twenty columns, so it wraps in the box.\n最后一行 OMEGA。请只回两个字：收到。不要用工具。",
         "symbol": 146,
         "body": 147,
-        "gone": 148
+        "gone": 150,
+        "enter": 148,
+        "works": 149
       }
     ]
   },
@@ -233,7 +237,9 @@
         "text": "📨 Message m23 from command line\n测试信 A：请列出 1 到 300 的平方，每行一个，格式如 3*3=9。直接写出来，不用工具，不要省略。",
         "symbol": 108,
         "body": 109,
-        "gone": 110
+        "gone": 111,
+        "enter": 110,
+        "works": 110
       }
     ]
   },
@@ -268,7 +274,8 @@
         "text": "📨 Message m20 from command line\n宽屏测试 400：请从 1 数到 150，每行一个数字，最后一行只写“收到 W”。直接写出来，不用工具。",
         "symbol": 16,
         "body": 17,
-        "gone": 19
+        "gone": 20,
+        "enter": 19
       }
     ]
   },
