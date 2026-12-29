@@ -182,6 +182,8 @@ impl Typist {
         now: Instant,
         drawn: Instant,
     ) {
+        // MSG-33. The sidebar is outside both the draft and the rows watched for quiet.
+        let view = view.input_pane().map(Arc::new).unwrap_or(view);
         let rows: Vec<(usize, String)> = self
             .watched(&view)
             .into_iter()
@@ -340,7 +342,7 @@ impl Typist {
     /// the cursor is outside it.
     fn emptied(&self, before: &Frame, view: &Frame) -> bool {
         let reads_empty = |view: &Frame| self.content(view) == Some(Content::Empty);
-        plain_box::emptied(before, view) || (reads_empty(view) && !reads_empty(before))
+        input_box::emptied(before, view) || (reads_empty(view) && !reads_empty(before))
     }
 
     /// MSG-35. A report already in the PTY at the write belongs to the preceding turn, even if it

@@ -8,7 +8,6 @@ pub(super) const QUIET: Duration = Duration::from_millis(200);
 const KEYS_HELD_TIMEOUT: Duration = SLOWEST_DRAW.saturating_add(QUIET);
 
 pub(super) mod input_gate;
-mod plain_box;
 mod posting;
 use std::collections::VecDeque;
 use std::sync::Arc;

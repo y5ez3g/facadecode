@@ -377,14 +377,10 @@ screens only. The typist supplies the frames and decides what to write.
   saved it while delivering a message. It compares the frame before the keystroke with a later frame. If the cursor is
   visible in the later frame, the text on its row must have changed. If the cursor is hidden, exactly one row must have
   changed (MSG-61).
-- `Shape::find` searches upward for a row that starts with the stored prefix and has a matching row above it. The
-  nearest matching row below it marks the end of the box. This lower row must be no more than five rows above the last
-  row with text. The box can contain a multiline draft and excludes the footer. To compare two rows, the reader removes
-  whitespace. The rows match if twice the length of their longest common subsequence is at least half the sum of their
-  lengths. When every row of the box starts with the same nonblank prefix, a blank line in the text can look like an
-  edge. `Shape::find` checks the consecutive rows with that prefix. The first row must match the stored upper edge. The
-  last row that matches the stored lower edge marks the bottom of the box. A box whose upper row has scrolled away is
-  not found.
+- `Shape::find` looks for the stored prompt and its surrounding rows in the input pane. The lower edge of the
+  input box must be within five rows of the last row containing text. Repeated padding can enclose blank lines
+  in a draft. Compare rows by the length of their longest common subsequence, ignoring whitespace. A counter
+  update or a line wrap can shift matching characters to different columns.
 - `Shape::content` reads the box. It holds text when the terminal's cursor shows in it past the end of the left text,
   even after spaces only. Otherwise it is empty when it shows no text and holds what may be a hint when it does: with
   the cursor right after the left text, hidden, or elsewhere. With the cursor hidden, spaces typed in the box do not
@@ -393,14 +389,11 @@ screens only. The typist supplies the frames and decides what to write.
   not one of its rows. It is in an empty box when it stands on the box's first row right after the left text, where
   the cursor of an empty box stands, and nothing after it in the box has a letter or digit; else beside text. Marks
   or spaces before the symbol are a draft.
-- `text_on_other_rows` checks for draft text on other rows of the box. It takes the row and column where the next
-  character would appear. It returns `false` unless the first visible character on that row is a box-drawing or block
-  character to the left of the given column. It follows that border up and down through consecutive rows with the same
-  first visible character in the same column. The first change in background color to the right of the border on the
-  starting row sets the right edge for all these rows. This excludes text in a sidebar. The function returns `true` if
-  it finds text above the starting row inside the box. Below the starting row, the last row without text marks the lower
-  edge. Text between those rows also makes the function return `true`, unless the starting row contains text at or
-  beyond the given column. A hint there can wrap onto a second row.
+- `text_on_other_rows` checks for a draft above and below the cursor or the new symbol. A blank line may
+  continue a draft if the cursor lines up with text after the preceding row's prompt. In a padded input,
+  the nearest text above counts only if it aligns with the input. Below the row being checked, skip any continuation of a wrapped hint
+  and ignore status text below the last row of padding. A change in background color marks the start of a panel
+  on the right.
 - `plain_landing` determines where the symbol landed when no box is stored or the stored box cannot be found. It returns
   `Landing::Text` if the symbol's row contains a letter or digit, if the cell immediately before the symbol exists and
   is not blank, or if `text_on_other_rows` finds text. It also returns `Landing::Text` if the text from the cursor to
@@ -414,11 +407,9 @@ screens only. The typist supplies the frames and decides what to write.
   immediately below the cursor qualifies. If the caller cannot find a previously stored box, the row immediately below
   the symbol must also be no more than five rows above the last row with text. `plain_landing` returns `Landing::Empty`
   if these checks pass and `Landing::Outside` otherwise.
-- `hint_rows` counts the rows below the cursor's row that may be part of a wrapped hint. It returns zero unless the
-  cursor's row contains a letter or digit at or to the right of the cursor. Starting with the next row, it counts
-  consecutive rows that contain text. A status line can look like part of the hint, so `plain_landing` allows a match on
-  any of the counted rows. The typist skips all the counted rows when checking whether the box reads empty again after a
-  draft disappears.
+- After the typist retracts a symbol that appeared beside a draft, `emptied` checks whether the same input box
+  is now empty. It matches the earlier prompt or, if there was none, horizontal borders of equal width.
+  A faint or colored hint is allowed (MSG-33).
 - `restored` tells that a symbol taken back is gone: no symbol shows that the earlier frame did not, and the symbol's
   row shows again what that row, or the cursor's row, showed before.
 - `Shape::cleared` returns false if the box is missing or `Shape::content` returns `Content::Text`. Otherwise it returns

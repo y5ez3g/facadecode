@@ -1,16 +1,7 @@
-//! Tracks the input box across frames and reads its contents (MSG-29, MSG-33, MSG-35). The typist
-//! decides what to write and when.
-//!
-//! The state reader in [`reading`](crate::interface::reading) can locate an input box before anyone
-//! types. To deliver a message, the typist must know where the message symbol appeared and whether
-//! the box contains a draft. [`Shape::learn`] records the text to the left of the symbol and the
-//! rows above and below it. [`Shape::find`] matches that text against later frames to locate the
-//! same box.
-//!
-//! For the agent card, [`Shape::typed`] can also learn the shape of an empty box by comparing
-//! frames before and after the person's first keystroke.
+//! The message symbol or the person's first keystroke helps locate the input box in
+//! the cursor's pane. The typist decides what to write and when (MSG-29, MSG-33, MSG-35).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 
 use facade_screen::VisibleCell;
@@ -18,9 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::interface::reading::{BOTTOM_ROWS, Frame};
 
-/// The reader ignores whitespace. Two rows match if twice the length of their longest common
-/// subsequence is at least this percentage of their combined lengths (MSG-33). All CLIs use the
-/// same threshold.
+/// MSG-33. Minimum percentage of the average row length that the longest
+/// common subsequence must cover, ignoring whitespace.
 const MATCH_PERCENT: usize = 50;
 
 /// A run of this many visible characters from the message prevents the reader from treating the box
@@ -53,44 +43,31 @@ impl Shape {
         }
     }
 
-    /// MSG-61. The box a person's first key on an empty input showed in, by the frame before the
-    /// key and a later one with as many rows: the row the later frame shows the terminal's cursor
-    /// on, where that row changed, and where the cursor is hidden the only row they show
-    /// differently, below the screen's top row. Its cells at the start that both frames draw alike
-    /// are the left text, up to where the earlier frame's cursor stood if it showed on that row.
-    /// The left text holds a character other than a space and no letter or digit, as a prompt and
-    /// the box's edges do, not a draft; in the earlier frame only the box's edges, faint or colored
-    /// cells follow it, an empty box or its hint, and in the later one text does. None where the
-    /// cursor shows on a row that did not change, as when other output draws first, or where it is
-    /// hidden and several rows changed, as a status can: a later frame can tell.
+    /// MSG-61. With no keystroke information, use the visible cursor's row if it changed
+    /// or the only changed row if the cursor is hidden. The actor can also locate a key
+    /// by its echo when a faint or colored hint disappears below it.
     pub fn typed(before: &Frame, now: &Frame) -> Option<Shape> {
         if before.rows.len() != now.rows.len() {
             return None;
         }
         let changed = |row: usize| before.line(row) != now.line(row);
         let row = if now.cursor_visible {
-            let row = now.cursor.1;
-            if row >= now.rows.len() || !changed(row) {
+            now.cursor.1
+        } else {
+            let mut changes = (0..now.rows.len()).filter(|&r| changed(r));
+            let row = changes.next()?;
+            if changes.next().is_some() {
                 return None;
             }
             row
-        } else {
-            let mut rows = (0..now.rows.len()).filter(|&row| changed(row));
-            match (rows.next(), rows.next()) {
-                (Some(row), None) => row,
-                _ => return None,
-            }
         };
-        if row == 0 {
+        if row == 0 || !changed(row) {
             return None;
         }
-        let (was, is) = (&before.rows[row], &now.rows[row]);
+        let (was, is) = (before.rows.get(row)?, now.rows.get(row)?);
         let mut same = was.iter().zip(is).take_while(|(a, b)| a == b).count();
         if before.cursor_visible && before.cursor.1 == row {
-            let at = was
-                .iter()
-                .position(|cell| cell.column >= before.cursor.0)
-                .unwrap_or(was.len());
+            let at = was.partition_point(|cell| cell.column < before.cursor.0);
             if at > same {
                 return None;
             }
@@ -107,49 +84,31 @@ impl Shape {
         (empty && typed).then_some(shape)
     }
 
-    /// MSG-33. Search from the bottom for a row with the stored prefix and a matching upper edge.
-    /// Use the nearest matching lower edge if it lies within the bottom window defined by
-    /// `BOTTOM_ROWS`. This keeps a multiline draft inside the box and the footer outside it.
-    /// If both candidate edges start with the same nonblank prefix as the text rows, use
-    /// [`Self::whole`] to find the full extent of the box.
+    /// MSG-33. Find the prompt between familiar rows, allowing for a footer. When padding
+    /// above and below looks the same as an empty line, take the whole block of text.
     pub fn find(&self, view: &Frame) -> Option<Site> {
         let last = last_text(view)?;
-        (1..=last)
-            .rev()
-            .filter(|&first| self.starts(view, first) && alike(view.line(first - 1), &self.above))
-            .find_map(|first| {
-                (first + 1..=last + 1)
-                    .find(|&row| alike(view.line(row), &self.below))
-                    .filter(|&below| below + BOTTOM_ROWS > last)
-                    .map(|below| Site { first, below })
-            })
-            .and_then(|site| self.whole(view, site))
-    }
-
-    /// MSG-33. When every row starts with the stored prefix, a blank line in the draft can look
-    /// like either edge of the box. Check the consecutive rows with that prefix. Return `None` if
-    /// the first row does not match the stored upper edge, as can happen when the top of the box
-    /// scrolls off the screen. Use the last row that matches the stored lower edge as the bottom of
-    /// the box.
-    fn whole(&self, view: &Frame, site: Site) -> Option<Site> {
-        let marked = |row: &usize| !self.left.trim().is_empty() && self.starts(view, *row);
-        if !marked(&(site.first - 1)) || !marked(&site.below) {
-            return Some(site);
+        let near = last.saturating_sub(BOTTOM_ROWS - 1);
+        let lower = |&row: &usize| alike(view.line(row), &self.below);
+        let bottom = (near..=last + 1).rfind(lower)?;
+        let start = |&row: &usize| self.starts(view, row) && alike(view.line(row - 1), &self.above);
+        let mark = self.left.trim();
+        if !mark.is_empty() && self.above.trim() == mark && self.below.trim() == mark {
+            let block = (0..bottom).rfind(|&row| view.line(row).is_empty());
+            let first = (block.map_or(1, |row| row + 2)..bottom).find(start)?;
+            return Some(Site {
+                first,
+                below: bottom,
+            });
         }
-        let above = (0..site.first).rev().take_while(marked).last()?;
-        let below = (site.below..view.rows.len())
-            .take_while(marked)
-            .filter(|&row| alike(view.line(row), &self.below))
-            .last()?;
-        alike(view.line(above), &self.above).then_some(Site {
-            first: above + 1,
-            below,
-        })
+        let first = (1..bottom).rfind(start)?;
+        let below = (first + 1..=bottom).find(lower)?;
+        (below >= near).then_some(Site { first, below })
     }
 
     /// MSG-29. The box's text without its edges, its rows separated by line feeds.
     pub fn text(&self, view: &Frame, site: &Site) -> String {
-        let rows: Vec<String> = site
+        let rows: Vec<_> = site
             .rows()
             .map(|row| self.inner(view, row, row == site.first))
             .collect();
@@ -182,19 +141,16 @@ impl Shape {
         let Some(site) = (self.find(view)).filter(|site| site.rows().contains(&row)) else {
             return Landing::Outside;
         };
-        let right_after_left =
-            row == site.first && cells_text(&view.rows[row][..cell]) == self.left;
-        if !right_after_left {
+        // A letter can itself be the symbol, so only inspect what follows it.
+        let cells = &view.rows[row];
+        if row != site.first
+            || self.left_cells(cells) != Some(cell)
+            || cells[cell + 1..].iter().any(|c| has_word(c.text()))
+            || site.rows().skip(1).any(|r| has_word(view.line(r)))
+        {
             return Landing::Text;
         }
-        // The symbol itself is the message's first character, which can be a letter.
-        let after = cells_text(&view.rows[row][cell + 1..]);
-        let mut below = site.rows().skip(1).map(|row| self.inner(view, row, false));
-        if has_word(&after) || below.any(|text| has_word(&text)) {
-            Landing::Text
-        } else {
-            Landing::Empty
-        }
+        Landing::Empty
     }
 
     /// MSG-35. Returns the box text before the first symbol, including any hint. An empty box
@@ -256,21 +212,19 @@ impl Shape {
     }
 
     fn starts(&self, view: &Frame, row: usize) -> bool {
-        view.rows
+        view.lines()
             .get(row)
-            .is_some_and(|cells| cells_text(cells).starts_with(&self.left))
+            .is_some_and(|line| line.starts_with(&self.left))
     }
 
-    /// A row of the box without its edges: the left text on the first row, the edge characters
-    /// starting the others, and those ending each.
-    fn inner(&self, view: &Frame, row: usize, first: bool) -> String {
-        let text = cells_text(&view.rows[row]);
+    fn inner<'a>(&self, view: &'a Frame, row: usize, first: bool) -> &'a str {
+        let text = &view.lines()[row];
         let text = if first {
-            text.strip_prefix(&self.left).unwrap_or(&text)
+            text.strip_prefix(&self.left).unwrap_or(text)
         } else {
             text.trim_start_matches(|c| self.edge(c))
         };
-        text.trim_end_matches(|c| self.edge(c)).to_owned()
+        text.trim_end_matches(|c| self.edge(c))
     }
 
     /// Characters of the box's own edges: spaces, and those of the left text that are neither
@@ -284,38 +238,34 @@ impl Shape {
         cell.text().chars().all(|c| self.edge(c))
     }
 
-    /// Returns the number of cells that make up the stored prefix, or `None` if the row does not
-    /// start with it.
+    /// The prefix is measured in screen cells, which can hold several UTF-8 bytes.
     fn left_cells(&self, cells: &[VisibleCell]) -> Option<usize> {
-        let mut text = String::new();
-        for (index, cell) in cells.iter().enumerate() {
-            if text == self.left {
-                return Some(index);
+        let mut left = self.left.as_str();
+        for (i, cell) in cells.iter().enumerate() {
+            if left.is_empty() {
+                return Some(i);
             }
-            text.push_str(cell.text());
+            left = left.strip_prefix(cell.text())?;
         }
-        (text == self.left).then_some(cells.len())
+        left.is_empty().then_some(cells.len())
     }
 
-    /// MSG-35, MSG-36. Whether the box shows the message's symbol or `MESSAGE_RUN_LENGTH`
-    /// characters of its text in a row, whitespace left out.
+    /// MSG-35, MSG-36. Does any part of the message still show?
     fn shows(&self, view: &Frame, site: &Site, message: &str) -> bool {
-        let shown: Vec<char> = visible(&self.text(view, site)).collect();
+        let shown: Vec<_> = visible(&self.text(view, site)).collect();
         if visible(message)
             .next()
             .is_some_and(|symbol| shown.contains(&symbol))
         {
             return true;
         }
-        // The box holds a screen at most, and the message can be long.
-        let runs: HashSet<&[char]> = shown.windows(MESSAGE_RUN_LENGTH).collect();
-        if runs.is_empty() {
-            return false;
-        }
-        // A box without the symbol mostly shows the message's end.
-        let sent: Vec<char> = visible(message).collect();
-        let mut sent = sent.windows(MESSAGE_RUN_LENGTH).rev();
-        sent.any(|run| runs.contains(run))
+        let runs: HashSet<_> = shown.windows(MESSAGE_RUN_LENGTH).collect();
+        !runs.is_empty()
+            && visible(message)
+                .collect::<Vec<_>>()
+                .windows(MESSAGE_RUN_LENGTH)
+                .rev()
+                .any(|run| runs.contains(run))
     }
 
     /// MSG-60. Locate the person's line and tell whether its start is off the screen.
@@ -359,33 +309,28 @@ impl Shape {
         visible(&self.left).all(|c| shown.next() == Some(c))
     }
 
-    /// MSG-60. The box's rows without its edges or faint cells, and with `plain` without colored
-    /// ones either. A row that the terminal wrapped goes on into the next from that row's first
-    /// column, keeping the spaces it ends with, and so does a row whose text, faint cells left
-    /// out, reaches the box's right edge or the screen's, with nothing between; other rows are
-    /// joined by a space. Rows under the first leave out the spaces and edge characters before the
-    /// column where the first row's text starts, so that a space starting a row that goes on from
-    /// the one above is kept, and keep any other character there; in a box whose start is off the
-    /// screen, edge characters and spaces starting each row are left out.
+    /// MSG-60. Preserve spaces at a soft wrap. An explicit break adds a space
+    /// unless the previous line filled its row. Omit styling used for hints.
     fn card_text(&self, view: &Frame, site: &Site, cut: bool, plain: bool) -> String {
         let mut text = String::new();
         let mut wraps = false;
-        let start = (!cut)
-            .then(|| {
-                let cells = &view.rows[site.first];
-                cells[self.left_cells(cells).unwrap_or(0)..]
-                    .iter()
-                    .find(|cell| !cell.text().trim().is_empty())
-                    .map(|cell| cell.column)
-            })
-            .flatten();
+        let head = &view.rows[site.first];
+        let offset = if cut {
+            0
+        } else {
+            self.left_cells(head).unwrap_or(0)
+        };
+        let start = head[offset..]
+            .iter()
+            .find(|cell| !cut && !cell.text().trim().is_empty())
+            .map(|cell| cell.column);
         let continues = |row: usize| view.continues.get(row).copied().unwrap_or(false);
         for row in site.rows() {
             let cells = &view.rows[row];
             let first = row == site.first && !cut;
             let wrapped = row > site.first && continues(row);
             let skip = match start {
-                _ if first => self.left_cells(cells).unwrap_or(0),
+                _ if first => offset,
                 _ if wrapped => 0,
                 Some(column) => cells
                     .iter()
@@ -503,80 +448,57 @@ pub fn visible(text: &str) -> impl DoubleEndedIterator<Item = char> + '_ {
         .filter(|c| !c.is_whitespace() && !matches!(c, '\u{fe0e}' | '\u{fe0f}'))
 }
 
-/// MSG-33. Returns the row and cell index of the new symbol in `now`, or `None` if no symbol
-/// qualifies.
-///
-/// Skip rows whose text appeared anywhere in `before` because output can scroll. Prefer a symbol
-/// immediately before the visible cursor unless the visible cursor already followed a symbol at the
-/// same row and column in `before`. Otherwise, search from bottom to top and from right to left for
-/// the first symbol that `Symbol::may_be` cannot match to any earlier symbol.
+/// MSG-33. Ignore rows already on screen, including scrolled output. Prefer a new
+/// symbol by the cursor. With a hidden cursor, use the last unmatched occurrence.
 pub fn new_symbol(before: &Frame, now: &Frame, symbol: &str) -> Option<(usize, usize)> {
-    let known: HashSet<&str> = (0..before.rows.len()).map(|row| before.line(row)).collect();
-    let old = Symbol::all(before, symbol);
-    let shown: Vec<Symbol> = Symbol::all(now, symbol)
-        .into_iter()
-        .filter(|symbol| !known.contains(now.line(symbol.row)))
-        .collect();
-    let typed = |symbol: &&Symbol| {
-        symbol.followed
-            && !old
-                .iter()
-                .any(|was| was.followed && was.place() == symbol.place())
-    };
-    let new = |symbol: &&Symbol| !old.iter().any(|was| symbol.may_be(was));
-    let found = shown
-        .iter()
-        .find(typed)
-        .or_else(|| shown.iter().rev().find(new))?;
-    Some((found.row, found.cell))
+    let known: HashSet<_> = (0..before.rows.len()).map(|r| before.line(r)).collect();
+    let old = symbols(before, symbol);
+    let mut fallback = None;
+    for new in symbols(now, symbol) {
+        let (row, cell) = new.spot;
+        if known.contains(now.line(row)) {
+            continue;
+        }
+        let same = |was: &Symbol| was.spot.0 == row && was.column == new.column;
+        if new.followed && !old.iter().any(|was| same(was) && was.followed) {
+            return Some((row, cell));
+        }
+        // A symbol at the same position can replace a hint. At a different position,
+        // match the text to its right, which can move with output.
+        let word = has_word(&new.after);
+        if !old.iter().any(|was| {
+            let had_word = has_word(&was.after);
+            same(was) && (word || !had_word) || had_word && word && alike(&was.after, &new.after)
+        }) {
+            fallback = Some(new.spot);
+        }
+    }
+    fallback
 }
 
-/// One occurrence of a message symbol in a frame.
 struct Symbol {
-    row: usize,
-    /// Its index in the row's cells.
-    cell: usize,
+    spot: (usize, usize),
     column: usize,
-    /// The text to the right of the symbol on this row.
     after: String,
-    /// Whether the visible cursor is immediately after the symbol.
     followed: bool,
 }
 
-impl Symbol {
-    /// Returns all occurrences of `symbol` in `view`, ordered by row and then by cell.
-    fn all(view: &Frame, symbol: &str) -> Vec<Symbol> {
-        let rows = view.rows.iter().enumerate();
-        rows.flat_map(|(row, cells)| {
-            let shows = move |cell: &usize| cells[*cell].text() == symbol;
-            (0..cells.len()).filter(shows).map(move |cell| Symbol {
-                row,
-                cell,
-                column: cells[cell].column,
-                after: cells_text(&cells[cell + 1..]),
+fn symbols(view: &Frame, symbol: &str) -> Vec<Symbol> {
+    let mut found = Vec::new();
+    for (row, cells) in view.rows.iter().enumerate() {
+        for (i, cell) in cells.iter().enumerate().filter(|(_, c)| c.text() == symbol) {
+            found.push(Symbol {
+                spot: (row, i),
+                column: cell.column,
+                after: cells_text(&cells[i + 1..]),
                 followed: view.cursor_visible
                     && cells
-                        .get(cell + 1)
+                        .get(i + 1)
                         .is_some_and(|next| (next.column, row) == view.cursor),
-            })
-        })
-        .collect()
+            });
+        }
     }
-
-    fn place(&self) -> (usize, usize) {
-        (self.row, self.column)
-    }
-
-    /// MSG-33. Checks whether this could be the same symbol as `was` in the earlier frame. At the
-    /// same row and column, assume a match unless a letter or digit appeared to the right before
-    /// and none does now. This can happen when the symbol replaces a hint or the box moves to the
-    /// row of an old message. At different positions, the text to the right must contain a letter
-    /// or digit in both frames and pass the similarity check in `alike`.
-    fn may_be(&self, was: &Symbol) -> bool {
-        let (before, now) = (has_word(&was.after), has_word(&self.after));
-        let stays = self.place() == was.place() && (now || !before);
-        stays || before && now && alike(&was.after, &self.after)
-    }
+    found
 }
 
 /// MSG-33. Whether a symbol written after `before` was taken back in `now`: no symbol shows that
@@ -589,26 +511,9 @@ pub fn restored(before: &Frame, now: &Frame, row: usize, symbol: &str) -> bool {
             .any(|was| before.line(was) == now.line(row))
 }
 
-/// MSG-33. Where a symbol landed with no box to compare. It stands where an empty box shows it
-/// when nothing on its row has a letter or digit, a blank or the row's start comes right before
-/// it, and the rows right above and below it are each at least half like the rows that were right
-/// above and below the cursor's row before it was written: a box that output above it pushed down
-/// keeps the rows beside it. A box's left part ends in a blank or at the row's start, while a
-/// draft can be marks alone, such as a `/` that opened a list of commands.
-///
-/// This comparison ignores braille characters. A CLI can draw moving dots around an empty box and
-/// clear them on the first keystroke.
-///
-/// When the symbol replaces a wrapped hint, the box can shrink. A status line that looks like part
-/// of the hint can stay in place. The row below the symbol may therefore match any row counted by
-/// [`hint_rows`] or the first row after them. If the text from the cursor to the end of its row
-/// contained a letter or digit and now appears alone on the row below the symbol, treat it as a
-/// draft. The symbol may have pushed the first word onto the next row. Text on another row of a box
-/// that draws its left border on every row also counts as a draft ([`text_on_other_rows`]).
-///
-/// The first box may appear high on the screen at startup. `stored` is `true` if the caller has
-/// stored a box but cannot find it in the current frame. In that case, the last row with text must
-/// be at most `BOTTOM_ROWS` rows below the symbol.
+/// MSG-33. Without a stored input, the new symbol must stand alone after a blank or
+/// at the start of a row. Output can move the input and a wrapped hint can disappear.
+/// A draft pushed onto the next row still counts as text.
 pub fn plain_landing(
     before: &Frame,
     now: &Frame,
@@ -626,7 +531,7 @@ pub fn plain_landing(
         return Landing::Text;
     }
     let next = cells.get(cell + 1).map_or(now.cols, |next| next.column);
-    if text_on_other_rows(now, (row, next)) {
+    if continues_draft(before) || text_on_other_rows(now, (row, next)) {
         return Landing::Text;
     }
     let hint = after_cursor(before);
@@ -654,7 +559,7 @@ pub fn plain_landing(
 /// MSG-33. Counts the rows below the cursor's row that may be part of a wrapped hint. Returns zero
 /// unless the cursor's row contains a letter or digit at or to the right of the cursor. Otherwise,
 /// it counts consecutive rows with text starting just below the cursor's row, regardless of color.
-pub fn hint_rows(view: &Frame) -> usize {
+fn hint_rows(view: &Frame) -> usize {
     if !has_word(&cells_text(after_cursor(view))) {
         return 0;
     }
@@ -670,48 +575,124 @@ fn after_cursor(view: &Frame) -> &[VisibleCell] {
     &cells[cells.partition_point(|cell| cell.column < column)..]
 }
 
-/// MSG-29, MSG-33. Checks for draft text on other rows of the box containing `(row, column)`, where
-/// the next character would appear. The rows immediately above and below an empty line in a draft
-/// can look just like the edges of an empty box.
-///
-/// The left border identifies consecutive rows whose first visible character is the same
-/// box-drawing or block character in the same column. The background color just inside the border
-/// on `row` sets the width to check, so text in a sidebar does not count. The last row without text
-/// below `row` marks the lower edge. The CLI may display its status below that edge.
-///
-/// Text above `row` always counts inside the box. Text between `row` and the lower edge counts only
-/// if there is no text at or beyond `column` on `row`. A hint there can wrap onto a second row.
+/// MSG-29. On a blank continuation line the cursor can line up with text
+/// following a prompt on the preceding line.
+fn continues_draft(view: &Frame) -> bool {
+    let (column, row) = view.cursor;
+    if row == 0 || !view.line(row).is_empty() {
+        return false;
+    }
+    let above = &view.rows[row - 1];
+    let at = above.partition_point(|cell| cell.column < column);
+    let prompt = cells_text(&above[..at]);
+    !prompt.trim().is_empty() && !has_word(&prompt) && shown(&above[at..]).next().is_some()
+}
+
+/// MSG-29, MSG-33. Check for text above and below an empty line. The last row of
+/// padding separates the input from the status text. Stop at a background change
+/// so that a panel to the right cannot make the input look occupied.
 pub fn text_on_other_rows(view: &Frame, (row, column): (usize, usize)) -> bool {
-    let cells = |row: usize| view.rows.get(row).into_iter().flatten();
-    let first = |row: usize| cells(row).find(|cell| visible(cell.text()).next().is_some());
-    let Some(border) = first(row).filter(|cell| {
-        cell.column < column && visible(cell.text()).next().is_some_and(is_box_drawing)
-    }) else {
+    let Some(current) = view.rows.get(row) else {
         return false;
     };
-    let mut inside = cells(row)
-        .skip_while(|cell| cell.column <= border.column)
-        .peekable();
-    let background = inside.peek().and_then(|cell| cell.background);
+    let Some(mark) = current.iter().find(|c| !c.text().trim().is_empty()) else {
+        return continues_draft(view);
+    };
+    if mark.column >= column || !mark.text().starts_with(is_box_drawing) {
+        return false;
+    }
+    let inside = &current[current.partition_point(|c| c.column <= mark.column)..];
+    let color = inside.first().and_then(|c| c.background);
     let end = inside
-        .take_while(|cell| cell.background == background)
-        .last()
-        .map_or(border.column, |cell| cell.column);
-    let bordered = |row: &usize| {
-        first(*row).is_some_and(|cell| (cell.column, cell.text()) == (border.column, border.text()))
+        .iter()
+        .find(|c| c.background != color)
+        .map_or(view.cols, |c| c.column);
+    let line = |r: usize| {
+        let cells = &view.rows[r];
+        &cells[..cells.partition_point(|c| c.column < end)]
     };
-    let text_from = |row: usize, start: usize| {
-        cells(row)
-            .filter(|cell| (start..=end).contains(&cell.column))
-            .any(shows_text)
+    let aligned = |r| {
+        line(r)
+            .iter()
+            .find(|c| !c.text().trim().is_empty())
+            .is_some_and(|c| c.column == mark.column && c.text() == mark.text())
     };
-    let text = |row: usize| text_from(row, border.column);
-    if (0..row).rev().take_while(bordered).any(text) {
+    let text = |r| shown(line(r)).next().is_some();
+    let padding = |r| aligned(r) && !text(r);
+    let above = (0..row).rfind(|&r| !padding(r));
+    if above.is_some_and(|r| aligned(r) && text(r)) {
         return true;
     }
-    let below: Vec<usize> = (row + 1..view.rows.len()).take_while(bordered).collect();
-    let edge = below.iter().rposition(|&row| !text(row)).unwrap_or(0);
-    !text_from(row, column) && below[..edge].iter().any(|&row| text(row))
+    if shown(line(row)).any(|c| c.column >= column) {
+        return false;
+    }
+    let below = (row + 1..view.rows.len()).take_while(|&r| !view.line(r).is_empty());
+    let Some(last) = below.filter(|&r| padding(r)).last() else {
+        return false;
+    };
+    (row + 1..last).any(|r| aligned(r) && text(r))
+}
+
+/// MSG-33. A second probe requires the same input box to be empty now and to have
+/// held a draft before the first probe. The prompt can move. Without a prompt,
+/// the box needs horizontal borders of equal width.
+pub fn emptied(before: &Frame, now: &Frame) -> bool {
+    let Some(prompt) = empty_prompt(now) else {
+        return false;
+    };
+    if empty_prompt(before).is_some() {
+        return false;
+    }
+    let row = before.cursor.1;
+    if prompt.is_empty() {
+        return before.line(row + 1) == now.line(now.cursor.1 + 1 + hint_rows(now));
+    }
+    (0..=row)
+        .rev()
+        .map(|r| before.line(r))
+        .take_while(|line| !rule(line))
+        .any(|line| {
+            visible(line)
+                .take(prompt.chars().count())
+                .eq(prompt.chars())
+        })
+}
+
+/// A horizontal rule can contain a status label between its ends.
+fn rule(line: &str) -> bool {
+    let mut chars = line.trim().chars();
+    chars.next().is_some_and(is_box_drawing)
+        && chars.next().is_some_and(is_box_drawing)
+        && chars.next_back().is_some_and(is_box_drawing)
+}
+
+fn empty_prompt(view: &Frame) -> Option<String> {
+    let (column, row) = view.cursor;
+    let cells = view.rows.get(row).filter(|_| row > 0)?;
+    let right = after_cursor(view);
+    let left = cells_text(&cells[..cells.len() - right.len()]);
+    let prompt: String = visible(&left).collect();
+    if has_word(&left)
+        || left.ends_with(|c: char| !c.is_whitespace())
+        || right
+            .iter()
+            .any(|c| !c.dim && !c.colored && visible(c.text()).any(|ch| !prompt.contains(ch)))
+        || text_on_other_rows(view, (row, column))
+    {
+        return None;
+    }
+    let below = view.line(row + 1 + hint_rows(view));
+    let above = view.line(row - 1);
+    if prompt.is_empty() {
+        return (rule(above) && rule(below) && above.chars().count() == below.chars().count())
+            .then_some(prompt);
+    }
+    let indented = below.chars().take(column).all(char::is_whitespace);
+    let aligned = visible(below).next() == prompt.chars().next();
+    if (indented || aligned) && visible(below).any(|ch| !prompt.contains(ch)) {
+        return None;
+    }
+    Some(prompt)
 }
 
 /// Box-drawing and block characters, which a CLI draws a border with.
@@ -728,20 +709,15 @@ fn shown(cells: &[VisibleCell]) -> impl Iterator<Item = &VisibleCell> {
     cells.iter().filter(|cell| shows_text(cell))
 }
 
-/// Compares characters in order, ignoring layout space. Keeps only the previous row of the LCS.
+/// Ignores whitespace and computes the length of the longest common subsequence.
+/// Updates one row of the table in place.
 fn alike(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
     let [a, b] = [a, b].map(|s| s.chars().filter(|c| !c.is_whitespace()).collect::<Vec<_>>());
     let enough = |common: usize| 200 * common >= MATCH_PERCENT * (a.len() + b.len());
-    // Rejects an impossible match by character counts before computing the LCS.
-    let mut unused = HashMap::new();
-    for c in &a {
-        *unused.entry(c).or_insert(0usize) += 1;
-    }
-    let mut take = |c| unused.get_mut(c).filter(|n| **n > 0).map(|n| *n -= 1);
-    if !enough(b.iter().filter_map(&mut take).count()) {
+    if !enough(a.len().min(b.len())) {
         return false;
     }
     let mut common = vec![0; b.len() + 1];

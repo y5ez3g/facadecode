@@ -332,7 +332,9 @@ bytes the screen returns.
   - For each write, the actor reads the output available on the first attempt and checks the input again
     before the terminal accepts the write. If the input still permits the write, the actor proceeds
     without waiting for later output (MSG-33, MSG-38).
-    `input_gate` handles reports and dialogs (MSG-30, MSG-33).
+    `input_gate` checks reports and dialogs across the screen. When a full-height divider separates a left
+    sidebar from the rest of the screen, the typist and the card read the input only in the pane containing
+    the cursor (MSG-30, MSG-33).
     Before starting a message, `posting` waits until at least 2.5 seconds have passed since the
     person's last key and the watched rows have been still for 200 ms. If the stored box reads
     empty, the typist writes the symbol. If the box reads as text, the message waits. If the box may
@@ -340,7 +342,7 @@ bytes the screen returns.
     per message. If the cursor is visible but no stored box is visible, the typist calls
     `text_on_other_rows` before probing. If the function finds text on another row of the same box,
     the message waits (MSG-29, MSG-33). The typist may probe again only if the previous probe landed
-    beside text and `plain_box` confirms that the same box now reads empty. The typist pastes the
+    beside text and the input reader confirms that the same box is now empty. The typist pastes the
     body only after the symbol appears alone in an empty box. It presses Enter once the box's rows
     have changed after the paste and stayed still for 200 ms, unless the box is already clear
     (MSG-34, MSG-36).

@@ -167,7 +167,10 @@ impl CardReader {
     pub(super) fn start(&mut self, before: Option<Arc<Frame>>) {
         self.started = true;
         self.base = self.shown.read.clone();
-        self.before = before.map(|view| (view, Instant::now() + LEARN_WITHIN));
+        self.before = before.map(|view| {
+            let view = view.input_pane().map(Arc::new).unwrap_or(view);
+            (view, Instant::now() + LEARN_WITHIN)
+        });
     }
 
     /// The person's Enter answers a question or a menu: no box is learned across it.
@@ -222,6 +225,8 @@ impl CardReader {
             self.missing = true;
             return Showed::Nothing;
         }
+        let pane = view.input_pane();
+        let view = pane.as_ref().unwrap_or(view);
         if let Some((before, _)) = &self.before
             && let Some(shape) = Shape::typed(before, view).or_else(|| after_key(before, view))
         {
