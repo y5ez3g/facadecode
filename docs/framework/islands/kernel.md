@@ -219,8 +219,7 @@ screens only. The typist supplies the frames and decides what to write.
   is now empty. It matches the earlier prompt or, if there was none, horizontal borders of equal width.
   A faint or colored hint is allowed. `Hint` compares the prompt, cursor column and every row of the hint,
   even if the box has moved. The typist compares them with what it saw just before the person's first
-  keystroke on this line. The card uses the hint shown in the cleared box after the last delivery
-  (MSG-33, MSG-60).
+  keystroke on this line (MSG-33). `Hint` also holds the color of its first word, which only the card uses (MSG-60).
 - `restored` tells that a symbol taken back is gone: no symbol shows that the earlier frame did not, and the symbol's
   row shows again what that row, or the cursor's row, showed before.
 - `Shape::cleared` returns false if the box is missing or `Shape::content` returns `Content::Text`. Otherwise it returns
@@ -230,9 +229,12 @@ screens only. The typist supplies the frames and decides what to write.
 - `Shape::holds_only` returns true only if the box shows the entire message and nothing else. It compares the visible
   characters in order, ignoring whitespace and the text and emoji variation selectors. It returns false if the CLI folds
   the message into a paste label or the box shows only part of the message (MSG-39).
-- `Shape::card_read` reads the person's line for the agent card. It omits the box's edges and faint text. It also omits
-  colored text unless the cursor is visible past the stored prefix. It can read the box even if its first row has
-  scrolled off the screen (MSG-58, MSG-60).
+- `Shape::card_read` reads the person's line for the agent card. It omits the box's edges and faint text. If the cursor
+  is visible past the stored prefix or the first row has scrolled off the screen, it also omits the text after the
+  cursor if there is text before the cursor and all text after it, to the end of the box, is in colors other than the
+  default that no text before it has. Otherwise it omits colored text, or only text in the hint's color if the cursor is
+  hidden and the caller knows that color. It tells whether the cursor stands right after the prefix, where the text can
+  be a hint (MSG-58, MSG-60).
 
 A box's own edges are not its text: the left text on its first row, and on every row the spaces and the left text's
 characters that are neither letters nor digits at either end, as a right border repeats the left one. Spaces, line

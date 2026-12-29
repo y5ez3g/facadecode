@@ -39,7 +39,8 @@ fn after_key(before: &Frame, now: &Frame) -> Option<Shape> {
     {
         return None;
     }
-    // With a hidden cursor, allow only faint or colored hints to disappear below this row.
+    // With a hidden cursor, allow other changes only where the key replaced a hint, or faint or
+    // colored hints to disappear below this row.
     let removed_hint = |r: usize| {
         r > row
             && now.line(r).is_empty()
@@ -50,6 +51,7 @@ fn after_key(before: &Frame, now: &Frame) -> Option<Shape> {
     if !now.cursor_visible
         && (0..now.rows.len())
             .any(|r| r != row && before.line(r) != now.line(r) && !removed_hint(r))
+        && Hint::read(before).is_none()
     {
         return None;
     }
@@ -66,6 +68,9 @@ pub(super) enum Showed {
     /// The text of the line for the card, or `None` if the box still shows the same text as before
     /// the line's first keystroke.
     Line(Option<String>),
+    /// Text in a box whose cursor is at the start: the line, or a hint of the CLI's. Only the
+    /// line's text can tell (`TypedLine::follow`).
+    MaybeHint(String),
 }
 
 /// MSG-60. What the box showed of the person's line in the last complete frame.
@@ -125,8 +130,8 @@ impl Shown {
 #[derive(Debug, Default)]
 pub(super) struct CardReader {
     shown: Shown,
-    /// MSG-60. The hint seen in the cleared input after the last delivery.
-    pub(super) hint: Option<Hint>,
+    /// MSG-60. The color of the last hint seen just before a line's first key.
+    hint_color: Option<u32>,
     /// MSG-61. The box learned from the person's typing, where no message stored one.
     learned: Option<Shape>,
     /// MSG-61. The complete frame the line's first key went on after, until a frame shows the box
@@ -149,9 +154,11 @@ impl CardReader {
         stored || line || self.learned.is_some() || self.before.is_some()
     }
 
-    /// MSG-58, MSG-61. Keep the initial text for comparison. Learn the box only once.
-    pub(super) fn start(&mut self, before: Option<Arc<Frame>>) {
+    /// MSG-58, MSG-60, MSG-61. Keep the initial text for comparison and the color of the hint the
+    /// key replaces. Learn the box only once.
+    pub(super) fn start(&mut self, before: Option<Arc<Frame>>, hint: Option<&Hint>) {
         self.started = true;
+        self.hint_color = hint.and_then(|hint| hint.color).or(self.hint_color);
         self.base = self.shown.read.clone();
         self.before = before
             .filter(|_| self.learned.is_none())
@@ -215,23 +222,30 @@ impl CardReader {
         if let Some((before, _)) = &self.before
             && let Some(shape) = Shape::typed(before, view).or_else(|| after_key(before, view))
         {
-            self.base = shape.card_line(before);
+            self.base = shape.card_line(before, self.hint_color);
             self.learned = Some(shape);
             self.before = None;
         }
         let read = stored
             .or(self.learned.as_ref())
-            .map_or(CardRead::Missing, |shape| shape.card_read(view));
+            .map_or(CardRead::Missing, |shape| {
+                shape.card_read(view, self.hint_color)
+            });
         self.missing = matches!(read, CardRead::Missing);
         match read {
             CardRead::Missing => Showed::Nothing,
-            CardRead::Line { text, cut }
-                if cut || !line || !self.hint.as_ref().is_some_and(|hint| hint.matches(view)) =>
-            {
+            CardRead::Line {
+                text,
+                cut,
+                at_start,
+            } => {
                 self.shown.see(Some((text, cut)));
-                Showed::Line(self.shown.line_since(&self.base))
+                match self.shown.line().filter(|_| at_start) {
+                    Some(text) => Showed::MaybeHint(text),
+                    None => Showed::Line(self.shown.line_since(&self.base)),
+                }
             }
-            CardRead::Empty | CardRead::Line { .. } => {
+            CardRead::Empty => {
                 self.shown.see(None);
                 Showed::Empty
             }
@@ -316,9 +330,9 @@ mod tests {
         let mut card = CardReader::default();
         card.shown.see(read("Ask anything", false));
         assert_eq!(card.enter(), (false, None));
-        card.start(None);
+        card.start(None, None);
         assert_eq!(card.enter(), (true, None));
-        card.start(None);
+        card.start(None, None);
         card.shown.see(read("fix the tests", false));
         assert_eq!(card.enter(), (true, Some("fix the tests".into())));
         assert_eq!(card.enter(), (false, None));
@@ -333,7 +347,7 @@ mod tests {
             let mut card = CardReader::default();
             card.shown.see(read("a start", false));
             card.shown.see(read("one two", true));
-            card.start(None);
+            card.start(None, None);
             card.shown.see(read(rest, true));
             assert_eq!(card.enter(), (true, line.map(String::from)), "{rest}");
         }
@@ -344,12 +358,12 @@ mod tests {
     #[test]
     fn msg_58_an_enter_takes_no_line_after_a_frame_with_no_box() {
         let mut card = CardReader::default();
-        card.start(None);
+        card.start(None, None);
         card.shown.see(read("fix the tests", false));
         card.missing = true;
         assert_eq!(card.enter(), (true, None));
         assert_eq!(card.shown.line(), Some("fix the tests".into()));
-        card.start(None);
+        card.start(None, None);
         card.shown.see(read("fix the docs", false));
         card.missing = false;
         assert_eq!(card.enter(), (true, Some("fix the docs".into())));

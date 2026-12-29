@@ -614,9 +614,6 @@ impl Typist {
             batch.trace("c1.typist.confirm", u64::from(cleared));
             if batch.evidence == DeliveryEvidence::Pending {
                 self.stored.clone_from(&batch.posting.learned);
-                if cleared {
-                    self.after_delivery = self.watch.view().and_then(Hint::read);
-                }
             }
             let outcome = batch.outcome(Outcome::Typed);
             return self.settle_delivery(&batch.messages, outcome);

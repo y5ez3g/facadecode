@@ -251,7 +251,7 @@ fn box_of(screens: &[&Value]) -> Option<Shape> {
 
 fn read(shape: &Shape, screen: &Value) -> Option<String> {
     shape
-        .card_line(&view_of(screen).into())
+        .card_line(&view_of(screen).into(), None)
         .map(|(text, cut)| match cut {
             true => format!("…{text}"),
             false => text,
@@ -277,8 +277,8 @@ struct Count {
 /// Qoder's box changes with a status and a hidden cursor, Pi's has no left text, and the other
 /// terminals' recordings hold no one-row draft or none with an empty input that shows the same
 /// screen. Grok's hint after a command, drawn in a color while the cursor shows past the left text,
-/// is read with the line. Kiro CLI draws its paste marker in a color with the cursor hidden, as a
-/// hint, so that line reads as nothing.
+/// is read with the line. Kiro CLI draws its paste marker in a color with the cursor hidden, so
+/// that line reads as nothing when the hint's color is not known, as here.
 #[test]
 fn msg_60_61_the_recorded_screens_read_as_typed_in_a_learned_box() {
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();

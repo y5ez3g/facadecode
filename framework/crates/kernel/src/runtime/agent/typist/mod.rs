@@ -603,8 +603,6 @@ pub(super) struct Typist {
     pub(in crate::runtime::agent) stored: Option<Shape>,
     /// MSG-33. A possible hint seen just before the person's first keystroke on this line.
     pub(super) before_line: Option<Hint>,
-    /// MSG-60. The hint to pass to the card after delivery clears the input box.
-    pub(super) after_delivery: Option<Hint>,
     /// What the input showed when last read (MSG-54).
     seen: posting::Seen,
     pub(super) native_working: bool,
@@ -702,7 +700,6 @@ impl Typist {
             watch: posting::Watch::default(),
             stored: None,
             before_line: None,
-            after_delivery: None,
             seen: posting::Seen::default(),
             native_working: false,
             deliveries,

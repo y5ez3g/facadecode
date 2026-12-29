@@ -240,8 +240,9 @@ manages `framework/screens/`, which contains one folder per agent.
   - `CardReader` compares complete frames before and after the person's first keystroke on a line. An advancing
     cursor and text at its previous position can identify the input even when the CLI shows no prompt. The card
     reads the text from the screen and waits for the input to clear after Enter (MSG-58, MSG-60, MSG-61).
-    After delivery, the actor passes the card the hint shown in the cleared input box. After the person
-    presses Enter, the card can use that hint to recognize an empty box without relying on color.
+    At a line's first key, the reader remembers the color of the hint before the cursor, to tell that hint
+    from the person's text while the cursor is hidden. After Enter, if the cursor is at the start of the box,
+    `TypedLine` takes the text there for a hint, in whatever color, unless it starts with the line.
   - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls from it to
     `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the status shows.
   - The daemon continues to show `Working` for two seconds after work stops unless a higher-priority

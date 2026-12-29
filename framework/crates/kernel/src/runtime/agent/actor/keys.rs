@@ -443,9 +443,10 @@ impl Actor {
                             let view = self.screen().frame();
                             view.input_pane().map(Arc::new).unwrap_or(view)
                         });
-                        self.typist.before_line = before.as_deref().and_then(Hint::read);
-                        self.card
-                            .start(before.filter(|_| self.typist.stored.is_none()));
+                        let hint = before.as_deref().and_then(Hint::read);
+                        let before = before.filter(|_| self.typist.stored.is_none());
+                        self.card.start(before, hint.as_ref());
+                        self.typist.before_line = hint;
                     }
                 }
                 alone = false;

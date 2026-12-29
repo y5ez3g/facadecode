@@ -216,6 +216,8 @@ mod tests {
 
     use facade_base::model::message::Sender;
     use facade_base::terminal::TestCli;
+    use facade_base::test_support::TestFolder;
+    use facade_kernel::interface::input_box::Shape;
 
     use super::*;
     use crate::runtime::agent::actor::replay::{Record, feed, recorded_output, records};
@@ -1396,6 +1398,189 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// The person's text, a hint and a completion of a made-up CLI, each in a color of its own.
+    const TEXT: &str = "\x1b[38;5;11m";
+    const HINT: &str = "\x1b[38;5;12m";
+    const COMPLETION: &str = "\x1b[38;5;13m";
+
+    /// A frame of a made-up CLI: a row over the box, the box, and the cursor `column` columns after
+    /// its prompt, shown or hidden.
+    fn box_frame(over: &str, input: &str, column: usize, shown: bool) -> String {
+        let cursor = if shown { 'h' } else { 'l' };
+        format!(
+            "\x1b[?2004h\x1b[2J\x1b[H{over}\r\n────────\r\n> {input}\x1b[m\r\n────────\r\nfooter\
+             \x1b[3;{}H\x1b[?25{cursor}",
+            3 + column
+        )
+    }
+
+    /// An actor whose CLI drew `frame`, with that box stored or still to learn.
+    async fn boxed_actor(folder: &str, stored: bool, frame: &str) -> (TestFolder, Actor, TestCli) {
+        let home = TestFolder::new(folder);
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        actor.typist.stored = stored.then(|| Shape {
+            left: "> ".into(),
+            above: "────────".into(),
+            below: "────────".into(),
+        });
+        replay(&mut actor, &mut cli, frame.as_bytes()).await;
+        (home, actor, cli)
+    }
+
+    /// MSG-61. With the cursor hidden, a first key that replaces a hint teaches the box, whatever
+    /// other rows change with it, also where the hint wrapped and the rows under it move up.
+    /// Without a hint at the cursor, a faint row under the box that goes blank with the key does not
+    /// stand in the way, and another changed row teaches nothing.
+    #[tokio::test]
+    async fn msg_61_a_key_that_replaces_a_hint_teaches_the_box_though_other_rows_change() {
+        let line = Some(("ok", "human"));
+        let faint = box_frame("", "", 0, false).replace("footer", "\x1b[2mfooter\x1b[m");
+        let tips = |hint: &str| box_frame("tips", hint, 0, false);
+        for (before, footer, line) in [
+            (tips(&format!("{HINT}Write here")), "footer", line),
+            (
+                tips(&format!("{HINT}Write\r\n  here or\r\n  there")),
+                "footer",
+                line,
+            ),
+            (faint, "", line),
+            (tips(""), "footer", None),
+        ] {
+            let (_home, mut actor, mut cli) = boxed_actor("learn-over-hint", false, &before).await;
+            write_person_bytes(&mut actor, &mut cli, b"ok").await;
+            let typed = box_frame("", "ok", 2, false).replace("footer", footer);
+            replay(&mut actor, &mut cli, typed.as_bytes()).await;
+            person_enters(&mut actor, &mut cli).await;
+            replay(&mut actor, &mut cli, before.as_bytes()).await;
+            assert_eq!(said(&actor), line, "{before:?}");
+        }
+    }
+
+    /// MSG-60. With the cursor hidden, text in a color is the person's where the hint before their
+    /// key had another one, in a learned box and in a stored one. A frame that ends in the middle
+    /// of the hint reads empty, and the color stays known for a line that starts at such a frame.
+    /// While no hint has shown its color, colored text is left out.
+    #[tokio::test]
+    async fn msg_60_with_the_cursor_hidden_only_the_hint_s_color_is_left_out() {
+        for stored in [false, true] {
+            let hint = box_frame("tips", &format!("{HINT}Write here"), 0, false);
+            let half = box_frame("tips", &format!("{HINT}Wri"), 3, false);
+            let (_home, mut actor, mut cli) = boxed_actor("hint-color", stored, &hint).await;
+            for line in ["one", "two"] {
+                write_person_bytes(&mut actor, &mut cli, line.as_bytes()).await;
+                let typed = box_frame("", &format!("{TEXT}{line}"), 3, false);
+                replay(&mut actor, &mut cli, typed.as_bytes()).await;
+                person_enters(&mut actor, &mut cli).await;
+                replay(&mut actor, &mut cli, half.as_bytes()).await;
+                assert_eq!(said(&actor), Some((line, "human")), "stored {stored}");
+            }
+        }
+        let empty = box_frame("tips", "", 0, false);
+        let (_home, mut actor, mut cli) = boxed_actor("no-hint-color", true, &empty).await;
+        write_person_bytes(&mut actor, &mut cli, b"one").await;
+        let typed = box_frame("", &format!("{TEXT}one"), 3, false);
+        replay(&mut actor, &mut cli, typed.as_bytes()).await;
+        person_enters(&mut actor, &mut cli).await;
+        replay(&mut actor, &mut cli, empty.as_bytes()).await;
+        assert_eq!(said(&actor), None);
+    }
+
+    /// MSG-60. A completion the CLI draws after the shown cursor in a color of its own is not the
+    /// person's text. Text after a cursor the person moved back stays where any of it has the color
+    /// of the text before it, also a word that the CLI gives a color of its own, and where only
+    /// spaces stand before the cursor.
+    #[tokio::test]
+    async fn msg_60_a_completion_after_the_cursor_is_left_out() {
+        for (input, column, line) in [
+            (format!("{TEXT}say hi{COMPLETION} there"), 6, "say hi"),
+            (format!("say hi{COMPLETION} there"), 6, "say hi"),
+            (format!("{TEXT}say hi"), 3, "say hi"),
+            (format!("say {COMPLETION}hi\x1b[m now"), 4, "say hi now"),
+            (format!("{TEXT}  fix it"), 1, "fix it"),
+        ] {
+            let empty = box_frame("", "", 0, true);
+            let (_home, mut actor, mut cli) = boxed_actor("completion", false, &empty).await;
+            write_person_bytes(&mut actor, &mut cli, b"s").await;
+            let first = box_frame("", "s", 1, true);
+            replay(&mut actor, &mut cli, first.as_bytes()).await;
+            write_person_bytes(&mut actor, &mut cli, b"ay hi").await;
+            let typed = box_frame("", &input, column, true);
+            replay(&mut actor, &mut cli, typed.as_bytes()).await;
+            person_enters(&mut actor, &mut cli).await;
+            replay(&mut actor, &mut cli, empty.as_bytes()).await;
+            assert_eq!(said(&actor), Some((line, "human")), "{input:?}");
+        }
+    }
+
+    /// MSG-58. After the Enter, text in the default color is the CLI's if the cursor is at the
+    /// start of the box and the text does not start with the line. The line is then said, whether
+    /// the cursor shows, and whether the CLI shows the hint from before the line or another. While
+    /// the box shows the line itself with the cursor at its start, the line waits.
+    #[tokio::test]
+    async fn msg_58_a_hint_in_the_default_color_after_the_enter_says_the_line() {
+        for shown in [true, false] {
+            for hint in ["Write here", "Wait or write on"] {
+                for stored in [false, true] {
+                    let before = box_frame("", "Write here", 0, shown);
+                    let (_home, mut actor, mut cli) =
+                        boxed_actor("default-hint", stored, &before).await;
+                    write_person_bytes(&mut actor, &mut cli, b"ok").await;
+                    let typed = box_frame("", "ok", 2, shown);
+                    replay(&mut actor, &mut cli, typed.as_bytes()).await;
+                    write_person_bytes(&mut actor, &mut cli, b"\x01").await;
+                    let start = box_frame("", "ok", 0, shown);
+                    replay(&mut actor, &mut cli, start.as_bytes()).await;
+                    person_enters(&mut actor, &mut cli).await;
+                    let waits = box_frame("other output", "ok", 0, shown);
+                    replay(&mut actor, &mut cli, waits.as_bytes()).await;
+                    assert_eq!(said(&actor), None, "{shown} {hint} {stored}");
+                    let after = box_frame("", hint, 0, shown);
+                    replay(&mut actor, &mut cli, after.as_bytes()).await;
+                    let line = Some(("ok", "human"));
+                    assert_eq!(said(&actor), line, "{shown} {hint} {stored}");
+                }
+            }
+        }
+    }
+
+    /// MSG-58. A key or a paste of the person's after the Enter ends the line: a hint in the box
+    /// then says nothing. This held before text at the cursor could say a line, and guards that it
+    /// still does.
+    #[tokio::test]
+    async fn msg_58_a_hint_after_another_key_or_a_paste_says_nothing() {
+        for next in [b"x".as_slice(), b"\x1b[200~more\x1b[201~"] {
+            let before = box_frame("", "Write here", 0, true);
+            let (_home, mut actor, mut cli) = boxed_actor("hint-after-key", true, &before).await;
+            write_person_bytes(&mut actor, &mut cli, b"ok").await;
+            let typed = box_frame("", "ok", 2, true);
+            replay(&mut actor, &mut cli, typed.as_bytes()).await;
+            person_enters(&mut actor, &mut cli).await;
+            write_person_bytes(&mut actor, &mut cli, next).await;
+            let after = box_frame("", "Wait or write on", 0, true);
+            replay(&mut actor, &mut cli, after.as_bytes()).await;
+            assert_eq!(said(&actor), None, "{next:?}");
+        }
+    }
+
+    /// MSG-58. A line that no frame showed before its Enter takes no text from a box whose cursor
+    /// is at the start, as that can be a hint. It waits for the frame that shows the line.
+    #[tokio::test]
+    async fn msg_58_a_line_still_being_drawn_takes_no_text_from_a_hint() {
+        let hint = |over| box_frame(over, "Write here", 0, true);
+        let (_home, mut actor, mut cli) = boxed_actor("hint-before-line", true, &hint("")).await;
+        write_person_bytes(&mut actor, &mut cli, b"ok").await;
+        person_enters(&mut actor, &mut cli).await;
+        let other = box_frame("", "Wait or write on", 0, true);
+        replay(&mut actor, &mut cli, other.as_bytes()).await;
+        replay(&mut actor, &mut cli, hint("output").as_bytes()).await;
+        assert_eq!(said(&actor), None);
+        let typed = box_frame("", "ok", 2, true);
+        replay(&mut actor, &mut cli, typed.as_bytes()).await;
+        replay(&mut actor, &mut cli, hint("").as_bytes()).await;
+        assert_eq!(said(&actor), Some(("ok", "human")));
     }
 
     async fn paste_into(actor: &mut Actor, cli: &mut TestCli, text: &str, first: &str) {

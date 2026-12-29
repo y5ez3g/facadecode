@@ -184,32 +184,68 @@ impl Shape {
             .is_some_and(|site| visible(&self.text(view, &site)).eq(visible(message)))
     }
 
-    /// MSG-58, MSG-60. Ignore faint hints. Ignore colored hints too unless the cursor
-    /// shows a draft or the start of the input is off the screen.
-    pub fn card_read(&self, view: &Frame) -> CardRead {
+    /// MSG-58, MSG-60. Ignore faint text. Where the cursor shows a draft or the start of the
+    /// input is off the screen, ignore a completion after the cursor too. Elsewhere ignore colored
+    /// text: with the cursor hidden and the color of the CLI's hint known, only that color.
+    pub fn card_read(&self, view: &Frame, hint: Option<u32>) -> CardRead {
         let Some((site, cut)) = self.card_site(view) else {
             return CardRead::Missing;
         };
-        let plain = !cut
-            && match self.content(view, &site) {
-                Content::Empty => return CardRead::Empty,
-                Content::MaybeHint => true,
-                Content::Text => false,
-            };
-        let text = self.card_text(view, &site, cut, plain);
+        let content = self.content(view, &site);
+        if !cut && content == Content::Empty {
+            return CardRead::Empty;
+        }
+        let text = if cut || content == Content::Text {
+            let (column, row) = view.cursor;
+            let completes = self.completes(view, &site);
+            self.card_text(view, &site, cut, |r, cell| {
+                completes && (r, cell.column) >= (row, column)
+            })
+        } else {
+            let hint = hint.filter(|_| !view.cursor_visible);
+            self.card_text(view, &site, cut, |_, cell| {
+                hint.is_none_or(|color| cell.foreground == color)
+            })
+        };
         let empty = visible(&text).next().is_none();
         if empty && (!cut || self.starts_elsewhere(view, site.first)) {
             CardRead::Empty
         } else {
-            CardRead::Line { text, cut }
+            let cells = &view.rows[site.first];
+            let start = self.left_cells(cells).and_then(|at| cells.get(at));
+            let at_start = !cut && start.is_some_and(|c| (c.column, site.first) == view.cursor);
+            CardRead::Line {
+                text,
+                cut,
+                at_start,
+            }
         }
+    }
+
+    /// MSG-60. Whether the box shows text before the cursor, and all text from the cursor to its
+    /// end has colors, other than the default, that no text before the cursor has. Faint cells and
+    /// the box's edges do not count.
+    fn completes(&self, view: &Frame, site: &Site) -> bool {
+        let (column, row) = view.cursor;
+        let mut typed = HashSet::new();
+        for r in site.rows() {
+            let text = |cell: &&VisibleCell| !cell.dim && !self.edge_cell(cell);
+            for cell in view.rows[r].iter().filter(text) {
+                if (r, cell.column) < (row, column) {
+                    typed.insert(cell.foreground);
+                } else if !cell.colored || typed.contains(&cell.foreground) {
+                    return false;
+                }
+            }
+        }
+        !typed.is_empty()
     }
 
     /// MSG-60. What the box shows of a person's line, and whether its start is off the screen:
     /// None where `card_read` finds no line.
-    pub fn card_line(&self, view: &Frame) -> Option<(String, bool)> {
-        match self.card_read(view) {
-            CardRead::Line { text, cut } => Some((text, cut)),
+    pub fn card_line(&self, view: &Frame, hint: Option<u32>) -> Option<(String, bool)> {
+        match self.card_read(view, hint) {
+            CardRead::Line { text, cut, .. } => Some((text, cut)),
             CardRead::Missing | CardRead::Empty => None,
         }
     }
@@ -312,8 +348,15 @@ impl Shape {
     }
 
     /// MSG-60. Preserve spaces at a soft wrap. An explicit break adds a space
-    /// unless the previous line filled its row. Omit styling used for hints.
-    fn card_text(&self, view: &Frame, site: &Site, cut: bool, plain: bool) -> String {
+    /// unless the previous line filled its row. Omit faint text, and colored text where `omits`
+    /// says so of its row and cell.
+    fn card_text(
+        &self,
+        view: &Frame,
+        site: &Site,
+        cut: bool,
+        omits: impl Fn(usize, &VisibleCell) -> bool,
+    ) -> String {
         let mut text = String::new();
         let mut wraps = false;
         let head = &view.rows[site.first];
@@ -343,7 +386,7 @@ impl Shape {
             let shown: String = cells[skip..]
                 .iter()
                 .map(|cell| {
-                    if cell.dim || plain && cell.colored {
+                    if cell.dim || cell.colored && omits(row, cell) {
                         " "
                     } else {
                         cell.text()
@@ -433,6 +476,9 @@ pub enum CardRead {
         text: String,
         /// Whether the start of the line has scrolled off the screen.
         cut: bool,
+        /// Whether the cursor, shown or hidden, stands right after the box's left text: the text
+        /// can be a hint.
+        at_start: bool,
     },
 }
 
@@ -632,18 +678,19 @@ pub fn text_on_other_rows(view: &Frame, (row, column): (usize, usize)) -> bool {
 pub struct Hint {
     column: usize,
     rows: Vec<String>,
+    /// MSG-60. The foreground of its first word, if that is not the default one.
+    pub color: Option<u32>,
 }
 
 impl Hint {
     /// Reads a possible hint at the start of the input, including any wrapped rows.
     pub fn read(view: &Frame) -> Option<Self> {
         let (column, row) = view.cursor;
-        if !after_cursor(view).iter().any(|cell| has_word(cell.text())) {
-            return None;
-        }
+        let word = after_cursor(view).iter().find(|c| has_word(c.text()))?;
         empty_prompt(view, true)?;
         Some(Self {
             column,
+            color: word.colored.then_some(word.foreground),
             rows: view.lines()[row..=row + hint_rows(view)].to_vec(),
         })
     }
@@ -1691,7 +1738,7 @@ mod tests {
         let shape = Shape::typed(&before, &frame("other output", "mine")).expect("the box");
         assert_eq!(shape.left, "❯ ");
         assert_eq!(
-            shape.card_line(&frame("other output", "mine")),
+            shape.card_line(&frame("other output", "mine"), None),
             Some(("mine".into(), false))
         );
     }
@@ -1703,7 +1750,7 @@ mod tests {
         let view = fed(14, 8, "─\x1b[9b\r\n❯ abcdefghijk XYZ\r\n─\x1b[9b\x1b[3;4H");
         assert!(view.continues[2]);
         assert_eq!(
-            between_rules(10).card_line(&view),
+            between_rules(10).card_line(&view, None),
             Some(("abcdefghijk XYZ".into(), false))
         );
     }
@@ -1718,7 +1765,7 @@ mod tests {
             "─\x1b[29b\r\n❯     first\r\n  second\r\n─\x1b[29b\x1b[3;9H",
         );
         assert_eq!(
-            between_rules(30).card_line(&view),
+            between_rules(30).card_line(&view, None),
             Some(("first second".into(), false))
         );
     }
@@ -1737,7 +1784,7 @@ mod tests {
         .map(|left| {
             let bytes = format!("──────────\r\n❯ {left}\r\n  XYZ\r\n──────────\x1b[3;6H");
             between_rules(10)
-                .card_line(&fed(14, 8, &bytes))
+                .card_line(&fed(14, 8, &bytes), None)
                 .expect("a line")
                 .0
         })
