@@ -1023,7 +1023,7 @@ mod tests {
             screen: ScreenStart::New(dir),
             untouched_input: false,
             rule: Some("fake".into()),
-            captures: false,
+            resume_reports: None,
             allow_auto_answer: false,
             launch_command: None,
             deliveries: post.delivery_handle(),

@@ -51,7 +51,7 @@ use registry::{RecordedExit, RunRegistry};
 
 pub(super) use keeper_link::{KeeperOnly, Reservation};
 use preparation::RunFiles;
-pub(super) use preparation::{FirstRead, Follower, SessionReport};
+pub(super) use preparation::{FirstRead, Follower, ResumeReports, SessionReport};
 pub use preparation::{ProgramRequest, ResolvedProgram};
 
 /// How long to wait for the keeper to become ready or for a run to finish starting.
@@ -506,6 +506,11 @@ impl Runs {
     /// Finds the current run's session report path. Blocking.
     pub(super) fn session_report_path(&self, id: &str) -> Option<PathBuf> {
         self.preparation.session_report_path(id)
+    }
+
+    /// Reads the session that agent `id`'s run of `cli` reports in its output. Blocking.
+    pub(super) fn resume_reports(&self, id: &str, cli: &'static Cli) -> Option<ResumeReports> {
+        self.preparation.resume_reports(id, cli)
     }
 
     /// Whether agent `id`'s CLI reports its session to its run folder.

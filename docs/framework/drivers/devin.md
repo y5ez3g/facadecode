@@ -93,8 +93,10 @@ Your own settings file is not changed.
 
 The settings copy carries a `SessionStart` hook that runs
 `facade hook session-start <session file> --cli devin --home <home>` and writes down the conversation Devin reports. The
-ID is the UUID Devin reports, or the short ID Devin shows when it reports one. To resume, Facade Framework passes
-`--resume <id>`. Facade Framework also reads Devin's saved sessions for the resume list.
+ID is the UUID Devin reports, or the short ID Devin shows when it reports one. After the first message in a
+conversation, Devin also reports the session's resume command to the terminal (OSC 7577). Facade Framework can read the
+session ID from that command even if it cannot add the `SessionStart` hook to Devin's settings (START-16). To resume,
+Facade Framework passes `--resume <id>`. Facade Framework also reads Devin's saved sessions for the resume list.
 
 ## Typing
 

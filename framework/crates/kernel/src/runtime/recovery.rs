@@ -348,12 +348,16 @@ impl Runtime {
             }
         };
         let running = exit.is_none();
-        let captures = running && runs.captures(&id);
+        // A saved exit can still leave a terminal to drain. Its final bytes can name
+        // the session to resume, just as they can during an ordinary exit (START-16, LIFE-25).
+        let captures = held.is_some() && runs.captures(&id);
         let session = if captures {
             runs.current_session(&id, record.session.clone()).await
         } else {
             record.session.clone()
         };
+        let resume_reports = (catalog::cli_if_valid(record.rule.as_deref()).filter(|_| captures))
+            .and_then(|cli| blocking_in_place(|| runs.resume_reports(&id, cli)));
         let mut kept = tokio::task::spawn_blocking({
             let folder = folder.clone();
             move || Kept::read(&folder)
@@ -410,7 +414,7 @@ impl Runtime {
                 untouched_input: false,
                 colors: TerminalColors::default(),
                 rule: record.rule,
-                captures,
+                resume_reports,
                 allow_auto_answer: false,
                 launch_command: None,
                 deliveries: self.0.ledger.clone(),

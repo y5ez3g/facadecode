@@ -12,6 +12,9 @@ Read this page before you change `facade-base` (`framework/crates/base/`) or add
   [daemon API](../spec/interfaces/daemon-api.md) and [Keeper API](../spec/interfaces/keeper-api.md). It also provides a
   blocking daemon client. These types determine the generated files in `framework/protocol/` and
   `extension/vscode/src/base/frameworkProtocol.ts`.
+- **Program Resume Protocol (START-16).** `ProgramResume` verifies OSC 7577 reports. Its private state
+  includes the token, the first valid sender's PID and the latest valid report time, even for a withdrawal.
+  The kernel stores this state for takeover. It must never appear in logs.
 - **Home and sockets (LIFE-44).** Socket names include a key derived from the Facade home's path. On macOS and Linux,
   the sockets are in `/tmp/facade-framework-<uid>/`. Its `ssh-<key>/` subfolder holds control sockets for shared SSH
   connections (NET-58).

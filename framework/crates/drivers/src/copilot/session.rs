@@ -176,7 +176,14 @@ fn user_message_log(directory: &Path) -> Result<Option<Metadata>, ReadError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{ID, replays};
+    use crate::test_support::{ID, replays, resumed};
+
+    /// START-16: the command that the CLI reports in the terminal names its session.
+    #[test]
+    fn the_command_it_reports_names_its_session() {
+        let command = ["copilot", &format!("--resume={ID}"), "--no-sandbox"];
+        assert_eq!(resumed("copilot", &command).as_deref(), Some(ID));
+    }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

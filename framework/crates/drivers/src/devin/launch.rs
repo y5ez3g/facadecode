@@ -41,8 +41,9 @@ impl Launch for Driver {
             let path = run.folder.join(&file.0).to_string_lossy().into_owned();
             plan.args.settings = vec!["--config".into(), path];
             plan.files.push(file);
-            plan.captures = run.session_file.is_some();
         }
+        // Without the hook, Devin still names its session in the terminal.
+        plan.captures = run.session_file.is_some();
         Ok(())
     }
 
@@ -290,6 +291,26 @@ mod tests {
             given_file(launch, "--config", "devin-settings.json")
                 .is_some_and(|text| starts_with_report(&json_of(text)["hooks"], "devin"))
         });
+    }
+
+    /// START-16. The person's settings cannot be read, so there is no hook, but Devin names its
+    /// session in the terminal.
+    #[test]
+    fn start_16_a_run_without_the_hook_reports_its_session() {
+        let root = scratch("devin-no-hook");
+        let config = root.join("config");
+        write(config.join("devin/config.json"), "{not json");
+        let folder = config.to_str().unwrap();
+        let environment = [
+            ("HOME", root.to_str().unwrap()),
+            ("XDG_CONFIG_HOME", folder),
+            ("APPDATA", folder),
+        ];
+        let launch = launch_in(&root, "devin", &[], &environment);
+        assert!(!launch.tools.given(), "{:?}", launch.tools);
+        assert!(launch.files.is_empty());
+        assert!(launch.captures);
+        assert_eq!(launch.warnings, [""; 0]);
     }
 
     /// SEC-2. With YOLO on, a start and a resume turn off the sandbox that the environment turns on.

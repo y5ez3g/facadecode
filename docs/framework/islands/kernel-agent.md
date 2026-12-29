@@ -102,6 +102,10 @@ The daemon owns the database, including the [agent record](daemon.md#the-listed-
 
 ### Frames and recovery
 
+The actor notifies the session follower after it processes each batch of CLI output, including bytes
+waiting in the terminal at takeover. A session reported in that batch needs no later output to wake the
+follower (START-16).
+
 - Each frame is read from the screen once. `LoggedScreen::frame` gives the
   [Frame](../../../framework/crates/kernel/src/interface/reading.rs) that the input, wait, state, card and startup
   readers share. Within a turn of its loop the actor reads the screen again only after output, a synchronized

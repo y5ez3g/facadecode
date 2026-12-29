@@ -22,6 +22,13 @@ const ANOTHER_SESSION: &str = "96da4482-2bae-4a45-b193-a5664c19826b";
 
 /// What an ended run leaves of its files.
 const KEPT: [&str; 2] = ["launch-notes.json", "session"];
+/// The files of a run whose CLI needs none of its own.
+const RUNNING: [&str; 4] = [
+    "launch-notes.json",
+    "resume-token",
+    "session",
+    "session.lock",
+];
 
 fn stop(home: &TestHome, agents: &[String]) {
     for agent in agents {
@@ -307,7 +314,7 @@ fn an_ended_run_of_each_cli_keeps_only_its_session_and_launch_notes() {
         assert!(wait_for_screen_text(&home, &id, "❯"), "{cli}");
         // These read what Facade Framework gives them from their arguments and the project alone.
         let without_files = matches!(cli, "codex" | "muse" | "grok" | "kiro-cli");
-        assert_eq!(home.run_files(&id) == KEPT, without_files, "{cli}");
+        assert_eq!(home.run_files(&id) == RUNNING, without_files, "{cli}");
         shows_its_notes(cli, &id);
         id
     });

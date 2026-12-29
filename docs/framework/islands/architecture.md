@@ -298,6 +298,7 @@ The [base](base.md) crate has these child islands:
   - `base/protocol/address`: Reads and writes the addresses of agents, machines and messages.
   - `base/protocol/launch`: Uses environment variables to tell the daemon which terminal colors the Shell reports and whether the run is unattended.
   - `base/protocol/key_input`: Checks key names and encodes keys as terminal input.
+  - `base/protocol/program_resume`: Reads OSC 7577, the public protocol with which a program in a terminal names the command that resumes it.
   - `base/protocol/stop_receipt`: Records the keeper's acceptance of a request from an agent's creator to stop that agent.
   - `base/protocol/base64`: Encodes terminal bytes as Base64 strings for JSON and decodes those strings back into bytes.
 - `base/bootstrap`: Installs Facade Framework's programs, starts the keeper and the daemon, and connects to other machines over SSH. Acts like `installd` and `init` combined.

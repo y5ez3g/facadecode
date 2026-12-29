@@ -6,6 +6,11 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use sha2::{Digest, Sha256};
+
+use crate::protocol::base64;
 
 #[derive(Debug)]
 enum Home {
@@ -165,6 +170,27 @@ pub fn parent_process(pid: u32) -> io::Result<Option<u32>> {
 #[cfg(target_os = "macos")]
 pub fn responsible_for(pid: u32) -> Option<u32> {
     crate::bootstrap::service::responsible_for(pid)
+}
+
+/// What this program, given `token`, writes after `OSC 7577 ;` to report `command`, or with no
+/// command to take the last one back.
+pub fn resume_report(token: &str, command: &[&str]) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    resume_report_at(token, std::process::id(), now.as_secs(), command)
+}
+
+/// Signs a terminal report with the sender and time a live run supplies across takeover.
+pub fn resume_report_at(token: &str, pid: u32, time: u64, command: &[&str]) -> String {
+    let words: Vec<_> = (command.iter())
+        .map(|word| base64::encode(word.as_bytes()))
+        .collect();
+    let action = match words.as_slice() {
+        [] => "clear=1".to_owned(),
+        words => format!("argv={}", words.join(",")),
+    };
+    let body = format!("pid={pid}:time={time}:{action}");
+    let mac = Sha256::digest(format!("{body}:{token}"));
+    format!("{body}:mac={mac:x}")
 }
 
 #[cfg(test)]

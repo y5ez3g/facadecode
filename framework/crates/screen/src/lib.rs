@@ -87,6 +87,9 @@ pub struct ParsedOutput {
     pub redraw_viewers: bool,
     /// What the CLI said about its status, in order. These sequences never reach viewers.
     pub status: Vec<StatusEvent>,
+    /// The CLI's reports of the command that resumes it, each the text after `OSC 7577 ;`, in
+    /// order. Nobody has checked them yet. These sequences never reach viewers.
+    pub resume_reports: Vec<String>,
 }
 
 /// What a complete frame wrote on the cursor's row or another requested row.
@@ -294,6 +297,7 @@ impl Screen {
             None
         };
         let mut status = Vec::new();
+        let mut resume_reports = Vec::new();
         let mut left_alternate = false;
         let mut parsed_to = 0;
         let mut new_frame = false;
@@ -376,6 +380,7 @@ impl Screen {
                     }
                     status.push(event);
                 }
+                Mark::Resume(report) => resume_reports.push(report),
             }
         }
         let on_alternate = self.on_alternate_screen();
@@ -406,6 +411,7 @@ impl Screen {
             native_activity: filtered.native_activity,
             redraw_viewers: left_alternate,
             status,
+            resume_reports,
         }
     }
 

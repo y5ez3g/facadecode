@@ -308,6 +308,10 @@ path and a newline. An empty file means no session is selected. A file over 4 Ki
 
 - If the run's `session` file points to a path that does not yet exist, the kernel treats the session as
   unsaved. For a CLI with `session.new`, the resume begins a new session instead (LIFE-24).
+- Hooks and the daemon lock the same empty `session.lock` file before updating the session (START-16).
+  The daemon holds the lock from the read through replacement. It leaves an unreadable file or a matching
+  ID alone. The lock is independent of the `resume-token` file. Hooks can still write for older runs that
+  have neither file. Only runs with a session lock accept session IDs from the terminal.
 - The kernel writes the session report to a private temporary file and calls `files::sync_to_disk` once on that file. Then `files::replace_private_file` in base renames it over the session file. Readers see either the complete old report or the complete new one. The kernel does not sync the containing folder, so the session file may still contain the previous report after a system crash or power failure.
 - On Windows a session variable's name is compared without case.
 - A hook never creates the run folder. A late hook from a removed run writes nothing.

@@ -337,9 +337,9 @@ pub struct LaunchPlan {
     pub env: RunVariables,
     /// The relative path and contents of each file in the run's folder.
     pub files: Vec<(String, String)>,
-    /// Whether the CLI reports its session to the run's session file. The driver sets this flag
-    /// only after adding the required arguments, files or variables to the plan or when a shared
-    /// project hook reports the session.
+    /// Whether the CLI reports its session. The driver sets this flag only after adding the
+    /// required arguments, files or variables to the plan, when a shared project hook reports the
+    /// session, or when the CLI names the session in the terminal (START-16).
     pub captures: bool,
     /// The session ID known before launch, either chosen by Facade Framework for a new session or
     /// supplied in the launch arguments. `None` means the CLI reports the ID.

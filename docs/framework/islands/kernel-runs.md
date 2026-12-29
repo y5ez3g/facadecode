@@ -12,9 +12,17 @@ Read this page before you change `framework/crates/kernel/src/runtime/`. For `ag
 - **The connection to the [keeper](keeper.md)** (`runs/keeper_link/`).
 - **The run registry** (`runs/registry.rs`) keeps each run's number, process identity, first exit report and a copy of
   its terminal. It also tracks starts the keeper has yet to confirm.
-- **The run folders**, `framework/runs/<agent>/<random>/`, with the session file, the launch notes and the files that
-  the CLI's driver asked for.
-- **Run counts** by CLI and project folder tell drivers when to add or remove shared project entries (START-39).
+- **The run folders**, `framework/runs/<agent>/<random>/`, with the session file, the launch notes, the token
+  and sender state for the CLI's OSC 7577 reports (START-16) and the files that the CLI's driver asked for.
+  A fresh run writes a private `resume-token` file with no sender yet. The actor keeps the file open until
+  it drains the terminal. It locks and truncates the file before verifying a report. It then saves the
+  resulting sender state before recording any session ID. This order prevents a new daemon from restoring
+  an older sender or timestamp after a failed write. The separate `session.lock` file is empty. It serializes
+  session writes by hooks and the terminal reader even if the token file moves. Cleanup removes both files.
+  A missing `resume-token` file disables OSC 7577 processing for that run. If the file is unreadable or
+  incomplete, the daemon logs one warning and tries to read it again when another report arrives. If the
+  daemon cannot lock or update the open file, it stops processing these reports for the run. The session
+  follower continues to work in all three cases. The daemon never queues failed reports for replay.
 
 ## Boundaries
 
@@ -68,7 +76,8 @@ session file and launch notes so the agent can resume again.
    still counts.
 3. The kernel sends `Exited` to the daemon and retains the run until the daemon signs the receipt. If the daemon drops
    the receipt, the kernel retains the run for the rest of that daemon's lifetime.
-4. `follow_run` waits for the actor to finish reading the last terminal output.
+4. `follow_run` waits for the actor to finish reading the last terminal output, including any session report
+   (OSC 7577). Only then does it ask the session follower to read the file one last time (START-16, LIFE-25).
 5. If this was the last run of its CLI in the folder, `Runs::release` asks the driver to remove its shared entry. The
    registry then releases the run. The order matters because the next run may add the same entry.
 6. The kernel finishes reading the session file. If the session changed, the daemon tries to save it. The kernel shows
@@ -103,7 +112,7 @@ connection.
 | --- | --- | --- |
 | Without an exit | Yes | The run goes on. Its terminal is taken back, and its screen is replayed from the log |
 | Without an exit | No | It ended with reason `terminal_closed` (LIFE-17) |
-| With an exit | Yes, the recorded process | The saved exit counts, and the last output is still read |
+| With an exit | Yes, the recorded process | The saved exit counts. The kernel still reads the last output and follows session reports until the terminal has drained (START-16, LIFE-25) |
 | With an exit | Yes, another process | The previous daemon began a resume but exited before saving the new run. That run continues with an empty screen |
 | With an exit | No | The run has ended. Cleanup keeps the session file, the launch notes and any older `entry-refused` file (START-56) |
 | Unreadable by this build | Yes | The kernel retains the run without disturbing it. The daemon cannot save the exit and stays up while the kernel holds the run |

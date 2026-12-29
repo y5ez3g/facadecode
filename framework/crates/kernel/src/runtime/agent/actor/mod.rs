@@ -53,6 +53,7 @@ use super::{
 };
 use crate::runtime::events::Reporter;
 use crate::runtime::events::RunId;
+use crate::runtime::runs::ResumeReports;
 
 use delivery::{PendingDelivery, PendingKeyWrite};
 use keys::HeldInput;
@@ -135,7 +136,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         screen,
         untouched_input,
         rule,
-        captures,
+        resume_reports,
         launch_command,
         deliveries,
         state,
@@ -203,7 +204,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         held: VecDeque::new(),
         ordered_input: false,
         cli,
-        captures,
+        resume_reports,
         launch_command,
         undrawn: None,
         recovered,
@@ -294,8 +295,8 @@ struct Actor {
     /// Keep the held FIFO ordered through a sequence and the input it held back.
     ordered_input: bool,
     cli: Option<&'static Cli>,
-    /// Whether the running CLI reports its session.
-    captures: bool,
+    /// Reads the session that the running CLI reports. None where it reports none.
+    resume_reports: Option<ResumeReports>,
     launch_command: Option<String>,
     /// Why the screen may not show the CLI's input yet; cleared once the CLI writes.
     undrawn: Option<&'static str>,
@@ -728,7 +729,7 @@ impl Actor {
                     status,
                     input: self.read_screen_input().info,
                     colors: self.screen().colors(),
-                    session_tracking: self.captures && !self.ended(),
+                    session_tracking: self.resume_reports.is_some() && !self.ended(),
                     viewers: if self.ended() {
                         Vec::new()
                     } else {
@@ -779,7 +780,7 @@ impl Actor {
                 birth,
                 started,
                 start_slot,
-                captures,
+                resume_reports,
                 launch_command,
                 tools,
                 colors,
@@ -809,7 +810,7 @@ impl Actor {
                 (self.exit, self.exit_sent, self.drain_deadline) = (None, false, None);
                 self.process = ProcessState::Running;
                 self.links.events = events;
-                self.captures = captures;
+                self.resume_reports = resume_reports.map(|reports| *reports);
                 self.launch_command = launch_command;
                 self.undrawn = Some("the CLI has not produced any output since it resumed");
                 self.recovered = false;
@@ -999,7 +1000,7 @@ mod tests {
             untouched_input: false,
             colors: TerminalColors::default(),
             rule: Some(rule.into()),
-            captures: false,
+            resume_reports: None,
             allow_auto_answer: false,
             launch_command: None,
             deliveries: messages.delivery_handle(),
@@ -1082,7 +1083,7 @@ mod tests {
             untouched_input: false,
             colors: TerminalColors::default(),
             rule: Some("claude".into()),
-            captures: false,
+            resume_reports: None,
             allow_auto_answer: false,
             launch_command: None,
             deliveries,
@@ -1156,7 +1157,7 @@ mod tests {
             birth: None,
             started: Instant::now(),
             start_slot: None,
-            captures: false,
+            resume_reports: None,
             launch_command: None,
             tools: crate::runtime::runs::ToolsGiven::NotInjected,
             colors: None,
@@ -1887,7 +1888,7 @@ mod tests {
                 screen,
                 untouched_input,
                 rule: rule.map(str::to_string),
-                captures: false,
+                resume_reports: None,
                 allow_auto_answer,
                 launch_command: None,
                 deliveries: messages.delivery_handle(),
@@ -2103,7 +2104,7 @@ mod tests {
                 birth: None,
                 started: Instant::now(),
                 start_slot: None,
-                captures: false,
+                resume_reports: None,
                 launch_command: None,
                 tools,
                 colors: Default::default(),

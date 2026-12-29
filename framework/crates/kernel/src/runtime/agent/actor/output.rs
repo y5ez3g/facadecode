@@ -3,6 +3,7 @@
 
 use facade_base::model::agent::WaitKind;
 use facade_base::model::terminal::InputState;
+use facade_base::task::blocking_in_place;
 use facade_screen::{CursorRowWrites, FeedEvent, ParsedOutput, StatusEvent};
 use tokio::time::Instant;
 
@@ -192,7 +193,6 @@ impl Actor {
     }
 
     pub(super) fn apply_output(&mut self) {
-        self.links.output.send_replace(());
         let received = Instant::now();
         self.drawn_at = Some(received);
         let output = self.terminal.output().to_vec();
@@ -396,6 +396,13 @@ impl Actor {
             self.record_title();
         }
         self.queue_replies(fed.query_replies);
+        if let Some(reports) = &mut self.resume_reports {
+            for report in &fed.resume_reports {
+                blocking_in_place(|| reports.take(report));
+            }
+        }
+        // START-16. Wake the follower after session writes, including buffered output at takeover.
+        self.links.output.send_replace(());
         self.state_changed |= !fed.status.is_empty();
         if self.cli.is_some() {
             self.screen_status_at.get_or_insert_with(|| {
@@ -648,6 +655,21 @@ pub(in crate::runtime::agent) mod tests {
         }
         drop(keep);
         held.await.unwrap();
+    }
+
+    /// START-16. At takeover the follower has already read the session file and waits for output.
+    #[tokio::test]
+    async fn start_16_buffered_output_wakes_the_session_follower() {
+        let home = facade_base::test_support::TestFolder::new("buffered-resume-report");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        let output = actor.links.output.subscribe();
+        let report = facade_base::test_support::resume_report("test", &["plain", "--resume", "id"]);
+        let bytes = format!("\x1b]7577;{report}\x07");
+        cli.write_output(bytes.as_bytes()).unwrap();
+        actor.terminal.wait_for_queued_output(bytes.len()).await;
+        assert_eq!(actor.read_unread_output(), bytes.len());
+        assert!(output.has_changed().unwrap());
     }
 
     /// A reporting CLI can drop its own glyph as the frame that carried Idle closes.

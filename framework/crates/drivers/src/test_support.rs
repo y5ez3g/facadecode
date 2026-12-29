@@ -770,6 +770,11 @@ pub fn session_ids<'a>(cli: &str, texts: &[&'a str]) -> Vec<&'a str> {
     taken
 }
 
+/// START-16: the session that `command`, a command line `cli` reports, resumes.
+pub fn resumed(cli: &str, command: &[&str]) -> Option<String> {
+    built_in(cli).resumed_session(&words(command))
+}
+
 /// A session ID.
 pub const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

@@ -5,4 +5,5 @@ pub mod api_v1;
 pub mod base64;
 pub mod key_input;
 pub mod launch;
+pub mod program_resume;
 pub mod stop_receipt;

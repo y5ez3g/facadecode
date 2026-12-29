@@ -46,7 +46,7 @@ use tokio::time::Instant;
 
 use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::ledger::Ledger;
-use crate::runtime::runs::ToolsGiven;
+use crate::runtime::runs::{ResumeReports, ToolsGiven};
 
 use screen::ScreenLog;
 pub(super) use screen::{
@@ -254,7 +254,7 @@ pub(super) enum AgentCommand {
         birth: Option<String>,
         started: Instant,
         start_slot: Option<StartSlot>,
-        captures: bool,
+        resume_reports: Option<Box<ResumeReports>>,
         launch_command: Option<String>,
         tools: ToolsGiven,
         /// None leaves the screen's colors in use. Some replaces all of them, an omitted entry included.
@@ -312,8 +312,8 @@ pub(super) struct ActorStart {
     pub colors: TerminalColors,
     /// The name of the CLI rule the agent was started by.
     pub rule: Option<String>,
-    /// Whether the running CLI reports its session.
-    pub captures: bool,
+    /// Reads the session that the running CLI reports. None where it reports none.
+    pub resume_reports: Option<ResumeReports>,
     /// Whether Facade Framework may answer the CLI's startup question for this run.
     /// Otherwise, the person must answer it.
     pub allow_auto_answer: bool,

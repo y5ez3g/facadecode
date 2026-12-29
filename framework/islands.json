@@ -603,14 +603,19 @@
 							"uses": ["kernel/interface", "base"],
 							"gives": [
 								{
-									"for": "Check whether the CLI received Facade Framework's tools.",
+									"for": "Check whether the CLI received Facade Framework's tools. Record the session that the CLI reports in its output.",
 									"names": {
-										"kernel/runtime/agent": ["runtime::runs::ToolsGiven"]
+										"kernel/runtime/agent": [
+											"runtime::runs::ResumeReports", "runtime::runs::ToolsGiven"
+										]
 									},
-									"promises": "`ToolsGiven` indicates whether the run has the tools, the run does not use them or Facade Framework could not configure them.",
-									"on_error": "Checking the value of `ToolsGiven` cannot fail."
+									"promises": "`ToolsGiven` indicates whether the run has the tools, the run does not use them or Facade Framework could not configure them. `ResumeReports` updates the run's private sender state and session file.",
+									"on_error": "Checking the value of `ToolsGiven` cannot fail. If the session file cannot be written, `ResumeReports` logs the error and the file stays as it was."
 								}
 							],
+							"members": {
+								"runtime::runs::ResumeReports": ["take"]
+							},
 							"islands": {
 								"keeper_link": {
 									"does": "Manages the connection to the keeper."
@@ -757,14 +762,15 @@
 									"interface::launch::Run", "interface::launch::plan",
 									"interface::launch::plan_without_tools", "interface::launch::redacted",
 									"interface::launch::shown_command", "interface::mcp::Relay",
-									"interface::session::Reported",
-									"interface::session::SESSION_FILE",
-									"interface::session::SessionFile", "interface::session::read_session_file",
+									"interface::session::RESUME_TOKEN", "interface::session::Reported",
+									"interface::session::SESSION_FILE", "interface::session::SESSION_LOCK",
+									"interface::session::SessionFile", "interface::session::lock_resume_token",
+									"interface::session::read_session_file",
 									"interface::session::reported_path", "interface::session::run_folder",
-									"interface::session::write_session_file"
+									"interface::session::write_resumed_session", "interface::session::write_session_file"
 								]
 							},
-							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end` and `write_session_file` can change files.",
+							"promises": "`plan` describes the files for a run. The caller writes them to disk. Only `Cli::on_start`, `Cli::on_end`, `write_resumed_session` and `write_session_file` can change files.",
 							"on_error": "If `plan` refuses a launch, it returns an `ErrorBody` before the caller writes the run's files. If `Cli::on_start` cannot add the tools, it returns the reason. The caller then plans the launch again without the tools. If `Cli::on_end` cannot remove all the shared entries, it returns the reason. If `write_session_file` fails, it leaves the session file unchanged."
 						}
 					],
@@ -777,7 +783,7 @@
 							"canonical_session_id", "chosen_in", "command", "display_name",
 							"legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
-							"renews_unsaved_session", "replay_choices", "replayable",
+							"renews_unsaved_session", "replay_choices", "replayable", "resumed_session",
 							"saved_session", "saved_sessions", "session_to_resume", "start_keys", "values_in"
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
@@ -1248,6 +1254,7 @@
 							"perf_thread", "process::EndReason", "process::ProcessExit",
 							"process::ProcessIdentity", "process::ProcessState", "process::cpu_time",
 							"process::environment", "process::started_at",
+							"program_resume::ProgramResume", "program_resume::TOKEN_VARIABLE",
 							"programs::direct_command", "programs::display_command",
 							"programs::on_path", "programs::program_of", "programs::runnable", "service::Report",
 							"service::Service", "service::authenticate_server", "service::live_holder",
@@ -1383,6 +1390,7 @@
 				"process::EndReason": ["as_str", "from_name"],
 				"process::ProcessObservation": ["descriptor", "ended", "identity", "open", "signal", "wait"],
 				"process::WaitPacket": ["arm"],
+				"program_resume::ProgramResume": ["command", "new", "sender"],
 				"service::Candidate": ["into_parts", "into_process", "pid", "report"],
 				"service::ServiceProcess": ["pid", "reap_in_background", "wait"],
 				"service::StartupChannel": ["contention", "failed", "started", "take"],
@@ -1448,6 +1456,9 @@
 						},
 						"key_input": {
 							"does": "Checks key names and encodes keys as terminal input."
+						},
+						"program_resume": {
+							"does": "Reads OSC 7577, the public protocol with which a program in a terminal names the command that resumes it."
 						},
 						"stop_receipt": {
 							"does": "Records the keeper's acceptance of a request from an agent's creator to stop that agent."

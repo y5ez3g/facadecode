@@ -77,7 +77,8 @@ Facade Framework's own tools are never asked about: the run passes `--allow-tool
 
 A plugin of the run's, passed with `--plugin-dir`, has a `SessionStart` hook that reports the conversation to the run's
 session file. The ID is a UUID. Facade Framework resumes with `--resume=<id>` and, where it picks a new session, with
-`--session-id=<id>`.
+`--session-id=<id>`. After the first message in a conversation, Copilot also reports the session's resume command to the
+terminal (OSC 7577). Facade Framework can read the session ID from that command as well as from the hook (START-16).
 
 Copilot keeps each session in its configuration folder (`--config-dir`, `COPILOT_HOME`, or `~/.copilot`), under
 `session-state/<id>/`, with workspace metadata (folder and title) and an event log. A session counts as saved when both

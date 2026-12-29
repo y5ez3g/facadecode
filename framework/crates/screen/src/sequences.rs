@@ -2,7 +2,8 @@
 //!
 //! Only the agent's screen answers terminal queries. A viewer's terminal that saw a query would
 //! answer it too, and its answer would reach the CLI as typed input, so viewers never get one. Nor
-//! do they get the CLI's status sequences (OSC 7501), which are the daemon's.
+//! do they get the CLI's reports of its status (OSC 7501) and of the command that resumes it
+//! (OSC 7577), which are the daemon's.
 
 use crate::kept_modes::{ActiveCharset, KeptModes, KeyboardChange, ModifyOtherKeys};
 use crate::program_status::{self, StatusEvent};
@@ -28,6 +29,8 @@ pub(crate) enum Mark {
     Reset,
     /// The CLI said something of its status (a full reset is [`Mark::Reset`]).
     Status(StatusEvent),
+    /// The CLI reported how to resume it: the text after `OSC 7577 ;`.
+    Resume(String),
 }
 
 /// Recognizes a cursor position and optional reveal just after closing a frame.
@@ -377,7 +380,7 @@ impl Csi {
     }
 }
 
-/// A complete control string: viewers get it unless it is a query or a status sequence.
+/// A complete control string: viewers get it unless it is a query or a report to the daemon.
 fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
     let introducer = string[1];
     let body = string[2..]
@@ -389,6 +392,9 @@ fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
     if introducer == b']' {
         if let Some(status) = text.strip_prefix("7501;") {
             return (&[], program_status::status_event(status).map(Mark::Status));
+        }
+        if let Some(report) = text.strip_prefix("7577;") {
+            return (&[], Some(Mark::Resume(report.to_owned())));
         }
         if program_status::is_shell_prompt(body) {
             mark = Some(Mark::Status(StatusEvent::ShellPrompt));
@@ -437,6 +443,18 @@ mod tests {
             out.extend(screen.feed(chunk).viewer_output);
         }
         out
+    }
+
+    /// TERM-36. A report can come in two parts and end with BEL or ST.
+    #[test]
+    fn resume_reports_reach_only_the_daemon() {
+        let mut screen = Screen::new(80, 24, 0);
+        let fed = screen.feed(b"a\x1b]7577;one\x07b\x1b]7577;two\x1b\\c\x1b]7577;thr");
+        assert_eq!(fed.viewer_output, b"abc");
+        assert_eq!(fed.resume_reports, ["one", "two"]);
+        let fed = screen.feed(b"ee\x07d");
+        assert_eq!(fed.viewer_output, b"d");
+        assert_eq!(fed.resume_reports, ["three"]);
     }
 
     #[test]

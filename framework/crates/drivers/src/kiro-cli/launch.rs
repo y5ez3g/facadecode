@@ -40,8 +40,10 @@ impl Launch for Driver {
             // The shared hook tells the run by its folder, as the entry names none.
             let folder = run.folder.to_string_lossy().into_owned();
             plan.env.own.insert(RUN_FOLDER.into(), folder);
-            plan.captures = true;
         }
+        // Without the shared agent there is no hook, but Kiro also names its session in the
+        // terminal.
+        plan.captures = true;
         Ok(())
     }
 
@@ -155,7 +157,9 @@ mod tests {
     use facade_kernel::interface::mcp::{RUN_TOKEN, Relay};
 
     use super::*;
-    use crate::test_support::{reports_its_session, resumes_the_recorded_session};
+    use crate::test_support::{
+        launch_in, reports_its_session, resumes_the_recorded_session, scratch,
+    };
 
     /// START-36, SEC-43. Two runs select the same Kiro agent. Its file identifies neither run. Each
     /// run's environment supplies its own credential and run folder.
@@ -265,6 +269,19 @@ mod tests {
             let mut pairs = launch.command.windows(2);
             pairs.any(|words| words == ["--agent", "facade"])
         });
+    }
+
+    /// START-16. With an agent of the person's own there is no hook, but Kiro names its session in
+    /// the terminal.
+    #[test]
+    fn start_16_a_run_with_the_person_s_own_agent_reports_its_session() {
+        let root = scratch("kiro-own-agent");
+        let home = root.join("home");
+        let environment = [("HOME", home.to_str().unwrap())];
+        let launch = launch_in(&root, "kiro-cli", &["--agent", "mine"], &environment);
+        assert!(!launch.tools.given(), "{:?}", launch.tools);
+        assert!(launch.captures);
+        assert_eq!(launch.warnings, [""; 0]);
     }
 
     /// START-64: a resume leaves out of the saved words the session they chose, as an earlier

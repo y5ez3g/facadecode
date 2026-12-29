@@ -75,6 +75,7 @@ Facts the rules above do not state:
 | `FACADE_AGENT` | Set for managed runs. Among Shell commands, only `facade hook` reads it. | Agent ID for the run |
 | `FACADE_RUN` | Set by Facade Framework in a managed Kiro run; read by `facade hook` | The path of the run's folder (START-36) |
 | `FACADE_RUN_TOKEN` | Set for runs that need it | Private credential for the run's relay. A new run never inherits it. |
+| `OSC7577_TOKEN` | Set for runs of built-in CLIs | The token that the CLI signs its OSC 7577 reports with (START-16). A new run never inherits it. |
 | `FACADE_STARTUP_SELECT_HOME`, `FACADE_STARTUP_REPORT`, `FACADE_EDITOR_STARTUP_REPORT`, `FACADE_UPGRADE_REPORT` | Facade Framework's own launchers | Internal handshakes between the relay, editor, upgrade and `facade daemon`; not for people |
 | `FACADE_TEST_*` | Builds with debug assertions | Test hooks |
 
