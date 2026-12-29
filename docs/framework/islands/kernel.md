@@ -259,9 +259,11 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
 - **Interface:** in `facade_kernel::interface::reading`, each function takes the catalog's `Cli` and asks its driver.
   - `state(cli, frame, reported) -> Option<CliState>` returns the state shown in `frame`. With a report, the driver sees
     the reported state before any screen correction. A new reading can replace the correction. Returning `None` leaves
-    the reported state in effect and clears any previous correction. Without a report, the screen reader returns
-    `Unrecognized` if it cannot identify the state. If there is no screen reader, `state` returns `None`. The actor
-    defers state updates from the screen while the CLI draws a synchronized update.
+    the reported state in effect and clears any previous correction.
+    For each report that supplies a state, the actor first calls `state` with an empty frame because the screen may
+    still show the previous state. If the driver returns a state, it replaces the one in the report. Without a report,
+    the screen reader returns `Unrecognized` if it cannot identify the state. If there is no screen reader, `state`
+    returns `None`. The actor defers state updates from the screen while the CLI draws a synchronized update.
   - `reads_screen(cli)` returns `true` if the screen can supply the state when the CLI sends no reports.
   - `read_wait(cli, frame)` passes `None` for `reported` when it calls `state`. This lets it detect a wait even when the
     CLI reports its own state or a synchronized update is still in progress (MSG-30).
@@ -269,7 +271,6 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
     screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
     the screen is empty or ends with its tabs or its logo.
-  - `rewrite_report(cli, state, words)`: the state a report means. A report that withdraws the state is not given to it.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn.
     `answers_ask(cli)` gives the wait kind and the state to record when ordinary input returns.
     `answer_rows(cli, frame, written)` lets the driver verify that the CLI redrew the relevant rows together.

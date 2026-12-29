@@ -358,8 +358,9 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
 }
 
 /// The exceptions, and what shared code does with each: fields that fewer than three CLIs write,
-/// by path, and questions that fewer than three answer, by trait and method. The owner approves
-/// each one (ARCH-6). A field's entry stands for the fields inside it too.
+/// by path, questions that fewer than three answer, by trait and method, and parts of a question,
+/// which no test counts. The owner approves each one (ARCH-6). A field's entry stands for the
+/// fields inside it too.
 const SHARED: &[(&str, &str)] = &[
     (
         "reading.composer.framed",
@@ -382,12 +383,16 @@ const SHARED: &[(&str, &str)] = &[
         "one wait report stands for a question or a finished answer (MSG-48)",
     ),
     (
-        "Reading::rewrite_report",
-        "the driver interprets a state report by its text",
-    ),
-    (
         "Reading::window_title",
         "only Claude Code leaves its glyph out of the title once the terminal takes its reports; the kernel shows the title that a driver gives (TERM-56); the owner approved keeping `✳` and `◐` in Claude Code's title on 2026-12-29",
+    ),
+    (
+        "Reading::state for a new report",
+        "only Claude Code and Antigravity say what a report means before the screen is read again; the kernel asks every driver",
+    ),
+    (
+        "Reading::state with the words of a report of work",
+        "only Claude Code names there what it left in the background after a turn; the kernel drops the words after that question",
     ),
 ];
 
@@ -418,10 +423,10 @@ fn three_use_each(users: &BTreeMap<String, BTreeSet<String>>, entries: &[&str]) 
     );
 }
 
-/// The entries of [`SHARED`] that are questions, or the ones that are fields.
+/// The entries of [`SHARED`] that are whole questions, or the ones that are fields.
 fn shared(questions: bool) -> Vec<&'static str> {
     (SHARED.iter().map(|(entry, _)| *entry))
-        .filter(|entry| entry.contains("::") == questions)
+        .filter(|entry| entry.contains("::") == questions && !entry.contains(' '))
         .collect()
 }
 

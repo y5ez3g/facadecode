@@ -346,6 +346,9 @@ pub trait Reading {
     /// screen correction, or `None` if there is no report. Return `None` to keep the reported state
     /// or, without a report, let the kernel try `reading.composer`.
     ///
+    /// For each new report the kernel first passes an empty frame, because the screen can still show
+    /// what came before it. A state returned then replaces the reported one.
+    ///
     /// A driver that supplies the state without a report must return a state for every frame.
     /// Return [`CliState::Unrecognized`] if the frame shows no recognizable state.
     fn state(&self, _frame: &Frame, _reported: Option<&CliState>) -> Option<CliState> {
@@ -356,12 +359,6 @@ pub trait Reading {
     /// yet, regardless of its reported state.
     fn still_starting(&self, _profile: &Profile, _frame: &Frame) -> bool {
         false
-    }
-
-    /// Interprets the reported `state` using the report's `text`. The kernel skips this method when
-    /// a report withdraws a previous state.
-    fn rewrite_report(&self, state: CliState, _text: Option<&str>) -> CliState {
-        state
     }
 
     /// MSG-48. A CLI may use one wait report for both an interactive prompt and a finished
@@ -400,7 +397,11 @@ pub enum CliState {
     /// The CLI is idle.
     Idle,
     /// The CLI is working.
-    Working,
+    Working {
+        /// The text of the CLI's report, only while the driver first reads that report.
+        #[serde(skip)]
+        text: Option<String>,
+    },
     /// The CLI has finished a turn.
     Done,
     /// The CLI is waiting for the person.
@@ -465,11 +466,6 @@ pub fn window_title(
 /// See [`Reading::still_starting`].
 pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
     cli.driver().still_starting(cli.profile(), frame)
-}
-
-/// See [`Reading::rewrite_report`].
-pub fn rewrite_report(cli: &Cli, state: CliState, text: Option<&str>) -> CliState {
-    cli.driver().rewrite_report(state, text)
 }
 
 /// MSG-30, MSG-59. Checks the visible rows for a sign-in notice, a menu, a blocked state or dialog
@@ -777,7 +773,7 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
         !starting && control_row(profile, frame).is_none_or(|control| control < page.row(edge))
     });
     Some(match edge {
-        Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working,
+        Some(edge) if shows(0..edge + 1, &rule.working) => CliState::Working { text: None },
         Some(_) => CliState::Idle,
         None if asks(&rule.authentication) => CliState::waits(WaitKind::Auth),
         None if asks(&rule.permission) => CliState::waits(WaitKind::Permission),
@@ -1019,7 +1015,7 @@ mod tests {
     fn msg_48_a_cli_with_a_composer_is_read_until_it_reports() {
         let reports = [
             CliState::Idle,
-            CliState::Working,
+            CliState::Working { text: None },
             CliState::Done,
             CliState::waits(WaitKind::Question),
             CliState::Error { text: None },
@@ -1039,8 +1035,6 @@ mod tests {
             for reported in &reports {
                 let over = state(cli, &idle, Some(reported));
                 assert_eq!(over, None, "{name} {reported:?}");
-                let meant = rewrite_report(cli, reported.clone(), Some("words"));
-                assert_eq!(meant, *reported, "{name}");
             }
         }
     }
@@ -1057,8 +1051,11 @@ mod tests {
         for (output, state) in [
             ("answer\r\n────\r\n> ", CliState::Idle),
             ("answer\r\n╭──╮\r\n│> │", CliState::Idle),
-            ("* Working\r\n────\r\n> ", CliState::Working),
-            (&format!("* Working\r\n{far}────\r\n> "), CliState::Working),
+            ("* Working\r\n────\r\n> ", CliState::Working { text: None }),
+            (
+                &format!("* Working\r\n{far}────\r\n> "),
+                CliState::Working { text: None },
+            ),
             ("────\r\n> \r\n* Working", CliState::Idle),
             ("* Working\r\n> ", CliState::Unrecognized),
             ("Starting\r\n────\r\n> ", CliState::Unrecognized),
@@ -1092,8 +1089,11 @@ mod tests {
             ("answer\r\n> \x1b[?25l", CliState::Idle),
             ("answer\r\n> one\r\n  two\r\n\r\n  ", CliState::Idle),
             ("> \r\n────\x1b[2D", CliState::Idle),
-            (&format!("* Working\r\n{far}> "), CliState::Working),
-            ("* Working\x1b[1;3H", CliState::Working),
+            (
+                &format!("* Working\r\n{far}> "),
+                CliState::Working { text: None },
+            ),
+            ("* Working\x1b[1;3H", CliState::Working { text: None }),
             ("> \r\n* Working\x1b[1;3H", CliState::Idle),
             ("> \r\nStarting\x1b[1;3H", CliState::Unrecognized),
             // The cursor is elsewhere, or not right of the sign.

@@ -727,7 +727,7 @@
 									"interface::reading::answer_rows",
 									"interface::reading::answers_ask",
 									"interface::reading::read_wait", "interface::reading::reads_screen",
-									"interface::reading::rewrite_report", "interface::reading::startup",
+									"interface::reading::startup",
 									"interface::reading::state", "interface::reading::still_starting",
 									"interface::reading::window_title",
 									"interface::start_keys::KeyPress", "interface::start_keys::KeyStatus",
@@ -809,7 +809,7 @@
 							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"answer_rows", "answers_ask", "rewrite_report", "state", "still_starting",
+							"answer_rows", "answers_ask", "state", "still_starting",
 							"window_title"
 						],
 						"interface::session::Reported": ["saved"],

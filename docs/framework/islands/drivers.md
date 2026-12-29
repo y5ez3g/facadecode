@@ -44,7 +44,7 @@ production Rust tokens without expanding macros or evaluating expressions.
 | Daemon and `facade` | The token `profile` or `Profile` |
 | Kernel schema | A field outside `own` that fewer than three shipping CLIs use and `SHARED` does not list |
 | The five traits a driver implements | A method that fewer than three shipping CLIs implement and `SHARED` does not list |
-| `SHARED` | An entry for a field or method that no longer exists or that at least three shipping CLIs use |
+| `SHARED` | An entry for a field or method that no longer exists or that at least three shipping CLIs use. The tests count how many drivers implement each method. They skip `SHARED` entries that cover only part of a method. |
 
 ## Interface
 
@@ -68,7 +68,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | | `relay_owner` | A CLI can start a relay through helper processes and identify the relay's session in the call metadata or the relay's environment. By default, a relay without a run credential does not belong to the run. |
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
-| [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting`, `rewrite_report` | Some CLIs use distinctive screen layouts or wording to report their state. |
+| [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting` | Some CLIs use distinctive screen layouts or wording to report their state. |
 | | `answers_ask`, `answer_rows` | A CLI may use the same wait report for an interactive prompt and a finished reply. `answers_ask` identifies the wait kind and the state to record when ordinary input returns. `answer_rows` checks whether the CLI redrew the required rows in the same frame. This distinguishes a fresh prompt from one left on screen. |
 | | `window_title` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver can return a complete title with the current status glyph or return `None` to keep the CLI's title. |
 

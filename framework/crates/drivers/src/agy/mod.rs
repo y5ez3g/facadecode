@@ -147,18 +147,13 @@ impl Tools for Driver {
 // Antigravity reports that a sign-in is required before it knows whether the person is signed in.
 // That report counts once the screen shows more than the check.
 impl Reading for Driver {
-    fn rewrite_report(&self, state: CliState, _: Option<&str>) -> CliState {
-        if state == self.sign_in() {
-            CliState::Unrecognized
-        } else {
-            state
-        }
-    }
-
     fn state(&self, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
-        let held = reported == Some(&CliState::Unrecognized);
         let past_check = last_line(frame).is_some_and(|line| !self.signing_in.is_match(line));
-        (held && past_check).then(|| self.sign_in())
+        match reported? {
+            CliState::Unrecognized if past_check => Some(self.sign_in()),
+            state if *state == self.sign_in() && !past_check => Some(CliState::Unrecognized),
+            _ => None,
+        }
     }
 
     // MSG-28. The check has no input box.
@@ -537,9 +532,7 @@ impl StartKeys for ToolStart {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::interface::reading::{
-        CliState, Frame, rewrite_report, state, still_starting,
-    };
+    use facade_kernel::interface::reading::{CliState, Frame, state, still_starting};
 
     use super::typed_over;
     use crate::test_support::{built_in, labeled, recorded::view_of};
@@ -555,7 +548,8 @@ mod tests {
             text: Some(text.into()),
         };
         let report = blocked("Sign in required");
-        let held = rewrite_report(cli, report.clone(), None);
+        let new = |report: &CliState| state(cli, &Frame::default(), Some(report));
+        let held = new(&report).unwrap();
         for (file, label, checks) in [
             (
                 "agy-platforms",
@@ -582,7 +576,7 @@ mod tests {
             CliState::waits(WaitKind::Permission),
             CliState::Idle,
         ] {
-            assert_eq!(rewrite_report(cli, other.clone(), None), other);
+            assert_eq!(new(&other), None);
         }
     }
 

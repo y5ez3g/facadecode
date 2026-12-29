@@ -391,7 +391,7 @@ impl StateTracker {
     }
 
     pub(super) fn native_working(&self) -> bool {
-        self.uses_native_reports() && matches!(self.evidence.base, Some(CliState::Working))
+        self.uses_native_reports() && matches!(self.evidence.base, Some(CliState::Working { .. }))
     }
 
     pub(super) fn uses_native_reports(&self) -> bool {
@@ -405,7 +405,7 @@ impl StateTracker {
 
     /// Whether the latest evidence shows work in progress.
     pub(super) fn works(&self) -> bool {
-        matches!(self.evidence.current(), Some(CliState::Working))
+        matches!(self.evidence.current(), Some(CliState::Working { .. }))
     }
 
     /// Whether the latest evidence shows the CLI idle.
@@ -640,7 +640,7 @@ enum Turn {
 impl From<Option<&CliState>> for Turn {
     fn from(value: Option<&CliState>) -> Self {
         match value {
-            Some(CliState::Working) => Self::Working,
+            Some(CliState::Working { .. }) => Self::Working,
             Some(CliState::Blocked { .. }) => Self::Blocked,
             Some(CliState::Idle) => Self::Idle,
             Some(CliState::Done) => Self::Done,
@@ -760,10 +760,15 @@ impl Evidence {
                 self.reports = true;
                 // A report with no state withdraws the previous report.
                 match reported(&report) {
-                    Some(state) => self.replace(match self.cli {
-                        Some(cli) => reading::rewrite_report(cli, state, report.text.as_deref()),
-                        None => state,
-                    }),
+                    // The screen can still show what came before the report.
+                    Some(state) => self.replace(
+                        (self.cli)
+                            .and_then(|cli| reading::state(cli, &Frame::default(), Some(&state)))
+                            .unwrap_or(match state {
+                                CliState::Working { .. } => CliState::Working { text: None },
+                                state => state,
+                            }),
+                    ),
                     None => self.revoke(),
                 }
             }
@@ -777,7 +782,7 @@ impl Evidence {
             StatusEvent::ShellPrompt
                 if !matches!(
                     self.base,
-                    Some(CliState::Working | CliState::Blocked { .. })
+                    Some(CliState::Working { .. } | CliState::Blocked { .. })
                 ) => {}
             StatusEvent::ShellPrompt | StatusEvent::Reset => self.revoke(),
         }
@@ -789,7 +794,7 @@ fn active(state: &CliState) -> bool {
     matches!(
         state,
         CliState::Idle
-            | CliState::Working
+            | CliState::Working { .. }
             | CliState::Done
             | CliState::Blocked { .. }
             | CliState::Error { .. }
@@ -806,7 +811,7 @@ fn reported(report: &StatusReport) -> Option<CliState> {
     };
     match report.state? {
         ReportedState::Idle => Some(CliState::Idle),
-        ReportedState::Working => Some(CliState::Working),
+        ReportedState::Working => Some(CliState::Working { text: words() }),
         ReportedState::Done => Some(CliState::Done),
         ReportedState::Error => Some(CliState::Error { text: words() }),
         ReportedState::Blocked => Some(CliState::Blocked {
@@ -2156,7 +2161,7 @@ mod tests {
         );
         assert_eq!(
             codex.kept().reported,
-            Some(CliState::Working),
+            Some(CliState::Working { text: None }),
             "the CLI's own report is what is kept"
         );
     }
