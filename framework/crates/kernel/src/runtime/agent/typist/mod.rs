@@ -25,7 +25,7 @@ use facade_base::{
     model::terminal::first_control,
 };
 use facade_kernel::interface::Cli;
-use facade_kernel::interface::input_box::Shape;
+use facade_kernel::interface::input_box::{Hint, Shape};
 use facade_kernel::interface::reading::Frame;
 use facade_kernel::interface::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};
 use tokio::sync::oneshot;
@@ -365,6 +365,8 @@ struct Retracted {
     at: Instant,
     /// The frame before the write, kept only if the symbol landed beside text.
     beside_text: Option<Arc<Frame>>,
+    /// The hint shown just before the person started typing the draft.
+    before_line: Option<Arc<Hint>>,
 }
 
 impl MessageTyping {
@@ -608,6 +610,10 @@ pub(super) struct Typist {
     watch: posting::Watch,
     /// MSG-33. The box of the last message delivered, which the next one looks for.
     pub(in crate::runtime::agent) stored: Option<Shape>,
+    /// MSG-33. A possible hint seen just before the person's first keystroke on this line.
+    pub(super) before_line: Option<Hint>,
+    /// MSG-60. The hint to pass to the card after delivery clears the input box.
+    pub(super) after_delivery: Option<Hint>,
     /// What the input showed when last read (MSG-54).
     seen: posting::Seen,
     pub(super) native_working: bool,
@@ -705,6 +711,8 @@ impl Typist {
             changes: 0,
             watch: posting::Watch::default(),
             stored: None,
+            before_line: None,
+            after_delivery: None,
             seen: posting::Seen::default(),
             native_working: false,
             deliveries,
@@ -1430,6 +1438,9 @@ impl Typist {
         match kind {
             DeliveryWrite::Paste => {
                 batch.trace("c1.typist.paste", 0);
+                // MSG-33. The card treats the symbol as the end of the line. Keep the line's hint
+                // with the probe so the next edit cannot overwrite it after the symbol is retracted.
+                batch.posting.before_line = self.before_line.take().map(Arc::new);
                 batch.phase = DeliveryPhase::Draft;
             }
             DeliveryWrite::Body => {

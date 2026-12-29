@@ -342,6 +342,7 @@ impl Actor {
             self.typed_line = None;
             // MSG-33. A delivered message went into an empty box.
             self.person.text = Default::default();
+            self.card.hint = self.typist.after_delivery.take();
             self.state.said(submission);
             self.state_changed = true;
         }

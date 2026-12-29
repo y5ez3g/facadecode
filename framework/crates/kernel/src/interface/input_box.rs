@@ -633,14 +633,45 @@ pub fn text_on_other_rows(view: &Frame, (row, column): (usize, usize)) -> bool {
     (row + 1..last).any(|r| aligned(r) && text(r))
 }
 
+/// MSG-33, MSG-60. A hint can have the same color as the person's text.
+/// Keep the prompt and all rows of the hint, which can move with the input.
+#[derive(Debug)]
+pub struct Hint {
+    column: usize,
+    rows: Vec<String>,
+}
+
+impl Hint {
+    /// Reads a possible hint at the start of the input, including any wrapped rows.
+    pub fn read(view: &Frame) -> Option<Self> {
+        let (column, row) = view.cursor;
+        if !after_cursor(view).iter().any(|cell| has_word(cell.text())) {
+            return None;
+        }
+        empty_prompt(view, true)?;
+        Some(Self {
+            column,
+            rows: view.lines()[row..=row + hint_rows(view)].to_vec(),
+        })
+    }
+
+    /// Checks the prompt, cursor column and every row of the hint, even if the box moved.
+    pub fn matches(&self, view: &Frame) -> bool {
+        let (column, row) = view.cursor;
+        column == self.column
+            && view.lines().get(row..=row + hint_rows(view)) == Some(self.rows.as_slice())
+    }
+}
+
 /// MSG-33. A second probe requires the same input box to be empty now and to have
 /// held a draft before the first probe. The prompt can move. Without a prompt,
 /// the box needs horizontal borders of equal width.
-pub fn emptied(before: &Frame, now: &Frame) -> bool {
-    let Some(prompt) = empty_prompt(now) else {
+pub fn emptied(before: &Frame, now: &Frame, hint: Option<&Hint>) -> bool {
+    let known = |view| hint.is_some_and(|hint| hint.matches(view));
+    let Some(prompt) = empty_prompt(now, known(now)) else {
         return false;
     };
-    if empty_prompt(before).is_some() {
+    if empty_prompt(before, known(before)).is_some() {
         return false;
     }
     let row = before.cursor.1;
@@ -666,7 +697,7 @@ fn rule(line: &str) -> bool {
         && chars.next_back().is_some_and(is_box_drawing)
 }
 
-fn empty_prompt(view: &Frame) -> Option<String> {
+fn empty_prompt(view: &Frame, allow_plain_hint: bool) -> Option<String> {
     let (column, row) = view.cursor;
     let cells = view.rows.get(row).filter(|_| row > 0)?;
     let right = after_cursor(view);
@@ -674,9 +705,10 @@ fn empty_prompt(view: &Frame) -> Option<String> {
     let prompt: String = visible(&left).collect();
     if has_word(&left)
         || left.ends_with(|c: char| !c.is_whitespace())
-        || right
-            .iter()
-            .any(|c| !c.dim && !c.colored && visible(c.text()).any(|ch| !prompt.contains(ch)))
+        || !allow_plain_hint
+            && right
+                .iter()
+                .any(|c| !c.dim && !c.colored && visible(c.text()).any(|ch| !prompt.contains(ch)))
         || text_on_other_rows(view, (row, column))
     {
         return None;

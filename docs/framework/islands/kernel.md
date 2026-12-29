@@ -409,7 +409,10 @@ screens only. The typist supplies the frames and decides what to write.
   if these checks pass and `Landing::Outside` otherwise.
 - After the typist retracts a symbol that appeared beside a draft, `emptied` checks whether the same input box
   is now empty. It matches the earlier prompt or, if there was none, horizontal borders of equal width.
-  A faint or colored hint is allowed (MSG-33).
+  A faint or colored hint is allowed. `Hint` compares the prompt, cursor column and every row of the hint,
+  even if the box has moved. The typist compares them with what it saw just before the person's first
+  keystroke on this line. The card uses the hint shown in the cleared box after the last delivery
+  (MSG-33, MSG-60).
 - `restored` tells that a symbol taken back is gone: no symbol shows that the earlier frame did not, and the symbol's
   row shows again what that row, or the cursor's row, showed before.
 - `Shape::cleared` returns false if the box is missing or `Shape::content` returns `Content::Text`. Otherwise it returns

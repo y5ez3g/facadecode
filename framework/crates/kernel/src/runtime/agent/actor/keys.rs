@@ -1,7 +1,10 @@
 //! Forwards the person's keystrokes and other external input to the terminal in order. Queues input
 //! that must wait and tracks how it may affect the input box.
 
+use std::sync::Arc;
+
 use facade_base::model::terminal::InputState;
+use facade_kernel::interface::input_box::Hint;
 use tokio::time::Instant;
 
 use super::Actor;
@@ -437,8 +440,12 @@ impl Actor {
                         // MSG-61. The frame on the screen as the line's first key goes on is the
                         // one before it, unless the CLI is drawing one.
                         let learns = self.card.learns() && self.typist.stored.is_none();
-                        let before = (learns && self.whole_frame()).then(|| self.screen().frame());
-                        self.card.start(before);
+                        let before = self.whole_frame().then(|| {
+                            let view = self.screen().frame();
+                            view.input_pane().map(Arc::new).unwrap_or(view)
+                        });
+                        self.typist.before_line = before.as_deref().and_then(Hint::read);
+                        self.card.start(before.filter(|_| learns));
                     }
                 }
                 alone = false;

@@ -714,8 +714,9 @@
 							"names": {
 								"kernel/runtime/agent": [
 									"interface::Cli", "interface::input_box::CardRead",
-									"interface::input_box::Content", "interface::input_box::Landing",
-									"interface::input_box::Shape", "interface::input_box::emptied",
+									"interface::input_box::Content", "interface::input_box::Hint",
+									"interface::input_box::Landing", "interface::input_box::Shape",
+									"interface::input_box::emptied",
 									"interface::input_box::new_symbol", "interface::input_box::plain_landing",
 									"interface::input_box::restored", "interface::input_box::text_on_other_rows",
 									"interface::input_box::visible", "interface::reading::CliState",
@@ -786,6 +787,7 @@
 							"takes_effort", "takes_model"
 						],
 						"interface::history::Folder": ["forms", "includes_id", "matches", "new", "session"],
+						"interface::input_box::Hint": ["matches", "read"],
 						"interface::input_box::Shape": [
 							"card_line", "card_read", "cleared", "content", "find", "hint", "holds_only",
 							"landing", "learn", "text", "typed"

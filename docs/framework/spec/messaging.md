@@ -220,9 +220,12 @@ Facts the rules above do not state:
   have changed. If the draft disappears during the retraction, that counts as the required change. Otherwise, the
   watched rows must change after the retraction is complete. Before another probe, the typist checks whether the same
   input now reads empty. Find the earlier prompt even across blank lines, stopping at the top of the input.
-  Without a prompt, require horizontal borders of equal width above and below the empty input box. Allow a faint or colored hint and skip its continuation rows. A draft
-  on an adjacent row or an unchanged empty input prevents another probe. A symbol that does not show is never
-  written again. The message waits for it until the deadline, then fails with
+  Without a prompt, require horizontal borders of equal width above and below the empty input box. Allow a
+  faint or colored hint and skip its continuation rows. A hint in the default color can also identify an
+  empty box. The prompt, cursor column and every row of the hint must match those in the complete frame
+  just before the person's first keystroke on this line. A draft on an adjacent row or an unchanged empty
+  input prevents another probe. A symbol that does not show is never written again. The message waits
+  for it until the deadline, then fails with
   `submission_unconfirmed`. The rest of the message goes as one paste. Hand off a large paste in order, in chunks of a
   few KiB. Keep one pair of paste markers around the entire body. Each further chunk waits for a receipt and a fresh
   check (MSG-38). Use carriage returns for line breaks (on Windows, CLIs with a console rule get key presses instead),
@@ -359,7 +362,10 @@ Facts the rules above do not state:
   intervening key, another Enter retries a line the CLI has not taken. A display timeout does not end a synchronized
   update for this check. Keep the existing bound on how long the person's Enter can wait for a frame. Allow up to four
   seconds to attribute the submitted line. Omit uncertain text. Use MSG-29 independently for delivery. A change of hint
-  after submission cannot change the recorded text. A message from another agent appears only on delivery (MSG-35).
+  after submission cannot change the recorded text. After the person presses Enter, the card can recognize
+  the hint it saw in the cleared box after the last delivery. The prompt, cursor column and every row of the
+  hint must match. This comparison cannot confirm delivery. A message from another agent appears only on
+  delivery (MSG-35).
 - **MSG-59** A CLI rule's dialog list contains only patterns for visible text. A match identifies a menu, a command
   prompt, a running shell command that receives keyboard input, a separate answer field or a search field that accepts
   text outside the conversation. If a menu rule requires both a selected item and a hint, they must appear in
@@ -524,16 +530,16 @@ Known limits of reading the message box (MSG-29, MSG-30, MSG-33 to MSG-37, MSG-3
   each supported CLI reported its state within 1.2 seconds of starting.
 - If a probe finds the person's draft, the message waits. After the person sends or clears the draft, delivery can
   resume only if the screen shows that the same box is empty. If the stored box reads empty, the cursor can be outside
-  it. Otherwise, the cursor must be at the start of the input, with at most a faint or colored hint after it. The typist
-  may lose track of the box if the start of a long draft has scrolled off the screen or the prompt has changed. If the
-  message expires before the typist can tell that the draft is gone, Facade Framework reports that a draft blocked
-  delivery. A later message that expires before its own probe gets the same result. Once the draft is gone, the next
-  message can go through as usual.
-- When `NO_COLOR` is set, the hint in an empty box can look just like text the person typed. Facade Framework then
-  cannot tell that the box is empty. If a probe finds a draft in Kiro CLI or Qoder, for example, the typist may be
-  unable to probe again even after the person sends or clears the draft. If the message expires, Facade Framework
-  reports that a draft blocked delivery. The next message can go through as usual (MSG-33). In Devin, the agent's card
-  still shows the previous line after the person presses Enter (MSG-58).
+  it. Otherwise, the cursor must be at the start of the input. Any text after the cursor must be a faint or
+  colored hint or match the hint seen just before the person's first keystroke on this line (MSG-33).
+  The typist may lose track of the box if the start of a long draft has scrolled off the screen or the prompt
+  has changed. If the message expires before the typist can tell that the draft is gone, Facade Framework
+  reports that a draft blocked delivery. A later message that expires before its own probe gets the same
+  result. Once the draft is gone, the next message can go through as usual.
+- When `NO_COLOR` is set, the hint in an empty box can look just like text the person typed. If the typist
+  did not see the same hint just before the person's first keystroke on this line, a message can still
+  expire with `input_draft` after the person clears a draft (MSG-33). If the card has no matching hint
+  from the last delivery, it may keep showing the previous line after the person presses Enter (MSG-58).
 - Where Enter goes while the CLI reports work, no later report of work confirms the message, even after a report of
   idle: it fails as `submission_unconfirmed` at its deadline unless its box shows without it.
 - Where our Enter does not send the message, the delivery is reported as done if, before its deadline, the box shows

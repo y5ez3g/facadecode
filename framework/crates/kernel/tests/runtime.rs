@@ -2,7 +2,7 @@
 //! tests cannot use them: this target builds the same source files against the library.
 //!
 //! Only for that, the library makes public what no other crate names: `entry_changes` and
-//! `take_back_entry` of `environment`; `CardRead`, `Content` and `emptied` of `input_box`;
+//! `take_back_entry` of `environment`; `CardRead`, `Content`, `Hint` and `emptied` of `input_box`;
 //! `redacted` and `shown_command` of `launch`; and `ToolsPanel` of `reading`.
 
 // Only the daemon calls some of what these files offer it.

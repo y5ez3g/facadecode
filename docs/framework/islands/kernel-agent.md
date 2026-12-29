@@ -250,6 +250,8 @@ manages `framework/screens/`, which contains one folder per agent.
   - `CardReader` compares complete frames before and after the person's first keystroke on a line. An advancing
     cursor and text at its previous position can identify the input even when the CLI shows no prompt. The card
     reads the text from the screen and waits for the input to clear after Enter (MSG-58, MSG-60, MSG-61).
+    After delivery, the actor passes the card the hint shown in the cleared input box. After the person
+    presses Enter, the card can use that hint to recognize an empty box without relying on color.
   - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls from it to
     `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the status shows.
   - The daemon continues to show `Working` for two seconds after work stops unless a higher-priority
@@ -342,7 +344,9 @@ bytes the screen returns.
     per message. If the cursor is visible but no stored box is visible, the typist calls
     `text_on_other_rows` before probing. If the function finds text on another row of the same box,
     the message waits (MSG-29, MSG-33). The typist may probe again only if the previous probe landed
-    beside text and the input reader confirms that the same box is now empty. The typist pastes the
+    beside text and the input reader confirms that the same box is now empty. The typist can recognize
+    an empty box by comparing it with the frame just before the person's first keystroke on this line.
+    The prompt, cursor column and every row of the hint must match. The typist pastes the
     body only after the symbol appears alone in an empty box. It presses Enter once the box's rows
     have changed after the paste and stayed still for 200 ms, unless the box is already clear
     (MSG-34, MSG-36).

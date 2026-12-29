@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use facade_kernel::interface::input_box::{CardRead, Shape};
+use facade_kernel::interface::input_box::{CardRead, Hint, Shape};
 use facade_kernel::interface::reading::Frame;
 use tokio::time::Instant;
 
@@ -128,6 +128,8 @@ impl Shown {
 #[derive(Debug, Default)]
 pub(super) struct CardReader {
     shown: Shown,
+    /// MSG-60. The hint seen in the cleared input after the last delivery.
+    pub(super) hint: Option<Hint>,
     /// MSG-61. The box learned from the person's typing, where no message stored one.
     learned: Option<Shape>,
     /// MSG-61. The complete frame the line's first key went on after, until a frame shows the box
@@ -167,10 +169,7 @@ impl CardReader {
     pub(super) fn start(&mut self, before: Option<Arc<Frame>>) {
         self.started = true;
         self.base = self.shown.read.clone();
-        self.before = before.map(|view| {
-            let view = view.input_pane().map(Arc::new).unwrap_or(view);
-            (view, Instant::now() + LEARN_WITHIN)
-        });
+        self.before = before.map(|view| (view, Instant::now() + LEARN_WITHIN));
     }
 
     /// The person's Enter answers a question or a menu: no box is learned across it.
@@ -234,9 +233,15 @@ impl CardReader {
             self.learned = Some(shape);
             self.before = None;
         }
-        let read = stored
+        let mut read = stored
             .or(self.learned.as_ref())
             .map_or(CardRead::Missing, |shape| shape.card_read(view));
+        if line
+            && matches!(read, CardRead::Line { cut: false, .. })
+            && self.hint.as_ref().is_some_and(|hint| hint.matches(view))
+        {
+            read = CardRead::Empty;
+        }
         self.missing = matches!(read, CardRead::Missing);
         match read {
             CardRead::Missing => Showed::Nothing,

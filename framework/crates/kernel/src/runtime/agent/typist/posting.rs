@@ -116,6 +116,7 @@ impl Watch {
 pub(super) struct Posting {
     /// The screen when the symbol was written, or the last whole one before it.
     before: Option<Arc<Frame>>,
+    pub(super) before_line: Option<Arc<Hint>>,
     /// Where the symbol showed, once a Backspace went to take it back.
     pub(super) taken_back: Option<(usize, usize)>,
     /// Whether the symbol landed beside text, a prerequisite for another probe (MSG-33).
@@ -284,9 +285,12 @@ impl Typist {
         let Some(view) = &self.view else {
             return Err(None);
         };
-        let emptied = retracted
-            .and_then(|symbol| symbol.beside_text.as_ref())
-            .is_some_and(|before| self.emptied(before, view));
+        let emptied = retracted.is_some_and(|symbol| {
+            symbol
+                .beside_text
+                .as_ref()
+                .is_some_and(|before| self.emptied(before, view, symbol.before_line.as_deref()))
+        });
         // Keep the previous reading until the watched rows change. If the draft disappeared while
         // the typist was taking the symbol back, no further change is needed.
         let unchanged = !emptied
@@ -340,9 +344,9 @@ impl Typist {
     /// MSG-33. Checks whether the box reads empty in `view` but did not in `before`, the frame just
     /// before the typist wrote the symbol. The stored box can show that the draft is gone even when
     /// the cursor is outside it.
-    fn emptied(&self, before: &Frame, view: &Frame) -> bool {
+    fn emptied(&self, before: &Frame, view: &Frame, hint: Option<&Hint>) -> bool {
         let reads_empty = |view: &Frame| self.content(view) == Some(Content::Empty);
-        input_box::emptied(before, view) || (reads_empty(view) && !reads_empty(before))
+        input_box::emptied(before, view, hint) || (reads_empty(view) && !reads_empty(before))
     }
 
     /// MSG-35. A report already in the PTY at the write belongs to the preceding turn, even if it
@@ -528,7 +532,7 @@ impl Typist {
                 input_box::restored(before, view, row, header)
                     || (batch.posting.beside_text
                         && new_symbol(before, view, header).is_none()
-                        && self.emptied(before, view))
+                        && self.emptied(before, view, batch.posting.before_line.as_deref()))
             });
         let quiet = self.watch.quiet_at().is_some_and(|at| now >= at);
         if gone && quiet {
@@ -542,6 +546,7 @@ impl Typist {
                     message.retracted = Some(Retracted {
                         at: now,
                         beside_text: beside_text.clone(),
+                        before_line: batch.posting.before_line.clone(),
                     });
                 }
                 self.inbox.extend(messages);
@@ -658,6 +663,9 @@ impl Typist {
             batch.trace("c1.typist.confirm", u64::from(cleared));
             if batch.evidence == DeliveryEvidence::Pending {
                 self.stored.clone_from(&batch.posting.learned);
+                if cleared {
+                    self.after_delivery = self.view.as_deref().and_then(Hint::read);
+                }
             }
             let outcome = batch.outcome(Outcome::Typed);
             return self.settle_delivery(&batch.messages, outcome);
