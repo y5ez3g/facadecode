@@ -169,11 +169,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
   - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
     viewers were told the exit after the run's last output. `mark_status_shown()` also notes the state that clients see
     (MSG-48). `send(AgentCommand)` addresses the actor. `refuse_input(run) -> Option<Refusal>` keeps a run from taking
-    input until the `Refusal` drops (LIFE-10). `hold_tools_connection(run: u64) -> Option<ToolsConnection>` counts one
+    input until the `Refusal` drops (LIFE-12). `hold_tools_connection(run: u64) -> Option<ToolsConnection>` counts one
     verified relay connection toward the current run's tool readiness. Dropping the guard removes that connection from
     the count.
   - `Status::incident` numbers what a run needs someone for: a wait for the person or an error. The number tells one
-    trouble from the next of its kind. The daemon times it for the creator's notice (MSG-24).
+    trouble from the next of its kind. The daemon times it for the creator's notice (LIFE-31).
   - `AgentCommand` includes `WriteInput` and `ResizeTerminal`, `AttachViewer`, `ResizeViewer` and `RemoveViewer`,
     `ReadScreen` and `Inspect`, along with run transitions and paste settlement. `Input` is `Raw`
     keys, `Typed` text or keys, or a `Message`.

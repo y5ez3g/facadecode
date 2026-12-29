@@ -654,7 +654,7 @@ fn mcp_2_facade_mcp_serves_its_agent_until_its_input_ends() {
 /// Requested screen lines are complete and inline in both Shell and MCP, above the former file
 /// threshold. Read Screen can still read the saved screen after the agent has stopped.
 #[test]
-fn mcp_13_term_10_12_a_long_screen_is_complete_and_inline() {
+fn mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline() {
     let empty = TestHome::new("mcp-screen-empty");
     for count in ["0", "2001", "-1"] {
         let refused = empty.run_facade(&["screen", "a1", "--lines", count]);

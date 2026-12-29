@@ -48,7 +48,7 @@ pub(crate) struct Ending {
 
 impl Bus {
     /// Tells the creator of a started agent about trouble that lasts, once per incident and for as
-    /// long as the agent is kept (START-43, MSG-24). `prompt` is the agent's start prompt where it
+    /// long as the agent is kept (LIFE-31). `prompt` is the agent's start prompt where it
     /// owes the creator a result: its failure can tell the same.
     pub(crate) fn watch_creator(
         self: &Arc<Self>,

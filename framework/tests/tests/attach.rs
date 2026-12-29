@@ -43,7 +43,7 @@ fn attach_echo_probe_keeps_the_frame_that_arrives_after_its_deadline() {
 }
 
 #[test]
-fn life_18_term_3_foreground_attach_returns_the_selected_process_exit_status() {
+fn shell_6_foreground_attach_returns_the_selected_process_exit_status() {
     let home = TestHome::new("attachexit");
     let other = home.start_fake("other");
     home.add_custom_cli_with("attach-exit", &test_binaries().fakecli, &["--attach-exit"]);

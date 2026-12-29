@@ -121,7 +121,7 @@ pub(crate) struct StopTicket {
     pub(crate) run: RunId,
     /// LIFE-15: who asked for the stop, for the run's state.
     pub(crate) stopper: Stopper,
-    /// LIFE-10: the run takes no input until the stop settles.
+    /// LIFE-12: the run takes no input until the stop settles.
     refusal: Mutex<Option<Refusal>>,
     /// The record of the run as it ended before the stop was carried out: another run can be
     /// installed by then.
@@ -350,7 +350,7 @@ impl AgentHandle {
         self.0.record.lock().unwrap().agent.process = ProcessState::Ended;
     }
 
-    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
+    /// LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
     /// `stopper` (LIFE-15). A new stop is published at once (DAPI-19).
     pub(crate) fn accept_stop(
         &self,

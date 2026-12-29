@@ -1,4 +1,4 @@
-//! LIFE-10 to LIFE-12: the daemon that holds a run owns its accepted stop.
+//! LIFE-11 and LIFE-12: the daemon that holds a run owns its accepted stop.
 //!
 //! DAPI-21: settle admission across machines before reporting the complete batch.
 //!

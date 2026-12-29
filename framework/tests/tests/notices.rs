@@ -121,7 +121,7 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
 
 /// A child that waits for input of no known kind while its start prompt is still to be typed tells
 /// its creator once after 30 seconds, in the approved words, and keeps the prompt: the prompt is
-/// typed once the wait is answered (START-43, MSG-24).
+/// typed once the wait is answered (LIFE-31).
 #[test]
 fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_keeps_the_prompt() {
     let home = TestHome::new("notice-nokind");
@@ -196,7 +196,7 @@ fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_kee
 }
 
 /// A child idle at its own prompt is not waiting, and a wait of no known kind after the child's
-/// start prompt was typed notifies nobody (START-43).
+/// start prompt was typed notifies nobody (LIFE-31).
 #[test]
 fn an_idle_child_and_a_menu_of_no_kind_after_the_first_prompt_notify_nobody() {
     let home = TestHome::new("notice-nokind-later");

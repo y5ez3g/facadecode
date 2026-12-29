@@ -82,8 +82,7 @@ fn net_35_cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
 }
 
 #[test]
-fn dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones()
-{
+fn dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     let local = TestHome::new("scope-local");
     let awake = TestHome::new("scope-awake");
     let sleeping = TestHome::new("scope-sleeping");
@@ -769,7 +768,7 @@ fn net_16_a_machine_table_sync_gives_an_idle_machine_and_its_session_30_seconds_
 /// daemons, with no agent and no other work, stay while it is open, on the end that dialed and on
 /// the one serving it, and each ends 30 idle seconds after the close.
 #[test]
-fn life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_time() {
+fn life_39_net_19_20_an_idle_on_demand_session_and_idle_daemons_end_on_time() {
     let machines = OnDemand::open("idle-session");
     let [a_daemon, b_daemon, session] = ended_after(
         machines.quiet,
@@ -801,7 +800,7 @@ fn life_39_net_19_20_23_51_an_idle_on_demand_session_and_idle_daemons_end_on_tim
 /// A connected editor keeps its daemon running with no agent, while the idle on-demand session
 /// that daemon opened still closes on its own and the other daemon, with no work, ends after it.
 #[test]
-fn net_23_an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
+fn life_39_an_editor_keeps_its_daemon_while_an_idle_on_demand_session_closes() {
     let machines = OnDemand::open("editor-session");
     let mut editor = DaemonTestClient::open(&machines.b);
     let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));

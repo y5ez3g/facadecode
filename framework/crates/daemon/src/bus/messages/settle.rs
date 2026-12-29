@@ -67,7 +67,7 @@ impl Messages {
         self.deliveries.settle(&[number], outcome, true);
     }
 
-    /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
+    /// Whether the start prompt that `prompt` watches is still to be typed (LIFE-31).
     pub(in crate::bus) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
         self.deliveries.still_to_type(prompt.number)
     }

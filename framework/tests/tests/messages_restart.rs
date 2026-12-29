@@ -762,7 +762,7 @@ fn a_removed_agent_s_inbox_goes_and_what_it_sent_stays() {
 /// Messages kept for 30 days are deleted as a daemon starts. Newer ones stay, across an idle exit,
 /// and numbers go on.
 #[test]
-fn life_46_store_12_messages_older_than_30_days_go_as_a_daemon_starts() {
+fn life_46_messages_older_than_30_days_go_as_a_daemon_starts() {
     let home = TestHome::new("expiry");
     connect(&home);
     home.wait_for_idle_exit();

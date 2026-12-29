@@ -29,7 +29,7 @@ HOT_SELECTOR = 'a_higher_v1_build_keeps_the_process_session_and_receipt_through_
 HOT_SESSION = '065e033f-12fe-4bac-9870-dc4e3d4971af'
 HOT_CONTROLS = (
     'life_43_net_36_the_daemon_refuses_a_takeover_by_an_equal_or_older_build',
-    'dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing',
+    'dapi_42_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing',
 )
 
 

@@ -244,7 +244,7 @@ git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/cra
 The daemon and Keeper use separate formal v1 offers. A hello that omits `api_versions`, including an
 older range-form hello, is invalid. A valid offer with no common version gets `protocol_incompatible`.
 The [refusal scenario](../../../framework/tests/tests/protocol.rs) (`invalid_offers_and_external_mcp_are_refused_before_admission`) checks that an old hello leaves the
-keeper and live CLI alone. The [disjoint takeover scenario](../../../framework/tests/tests/takeover.rs) (`dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`)
+keeper and live CLI alone. The [disjoint takeover scenario](../../../framework/tests/tests/takeover.rs) (`dapi_42_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`)
 checks that refusal leaves the installed build and services alone. When there is no compatible live
 path, follow the [planned restart](../spec/lifecycle.md) and keep the homes and workspace
 state. The [editor check](../../extension/quality/acceptance.md#the-previous-build)

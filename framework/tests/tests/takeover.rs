@@ -705,7 +705,7 @@ fn life_43_net_36_37_a_development_build_does_not_replace_a_release() {
 }
 
 #[test]
-fn dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing() {
+fn dapi_42_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing() {
     let home = TestHome::new("v1-takeover-refused");
     let agent = home.start_fake("held-by-the-keeper");
     let daemon = home.lock_record("daemon").expect("the daemon lock");

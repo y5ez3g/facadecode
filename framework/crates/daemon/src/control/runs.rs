@@ -649,7 +649,7 @@ mod tests {
     /// What runs an agent can stop by itself while the CLI runs on. The exit that follows is
     /// saved all the same, with the notice the creator gets of it.
     #[tokio::test]
-    async fn msg_25_life_31_an_exit_after_the_actor_stopped_by_itself_reaches_the_creator() {
+    async fn life_31_an_exit_after_the_actor_stopped_by_itself_reaches_the_creator() {
         let folder = TestFolder::new("exit-without-actor");
         let control = control(&folder).await;
         let (agent, _cli) = pixel(&control, Some("a2"), false).await;

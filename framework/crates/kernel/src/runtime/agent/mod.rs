@@ -581,7 +581,7 @@ impl AgentHandle {
         self.shared.show()
     }
 
-    /// LIFE-10: from now on run `run` takes no input, also from senders that wait for room. None
+    /// LIFE-12: from now on run `run` takes no input, also from senders that wait for room. None
     /// where it is not the installed run or has ended.
     pub(super) fn refuse_input(&self, run: u64) -> Option<Refusal> {
         {

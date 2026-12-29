@@ -52,7 +52,7 @@ pub(crate) fn delivery_ceiling() -> Duration {
     delivery_limit().max(MAX_TERMINAL_SEND)
 }
 
-/// How long messages are kept (MSG-9, STORE-12).
+/// How long messages are kept (LIFE-46).
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub(crate) fn kept_since(now: SystemTime) -> String {

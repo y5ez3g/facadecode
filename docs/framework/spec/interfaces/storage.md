@@ -54,12 +54,9 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 10. **STORE-10** A run's private folder is `framework/runs/<agent>/<random>/`: the session file and the run's own
     settings and tool files. An agent has at most one; a resume removes the earlier one first, and a folder
     name is never reused. Once the run has ended, only the session file and the launch notes stay (START-56).
-11. **STORE-11** The service logs are `framework/logs/daemon.log` and `framework/logs/keeper.log`. Lines older than 30 days
-    are pruned; the daemon's clients can read its last 200 lines.
-12. **STORE-12** Messages are kept 30 days from when they were sent. Ended agents are removed with their screens and
-    inboxes 30 days after they ended. A request ID's receipt answers for one hour.
-13. **STORE-13** Every hour, the daemon removes expired records for ended agents, deletes expired messages, removes
-    stale relay bindings and prunes its log, in that order. It also removes expired data at startup.
+11. **STORE-11** Retired. See LIFE-45.
+12. **STORE-12** Retired. See LIFE-20 and LIFE-46.
+13. **STORE-13** Retired. See LIFE-20, LIFE-45 and LIFE-46.
 14. **STORE-14** Files Facade Framework creates in the home are readable by their user alone.
 15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
     a defined refusal, and a test that reopens a store written by a supported earlier build.
@@ -113,14 +110,17 @@ authenticated table for the hop in question.
 | Record | Kept | Removed by |
 | --- | --- | --- |
 | Message and its delivery facts | 30 days from sending | Hourly sweep and daemon start |
-| Ended managed agent: record, screen, inbox | 30 days from its end | Hourly sweep |
+| Ended managed agent: record, screen, inbox | 30 days from its end | Hourly sweep and daemon start |
 | Guest: record and inbox | Until its relay ends | The end of its relay; restore at daemon start |
 | Native relay binding | While the original relay process lives | Hourly sweep and daemon start after the process has ended or its scope has changed |
 | Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
 | Run folder: session file and launch notes | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
 | Run folder: settings and tool files | Until the run ends (START-56) | The run's end; a resume that could not start its CLI; daemon start |
-| Log lines | 30 days | Hourly prune by each service |
+| Log lines | 30 days | Each service, for its own log, at its start and every hour (LIFE-45) |
 | `startup/` attempts | Until the next daemon startup at which the folder is no longer needed (LIFE-49) | Daemon start |
+
+Each hour, the daemon first removes ended agents whose retention period has expired. It then removes expired
+messages, stale relay bindings and old lines from its log, in that order.
 
 ### Migrations
 
@@ -212,9 +212,6 @@ Known limit after an interrupted first start (STORE-6):
 | STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/records/store/messages.rs`; `framework/crates/daemon/src/control/stop.rs` `remove` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
 | STORE-9 | WHEN a published checkpoint is damaged, THE daemon MUST recover from the generation before it; IF a crash cut the last log record, THEN only that record MUST be lost. | `framework/crates/kernel/src/runtime/agent/screen/disk.rs`; `framework/crates/kernel/src/runtime/agent/screen/codec.rs` | `framework/crates/kernel/src/runtime/agent/screen/recovery.rs` `a_damaged_published_checkpoint_falls_back_to_the_generation_before_it`, `a_crash_inside_the_last_record_drops_only_that_record`, `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
 | STORE-10 | WHEN a run is prepared, THE daemon MUST create a new private folder for it and remove the agent's earlier folders first. | `framework/crates/kernel/src/runtime/runs/preparation/folder.rs`; `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `Preparation::prepare` | `framework/tests/tests/hooks.rs` `store_10_a_run_s_hooks_record_its_session_and_join_no_guest` | implemented |
-| STORE-11 | THE daemon and keeper MUST prune their log lines older than 30 days. | `framework/crates/base/src/platform/log.rs` `KEPT_FOR`; `framework/crates/keeper/src/log.rs` `prune_log_if_due`; `framework/crates/daemon/src/records/lifecycle/mod.rs` | `framework/crates/base/src/platform/log.rs` `old_lines_go_with_the_lines_that_follow_them` | implemented |
-| STORE-12 | WHEN a message is more than 30 days old, THE daemon MUST delete it. WHEN more than 30 days have passed since an agent ended, THE daemon MUST delete its record, files and inbox. | `framework/crates/daemon/src/records/time_limits.rs` `KEPT_FOR`; `framework/crates/daemon/src/control/stop.rs` `expire_agents` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_as_a_daemon_starts` | implemented |
-| STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_as_a_daemon_starts` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files/mod.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
 | STORE-16 | THE daemon MUST NOT keep copies of project files or records of its writes to them. WHEN the daemon has recovered its runs at startup, IT MUST check each listed agent's project folder. IF no run of that agent's CLI remains there, THEN THE daemon MUST have the driver remove the shared entries (START-39). IF the driver cannot remove an entry, THEN THE daemon MUST log the reason and MUST retry at the next startup if the agent is still listed. WHEN the daemon starts, IT MUST keep all `.original` files in `framework/project-entries/` and MUST delete the other files left there by versions 0.1.0 and 0.1.1 without reading them. | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `Projects::unused`, `Projects::delete_records`, `framework/crates/kernel/src/runtime/recovery.rs` `KeeperReports::serve` | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `store_16_the_records_of_earlier_versions_go_and_their_copies_stay`, `recovery_tells_each_driver_about_the_folders_of_its_cli`, `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `store_16_a_starting_daemon_takes_out_what_each_cli_shared`, `framework/tests/tests/providers.rs` `store_16_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts`, `store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project`, `store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash` | implemented |
@@ -244,7 +241,7 @@ Known limit after an interrupted first start (STORE-6):
 
 ### Inconsistencies and open questions
 
-- STORE-12's 30-day removal of ended agents has no test of its own. Options: a store test with an old exit time, or a
+- LIFE-20's 30-day removal of ended agents has no test of its own. Options: a store test with an old exit time, or a
   scenario with a fake clock.
 - `legacy_machines`, `windows`, `agent_windows` and `integration_files` have no current reader. Nor have the columns
   `run_auth_version`, `creator_stop`, `location_machine_id` and `location_window_id` of `agents`, and `from_window`,

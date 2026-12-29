@@ -2207,7 +2207,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
+        "name": "dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
       }
     },
     {
@@ -2221,7 +2221,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_13_term_10_12_a_long_screen_is_complete_and_inline"
+        "name": "mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline"
       }
     },
     {
@@ -2342,7 +2342,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "takeover",
-        "name": "dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing"
+        "name": "dapi_42_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing"
       }
     },
     {
@@ -2469,7 +2469,7 @@
       "assertion": "Authorize one foreground handoff to a known isolated peer and verify the resulting machine ID and roster state for the connection lifecycle.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:375"
+        "framework/tests/tests/machines_sessions.rs:374"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2883,7 +2883,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_13_term_10_12_a_long_screen_is_complete_and_inline"
+        "name": "mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline"
       }
     },
     {
@@ -2978,7 +2978,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "attach",
-        "name": "life_18_term_3_foreground_attach_returns_the_selected_process_exit_status"
+        "name": "shell_6_foreground_attach_returns_the_selected_process_exit_status"
       }
     },
     {
@@ -3595,7 +3595,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_13_life_11_net_7_28_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
+        "name": "dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones"
       }
     },
     {
@@ -3627,7 +3627,7 @@
       "assertion": "Connect to a controlled peer in the foreground, verify its identity and keep both daemons alive until the connection closes.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/machines_sessions.rs:375"
+        "framework/tests/tests/machines_sessions.rs:374"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3722,7 +3722,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "mcp_13_term_10_12_a_long_screen_is_complete_and_inline"
+        "name": "mcp_13_shell_15_term_12_a_long_screen_is_complete_and_inline"
       }
     },
     {

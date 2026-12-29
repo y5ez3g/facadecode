@@ -982,7 +982,7 @@ impl Agent {
         }
     }
 
-    /// LIFE-10: from now on run `run` takes no input, also from senders that wait for room, until
+    /// LIFE-12: from now on run `run` takes no input, also from senders that wait for room, until
     /// this is dropped. None where it is not the installed run or has ended.
     #[must_use = "the run takes input again once this is dropped"]
     pub fn refuse_input(&self, run: RunId) -> Option<Refusal> {

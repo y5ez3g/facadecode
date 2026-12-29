@@ -27,7 +27,7 @@ fn reached(home: &TestHome) -> bool {
     socket_exists(&home.daemon_socket()) || home.path.join("framework").exists()
 }
 
-/// LIFE-10, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
+/// LIFE-12, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
 fn stop_confirms_each_explicit_target_once() {
