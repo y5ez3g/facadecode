@@ -1,185 +1,158 @@
 # Storage
 
-## Guide
+This page describes the files in a Facade home, the tables in the SQLite store, how Facade Framework saves an agent's
+screen and how long it keeps each type of record. [Settings](settings.md) covers `facade.json`. The specifications of
+[agents](../lifecycle.md), [messages](../messaging.md) and [machines](../network.md) say what the records mean.
 
-Facade Framework keeps its state in files of the Facade home. This document is their contract: the layout of the
-home, the SQLite store and its tables, each agent's screen and state files, the private run folders, the logs and
-locks, how long each kind of record is kept, and the rules that let a newer build open an older home. The settings
-file is in [settings](settings.md); the meaning of records (agents, messages, machines) is in the behavior specs,
-mainly [lifecycle](../lifecycle.md), [messaging](../messaging.md) and [network](../network.md). Changing any format
-here is a published contract change.
+Read this page before you change a file, a table, a column or a stored value in the home. ENG-8 and STORE-15 specify the
+requirements for these changes.
 
-```mermaid
-flowchart TD
-  H["Facade home"] --> S["facade.json (settings)"]
-  H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 10"]
-  F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
-  F --> RU["runs/AGENT/RANDOM/: private run folder"]
-  F --> LO["logs/daemon.log, logs/keeper.log, logs/hook.log"]
-  F --> LK["daemon.lock, keeper.lock, startup/, clean-end"]
-  F --> BI["bin/: installed builds and launchers"]
-```
+## Rules
 
-The daemon owns the store, the screens and the run folders, and writes them only while it holds the home's
-service lock. The keeper owns its log and lock. Each home is independent: two homes never share a store.
+| ID | Rule | Implementation | Test | Status |
+| --- | --- | --- | --- | --- |
+| STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/platform/paths/mod.rs` `framework_folder`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
+| STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. A shared native session hook MAY read the existing active run identity read-only and MUST NOT migrate or write the store. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
+| STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/records/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/records/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
+| STORE-4 | WHEN the store's schema version is at least 7 but less than `SCHEMA_VERSION`, THE daemon MUST migrate the store and update `user_version` in a single transaction. IF the migration fails, THEN THE daemon MUST roll back the transaction and MUST NOT open the store. WHEN creating a store, THE daemon MUST create the tables and set `user_version` in a single transaction. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `initialize`, `migrate`, `apply_migrations` | `framework/crates/daemon/src/records/store/mod.rs` `a_migrated_store_keeps_every_row`, `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
+| STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
+| STORE-6 | IF a store contains tables and its schema version is below 7, THEN THE daemon MUST refuse it before WAL setup and MUST leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_store_older_than_version_seven_is_rejected_without_changing_its_files` | implemented |
+| STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
+| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/records/store/messages.rs`; `framework/crates/daemon/src/control/stop.rs` `remove` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
+| STORE-9 | WHEN a published checkpoint is damaged, THE daemon MUST recover from the generation before it; IF a crash cut the last log record, THEN only that record MUST be lost. | `framework/crates/kernel/src/runtime/agent/screen/disk.rs`; `framework/crates/kernel/src/runtime/agent/screen/codec.rs` | `framework/crates/kernel/src/runtime/agent/screen/recovery.rs` `a_damaged_published_checkpoint_falls_back_to_the_generation_before_it`, `a_crash_inside_the_last_record_drops_only_that_record`, `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
+| STORE-10 | Retired. See SEC-24 and START-56. | | | retired |
+| STORE-11 | Retired. See LIFE-45. | | | retired |
+| STORE-12 | Retired. See LIFE-20 and LIFE-46. | | | retired |
+| STORE-13 | Retired. See LIFE-20, LIFE-45 and LIFE-46. | | | retired |
+| STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files/mod.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
+| STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
+| STORE-16 | THE daemon MUST NOT keep copies of project files or records of its writes to them. WHEN the daemon has recovered its runs at startup, IT MUST check each listed agent's project folder. IF no run of that agent's CLI remains there, THEN THE daemon MUST have the driver remove the shared entries (START-39). IF the driver cannot remove an entry, THEN THE daemon MUST log the reason and MUST retry at the next startup if the agent is still listed. WHEN the daemon starts, IT MUST keep all `.original` files in `framework/project-entries/` and MUST delete the other files left there by versions 0.1.0 and 0.1.1 without reading them. | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `Projects::unused`, `Projects::delete_records`, `framework/crates/kernel/src/runtime/recovery.rs` `KeeperReports::serve` | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `store_16_the_records_of_earlier_versions_go_and_their_copies_stay`, `recovery_tells_each_driver_about_the_folders_of_its_cli`, `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `store_16_a_starting_daemon_takes_out_what_each_cli_shared`, `framework/tests/tests/providers.rs` `store_16_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts`, `store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project`, `store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash` | implemented |
 
-### Rules
+### Details
 
-1. **STORE-1** Everything Facade Framework keeps for a home is under that home: `facade.json` at its root and the
-   rest in `framework/`. Facade Extension's files are under `extension/` and are not part of this contract.
-2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
-   daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
-   machines while no daemon runs. A shared session hook also reads only the active run's existing rule, PID
-   and birth identity through the daemon library; it neither migrates nor writes the database. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 10. It is independent of the daemon and
-   keeper API versions.
-4. **STORE-4** The daemon migrates a store at version 7, 8 or 9 to version 10 and updates `user_version` in a single
-   transaction. If migration fails, the daemon rolls back the transaction and leaves the store closed. For a new store,
-   it creates the tables and sets `user_version` in a single transaction.
-5. **STORE-5** A store at version 10 or later opens without migration. A row this build cannot read stays as it is,
-   and its agent ID stays reserved. Earlier releases read the tables and columns they understand.
-6. **STORE-6** The daemon refuses to open a store that contains tables and has a schema version below 7. It leaves the
-   database and WAL unchanged.
-7. **STORE-7** Numbers only go up: an agent number or a message number is never handed out twice in a home, and a
-   new store starts above the agent numbers its keeper still holds.
-8. **STORE-8** An agent's start writes its record and first message before the agent is published; a message takes
-   its number in the transaction that saves it; removing an agent removes its record and inbox together.
-9. **STORE-9** Each agent's screen lives in `framework/screens/<agent>/`: numbered checkpoint and log generations,
-   `current` naming the published generation, and `state`. A damaged checkpoint falls back to the generation before
-   it. A crash inside the last log record drops only that record. The optional `input_box` in `state` is the box
-   of the last message delivered, so that a replacement daemon finds it (MSG-33, MSG-41). It is
-   `{"left", "above", "below"}`: the text left of the message's symbol in its row, and the rows right above and
-   below that row.
-10. **STORE-10** Retired. See SEC-24 and START-56.
-11. **STORE-11** Retired. See LIFE-45.
-12. **STORE-12** Retired. See LIFE-20 and LIFE-46.
-13. **STORE-13** Retired. See LIFE-20, LIFE-45 and LIFE-46.
-14. **STORE-14** Files Facade Framework creates in the home are readable by their user alone.
-15. **STORE-15** A change to a stored table, encoding, ID or receipt key needs the owner's approval, a migration or
-    a defined refusal, and a test that reopens a store written by a supported earlier build.
-16. **STORE-16** The daemon keeps no copies of project files. Each driver recognizes the entries its CLI's runs share,
-    including entries written by versions 0.1.0 and 0.1.1 (SEC-42). After recovering its runs at startup, the daemon
-    checks each listed agent's project folder. If no run of that agent's CLI remains there, the driver removes the
-    shared entries (START-39). If cleanup fails, the daemon logs the reason and tries again at the next startup if the
-    agent is still listed. Versions 0.1.0 and 0.1.1 recorded their writes in `framework/project-entries/`. At startup,
-    the daemon deletes those records without reading them. It keeps all `.original` files because each may be the only
-    copy of a project's original file.
+Facts the rules above do not state:
 
-### Home layout
+- **STORE-1** Facade Extension keeps its files in the home's `extension/` folder. Its
+  [storage page](../../../extension/spec/interfaces/storage.md) defines them.
+- **STORE-2** The page cache target is 2,000 KiB on every platform. While no daemon runs, `facade start --help` reads
+  this machine's name from the store. A session hook reads the process ID and birth token for its run (LIFE-48). If a
+  hook command from an earlier version omits the CLI's name, the hook reads that name too (START-17). Both the command
+  and the hook open the store read-only and continue without any value they cannot read.
+- **STORE-4** The daemon opens a store at version 10 or later without a migration.
+- **STORE-5** The daemon logs each row it skips. If it cannot read an optional value, it lists the agent without that
+  value. If it cannot read the database at all, it does not start.
+- **STORE-7** If a start fails after the store assigns an agent number, the store does not reuse that number. In a new
+  store, message numbers start at 1. A reference such as `a3@devbox` or `m42@devbox` must never be reassigned to another
+  agent or message.
+- **STORE-8** Messages sent by a removed agent stay in the recipients' inboxes.
+- **STORE-14** The person chooses the mode of the home folder itself. The daemon makes `framework/` and
+  `framework/logs/` private even if they already exist.
+- **STORE-16** An `.original` file may be the only remaining copy of a project file's original contents.
+
+## Home layout
+
+The owner of a path is the island whose code writes to it (ARCH-3).
 
 | Path in the home | Owner | Holds |
 | --- | --- | --- |
-| `facade.json` | Base settings | Settings ([settings](settings.md)) |
-| `framework/facade.db`, `-wal`, `-shm` | Daemon store | The SQLite store |
-| `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` including `input_box` |
-| `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, launch notes and, until the run ends, its settings and tool files |
-| `framework/runs/<agent>/creator-stop` | Keeper | The keeper's receipt for a stop by the agent's creator |
-| `framework/project-entries/` | Daemon runs | Records of changes that 0.1.0 and 0.1.1 made to project files. At startup, the daemon deletes all files here except `.original` files (STORE-16) |
-| `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log`, `hook.log` |
-| `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
-| `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
-| `framework/bin/` | Installer | Installed builds, the `facade` and `facade-mcp` launchers and, on macOS, `.keeper/facade`, which every keeper starts from (START-66) |
+| `facade.json` | `base` | The [settings](settings.md) |
+| `framework/facade.db`, `-wal`, `-shm` | `daemon/records` | The SQLite store |
+| `framework/screens/<agent>/` | `kernel/runtime/agent` | An agent's [screen and state](#screen-and-state-files) |
+| `framework/runs/<agent>/<random>/` | `kernel/runtime/runs` | The private folder of an agent's run (SEC-24, START-56) |
+| `framework/runs/<agent>/creator-stop` | `keeper` | The process ID and birth token of the CLI process the keeper agreed to stop at the creator's request |
+| `framework/project-entries/` | `kernel/runtime/runs` | `.original` files from 0.1.0 and 0.1.1 (STORE-16) |
+| `framework/logs/` | `daemon/records`, `keeper`, `facade` | `daemon.log`, `keeper.log` and the hooks' `hook.log` (LIFE-45) |
+| `framework/daemon.lock`, `framework/keeper.lock` | `base/bootstrap` | Each service's lock file contains the process ID and birth token of the lock holder. Neither file is ever replaced. |
+| `framework/startup/` | `base/bootstrap` | A folder for each attempt to start the services, with its progress and outcome (LIFE-49). `current` names the latest attempt. |
+| `framework/clean-end` | `base/bootstrap` | The previous daemon's build ID. The daemon writes it if it stops reading every agent's terminal in time for takeover (NET-39). The next daemon removes the file at startup. |
+| `framework/bin/` | `base/bootstrap` | The installed builds, the `facade` and `facade-mcp` launchers and, on macOS, the keeper's program (START-66) |
+| `framework/programs.lock` | `base/bootstrap` | The lock held while a build is installed or selected |
+| `framework/ssh/` | `base/bootstrap` | This home's SSH key pair, `id_ed25519` and `id_ed25519.pub` (SEC-32) |
 
-Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
-pipes on Windows (DAPI-1). On macOS and Linux, the `ssh-<key>/` folder beside the daemon and keeper sockets holds
-the control sockets for shared SSH connections (NET-58).
+Sockets are outside the home (SEC-14, NET-58).
 
-### Store tables
+## Store tables
 
-| Tables | Key | Keeps |
+| Tables | Key | Contents |
 | --- | --- | --- |
-| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID and name. The next agent and message numbers. |
-| `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (birth, credential digest, and `run_auth_version`, always 3); removals marked expired or removed |
-| `guests` | `agent_id` | Guests: relay process, when it joined, YOLO read when it joined |
-| `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The original agent ID and CLI process identity of a native MCP relay (SEC-25). The scope includes the boot ID and PID namespace on Linux, where process births are boot-relative. |
-| `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
-| `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
-| `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Tables retained from earlier builds. 0.1.0 and 0.1.1 read `agent_windows` with every agent record. Facade Framework no longer reads or writes rows in `legacy_machines`. |
+| `machine` | one row | This machine's ID and name |
+| `numbers`, `message_numbers` | one row each | The next agent number and the next message number |
+| `agents` | `agent_id` | Managed agents: launch facts and options, session and session name (DAPI-17), creation tree, YOLO, exit, start receipt, and the process birth and token digest of the run |
+| `agent_removals` | `agent_id` | Why the agent's record is gone: `expired` (LIFE-20) or `removed` (LIFE-21) |
+| `guests` | `agent_id` | Each Guest's relay process, join time and YOLO setting at the time it joined (SEC-7) |
+| `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The agent and CLI process of each relay without a token (SEC-25). On Linux, the scope includes the boot ID and the PID namespace because process births count from the boot. |
+| `messages` | `number` | Messages, delivery status, replies, results and the message numbers reserved for pending start results |
+| `send_routes` | `(sender, request_id, target)` | The destination of each send, so a repeated request reaches the same recipient (DAPI-28) |
+| `saved_connections` | `machine_id` | SSH destination, arguments, remote home and `remote_reader`. The value of `remote_reader` is `unix_command`, `unix_shell` or `windows_shell`. A null value triggers discovery on the next connection (NET-54). |
+| `known_machines` | `machine_id` | Each machine's last known name and time of last contact. When the daemon saves its routes, it updates the time for every machine with a live route. |
+| `remembered_routes` | `machine_id` | The path to each machine through other machines (NET-4) |
 
-Each route publication writes the observed peers' names, last contact times and remembered paths and deletes
-the paths disproved by that publication in one transaction (NET-4, STORE-2). Last contact advances for each
-remote peer with a live route in that publication. A retired path's last known machine name and contact stay
-in `known_machines`. Restored paths follow the same retirement rule once the daemon receives a complete
-authenticated table for the hop in question.
+This release does not read the tables and columns below. Versions 0.1.0 and 0.1.1 can open the same store, so it retains
+the tables and columns their queries refer to. Two other tables, `legacy_machines` and `integration_files`, remain even
+though neither version uses them.
 
-### Retention
+- Tables: `windows`, `agent_windows`, `legacy_machines` and `integration_files`.
+- Columns of `agents`: `creator_stop`, `location_machine_id`, `location_window_id` and `run_auth_version`. The daemon
+  still writes 3 to `run_auth_version`.
+- Columns of `messages`: `from_window`, `request_window_id`, `human_windows`, `paste_draft` and `paste_header`. The
+  daemon still writes 2 to `paste_header` when a paste starts and clears `paste_draft`.
+- Columns of `machine`: `legacy_relay_scope` and `legacy_relay_cutoff`.
 
-| Record | Kept | Removed by |
-| --- | --- | --- |
-| Message and its delivery facts | 30 days from sending | Hourly sweep and daemon start |
-| Ended managed agent: record, screen, inbox | 30 days from its end | Hourly sweep and daemon start |
-| Guest: record and inbox | Until its relay ends | The end of its relay; restore at daemon start |
-| Native relay binding | While the original relay process lives | Hourly sweep and daemon start after the process has ended or its scope has changed |
-| Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
-| Run folder: session file and launch notes | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
-| Run folder: settings and tool files | Until the run ends (START-56) | The run's end; a resume that could not start its CLI; daemon start |
-| Log lines | 30 days | Each service, for its own log, at its start and every hour (LIFE-45) |
-| `startup/` attempts | Until the next daemon startup at which the folder is no longer needed (LIFE-49) | Daemon start |
+## Screen and state files
 
-Each hour, the daemon first removes ended agents whose retention period has expired. It then removes expired
-messages, stale relay bindings and old lines from its log, in that order.
+Each agent's screen folder contains numbered generations. Each generation consists of a checkpoint and a log of what
+happened after it. TERM-49 and TERM-50 explain how the daemon publishes a generation and recovers a screen.
 
-### Migrations
-
-| From `user_version` | Adds |
+| File | Holds |
 | --- | --- |
-| below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
-| below 9 | The `native_relay_bindings` table and two nullable columns, `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. Facade Framework no longer reads or writes either column. |
-| below 10 | `messages.seen`, nullable: what Facade Framework saw of the recipient's input, which a delivery's `seen` gives |
+| `<n>.checkpoint` | The terminal size, the window title and a redraw that includes scrollback. A SHA-256 checksum covers all three. If the CLI suspended bracketed paste, the redraw turns mode 2004 on and then off. A checkpoint from an earlier version that recorded only the final mode cannot restore the suspension. |
+| `<n>.log` | `output`, `resize` and `sync_end` records. If the first line ends with `requires-own-checkpoint`, the log cannot be replayed as a continuation of the previous log. Replay it only after restoring its own checkpoint. |
+| `current` | The number of the published generation. The daemon writes the number to `current.next` and renames the file to `current`. |
+| `state` | A JSON object with the facts that a replacement daemon needs, such as the state the CLI last reported, the latest submission, who stopped the run and whether its tools became ready. If the daemon cannot read the file, it logs the reason and starts without these facts. |
 
-Delivery keeps schema 10, including the `paste_draft` column, and daemon protocol version 1.
-A new paste writes `paste_header` 2 and leaves `paste_draft` NULL. Recovery ignores old values,
-including 32- and 37-byte digests. For a paste already started on a running recipient, report
-an unconfirmed submission without retyping the text or pressing Enter (MSG-41).
+The optional `input_box` in `state` is the box of the last message delivered, so that a replacement daemon finds it
+(MSG-33, MSG-41). It is `{"left", "above", "below"}`: the text left of the message's symbol in its row, and the rows
+right above and below that row.
 
-If `state.input_box` is missing, as it is on the first upgrade from 0.1.1, no box is stored. The typist can
-then use the next message's symbol as a probe (MSG-33). A box that does not read as
-`{"left", "above", "below"}` counts as missing, and the other facts stay. Older daemons ignore the field and
-can drop it on their next write. This field changes neither the SQLite schema nor the wire format.
+If `state.input_box` is missing, as it is on the first upgrade from 0.1.1, no box is stored. The typist can then use the
+next message's symbol as a probe (MSG-33). A box that does not read as `{"left", "above", "below"}` counts as missing,
+and the other facts stay. Older daemons ignore the field and can drop it on their next write. This field changes neither
+the SQLite schema nor the wire format.
 
-The checkpoint redraw turns mode 2004 on then off to preserve a suspension. An earlier checkpoint that only
-recorded the final mode cannot restore this history.
+## Retention
 
-A failed delivery now leaves `messages.seen` NULL (MSG-54). The column stays, and a value an earlier daemon wrote is
-still read and shown as before.
+The following rules specify the retention periods for these records: ended agents (LIFE-20), messages (LIFE-46), Guests
+(ARCH-14), run folders (START-56), logs (LIFE-45), startup attempts (LIFE-49), saved connections (NET-19, SEC-48) and
+remembered routes (NET-4). The table below covers the remaining retention and deletion details.
 
-CLI rule files ship with their reader. The current reader rejects the retired
-`input` and `paste.bracketed` fields.
+| Record | Kept | Deleted |
+| --- | --- | --- |
+| Guest that was listed when the daemon ended | While its relay process lives | At the next daemon start if the relay has ended |
+| Start receipt | Until the agent's record is deleted. The receipt is valid for one hour (DAPI-28). | With the record |
+| Send route | One hour plus the longest delivery time | At daemon start and in the hourly cleanup |
+| Withdrawn message or receipt retained after the message's recipient was removed | One hour after the send | At daemon start and in the hourly cleanup |
+| Native relay binding | While the relay process is alive and its scope is unchanged | At daemon startup or during hourly cleanup if the process has ended or the scope has changed |
+| Name and last contact of a machine, or the cause of a removal | For the lifetime of the store | Never |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 10. For a new store, the
-daemon creates the version 7 tables and applies the same migrations in a single transaction. New and migrated stores
-have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts null until the daemon reads
-the name again. Facade Framework 0.1.0 and 0.1.1 also use version 10 and can open stores written by this release. To
-roll back to an earlier version, use a backup of the Facade home made while Facade Framework was stopped. (STORE-4,
-STORE-5, STORE-15)
+## Migrations
 
-### Scenarios
+| From version | Adds |
+| --- | --- |
+| below 8 | `saved_connections.remote_reader` (NET-54) and `agents.session_name` (DAPI-17) |
+| below 9 | The `native_relay_bindings` table, `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff` |
+| below 10 | `messages.seen` (MSG-54) |
 
-- You upgrade from Facade Framework 0.0.2 (version 7). Your ended agents keep their records; their session names
-  stay empty until each is read again, at its resume's capture, a turn end or its end.
-- You upgrade a live Facade Framework 0.0.3 home (version 8). A CLI that uses a `facade` MCP server you configured
-  yourself keeps running. The daemon refuses the next tool call through that server and tells you to reload it (SEC-25,
-  MCP-6).
-- You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
-  expired.
-- Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good
-  checkpoint and log.
+New columns are null in existing rows. To create a store, the daemon creates the version 7 tables and applies the same
+migrations. New and migrated stores therefore have the same tables. Releases 0.0.2, 0.0.3 and 0.0.4 wrote store versions
+7, 8 and 9, respectively. All releases since then have written version 10, so 0.1.0 and 0.1.1 can open a store written
+by this release.
 
-### Why it works this way
+## Not done
 
-- One SQLite file with a single writer gives atomic multi-table changes (record and inbox, message and number).
-- Screens are files, not rows: they are written often and recovered by generation.
-- Numbers that only go up keep references such as `a3@devbox` and `m42@devbox` unambiguous for their lifetime.
-
-### Not done
-
-- No general rollback: opening a migrated store with older code is not guaranteed. Keep a copy of the stopped home
-  before a format change.
-- No sharing of one store between homes or machines.
-- No import of the earlier implementation's runtime store: it stays where it was.
-- No record in the home of a project shared entry (Devin's and Grok Build's `facade` server in a project file): the
-  daemon keeps what the file held in memory, so after a daemon restart a run's end takes out only Facade's entry.
+- No conversion of a store to an earlier version. To go back, restore a copy of the whole Facade home that was made
+  while Facade Framework was stopped. The store, its `-wal` file and the screens belong together.
+- No store shared between homes or machines.
+- No import of the earlier implementation's runtime store. It stays where it was.
 
 Known limit after an interrupted first start (STORE-6):
 
@@ -194,55 +167,14 @@ Known limit after an interrupted first start (STORE-6):
 
   We reproduced this with versions 0.1.0 and 0.1.1 but have not seen it in normal use.
 
-## Reference
+## Change guide
 
-### Rules
-
-| ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
-| --- | --- | --- | --- | --- |
-| STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/platform/paths/mod.rs` `framework_folder`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
-| STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. A shared native session hook MAY read the existing active run identity read-only and MUST NOT migrate or write the store. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
-| STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/records/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/records/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-4 | WHEN the store's schema version is at least 7 but less than `SCHEMA_VERSION`, THE daemon MUST migrate the store and update `user_version` in a single transaction. IF the migration fails, THEN THE daemon MUST roll back the transaction and MUST NOT open the store. WHEN creating a store, THE daemon MUST create the tables and set `user_version` in a single transaction. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open`, `initialize`, `migrate`, `apply_migrations` | `framework/crates/daemon/src/records/store/mod.rs` `a_migrated_store_keeps_every_row`, `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
-| STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
-| STORE-6 | IF a store contains tables and its schema version is below 7, THEN THE daemon MUST refuse it before WAL setup and MUST leave its files unchanged. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_store_older_than_version_seven_is_rejected_without_changing_its_files` | implemented |
-| STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/records/store/mod.rs` `Store::open` | `framework/crates/daemon/src/records/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
-| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/records/store/messages.rs`; `framework/crates/daemon/src/control/stop.rs` `remove` | `framework/crates/daemon/src/records/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
-| STORE-9 | WHEN a published checkpoint is damaged, THE daemon MUST recover from the generation before it; IF a crash cut the last log record, THEN only that record MUST be lost. | `framework/crates/kernel/src/runtime/agent/screen/disk.rs`; `framework/crates/kernel/src/runtime/agent/screen/codec.rs` | `framework/crates/kernel/src/runtime/agent/screen/recovery.rs` `a_damaged_published_checkpoint_falls_back_to_the_generation_before_it`, `a_crash_inside_the_last_record_drops_only_that_record`, `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
-| STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files/mod.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
-| STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | THE daemon MUST NOT keep copies of project files or records of its writes to them. WHEN the daemon has recovered its runs at startup, IT MUST check each listed agent's project folder. IF no run of that agent's CLI remains there, THEN THE daemon MUST have the driver remove the shared entries (START-39). IF the driver cannot remove an entry, THEN THE daemon MUST log the reason and MUST retry at the next startup if the agent is still listed. WHEN the daemon starts, IT MUST keep all `.original` files in `framework/project-entries/` and MUST delete the other files left there by versions 0.1.0 and 0.1.1 without reading them. | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `Projects::unused`, `Projects::delete_records`, `framework/crates/kernel/src/runtime/recovery.rs` `KeeperReports::serve` | `framework/crates/kernel/src/runtime/runs/preparation/projects.rs` `store_16_the_records_of_earlier_versions_go_and_their_copies_stay`, `recovery_tells_each_driver_about_the_folders_of_its_cli`, `framework/crates/kernel/src/runtime/runs/preparation/mod.rs` `store_16_a_starting_daemon_takes_out_what_each_cli_shared`, `framework/tests/tests/providers.rs` `store_16_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts`, `store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project`, `store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash` | implemented |
-
-### Invariants
-
-- One writer per store, the daemon holding the home's lock.
-- A migration is all or nothing.
-- No number or run folder name is reused.
-- A record and its inbox are written and removed together.
-
-### Change guide
-
-- Tables and migrations: `framework/crates/daemon/src/records/store/`. Raise `SCHEMA_VERSION`, add the step to the migration
-  in `Store::open`, and add a fixture test that reopens an earlier store.
-- Screen files: `framework/crates/kernel/src/runtime/agent/screen/`. Run folders:
-  `framework/crates/kernel/src/runtime/runs/`.
-- Run `cargo test -p facade-daemon --lib store` and
-  `cargo test -p facade-scenarios --test takeover --test resume --test reliability`.
-- Update this file's tables and the migrations table with the change.
-
-### Pitfalls
-
-- A home must be backed up whole while stopped before a format change: the store, its WAL and the screens belong
-  together.
-- The daemon still creates `legacy_machines` but no longer reads or writes its rows.
-
-### Inconsistencies and open questions
-
-- LIFE-20's 30-day removal of ended agents has no test of its own. Options: a store test with an old exit time, or a
-  scenario with a fake clock.
-- `legacy_machines`, `windows`, `agent_windows` and `integration_files` have no current reader. Nor have the columns
-  `run_auth_version`, `creator_stop`, `location_machine_id` and `location_window_id` of `agents`, and `from_window`,
-  `request_window_id` and `human_windows` of `messages`. 0.1.0 and 0.1.1 name them in their queries. Options: keep
-  them for rollback to older builds, or drop them in a later migration with the owner's approval.
-- STORE-15 is a process rule; no check enforces it. Options: a CI check that a change under
-  `framework/crates/daemon/src/records/store/` also changes a reopen fixture.
+- To change a table or a column, raise `SCHEMA_VERSION` in `framework/crates/daemon/src/records/store/mod.rs` and add
+  the step to `apply_migrations`. Leave the version 7 tables that `initialize` creates as they are. Add a test that
+  reopens a store created by a supported earlier build (STORE-15).
+- The code that manages screen files is in `framework/crates/kernel/src/runtime/agent/screen/`. For the `state` file,
+  see `framework/crates/kernel/src/runtime/agent/state.rs`. For run folders, see
+  `framework/crates/kernel/src/runtime/runs/preparation/`.
+- Update the tables on this page in the same commit.
+- Run the `store` unit tests of `facade-daemon`, the `screen` and `runs` unit tests of `facade-kernel`, and the
+  scenarios `takeover`, `resume`, `recovery`, `reliability` and `providers`.

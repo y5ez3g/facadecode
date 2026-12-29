@@ -91,8 +91,8 @@ Facts the rules above do not state:
 - **SEC-36** Without a saved connection, nothing changes on the other machine. The Shell explains this and suggests
   `facade machine remove --bidirectional` to revoke that machine's access here.
 - **SEC-37** A machine that already revoked this machine's key may refuse the SSH login.
-- **SEC-42** Grok Build writes the whole file again when it saves a setting. For a run in the home folder, that file is
-  the person's own `~/.grok/config.toml`.
+- **SEC-42** Version 0.1.0 also wrote entries without a Facade home path. Grok Build writes the whole file again when it
+  saves a setting. For a run in the home folder, that file is the person's own `~/.grok/config.toml`.
 - **SEC-46** Agents in the Windows desktop session can use the account's Credential Manager sign-ins, clipboard and
   screen. They get the desktop session's limited token even if the SSH login has a full administrator token.
 - **SEC-47** `facade machine authorized-keys` cannot identify its caller. If the edit requires elevation, someone at the
