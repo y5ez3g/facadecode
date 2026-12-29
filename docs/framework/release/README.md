@@ -19,7 +19,7 @@ release pages until they adopt this process.
 | Review | Reviewers, DRIs | Code freeze, while the release pull request's checks run | Every blocker is closed and all major findings are closed except those the owner chose not to fix | REL-16, REL-17 |
 | Additional testing, when requested | DRI | At the stage the owner specifies for this release | Evidence delivered to the TPM for the owner | REL-17, REL-29 |
 | Pre-release | Release Manager | Review has ended, every record in scope is Verified, the release pull request is green on its head and the owner approves the tag | A signed GitHub Pre-release exists for the head | REL-18 to REL-21 |
-| Acceptance | Owner | The Pre-release exists | The owner accepts or rejects the Pre-release. Rejection returns the work to Build | REL-22 |
+| Acceptance | Owner | The Pre-release exists | The owner accepts or rejects the Pre-release. Rejection returns the work to Build | REL-19 |
 | Publish | Owner, Release Manager | The owner accepts | The owner has merged the release pull request; the same assets are published | REL-23 |
 | Close | Release Manager, TPM | Publish | Records are Released, durations recorded, branches removed, the next branch open | REL-24 |
 

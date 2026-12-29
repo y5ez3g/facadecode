@@ -13,8 +13,8 @@ Before starting, read the version file `changes/<version>.md`,
 - **Documents.** The specs, island pages and quality pages say what the code now does (ENG-10, ENG-12).
 - **Simplicity.** No dead code or duplication, and real evidence behind every new mechanism, cache, retry or
   fallback (ENG-1).
-- **Tests.** Each change is tested at the entry point that exposes it (ENG-17, ENG-18), scenario tests use only the
-  protocol and the programs (ENG-19), and no new test depends on timing it does not control.
+- **Tests.** Each change has a test at the entry point that exposes it (ENG-17, ENG-18). Scenario tests follow ENG-19.
+  No new test relies on timing it cannot control.
 - **Builds and CI.** Every commit builds (ENG-3), and CI still covers each changed platform and path.
 
 ## Doing the review

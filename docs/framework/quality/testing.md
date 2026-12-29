@@ -19,8 +19,8 @@ flowchart LR
 Use the first rule that applies. Paths are relative to `framework/`.
 
 1. **Scenarios.** If you can observe the behavior only by running the programs or using the protocol, put the test
-   in `tests/tests/<area>.rs`, even if it uses just one CLI. Check only what a person or client can observe (ENG-19).
-   For tests of how one driver handles arguments, screens or session formats, use rule 3.
+   in `tests/tests/<area>.rs`, even if it uses just one CLI. Check only what a person or client can observe, except
+   as ENG-19 allows. For tests of how one driver handles arguments, screens or session formats, use rule 3.
 2. **Crate tests.** If the test checks a crate's public interface, needs its own program or compares a published
    file, put it in the crate's `tests/` folder. Cargo builds each top-level `.rs` file there as a separate test
    program with access only to the crate's public items.
@@ -86,10 +86,10 @@ The following locations predate these rules. Use the table above for new tests.
 
 ### Standards
 
-Run the code checks for each candidate. When a change affects a real CLI or terminal, verify it through the same
-entry point a person uses. The test rules every agent keeps are [ENG-16 to ENG-23](../islands/engineering.md#tests) in
-engineering: no new tests while code is being written, isolated `TMPDIR` and Facade homes, scenario tests through the
-protocol and programs only, and a failing test run again alone. The [CI policy](../../process/ci.md) defines the automated lanes.
+Run the code checks for each candidate. When a change affects a real CLI or terminal, verify it through the same entry
+point a person uses. Follow [ENG-16 to ENG-23](../islands/engineering.md#tests). While writing code, add no tests for
+unobserved problems. Isolate `TMPDIR` and the Facade home. Use only the protocol and programs in scenarios, except as
+ENG-19 allows. Rerun each failing test alone. The [CI policy](../../process/ci.md) defines the automated lanes.
 
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
@@ -126,7 +126,7 @@ A fix for a real regression is checked at four points of the [release process](.
 3. **By the Reviewers, after code freeze (REL-16).** The Correctness and security Reviewer reproduces each suspected
    defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
 4. **On the release head (REL-17).** All checks in the record's Verification section pass on the release branch head.
-   The owner tries the Pre-release before accepting it (REL-22).
+   The owner tries the Pre-release before accepting it (REL-19).
 
 Replay an assertion at its original width, launch source, terminal, configuration and connection path when any of
 those is part of the failure. How real-device checks are run is in [acceptance](acceptance.md).

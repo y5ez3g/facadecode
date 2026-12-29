@@ -31,7 +31,7 @@ Each group starts with the rules. The notes below add details.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the Release Manager | none | implemented |
-| ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
+| ENG-3 | EVERY commit on a delivered branch or a release branch MUST build. The build MUST NOT change the committed `Cargo.lock`. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
 | ENG-4 | THE commit title MUST use the format `<island>: <what it does>`. THE prefix MUST be the full name of the island with primary responsibility, as listed in `framework/islands.json`, or the folder name if the change affects no island. Except for the `Change:` trailer, commit messages, code and comments MUST NOT use process terms or link to planning files. | review | none | implemented |
 
 - **ENG-2** Keep a commit within one island when possible. A release branch starts from `main`. The version commit comes
@@ -48,10 +48,10 @@ Each group starts with the rules. The notes below add details.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | ENG-5 | WHEN a release is reviewed, THE Architecture and quality Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | `ci/check_islands.py`; `framework/crates/drivers/tests/boundary.rs` | implemented |
-| ENG-6 | WHEN platform code appears outside base's platform and bootstrap modules, the keeper and the relay, THE reviewer MUST accept it only for formatting, as the repair-command text does. | `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
+| ENG-6 | WHEN production code outside base's platform and bootstrap modules, the keeper and the relay branches on the platform, THE reviewer MUST accept it only if the branch itself calls no operating system interface. THE branch MAY call a function that base provides for that platform. | review with the [reference checks](#reference-checks) | none | implemented |
 
 - **ENG-5** The rules between islands are ARCH-1 to ARCH-8 in the [architecture](architecture.md#rules-between-islands).
-- **ENG-6** The rule does not cover test code.
+- **ENG-6** Such a branch can select wording, a file name, a key or a file format. The rule does not cover test code.
 
 ### Compatibility contracts
 
@@ -73,13 +73,13 @@ Each group starts with the rules. The notes below add details.
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ENG-10 | WHEN code changes its design or interface, THE same commit MUST update the island's page and the specs it affects; changes to the repository-root `README.md` MUST have the owner's prior approval. | review | none | implemented |
+| ENG-10 | WHEN a commit changes an island's design or interface, THE same commit MUST update the island's page and each affected specification. | review | none | implemented |
 | ENG-11 | THE working files MUST NOT be committed AND MUST be archived outside the repository when the work lands; the change register MUST be committed. | review | none | implemented |
 | ENG-12 | WHEN docs change, THE author MUST follow each changed link and anchor and verify the stated interface against its source. | review | `ci/check_docs.py` checks rule IDs and relative links | implemented |
-| ENG-13 | WHEN a release is prepared, THE release MUST follow the release workflow and REL-18 to REL-23, with the Pre-release, tests and assets from one source tree. | `.github/workflows/` release workflows | none | implemented |
+| ENG-13 | Retired. See REL-18 and REL-23. | | | retired |
 
-- **ENG-10** The DRI whose change alters the design or interface updates the pages. The Architecture and quality
-  Reviewer checks the [glossary](../glossary.md).
+- **ENG-10** The DRI whose change alters the design or interface updates the pages, including the
+  [architecture](architecture.md). The Architecture and quality Reviewer checks the [glossary](../glossary.md).
 - **ENG-11** Working files are, for example, plans, freezes, reviews, the tracker and progress files. They live in
   `docs/plans/<feature>/` or in a folder outside the repository. Once the work is on the release branch, the Release
   Manager packs the folder into an archive outside the repository, checks that the archive opens and deletes the folder.
@@ -90,23 +90,28 @@ Each group starts with the rules. The notes below add details.
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ENG-14 | WHILE many islands build at once, THE builds SHOULD use `CARGO_INCREMENTAL=0` and `CARGO_BUILD_JOBS=2`. | environment | none | implemented |
-| ENG-15 | WHEN an island is integrated and its agent has ended, THE parent MUST delete its worktree; free disk MUST be checked before a long build. | review | none | implemented |
+| ENG-14 | WHILE several agents build on one machine, EVERY build MUST set `CARGO_INCREMENTAL=0` and MUST keep `CARGO_BUILD_JOBS` at or below the limit the TPM sets for that machine. | `framework/scripts/test-all.sh`, `test-all.ps1`; environment | none | implemented |
+| ENG-15 | WHEN an agent's work is integrated and the agent has ended, THE agent's creator MUST delete that agent's worktree. BEFORE a long build, THE agent MUST check available disk space. | review | none | implemented |
 
-- **ENG-15** A worktree with its build takes hundreds of megabytes to gigabytes.
+- **ENG-14** `test-all.sh` and `test-all.ps1` both set `CARGO_BUILD_JOBS=2`. This stays within any limit of two or more
+  jobs.
+- **ENG-15** The work is integrated when `git cherry` shows that the creator's branch includes every change from the
+  agent's branch. A worktree and its build can take hundreds of megabytes or several gigabytes.
 
 ### Tests
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ENG-16 | WHILE code is being written, THE agents MUST NOT write new tests or optimize in advance. | review | none | implemented |
+| ENG-16 | WHILE writing code, THE agent MUST NOT add tests for problems nobody has observed (ENG-1). THE agent MUST NOT optimize until a stress test or measurement shows a need. | review | none | implemented |
 | ENG-17 | WHEN code changes, ITS unit tests MUST change with it, AND normal-path and security tests MUST pass. | `framework/scripts/test-all.sh` | the workspace suite | implemented |
 | ENG-18 | WHEN an implementation changes, THE boundary cases for promised behavior MUST move to the entry point that exposes the behavior, and MAY be deleted only when the interface drops it. | review | none | implemented |
-| ENG-19 | THE scenario tests MUST use only the protocol and the programs. | `framework/tests/` | none | implemented |
+| ENG-19 | THE scenario tests MUST use only the protocol and the programs, with one exception. A scenario MAY open the store only to check what no client can observe or to set up a state the scenario cannot reach through the protocol and programs alone. | `framework/tests/` | none | implemented |
 | ENG-20 | WHERE a test generates an executable on Unix, A separate process MUST write it and exit before it is launched. | `framework/tests/src/system.rs` `write_executable` | none | implemented |
 | ENG-21 | EVERY test run MUST use its own empty `TMPDIR` with every Facade home inside it, AND MUST NOT write to the person's home folder. | `framework/scripts/test-all.sh`, `test-all.ps1` | the wrappers' write report | implemented |
 | ENG-22 | WHEN a test fails, THE agent MUST run it again alone before drawing a conclusion. | process | none | implemented |
 
+- **ENG-19** Examples include data left by another build, a damaged record, a timestamp that makes a message appear an
+  hour old and a trigger that forces SQLite to write uncommitted pages to the WAL.
 - **ENG-20** On Unix, a child forked while a test runner is writing an executable can inherit the file descriptor and
   keep the executable busy.
 - **ENG-21** The [test scripts](../quality/testing.md#scripts) set up the folders and report what a run leaves behind. A
@@ -130,16 +135,15 @@ Each group starts with the rules. The notes below add details.
   whose environment points to a home, scratch or portable folder there.
 - **ENG-26** In `rm -rf "${W:?}/${S:?}"`, the shell stops before running `rm` if either variable is unset or empty.
 - **ENG-27** All worktrees share one stash.
-- **ENG-28** An agent whose folder is gone cannot be resumed (LIFE-24). Its creator deletes the worktree after the agent
-  ends, once `git cherry` shows that the branch's commits are on the creator's line.
+- **ENG-28** An agent whose folder is gone cannot be resumed (LIFE-24).
 
 ### While the owner is away
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ENG-29 | WHILE the owner is away, THE agent SHOULD decide small details and record each in its progress file. | process | none | implemented |
+| ENG-29 | WHILE the owner is away, THE agent MUST decide small details itself and record each decision in its progress file. | process | none | implemented |
 | ENG-30 | WHILE the owner is away, THE agent MUST wait for the owner on product decisions, the decisions of REL-27 and deletions that cannot be recovered. | process | none | implemented |
-| ENG-31 | WHEN an agent writes a time, IT MUST run `date` first, AND an estimate MUST cite a recorded comparable duration. | process | none | implemented |
+| ENG-31 | WHEN an agent writes a time, IT MUST run `date` first. | process | none | implemented |
 
 - **ENG-29** The TPM reports the decisions to the owner.
 - **ENG-30** Deleting a remote branch also waits for the owner.
@@ -152,6 +156,23 @@ Each group starts with the rules. The notes below add details.
 
 - **ENG-32** Agents can stop when Facade Framework restarts or an account reaches its limit. An agent keeps no messages
   that arrive while it is stopped. Save every important handover in a file and send it in a message.
+
+## Examples
+
+Paths starting with a crate name are relative to `framework/crates/`. Other paths start at the repository root.
+
+| Rule | Passes | Fails | Ask the owner |
+| --- | --- | --- | --- |
+| **ENG-1** | `inotify_hint()` in `kernel/src/runtime/agent/startup.rs` explains startup failures caused by the account's `inotify` instance limit. | A retry in `exhausted_inotify_limit()` in `base/src/platform/system/limits/inotify.rs` for an error that no run, report or test has shown. | Removing support for a rare case if a person could notice the change. |
+| **ENG-2** | One commit renames a function in `base` and updates its callers in the daemon and the Shell. | One commit changes the keys that `cursor_key()` in `facade/src/attach/mouse.rs` accepts and rewords an error in `facade/src/errors.rs`. | Not needed. |
+| **ENG-4** | `kernel/runtime/agent/typist: locate a symbol typed during a redraw` | `typist: step 2 of the input freeze`. The island's name is incomplete, and the rest names a stage of the work. | Not needed. |
+| **ENG-6** | `cursor_key()` in `facade/src/attach/mouse.rs` accepts another encoding of the arrow keys on Windows. `inotify_hint()` in `kernel/src/runtime/agent/startup.rs` calls base's `exhausted_inotify_limit()` on Linux. | A call to `libc::killpg()` in `daemon/src/control/stop.rs`. The keeper owns the CLI processes. | Not needed. Put this call in the keeper. |
+| **ENG-8** | A new optional field in `AgentListResult` in `base/src/protocol/api_v1/daemon/agents.rs`. Its record quotes the owner's approval. | A new `status` value in `daemon/src/records/store/messages.rs` that released builds cannot read. No record quotes an approval. | Making `scope` required in `MachineRemoveArgs` in `base/src/protocol/api_v1/daemon/machine.rs`. `remove_exactly()` of 0.1.1 leaves it out. |
+| **ENG-10** | One commit changes `PING_TIMEOUT` in `keeper/src/supervisor.rs` and updates every page that gives the 15 seconds, including `keeper.md`, KAPI-11 and LIFE-41. | A later commit brings `keeper.md` up to date. | Any change to the repository-root `README.md` (REL-27). |
+| **ENG-16** | `devin_on_macos_says_a_line_entered_before_it_drew_it` in `kernel/src/runtime/agent/actor/enter.rs` covers a line that Devin accepted but the agent's card did not show. | A test sets a counter to a value the daemon never produces. A developer adds a cache to speed up `agent.list` without measuring it first. | A stress test for a release (REL-29). |
+| **ENG-18** | A new parser replaces the one in `facade/src/arguments.rs`. The cases for refused options move to tests of the commands that refuse them. | Those cases are deleted because the new parser has no function for them. | Accepting an option that the command refuses today (REL-11). |
+| **ENG-19** | `kept()` in `framework/tests/tests/prompts.rs` reads the stored status of a message that nobody has read yet. | A scenario writes the Error state into the store instead of starting a CLI that fails. | Not needed. |
+| **ENG-29** | An agent chooses the name of a test helper and notes it in its progress file. | An agent stops for the night to ask which of two equal helpers to keep. | Starting a real CLI or pushing a branch (ENG-24, ENG-30). |
 
 ## Reference checks
 
