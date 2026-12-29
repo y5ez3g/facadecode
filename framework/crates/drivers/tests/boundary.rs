@@ -363,10 +363,6 @@ fn a_name_is_a_whole_literal_or_a_generated_module_identifier() {
 /// fields inside it too.
 const SHARED: &[(&str, &str)] = &[
     (
-        "reading.dialogs.sign_in",
-        "a fixed sign-in notice next to the message input counts as a wait (MSG-59)",
-    ),
-    (
         "Launch::start_keys",
         "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); the owner approved keeping Antigravity's `/mcp` step, in its driver, on 2026-12-29",
     ),

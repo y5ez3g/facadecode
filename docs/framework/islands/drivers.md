@@ -69,6 +69,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 | [`Session`](../../../framework/crates/kernel/src/interface/session.rs) | `history`, `read_reported` | Each CLI chooses where and how to store sessions. A reported transcript path can identify a saved session directly. |
 | | `canonical_id` | A CLI can use session IDs other than UUIDs. |
 | [`Reading`](../../../framework/crates/kernel/src/interface/reading.rs) | `state`, `still_starting` | Some CLIs use distinctive screen layouts or wording to report their state. |
+| | `shown_wait` | Use `shown_wait` when recognizing a notice depends on its position relative to the input box or when the driver cannot classify a menu as a sign-in, an approval request or a question. The `menus` rules cannot express either case. |
 | | `window_title` | A CLI may omit its status glyph from the window title when the terminal accepts its status reports. The driver can return a complete title with the current status glyph or return `None` to keep the CLI's title. |
 
 ## How it works

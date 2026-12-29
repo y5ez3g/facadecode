@@ -16,6 +16,7 @@
 //! trailing spaces.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, Range};
 use std::sync::OnceLock;
@@ -103,15 +104,7 @@ pub struct ComposerRule {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dialogs {
-    /// A fixed sign-in notice. If the message input is visible, the notice counts only next to it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "given"
-    )]
-    #[schemars(with = "SignIn")]
-    pub sign_in: Option<SignIn>,
-    /// Menus and questions. A specific wait kind takes precedence over `control`.
+    /// Menus and questions.
     #[serde(default)]
     pub menus: Vec<Menu>,
     /// Key hints and shell mode indicators in the last six nonblank rows. A wrapped hint may start
@@ -124,16 +117,6 @@ pub struct Dialogs {
     /// Keyboard instructions for a list or a status line for a running shell command, on any row.
     #[serde(default)]
     pub lists: PatternSet,
-}
-
-/// A fixed sign-in notice.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SignIn {
-    /// The whole notice, which may wrap between words.
-    pub text: String,
-    /// Whether it is drawn bold.
-    pub bold: bool,
 }
 
 /// A menu or question identified by its selected item and any required lines.
@@ -188,8 +171,6 @@ pub enum MenuKind {
     Permission,
     /// An answer.
     Question,
-    /// A menu control without a more specific wait kind.
-    Control,
 }
 
 impl From<MenuKind> for WaitKind {
@@ -198,7 +179,6 @@ impl From<MenuKind> for WaitKind {
             MenuKind::Auth => WaitKind::Auth,
             MenuKind::Permission => WaitKind::Permission,
             MenuKind::Question => WaitKind::Question,
-            MenuKind::Control => WaitKind::Unknown,
         }
     }
 }
@@ -348,6 +328,13 @@ pub trait Reading {
         None
     }
 
+    /// MSG-59. What the frame shows the CLI waiting for, where no menu of its rule can say it: a
+    /// notice that counts only in its place, or a choice that gives no reason. It counts whatever
+    /// the CLI reports.
+    fn shown_wait(&self, _frame: &Frame) -> Option<WaitKind> {
+        None
+    }
+
     /// MSG-28. Whether the frame shows that the CLI is still starting and cannot accept a message
     /// yet, regardless of its reported state.
     fn still_starting(&self, _profile: &Profile, _frame: &Frame) -> bool {
@@ -420,7 +407,7 @@ impl CliState {
 pub fn state(cli: &Cli, frame: &Frame, reported: Option<&CliState>) -> Option<CliState> {
     let own = cli.driver().state(frame, reported);
     if own.is_none() && reported.is_none() {
-        return composer_state(cli.profile(), frame);
+        return composer_state(cli, frame);
     }
     own
 }
@@ -446,27 +433,20 @@ pub fn still_starting(cli: &Cli, frame: &Frame) -> bool {
     cli.driver().still_starting(cli.profile(), frame)
 }
 
-/// MSG-30, MSG-59. Checks the visible rows for a sign-in notice, a menu, a blocked state or dialog
-/// controls, in that order. Dialog controls alone yield `WaitKind::Unknown`. These checks apply
-/// regardless of the source of the state, even during a synchronized update.
+/// MSG-30, MSG-59. Checks the visible rows for a menu, a blocked state, a wait that the driver finds
+/// or dialog controls, in that order. Dialog controls alone yield `WaitKind::Unknown`. These checks
+/// apply regardless of the source of the state, even during a synchronized update.
 pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
-    let dialogs = &cli.profile().reading.dialogs;
-    let notice = dialogs.sign_in.as_ref();
-    if notice.is_some_and(|notice| notice.shows(frame)) {
-        return Some(WaitKind::Auth);
-    }
-    let page = std::cell::LazyCell::new(|| Page::of(frame));
-    if let Some(menu) = dialogs
-        .menus
-        .iter()
-        .find(|menu| menu.wait_kind != MenuKind::Control && menu.row(&page).is_some())
-    {
+    let page = LazyCell::new(|| Page::of(frame));
+    let mut menus = cli.profile().reading.dialogs.menus.iter();
+    if let Some(menu) = menus.find(|menu| menu.shows(&page)) {
         return Some(menu.wait_kind.into());
     }
     if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None) {
         return Some(kind.unwrap_or(WaitKind::Unknown));
     }
-    control_row(cli.profile(), frame).map(|_| WaitKind::Unknown)
+    let control = || control_row(cli.profile(), frame).map(|_| WaitKind::Unknown);
+    cli.driver().shown_wait(frame).or_else(control)
 }
 
 /// What a start recognizes and types.
@@ -718,10 +698,11 @@ impl Page<'_> {
 /// edge, including in the hint of an empty box. Sign-in and approval cues count only when the box
 /// is absent, as it is with a menu on the screen: a CLI can hide the cursor on any line then.
 /// Returns `None` if the CLI has no `reading.composer` rule.
-fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
-    let rule = profile.reading.composer.as_ref()?;
+fn composer_state(cli: &Cli, frame: &Frame) -> Option<CliState> {
+    let rule = cli.profile().reading.composer.as_ref()?;
     let pane = frame.input_pane();
-    let page = Page::of(pane.as_ref().unwrap_or(frame));
+    let shown = pane.as_ref().unwrap_or(frame);
+    let page = Page::of(shown);
     let shows = |lines: Range<usize>, patterns: &[Pattern]| {
         lines.filter(|&at| page.whole(at)).any(|at| {
             patterns
@@ -739,15 +720,11 @@ fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
         })
     };
     let menu = || {
-        profile
-            .reading
-            .dialogs
-            .menus
-            .iter()
-            .any(|menu| menu.row(&page).is_some())
+        let mut menus = cli.profile().reading.dialogs.menus.iter();
+        menus.any(|menu| menu.shows(&page)) || cli.driver().shown_wait(shown).is_some()
     };
     let edge = input_edge(&page).filter(|&edge| {
-        let control = control_row(profile, frame);
+        let control = control_row(cli.profile(), frame);
         !starting && !menu() && control.is_none_or(|control| control <= page.row(edge))
     });
     Some(match edge {
@@ -771,65 +748,11 @@ fn input_edge(page: &Page) -> Option<usize> {
         .filter(|&at| prompt(at))
 }
 
-impl SignIn {
-    fn shows(&self, frame: &Frame) -> bool {
-        // Sign-in instructions can wrap at word boundaries. A bold notice must be
-        // uniformly styled, including on terminals with colors turned off.
-        let mut rest = self.text.as_str();
-        let page = Page::of(frame);
-        let input = input_edge(&page);
-        // The logical line that the row is part of.
-        let mut at = 0;
-        for (index, (row, line)) in frame.rows.iter().zip(frame.lines()).enumerate() {
-            if index > 0 && !frame.continues[index] {
-                at += 1;
-            }
-            let text = line.trim_end();
-            if text.is_empty()
-                || input.is_some_and(|input| !beside_input(&page, input, at))
-                || self.bold
-                    && row
-                        .iter()
-                        .take_while(|cell| cell.column < text.chars().count())
-                        .any(|cell| !cell.bold || cell.colored != row[0].colored)
-            {
-                rest = &self.text;
-                continue;
-            }
-            if text == rest || !self.bold && text.ends_with(rest) {
-                return true;
-            }
-            rest = rest
-                .strip_prefix(text)
-                .and_then(|s| s.strip_prefix(' '))
-                .unwrap_or(&self.text);
-        }
-        false
-    }
-}
-
-/// MSG-59. Whether line `at` is one that the CLI draws beside its message input, whose prompt sign
-/// line `input` starts with: right above it with no blank line between, or below the lower edge of
-/// its frame. The other lines are the conversation and the draft, which can quote a notice. A line
-/// that shows only the conversation's scroll bar, at the right edge, counts as blank.
-fn beside_input(page: &Page, input: usize, at: usize) -> bool {
-    if at < input {
-        let blank = |line: usize| {
-            page.blank(line) || page.indented(line) && page.text(line).trim_start() == "┃"
-        };
-        return !(at..input).any(blank);
-    }
-    let lower_edge = page
-        .cursor()
-        .and_then(|(line, _)| (line..page.len()).find(|&edge| page.frame_edge(edge)));
-    lower_edge.is_some_and(|edge| at > edge)
-}
-
 impl Menu {
     /// MSG-59. The selected row counts only if the same frame also contains
     /// all other lines the rule requires.
-    fn row(&self, page: &Page) -> Option<usize> {
-        let at = (0..page.len()).rev().find(|&at| {
+    fn shows(&self, page: &Page) -> bool {
+        (0..page.len()).any(|at| {
             let Some(last) = page.matched(&self.selected, at) else {
                 return false;
             };
@@ -840,8 +763,7 @@ impl Menu {
                 let within = hint.within.map_or(usize::MAX, NonZeroUsize::get);
                 (below.by_ref().take(within)).any(|at| page.matched(&hint.pattern, at).is_some())
             })
-        })?;
-        Some(page.row(at))
+        })
     }
 }
 
@@ -850,13 +772,6 @@ impl Menu {
 /// above the footer may belong to an earlier conversation.
 pub fn control_row(profile: &Profile, frame: &Frame) -> Option<usize> {
     let dialogs = &profile.reading.dialogs;
-    let page = std::cell::LazyCell::new(|| Page::of(frame));
-    let menu = dialogs
-        .menus
-        .iter()
-        .filter(|menu| menu.wait_kind == MenuKind::Control)
-        .filter_map(|menu| menu.row(&page))
-        .max();
     let cursor = frame.cursor_visible.then_some(frame.cursor.1);
     let mut wrapped = Vec::<String>::new();
     let mut below = None;
@@ -906,7 +821,6 @@ pub fn control_row(profile: &Profile, frame: &Frame) -> Option<usize> {
             }
             None
         })
-        .max(menu)
 }
 
 /// MSG-59. Whether `word` and a space before it fit after `line`, which ends at column `end`, on a
@@ -1100,7 +1014,6 @@ mod tests {
         let more = json!({ "reading": {
             "composer": { "permission": ["^Allow\\?$"] },
             "dialogs": {
-                "sign_in": { "text": "Sign in to go on", "bold": true },
                 "menus": [{
                     "selected": "^> \\S", "next": "^  \\S",
                     "hint": { "pattern": "^Pick one$", "within": 3 }, "wait_kind": "question",
@@ -1125,9 +1038,6 @@ mod tests {
     fn msg_30_the_most_specific_wait_counts() {
         let controls = "Enter select · Esc cancel";
         for (output, kind) in [
-            ("\x1b[1mSign in to go on", Some(WaitKind::Auth)),
-            ("\x1b[1mSign in\r\nto go on", Some(WaitKind::Auth)),
-            ("Sign in to go on", None),
             ("> One\r\n  Two\r\nPick one", Some(WaitKind::Question)),
             ("> One\r\n  Two\r\n\r\n\r\nPick one", None),
             ("Allow?", Some(WaitKind::Permission)),

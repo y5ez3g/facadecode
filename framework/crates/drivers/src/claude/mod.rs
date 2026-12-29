@@ -3,12 +3,12 @@
 mod launch;
 mod session;
 
-use facade_base::model::agent::ManagedAgentState;
+use facade_base::model::agent::{ManagedAgentState, WaitKind};
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
 use facade_kernel::interface::Program;
 use facade_kernel::interface::hooks::{Hook, HookOutcome, session_start};
-use facade_kernel::interface::reading::{CliState, Frame, Pattern, Reading};
+use facade_kernel::interface::reading::{CliState, Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
@@ -21,6 +21,10 @@ const RESTING_GLYPH: &str = "✳";
 pub(super) struct Driver {
     /// The words of a `working` report sent while only background work runs.
     report_background: Pattern,
+    /// The end of the line that says that the person is not signed in.
+    signed_out: Pattern,
+    /// The lines over and under the message input.
+    input_edge: Pattern,
     /// The transcript record that holds the title the person gave a session. If the driver finds no
     /// title in the transcript text it reads, it looks for one in a JSON file in the session
     /// folder. The file takes its name from the record's `type`.
@@ -71,6 +75,20 @@ impl Reading for Driver {
         self.report_background
             .is_match(words)
             .then_some(CliState::Idle)
+    }
+
+    /// MSG-59. The sign-in notice ends a row under the input's frame, or the row right over the
+    /// frame where the footer has no room. The conversation and the draft can quote it. Without an
+    /// input it counts on any row.
+    fn shown_wait(&self, frame: &Frame) -> Option<WaitKind> {
+        let page = Page::of(frame);
+        let edge = |from| page.climb(from, |at| !self.input_edge.is_match(page.text(at)));
+        let lower = edge(page.len().checked_sub(1));
+        let upper = lower.and_then(|lower| edge(lower.checked_sub(1)));
+        (0..page.len())
+            .filter_map(|at| page.matched(&self.signed_out, at))
+            .any(|last| lower.is_none_or(|lower| last > lower) || upper == Some(last + 1))
+            .then_some(WaitKind::Auth)
     }
 
     /// Claude Code leaves its glyph out of the title once the terminal accepts its status reports

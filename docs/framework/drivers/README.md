@@ -104,9 +104,10 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run.
        `facade hook <EVENT> [ARGS]...` hands every word to the driver. By default, a relay without a run credential
        does not belong to the run.
-     - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient. If the
-       CLI omits its status glyph from the window title when the terminal accepts its status reports, implement
-       `Reading::window_title`.
+     - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient. Implement
+       `Reading::shown_wait` if a notice's position determines whether the CLI is waiting, or if a menu shows that the
+       CLI is waiting but the driver cannot tell why. If the CLI omits its status glyph from the window title when the
+       terminal accepts its status reports, implement `Reading::window_title`.
    - In `launch.rs`, implement `Launch` for `Driver`. `Launch::prepare` configures tools, merges settings and sets up
      session reporting. Implement `Launch::setting` if a configuration override can select the model or reasoning
      effort. If runs of this CLI share entries in project files, implement `Launch::on_start` to add them and
@@ -139,7 +140,7 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      terminal size and encode the CLI's UTF-8 output from startup through the last complete draw as the JSON string
      `output`. Set `hold` to `true` for a dialog and `false` for an ordinary screen. The test replays the output in a
      fresh terminal. It checks for a match in `controls`, `notices` or `lists` separately from the full wait check.
-     Both checks default to `hold`. If only `menus` or `sign_in` identifies the dialog, add `"controls": false`.
+     Both checks default to `hold`. If only `menus` or the driver identifies the dialog, add `"controls": false`.
      Use `wait` to specify whether the CLI is waiting or what it waits for, such as `"question"`.
      Include an ordinary screen to guard against false matches.
    - `input/`: lists of screens, each with a `label` and either its `rows` or the `output` that draws it over the

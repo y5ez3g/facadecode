@@ -56,7 +56,7 @@ struct Recording {
     /// Whether the screen is a dialog, which holds delivery.
     hold: bool,
     /// Whether it shows one of the CLI's `controls` or `notices`, where that is not `hold`: a dialog
-    /// may show only what `menus` or `sign_in` describes.
+    /// may show only what `menus` or its driver describes.
     controls: Option<bool>,
     /// Whether it waits for the person or for what, where that is not `hold`.
     wait: Option<Value>,

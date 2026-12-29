@@ -144,24 +144,25 @@ it lowercases ASCII letters in that path. Updater controls apply to unattended l
 
 - `reading.dialogs` in each rule file lists the CLI's own dialog controls and notices.
   Each case-insensitive expression matches a whole visible row after trimming spaces.
-- The kernel's [`read_wait`](../../../framework/crates/kernel/src/interface/reading.rs) reads every row of the screen. A specific wait takes precedence: its `sign_in` and `menus`,
-  then a screen that its state reading reads as `Blocked` ([state](#state)), whether or not the CLI sends
-  reports (MSG-30).
-  A `sign_in` notice counts anywhere on the screen when no message input is visible. When the input
-  is visible, the notice counts only next to it (MSG-59).
-  When a menu rule sets `wait_kind` to `control`, the reader matches the selected item and any hint the rule
-  requires in the same frame. The wait kind is `unknown` unless a more specific kind matches (MSG-59).
-  Check `controls` and `notices` in the last six nonblank rows.
-  Adjacent rows can form a single instruction, except across a visible input cursor.
-  `Page::matched` joins rows when text wraps at word boundaries. The reader uses it to match sign-in and
-  approval cues when determining the CLI's state and to check patterns in `menus`.
-  Check `lists` on every row. Search results can push a list's keyboard instructions far up the screen. In a narrow
-  terminal, the status line for a running shell command can also appear above the last six nonblank rows.
-  If a list's keyboard instructions wrap across rows, they count only if they end in one of the last six nonblank rows.
-  A program without a rule shows no wait. A verbatim copy in the transcript can also stop a send.
-  The match holds delivery and can set the failure reason (MSG-30, MSG-59). It can also show
-  Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait kinds take
-  precedence. The patterns cannot choose a response or authorize a write.
+- The kernel's [`read_wait`](../../../framework/crates/kernel/src/interface/reading.rs) reads every row of the screen.
+  The reader checks `menus` first, then looks for a `Blocked` [state](#state) on the screen, even when the CLI sends
+  status reports (MSG-30). Next it asks the driver (`Reading::shown_wait`). If nothing matches, a dialog control can
+  still indicate that the CLI is waiting without identifying the reason.
+  The Claude Code and Copilot drivers recognize fixed sign-in notices in `shown_wait`. With no input box, either notice
+  can appear anywhere. When the input box is visible, Claude Code's notice must end immediately above the box or
+  somewhere below it. Copilot's notice must be in the block of nonblank lines directly above the box. Copilot always
+  requires bold text (MSG-59). Devin's driver recognizes numbered choices such as the theme menu when the selected item
+  appears above the keyboard hint. It returns `WaitKind::Unknown`, so the card shows `Waiting for you` without a reason.
+  A menu counts only if the same frame shows its selected item and every other line its rule requires (MSG-59). Check
+  `controls` and `notices` in the last six nonblank rows. Adjacent rows can form a single instruction, except across a
+  visible input cursor. `Page::matched` joins rows when text wraps at word boundaries. The reader uses it to match
+  sign-in and approval cues when determining the CLI's state and to check patterns in `menus`. Check `lists` on every
+  row. Search results can push a list's keyboard instructions far up the screen. In a narrow terminal, the status line
+  for a running shell command can also appear above the last six nonblank rows. If a list's keyboard instructions wrap
+  across rows, they count only if they end in one of the last six nonblank rows. A program without a rule shows no wait.
+  A verbatim copy in the transcript can also stop a send. The match holds delivery and can set the failure reason
+  (MSG-30, MSG-59). It can also show Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait
+  kinds take precedence. The patterns cannot choose a response or authorize a write.
 - The recordings in `framework/crates/drivers/src/<cli>/cases/dialogs/` include both dialogs and ordinary screens.
   See [Adding a CLI](../drivers/README.md#adding-a-cli).
 
@@ -277,7 +278,7 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
     `Frame::input_pane` returns the pane containing the cursor. `reading.composer` measures columns from
     the left edge of that pane (MSG-48). The reader checks the full frame for dialogs.
   - Each reading uses the patterns of its own layout:
-    - The default (Devin, Grok Build, Kiro and Qoder), for a CLI with `reading.composer`, first finds the input's edge, for state only (MSG-48). For these CLIs, `input_edge` starts on the cursor's line, even if the cursor is hidden. It looks for a prompt sign or the left border of the input box to the left of the cursor column (`Page::prompt_sign`). It can search upward past blank lines, indented lines and horizontal borders. Kiro and Qoder hide the cursor and keep it in their input. Kiro's rows of rules frame its notice that all tools are trusted, not its input. A `starting` line anywhere means that no input shows yet: Grok Build's shortcut to resume a session and its session spinner, Kiro's input while it initializes, Qoder's `Resuming session...`. The reader also treats the input as absent if a menu appears anywhere or a dialog control appears below the input's edge. A working line on the edge or anywhere above it reads as `Working`: Kiro says in its empty input that it works, also once its answer has taken the place of its `Thinking...` line, and Grok Build 1.0.104 draws its `Help improve Grok` notice and the messages it has queued between the two, and otherwise the screen reads as `Idle`. Where no input shows, a sign-in or approval cue anywhere on the screen reads as `Blocked`. Native reports take precedence once received.
+    - The default (Devin, Grok Build, Kiro and Qoder), for a CLI with `reading.composer`, first finds the input's edge, for state only (MSG-48). For these CLIs, `input_edge` starts on the cursor's line, even if the cursor is hidden. It looks for a prompt sign or the left border of the input box to the left of the cursor column (`Page::prompt_sign`). It can search upward past blank lines, indented lines and horizontal borders. Kiro and Qoder hide the cursor and keep it in their input. Kiro's rows of rules frame its notice that all tools are trusted, not its input. A `starting` line anywhere means that no input shows yet: Grok Build's shortcut to resume a session and its session spinner, Kiro's input while it initializes, Qoder's `Resuming session...`. The reader also treats the input as absent if the pane containing the cursor shows a menu or another wait recognized by the driver. It checks the full screen for dialog controls, which have the same effect only below the input's edge. A working line on the edge or anywhere above it reads as `Working`: Kiro says in its empty input that it works, also once its answer has taken the place of its `Thinking...` line, and Grok Build 1.0.104 draws its `Help improve Grok` notice and the messages it has queued between the two, and otherwise the screen reads as `Idle`. Where no input shows, a sign-in or approval cue anywhere on the screen reads as `Blocked`. Native reports take precedence once received.
     - OpenCode's, over its input box: when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.
     - Codex's, around its input prompt: reads `Idle` when, over the prompt, a dim footer counts the commands still running in the background, drawn exactly as the CLI draws it or cut off at the screen's right edge, and over that stands the dim summary of a finished turn. The agent's state uses this to correct Codex's `working` report regardless of the installed version.
     - Claude Code's, in a report's words: a `working` report whose words match `own.report_background` reads as `idle`.

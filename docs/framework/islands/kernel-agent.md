@@ -476,7 +476,7 @@ A failed attempt can leave a symbol or an entire message behind (MSG-36, MSG-37,
 ## Change guide
 
 - For a new dialog, follow [Adding a CLI](../drivers/README.md#adding-a-cli). Change `reading.dialogs` in
-  `framework/crates/drivers/src/<cli>/<cli>.json`. Use `menus` or `sign_in` for named waits. Include the complete
+  `framework/crates/drivers/src/<cli>/<cli>.json`. Use `menus` for named waits. Include the complete
   terminal output and an ordinary screen that looks similar. Check delivery, the card, startup and the failure reason.
 - Keep terminal encoding and direct typing in `typing`. For every CLI, automatic delivery uses the same input box
   checks and presses Enter at most once. Check [dialog variants](../../../framework/crates/drivers/tests/reading.rs),

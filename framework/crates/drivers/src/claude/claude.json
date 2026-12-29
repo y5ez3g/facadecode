@@ -141,7 +141,6 @@
 	"typing": {},
 	"reading": {
 		"dialogs": {
-			"sign_in": { "text": "Not logged in · run /login", "bold": false },
 			"menus": [
 				{ "selected": "^ ❯ [1-9]\\. (?:Yes|No)\\b", "wait_kind": "permission" },
 				{
@@ -181,6 +180,8 @@
 	},
 	"own": {
 		"report_background": " still running$",
+		"signed_out": "Not logged in · run /login$",
+		"input_edge": "^─{3,}",
 		"custom_title": { "kind": "custom-title", "field": "customTitle" }
 	}
 }

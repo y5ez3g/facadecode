@@ -97,10 +97,7 @@ How the CLI's screen and reports are read.
 | `reading.composer.authentication` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for a sign-in. |
 | `reading.composer.permission` | list of regular expressions | `[]` | Shown where the message input is not, while the CLI waits for an approval. |
 | `reading.dialogs` | object | `{}` | What shows that the CLI waits for the person (MSG-30, MSG-59). |
-| `reading.dialogs.sign_in` | object | none | A fixed sign-in notice. If the message input is visible, the notice counts only next to it. |
-| `reading.dialogs.sign_in.text` | string | required | The whole notice, which may wrap between words. |
-| `reading.dialogs.sign_in.bold` | boolean | required | Whether it is drawn bold. |
-| `reading.dialogs.menus` | list of objects | `[]` | Menus and questions. A specific wait kind takes precedence over `control`. |
+| `reading.dialogs.menus` | list of objects | `[]` | Menus and questions. |
 | `reading.dialogs.menus[].selected` | regular expression | required | The line that shows it. |
 | `reading.dialogs.menus[].next` | regular expression | none | What the line right under that one shows. |
 | `reading.dialogs.menus[].hint` | object | none | A further line below it. |
@@ -143,4 +140,3 @@ What a menu waits for.
 | `auth` | A sign-in. |
 | `permission` | An approval. |
 | `question` | An answer. |
-| `control` | A menu control without a more specific wait kind. |

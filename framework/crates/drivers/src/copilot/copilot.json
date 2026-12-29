@@ -87,7 +87,6 @@
 	"typing": {},
 	"reading": {
 		"dialogs": {
-			"sign_in": { "text": "Please use /login to sign in to use Copilot", "bold": true },
 			"controls": [
 				"^(?:ctrl\\+x → m manage · )?enter to select · esc to cancel$",
 				"^(?:│ +)?↑/↓ to navigate · (?:pgup/pgdn to scroll · )?enter to select · esc to cancel(?: +│)?$",
@@ -98,5 +97,9 @@
 				"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
 			]
 		}
+	},
+	"own": {
+		"signed_out": "^Please use /login to sign in to use Copilot$",
+		"input_edge": "^(?:─{3,}|╻▄{3,}|╹▀{3,})"
 	}
 }

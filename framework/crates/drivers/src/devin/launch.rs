@@ -219,9 +219,8 @@ mod tests {
             agent: "a1",
             home: "/home/.facade",
         };
-        let driver = Driver {
-            windows_config_home: "APPDATA".into(),
-        };
+        let rules: Value = serde_json::from_str(include_str!("devin.json")).unwrap();
+        let driver: Driver = serde_json::from_value(rules["own"].clone()).unwrap();
         let run = Run {
             cli: crate::catalog().get("devin").unwrap().unwrap(),
             program: &["devin".into()],

@@ -9,10 +9,11 @@ mod tools;
 
 use std::path::PathBuf;
 
+use facade_base::model::agent::WaitKind;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::executable;
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
-use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::reading::{Frame, Page, Pattern, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use facade_kernel::interface::{Env, Program};
 use serde::Deserialize;
@@ -22,11 +23,23 @@ use serde::Deserialize;
 pub(super) struct Driver {
     /// On Windows, the variable that names the folder that the configuration folder is in.
     windows_config_home: String,
+    /// The selected row of a numbered choice.
+    choice: Pattern,
+    /// The key hint below that choice.
+    choice_hint: Pattern,
 }
 
 impl Program for Driver {}
 
-impl Reading for Driver {}
+impl Reading for Driver {
+    /// MSG-59. A numbered choice, such as the one of a theme, gives no reason for its wait.
+    fn shown_wait(&self, frame: &Frame) -> Option<WaitKind> {
+        let page = Page::of(frame);
+        let mut lines = 0..page.len();
+        let mut shows = |pattern| lines.any(|at| page.matched(pattern, at).is_some());
+        (shows(&self.choice) && shows(&self.choice_hint)).then_some(WaitKind::Unknown)
+    }
+}
 
 impl Tools for Driver {
     /// Checks that Devin's MCP host started the relay. The host is a second process running the

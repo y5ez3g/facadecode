@@ -807,7 +807,7 @@
 							"texts", "whole", "wraps_on"
 						],
 						"interface::reading::Reading": [
-							"state", "still_starting", "window_title"
+							"shown_wait", "state", "still_starting", "window_title"
 						],
 						"interface::session::Reported": ["saved"],
 						"interface::session::Session": ["canonical_id", "history", "read_reported"],

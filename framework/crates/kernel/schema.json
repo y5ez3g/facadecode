@@ -244,16 +244,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "sign_in": {
-          "$ref": "#/$defs/SignIn",
-          "description": "A fixed sign-in notice. If the message input is visible, the notice counts only next to it."
-        },
         "menus": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Menu"
           },
-          "description": "Menus and questions. A specific wait kind takes precedence over `control`.",
+          "description": "Menus and questions.",
           "default": []
         },
         "controls": {
@@ -418,11 +414,6 @@
           "type": "string",
           "const": "question",
           "description": "An answer."
-        },
-        {
-          "type": "string",
-          "const": "control",
-          "description": "A menu control without a more specific wait kind."
         }
       ],
       "description": "What a menu waits for."
@@ -517,25 +508,6 @@
         }
       },
       "description": "How the CLI's session is reported and resumed."
-    },
-    "SignIn": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "text": {
-          "type": "string",
-          "description": "The whole notice, which may wrap between words."
-        },
-        "bold": {
-          "type": "boolean",
-          "description": "Whether it is drawn bold."
-        }
-      },
-      "required": [
-        "text",
-        "bold"
-      ],
-      "description": "A fixed sign-in notice."
     },
     "Spelling": {
       "type": "object",
