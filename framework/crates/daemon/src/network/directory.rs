@@ -1104,9 +1104,15 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
 
+    use facade_base::api_v1::daemon::ConnectedMachine;
     use serde_json::json;
+    use tokio::io::{BufReader, duplex, split};
+    use tokio::sync::mpsc;
 
     use crate::errors::project_error;
+    use crate::network::connections::Connections;
+    use crate::network::session::{TargetReply, TargetRequest};
+    use crate::network::wire::MachineGreeting;
     use crate::test_support::{MACHINE, control_of, holder_with_records};
     use facade_base::test_support::TestFolder;
 
@@ -1285,6 +1291,91 @@ mod tests {
                 row.last_seen,
                 Some(facade_base::time::iso_time(received_at))
             );
+        }
+    }
+
+    /// NET-27. No agent matches on this machine or either of the two connected machines. The
+    /// machines listed in `silent` do not answer the lookup.
+    #[tokio::test(start_paused = true)]
+    async fn net_27_a_lookup_without_a_match_is_unavailable_until_every_online_machine_answers() {
+        let (_records, network) = holder_with_records(1);
+        let (asked, mut requests) = mpsc::unbounded_channel();
+        let machines = ["devbox", "gpu"];
+        for (number, name) in (1..).zip(machines) {
+            let peer = Connections::new(
+                ConnectedMachine {
+                    machine_id: format!("{number:08x}-0000-4000-8000-000000000000"),
+                    boot_id: facade_base::system::random_uuid(),
+                    name: name.into(),
+                    build: facade_base::build::id(),
+                    ssh_cleans_processes: None,
+                },
+                None,
+                mpsc::unbounded_channel().0,
+            );
+            let asked = asked.clone();
+            peer.set_target(move |request| asked.send((name, request)).is_ok());
+            let (near, far) = duplex(4096);
+            let here = network.connections.clone();
+            for (local, remote, stream) in [(&here, &peer, near), (&peer, &here, far)] {
+                let greeting = MachineGreeting {
+                    machine: remote.local_hello(),
+                    foreground: false,
+                };
+                let local = local.clone();
+                tokio::spawn(async move {
+                    let (read, write) = split(stream);
+                    local
+                        .accept_with_work(greeting, BufReader::new(read), write, None)
+                        .await
+                });
+            }
+        }
+        let connected = async {
+            while network.machines().len() <= machines.len() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(LIST_DEADLINE, connected)
+            .await
+            .expect("both machines connect");
+
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        for input in ["Later", "a7"] {
+            for silent in [&[][..], &["gpu"], &machines] {
+                let target = wire::AgentTarget::Selector(input.into());
+                let lookup = network.addressed_agent(&caller, target, OperationTarget::Inspect);
+                let answers = async {
+                    let mut unanswered = Vec::new();
+                    for _ in machines {
+                        let (name, request): (_, TargetRequest) = requests.recv().await.unwrap();
+                        if silent.contains(&name) {
+                            unanswered.push(request);
+                        } else {
+                            let _ = request.reply.send(TargetReply::Call(Ok(json!([]))));
+                        }
+                    }
+                    unanswered
+                };
+                let both = async { tokio::join!(lookup, answers) };
+                let (found, _unanswered) = tokio::time::timeout(2 * LIST_DEADLINE, both)
+                    .await
+                    .expect("the lookup asks both machines and ends");
+                let error = found.unwrap_err();
+                let reason = match silent {
+                    [] => Reason::NotFound,
+                    _ => Reason::Unavailable,
+                };
+                assert_eq!(error.data.reason, reason, "{input}, silent: {silent:?}");
+                let unavailable = error.data.unavailable.iter();
+                let unanswered: Vec<_> = unavailable
+                    .flat_map(|unavailable| &unavailable.unanswered)
+                    .map(|machine| &*machine.name)
+                    .collect();
+                assert_eq!(unanswered, silent, "{input}: {}", error.message);
+            }
         }
     }
 
