@@ -904,10 +904,10 @@ mod tests {
         assert!(last.starts_with(untracked), "{notes:?}");
     }
 
-    /// START-39, STORE-16. At startup, the daemon removes a CLI's shared entries from each known
+    /// START-39. At startup, the daemon removes a CLI's shared entries from each known
     /// project where no run of that CLI remains.
     #[test]
-    fn store_16_a_starting_daemon_takes_out_what_each_cli_shared() {
+    fn start_39_a_starting_daemon_takes_out_what_each_cli_shared() {
         let home = facade_base::test_support::TestFolder::new("preparation-unused");
         let before = preparation(&home);
         let mut known = Vec::new();

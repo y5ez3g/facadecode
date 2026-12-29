@@ -1014,11 +1014,11 @@ fn devin_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&DEVIN);
 }
 
-/// START-39, STORE-16. If cleanup cannot remove the server entry when the last run ends, the daemon
+/// START-39. If cleanup cannot remove the server entry when the last run ends, the daemon
 /// logs the failure and retries at the next startup. After the retry, the file matches the original
 /// byte for byte.
 #[test]
-fn store_16_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts() {
+fn start_39_a_failed_cleanup_is_tried_again_as_the_next_daemon_starts() {
     let stand = Stand::new(&DEVIN, "restore-config");
     let config = stand.place.project.join(".devin/mcp_config.local.json");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
@@ -1194,11 +1194,11 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     }
 }
 
-/// START-39, SEC-42, STORE-16. Grok Build saves its settings before the CLI, daemon and keeper all
+/// START-39, SEC-42. Grok Build saves its settings before the CLI, daemon and keeper all
 /// stop, as they would during a system restart. The next daemon removes only Facade Framework's
 /// server table from the settings file and deletes the shared hook file.
 #[test]
-fn store_16_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
+fn start_39_a_file_grok_saved_loses_only_facade_s_table_after_a_crash() {
     let stand = Stand::new(&GROK, "saved-config");
     let folder = stand.place.project.join(".grok");
     let config = folder.join("config.toml");
