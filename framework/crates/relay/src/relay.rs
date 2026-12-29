@@ -89,6 +89,10 @@ pub(crate) fn run(destination: Destination, hello: RelayHelloParams) -> ExitCode
             return ExitCode::SUCCESS;
         }
         relay.connect_when_due();
+        // The read that took the answer to the hello can hold more lines, such as `closing`.
+        if relay.handle_daemon_lines().is_err() {
+            return ExitCode::FAILURE;
+        }
         let (cli_ready, daemon_ready) = match relay.wait() {
             Ok(ready) => ready,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -706,6 +710,11 @@ impl Relay {
             self.lose_daemon();
             return Ok(());
         }
+        self.handle_daemon_lines()
+    }
+
+    /// Handles each whole line already read from the daemon.
+    fn handle_daemon_lines(&mut self) -> io::Result<()> {
         while let Some(line) = self.daemon.link().and_then(|link| link.lines.next_line()) {
             self.handle_daemon_line(&line)?;
         }

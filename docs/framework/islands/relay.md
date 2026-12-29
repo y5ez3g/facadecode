@@ -90,9 +90,11 @@ socket holds that home's `daemon.lock`, before and after the hello.
 
 1. Exit with code 0 if `Relay::is_done` is true.
 2. While disconnected, and once the wait is over, try to connect.
-3. Wait for the CLI's input, the daemon's link and a startup worker. While disconnected, the wait ends at the next try.
+3. Handle each whole line already read from the daemon. The read that took the answer to the hello can hold more lines,
+   such as `closing`.
+4. Wait for the CLI's input, the daemon's link and a startup worker. While disconnected, the wait ends at the next try.
    Otherwise it has no limit.
-4. Read what is ready. EOF or a read error on standard input ends the CLI's input. EOF or a read error on the daemon's
+5. Read what is ready. EOF or a read error on standard input ends the CLI's input. EOF or a read error on the daemon's
    link closes the link. If a line from the daemon cannot be written to standard output, exit with code 1.
 
 ### Daemon connection states

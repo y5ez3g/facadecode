@@ -5,9 +5,11 @@
 use std::io::Write;
 use std::process::Stdio;
 
+use facade_base::sockets::{DaemonListener, ServerSocket};
 use facade_scenarios::messages::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufStream};
 
 #[cfg(unix)]
 #[test]
@@ -625,39 +627,65 @@ fn a_batch_that_spans_ready_input_chunks_cancels_before_the_first_replay() {
     check_replayed_batch_cancellation(true);
 }
 
-fn check_replayed_batch_cancellation(split: bool) {
-    use facade_base::sockets::{DaemonListener, ServerSocket};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufStream};
+async fn read(stream: &mut BufStream<ServerSocket>) -> Value {
+    let mut line = String::new();
+    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+    facade_scenarios::serde_json::from_str(&line).unwrap()
+}
 
-    async fn read(stream: &mut BufStream<ServerSocket>) -> Value {
-        let mut line = String::new();
-        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
-        facade_scenarios::serde_json::from_str(&line).unwrap()
-    }
+async fn write(stream: &mut BufStream<ServerSocket>, line: Value) {
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .await
+        .unwrap();
+    stream.flush().await.unwrap();
+}
 
-    async fn write(stream: &mut BufStream<ServerSocket>, line: Value) {
-        stream
-            .write_all(format!("{line}\n").as_bytes())
+async fn accept(listener: &mut DaemonListener, reconnect: bool) -> BufStream<ServerSocket> {
+    let mut stream = BufStream::new(listener.accept().await.unwrap());
+    let hello = read(&mut stream).await;
+    assert_eq!(hello["params"]["reconnect"], reconnect);
+    stream
+}
+
+fn relay_accepted() -> Value {
+    json!({"jsonrpc":"2.0","id":1,"result":{"relay":1,"request_context":true}})
+}
+
+/// An upgrade can begin just after a relay connects. One read then takes both the answer to its hello
+/// and `closing`.
+#[test]
+fn a_relay_answers_closing_that_arrives_with_the_answer_to_its_hello() {
+    let endpoint = TestHome::new("relay-early-closing");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut listener = DaemonListener::bind(&endpoint.daemon_socket()).unwrap();
+        let mut relay = tokio::process::Command::from(endpoint.command(&test_binaries().mcp));
+        let mut relay = relay
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut old = accept(&mut listener, false).await;
+        let closing = json!({"jsonrpc":"2.0","method":"closing","params":{"build":"next"}});
+        old.write_all(format!("{}\n{closing}\n", relay_accepted()).as_bytes())
             .await
             .unwrap();
-        stream.flush().await.unwrap();
-    }
+        old.flush().await.unwrap();
+        let answer = tokio::time::timeout(secs(10), read(&mut old))
+            .await
+            .expect("the relay answers `closing`");
+        assert_eq!(answer["method"], "closing");
+        relay.kill().await.unwrap();
+    });
+}
 
-    async fn accept(listener: &mut DaemonListener, reconnect: bool) -> BufStream<ServerSocket> {
-        let mut stream = BufStream::new(listener.accept().await.unwrap());
-        let hello = read(&mut stream).await;
-        assert_eq!(hello["params"]["reconnect"], reconnect);
-        stream
-    }
-
-    async fn welcome(stream: &mut BufStream<ServerSocket>) {
-        write(
-            stream,
-            json!({"jsonrpc":"2.0","id":1,"result":{"relay":1,"request_context":true}}),
-        )
-        .await;
-    }
-
+fn check_replayed_batch_cancellation(split: bool) {
     let home = TestHome::new("relay-cancelled-recipient");
     let sender = home.start_named_fake("sender", &[]);
     let worker = home.start_named_fake("worker", &[]);
@@ -695,7 +723,7 @@ fn check_replayed_batch_cancellation(split: bool) {
             let mut cli = relay.stdin.take().unwrap();
             phase.set("take the first hello");
             let mut old = accept(&mut listener, false).await;
-            welcome(&mut old).await;
+            write(&mut old, relay_accepted()).await;
             phase.set("take the first request");
             cli.write_all(format!("{request}\n").as_bytes())
                 .await
@@ -724,7 +752,7 @@ fn check_replayed_batch_cancellation(split: bool) {
                 cli.write_all(input.as_bytes()).await.unwrap();
                 cli.flush().await.unwrap();
             }
-            welcome(&mut next).await;
+            write(&mut next, relay_accepted()).await;
             phase.set("take the replay");
             let replay = read(&mut next).await;
             assert_eq!(replay["request"], request);
