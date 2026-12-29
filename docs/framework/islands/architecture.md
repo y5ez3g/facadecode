@@ -68,17 +68,17 @@ operation that was interrupted.
 | --- | --- | --- | --- | --- |
 | ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. | `framework/crates/daemon/src/control/start.rs` `Control::start_in` | `framework/tests/tests/prompts.rs` `start_agent_s_prompt_goes_first_without_a_success_notice`; `framework/tests/tests/reliability.rs` `a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart` | implemented |
 | ARCH-11 | WHEN a CLI reports its session, THE daemon MUST commit the report before it sends the session to the agent's actor. | `framework/crates/daemon/src/control/runs.rs` `Control::save_session`; `framework/crates/kernel/src/runtime/mod.rs` `follow_session` | `framework/tests/tests/hooks.rs` `arch_11_a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are_served` | implemented |
-| ARCH-12 | WHEN output or a resize reaches an agent's screen, THE actor MUST record it in the screen log before the terminal engine applies it. | `framework/crates/kernel/src/runtime/agent/screen/` `LoggedScreen::feed` | `framework/crates/kernel/src/runtime/agent/screen/mod.rs` `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
-| ARCH-13 | WHEN an agent is removed, THE daemon MUST confirm its CLI exited before it deletes the record and inbox in one transaction. | `framework/crates/daemon/src/control/stop.rs` `Control::remove` | `framework/tests/tests/agents.rs` `remove_ends_a_running_agent_first_and_removes_an_ended_one` | implemented |
-| ARCH-14 | WHEN a Guest joins, THE daemon MUST save its number, identity and YOLO setting before listing it; WHEN its connection ends, THE daemon MUST remove the record and inbox together. | `framework/crates/daemon/src/control/guests/`; `framework/crates/daemon/src/records/store/guests.rs` `GuestTable::keep_guest` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
+| ARCH-12 | Retired. See TERM-47. | | | retired |
+| ARCH-13 | Retired. See LIFE-21. | | | retired |
+| ARCH-14 | WHEN a Guest's connection ends, THE daemon MUST remove the Guest's record and inbox together. | `framework/crates/daemon/src/control/guests/presence.rs` `Control::end_listed_guest`; `framework/crates/daemon/src/records/store/guests.rs` `GuestTable::delete_guest` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`; `framework/crates/daemon/src/records/store/guests.rs` `a_guest_s_record_is_kept_with_its_yolo_and_deleted_with_its_inbox` | implemented |
 | ARCH-15 | WHEN an agent starts a helper on another machine, THE starter's machine MUST reserve the first prompt's result number AND the running machine MUST commit the agent, prompt and reserved number in one transaction. | `framework/crates/daemon/src/records/store/messages.rs` `MessageTable::reserve_result_number`; `framework/crates/daemon/src/records/store/mod.rs` `AgentTable::insert_launch_with_prompt` | `framework/tests/tests/machines_messages.rs` `arch_15_a_remote_childs_first_prompt_result_reaches_its_creator_once` | implemented |
 | ARCH-16 | WHEN the run watched by a dedicated Shell Attach exits, THE server MUST allow a short drain for the final screen bytes and exit status, then close the connection and release its watch. | `framework/crates/daemon/src/access/server/` `Service::watch_shell` | `framework/tests/tests/lifecycle.rs` `unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit` | implemented |
 
 - **ARCH-9** The daemon assigns the agent's number and the keeper starts the CLI before the commit.
 - **ARCH-10** Retired. See MSG-10.
 - **ARCH-11** DAPI-17 says when the daemon reads the session's native name or preview.
-- **ARCH-13** The daemon then publishes the removal and deletes the agent's actor, run, screen and run folders.
-- **ARCH-14** When the connection ends, the daemon also ends the Guest's open deliveries.
+- **ARCH-14** SEC-26 and SEC-7 cover Guest registration. The daemon identifies the Guest by its relay process. When the
+  connection ends, the daemon also ends the Guest's open deliveries.
 - **ARCH-15** A repeated start finds the same receipt. If delivery of the first prompt fails, its result uses the
   reserved number. If it is delivered, the daemon releases the number. A start by a person has no creator to notify.
 - **ARCH-16** The daemon waits up to one second (`SHELL_EXIT_GRACE`). A shared connection stays open and keeps its other
@@ -88,8 +88,8 @@ operation that was interrupted.
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| ARCH-17 | THE keeper and THE daemon MUST each hold their home's service lock, so a home runs at most one of each. | `framework/crates/base/src/bootstrap/service/mod.rs` `lock_home` | `framework/tests/tests/lifecycle.rs` `commands_starting_facade_together_start_one_keeper_and_one_daemon`; `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
-| ARCH-18 | WHEN the daemon starts, THE daemon MUST NOT serve clients before it has recovered every agent it can read. | `framework/crates/daemon/src/control/runs.rs` `recover` | `framework/tests/tests/recovery.rs` `a_hundred_agents_are_recovered_without_a_stall_kill_and_listed_all_at_once` | implemented |
+| ARCH-17 | Retired. See LIFE-36. | | | retired |
+| ARCH-18 | Retired. See LIFE-38. | | | retired |
 | ARCH-19 | WHEN a run is prepared, THE daemon MUST give it launcher paths only, never a build's own program. | `framework/crates/base/src/bootstrap/install/mod.rs` `launcher` | `framework/tests/tests/commands.rs` `facade_runs_from_its_build_s_folder_and_runs_name_the_launchers` | implemented |
 | ARCH-20 | WHEN either service ends, THE other service MUST keep every terminal copy and hand it to the replacement. | `framework/crates/kernel/src/runtime/runs/keeper_link/mod.rs` `KeeperLink::take_back`; `framework/crates/keeper/src/requests.rs` `admit` | `framework/tests/tests/keeper.rs` `a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`; `framework/tests/tests/takeover.rs` `arch_20_net_39_term_8_an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once` | implemented |
 

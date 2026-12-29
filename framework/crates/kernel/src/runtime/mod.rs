@@ -11,7 +11,7 @@
 //! A daemon starts by [`Runtime::connect`], [`Connected::open`], [`Recovery::recover`] and
 //! [`KeeperReports::serve`]. Each step gives what the next one takes, and can be taken once. An
 //! agent can start as soon as there is a [`Runtime`]: that no client asks for one before the
-//! recovery is over is the daemon's part (ARCH-18).
+//! recovery is over is the daemon's part (LIFE-38).
 //!
 //! For both [`Started`] and [`Recovered`], the daemon saves the facts before installation. It then
 //! installs the run, lists the agent and calls [`Installed::mark_listed`]. A [`RunId`]
