@@ -213,10 +213,11 @@ keeps the editor's own font and width, which may clip its title.
 
 The icon comes from the agent's CLI entry in this machine's settings file, read each time a tab opens: its `icon`,
 else its `type`, else the CLI's name. [VIEW-16](panel.md) owns what the icons are. On a tab it is a glyph Facade
-Extension contributes: a built-in's logo `facade-cli-<id>` in the theme's text color, from the font
+Extension contributes: a logo `facade-cli-<id>` from the font
 `media/agent-icons.woff` (U+E001 to U+E00D, ending with `facade-cli-kimi` at U+E00D), or a robot
 `facade-robot-<color>` in its own colors, from the font `media/robots.woff` (U+E200 to U+E20F). Any other value shows
-the pearl robot, `facade-robot-pearl`. An open tab keeps the icon it opened with.
+the pearl robot, `facade-robot-pearl`. The Kimi Code glyph uses its own colors. The other logos follow the
+theme text color. An open tab keeps the icon it opened with.
 
 The spinner's frames are `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, one every 100 ms, before the name: `⠙ Sensor`. A tab spins exactly while its
 card's dot is green ([VIEW-23](panel.md)), unless the person renamed it (TAB-12), and shows its name alone otherwise.

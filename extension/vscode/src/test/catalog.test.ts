@@ -191,12 +191,14 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		const clis = schema.properties.clis;
 		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'];
 		assert.deepStrictEqual(Object.keys(clis.properties), builtIns);
+		// The extra terminal glyph does not add a type, icon setting or reserved name (CMD-14, TAB-13).
+		assert.strictEqual(english(contributes.icons['facade-cli-kimi'].description), 'Kimi Code');
 		assert.deepStrictEqual(schema.definitions.added.properties.type.enum, [...builtIns, 'custom']);
 		assert.deepStrictEqual(schema.definitions.icon.enum.filter((icon: string) => !icon.startsWith('facade-')), builtIns);
 		assert.strictEqual(clis.additionalProperties.$ref, '#/definitions/added');
 		assert.ok(schema.definitions.added.required.includes('type'));
 		const accepts = new RegExp(clis.propertyNames.pattern, 'u');
-		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work']) {
+		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work', 'kimi', 'Kimi Code', 'KIMI']) {
 			assert.match(name, accepts);
 		}
 		for (const name of ['GROK', 'Grok Build', 'gRoK bUiLd', 'GroK Build', 'Claude Code', '', ' ', '\u200b', ' padded', 'padded ', 'has\tcontrol']) {
