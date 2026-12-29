@@ -105,7 +105,7 @@ If setup times out, the person can type. Messages still wait while the command o
 ## Change guide
 
 - Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). For screen readings, see
-  [terminal input](terminal-input.md) and [recordings](../quality/testing.md#recordings).
+  [terminal input](kernel-agent.md#terminal-input) and [recordings](../quality/testing.md#recordings).
 - From `framework/`, run `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers`. For launch changes,
   also run the scenarios that start the test CLI. For changes affecting a real CLI, follow
   [acceptance](../quality/acceptance.md) with the owner's prior approval (ENG-24).

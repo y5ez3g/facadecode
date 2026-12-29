@@ -7,7 +7,7 @@ Framework determines an agent's state and how the agent's card shows the last li
 Read this page before you change how messages are sent, how inboxes and the typist work, or how Facade Framework
 determines an agent's state and the line to show on its card. See [Shell](interfaces/shell.md) and
 [MCP](interfaces/mcp.md) for the commands and tools, [lifecycle](lifecycle.md) for notices to an agent's creator,
-[network](network.md) for connections between machines and [terminal input](../islands/terminal-input.md) for the code
+[network](network.md) for connections between machines and [terminal input](../islands/kernel-agent.md#terminal-input) for the code
 that reads the input box.
 
 ## Rules
