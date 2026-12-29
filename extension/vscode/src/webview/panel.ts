@@ -50,7 +50,7 @@ const isPlace: Check = value => isShaped(value, { icon: icon => PLACE_ICONS_SENT
 const isCard: Check = value => isShaped(value, {
 	runId: isString, selected: isBoolean, name: isString, reference: isString,
 	dot: value => DOTS.includes(value), stateText: isString, line: isString, label: isString, path: isString, menu: isMenu
-}, { project: value => isShaped(value, { key: isString, name: isString }), avatar: isAvatar, tabIcon: value => typeof value === 'string' && /^[\uE001-\uE00C\uE200-\uE20F]$/u.test(value), startedAt: isNumber, pinned: isTrue, pinnable: isTrue, nameTag: isString, session: isString, place: isPlace });
+}, { project: value => isShaped(value, { key: isString, name: isString }), avatar: isAvatar, tabIcon: value => typeof value === 'string' && /^[\uE001-\uE00D\uE200-\uE20F]$/u.test(value), startedAt: isNumber, pinned: isTrue, pinnable: isTrue, nameTag: isString, session: isString, place: isPlace });
 const isDetailFacts: Check = value => isShaped(value, { runId: isString }, { place: isPlace });
 const isState: Check = value => isShaped(value, {
 	revision: isNumber, loading: isBoolean, cards: value => Array.isArray(value) && value.every(isCard), cardCount: isNumber, filter: isString, hidden: isNumber

@@ -18,7 +18,7 @@ const file = (...parts) => path.join(root, ...parts);
 const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 // The built-ins' logos, then every robot, each a tab named by the icon it shows
 const robots = ['red', 'orange', 'amber', 'lime', 'green', 'teal', 'sky', 'blue', 'violet', 'pink', 'aurora', 'sunset', 'ocean', 'orchid', 'pearl', 'graphite'];
-const clis = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', ...robots.map(robot => `facade-${robot}`)];
+const clis = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot', 'kimi', ...robots.map(robot => `facade-${robot}`)];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(label, read) {
 	for (let i = 0; i < 200; i++) {
@@ -152,7 +152,7 @@ try {
 		results.push({ id, tabs });
 		const screenshot = await call('Page.captureScreenshot', { format: 'png' });
 		fs.writeFileSync(file(`${id}.png`), Buffer.from(screenshot.data, 'base64'));
-		console.log(`${id}: ${fileTheme === null ? 'native hidden-icon preference respected' : 'all six logos and 16 robots loaded at the native icon size'}`);
+		console.log(`${id}: ${fileTheme === null ? 'native hidden-icon preference respected' : 'all 13 built-in logos and 16 robots loaded at the native icon size'}`);
 	}
 	fs.writeFileSync(file('results.json'), JSON.stringify({ editor: JSON.parse(fs.readFileSync(file('ready.json'), 'utf8')), results }, null, 2));
 	console.log(`Evidence: ${root}`);

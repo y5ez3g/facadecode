@@ -236,7 +236,10 @@ function assertColorIcons(manifest, ids) {
 
 test('all built-in terminal logos are packaged native icons with color layers and monochrome outlines (TAB-13)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
-	assertColorIcons(manifest, ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi'].map(cli => `facade-cli-${cli}`));
+	const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot', 'kimi'];
+	assert.deepStrictEqual(builtIns.map((_, index) => manifest.contributes.icons[`facade-cli-${builtIns[index]}`].default),
+		builtIns.map((_, index) => ({ fontPath: './media/agent-icons.woff', fontCharacter: `\\${(0xE001 + index).toString(16).toUpperCase()}` })));
+	assertColorIcons(manifest, builtIns.map(cli => `facade-cli-${cli}`));
 });
 
 test('the 16 robots an entry\'s icon can name are packaged: tab glyphs in a font of their own from U+E200 in their order, with color layers and monochrome outlines, and the images of pickers and cards (TAB-13)', () => {

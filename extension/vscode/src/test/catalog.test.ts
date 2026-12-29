@@ -64,7 +64,7 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		assert.ok(fs.statSync(path.join(ROOT, 'media', 'facade-logo.woff')).isFile());
 		assert.strictEqual(english('%icon.logo%'), 'Facade Code logo');
 		// Besides those, each built-in's logo and each of Facade Extension's robots, for terminal tabs (TAB-13)
-		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-logo', 'facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'].map(cli => `facade-cli-${cli}`), ...ROBOTS.map(robot => `facade-robot-${robot}`)].sort());
+		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-logo', 'facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot', 'kimi'].map(cli => `facade-cli-${cli}`), ...ROBOTS.map(robot => `facade-robot-${robot}`)].sort());
 		assert.ok(fs.statSync(path.join(ROOT, 'media', 'codicons.woff')).isFile());
 		assert.deepStrictEqual(['%icon.newAgent%', '%icon.folder%', '%icon.repo%', '%icon.worktree%'].map(english), ['New Agent icon', 'Folder icon', 'Repository icon', 'Worktree icon']);
 		assert.deepStrictEqual(contributes.viewsContainers, { activitybar: [{ id: 'facade', title: '%view.container%', icon: '$(facade-logo)' }] });
@@ -191,12 +191,14 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		const clis = schema.properties.clis;
 		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'];
 		assert.deepStrictEqual(Object.keys(clis.properties), builtIns);
+		// The extra terminal glyph does not add a type, icon setting or reserved name (CMD-14, TAB-13).
+		assert.strictEqual(english(contributes.icons['facade-cli-kimi'].description), 'Kimi Code');
 		assert.deepStrictEqual(schema.definitions.added.properties.type.enum, [...builtIns, 'custom']);
 		assert.deepStrictEqual(schema.definitions.icon.enum.filter((icon: string) => !icon.startsWith('facade-')), builtIns);
 		assert.strictEqual(clis.additionalProperties.$ref, '#/definitions/added');
 		assert.ok(schema.definitions.added.required.includes('type'));
 		const accepts = new RegExp(clis.propertyNames.pattern, 'u');
-		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work']) {
+		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work', 'kimi', 'Kimi Code', 'KIMI']) {
 			assert.match(name, accepts);
 		}
 		for (const name of ['GROK', 'Grok Build', 'gRoK bUiLd', 'GroK Build', 'Claude Code', '', ' ', '\u200b', ' padded', 'padded ', 'has\tcontrol']) {

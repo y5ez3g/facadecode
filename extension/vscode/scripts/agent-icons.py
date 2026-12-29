@@ -36,6 +36,7 @@ LOGOS = {
     "qoder": "qoder.svg",
     "omp": "omp.png",
     "copilot": "copilot-dark.svg",
+    "kimi": "kimi.png",
 }
 ICONS = list(LOGOS)
 # The one-color logos, drawn in the theme's foreground.
