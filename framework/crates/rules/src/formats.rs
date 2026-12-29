@@ -115,10 +115,9 @@ pub(crate) enum HookArg<'a> {
 }
 
 /// Writes `<program> hook <event> <args>` with `variables` set, in the form `cli` passes intact
-/// to its shell. Unix and Claude Code's Git Bash on Windows take POSIX words. Antigravity's hooks
-/// and Kimi's Windows hooks run under cmd.exe and take cmd.exe words verbatim. Antigravity's title
-/// command and the other Windows commands use encoded PowerShell, with every argument and variable
-/// value written as a literal.
+/// to its shell. Unix and Claude Code's Git Bash on Windows take POSIX words. Antigravity's
+/// Windows hooks take cmd.exe words verbatim. Antigravity's title command and the other Windows
+/// commands use encoded PowerShell, with every argument and variable value written as a literal.
 pub(crate) fn facade_hook<'a>(
     cli: &str,
     program: &str,
@@ -126,8 +125,7 @@ pub(crate) fn facade_hook<'a>(
     args: &[HookArg<'_>],
     variables: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> String {
-    let verbatim_cmd =
-        SYSTEM == System::Windows && (cli == "kimi" || (cli == "agy" && event != "title"));
+    let verbatim_cmd = SYSTEM == System::Windows && cli == "agy" && event != "title";
     let encoded = SYSTEM == System::Windows && cli != "claude" && !verbatim_cmd;
     let literal: fn(&str) -> String = if encoded {
         powershell_word
@@ -408,38 +406,5 @@ mod tests {
         assert!(parse_jsonc("{\"a\": 1,, }").is_err(), "only one comma goes");
         assert!(parse_jsonc("{\"a\": /* never closed").is_err());
         assert_eq!(parse_jsonc("[1 /* , */ , // ]\n ]").unwrap(), json!([1]));
-    }
-
-    /// START-23, START-67: Kimi runs hooks under cmd.exe on Windows and a shell on Unix, and its
-    /// session hook round-trips as literal words for that shell.
-    #[test]
-    fn a_kimi_hook_uses_the_shell_kimi_runs_hooks_with() {
-        let command = facade_hook(
-            "kimi",
-            "C:/Program Files/Facade/facade.exe",
-            "session-start",
-            &[HookArg::Literal("C:/run folder/session")],
-            [("FACADE_HOME", "C:/facade home")],
-        );
-        assert_eq!(
-            shell_words(&command).unwrap(),
-            [
-                "FACADE_HOME=C:/facade home",
-                "C:/Program Files/Facade/facade.exe",
-                "hook",
-                "session-start",
-                "C:/run folder/session",
-            ]
-            .map(str::to_string)
-        );
-        if SYSTEM == System::Windows {
-            assert!(command.starts_with("set \"FACADE_HOME="), "{command}");
-            assert!(
-                command.contains("@\"C:/Program Files/Facade/facade.exe\""),
-                "{command}"
-            );
-        } else {
-            assert!(!command.starts_with("powershell.exe"), "{command}");
-        }
     }
 }

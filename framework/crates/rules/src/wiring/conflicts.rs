@@ -38,7 +38,6 @@ pub(super) fn persons_server(
     let found = match cli {
         "claude" => claude_servers(cwd, environment),
         "pi" => return pi_registration(cwd, environment),
-        "kimi" => return kimi_facade_server(cwd, environment),
         _ => Vec::new(),
     };
     let (place, _) = found
@@ -51,45 +50,6 @@ fn foreign_server(place: impl Display) -> String {
     format!(
         "{place} defines a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}"
     )
-}
-
-/// Kimi reads a user `mcp.json` under `$KIMI_CODE_HOME` and a project `.kimi-code/mcp.json` at the
-/// repository root, where a project entry of the same name overrides the user entry. Our overlay is
-/// a user entry, so an enabled project `facade` server shadows the run's server, and a foreign user
-/// `facade` server must not be replaced. Neither file is modified.
-fn kimi_facade_server(cwd: &Path, environment: &BTreeMap<String, String>) -> Option<String> {
-    let user_file = folder_named(environment, "KIMI_CODE_HOME")
-        .or_else(|| home(environment).map(|home| home.join(".kimi-code")))
-        .map(|folder| folder.join("mcp.json"));
-    if let Some(file) = user_file.filter(|file| file.exists())
-        && let Some(config) = read_config(&file)
-        && let Some(entry) = config
-            .get("mcpServers")
-            .and_then(|servers| servers.get(SERVER))
-        && !runs_facade_mcp(entry)
-    {
-        return Some(foreign_server(file.display()));
-    }
-    let root = cwd
-        .ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .unwrap_or(cwd);
-    let project_file = root.join(".kimi-code").join("mcp.json");
-    if let Some(config) = read_config(&project_file)
-        && let Some(entry) = config
-            .get("mcpServers")
-            .and_then(|servers| servers.get(SERVER))
-        && entry.get("enabled").and_then(Value::as_bool) != Some(false)
-    {
-        if !runs_facade_mcp(entry) {
-            return Some(foreign_server(project_file.display()));
-        }
-        return Some(format!(
-            "{} defines a {SERVER} server that takes precedence over this run's {SERVER} server. {LEFT_AS_IT_IS}",
-            project_file.display()
-        ));
-    }
-    None
 }
 
 /// Claude Code's: the user's and the run folder's own in `.claude.json`, and the project's in each

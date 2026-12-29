@@ -6,7 +6,6 @@ mod copilot;
 mod devin;
 mod grok;
 mod indexes;
-mod kimi;
 mod kiro;
 mod muse;
 mod omp;
@@ -194,7 +193,6 @@ fn read_sessions(
             .map(|root| kiro::list(&root, scope)),
         "qoder" => crate::config_dirs::qoder_config_dir(rule, folder, environment, args)
             .map(|root| qoder::list(&root, scope)),
-        "kimi" => kimi::home_root(folder, home, environment).map(|root| kimi::list(&root, scope)),
         "omp" => return omp::list(rule, scope, home, environment, args),
         _ => None,
     }

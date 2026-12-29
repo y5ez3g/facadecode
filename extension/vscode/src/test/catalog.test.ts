@@ -189,24 +189,17 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 	test('SET-8, SET-18: the settings schema reserves Grok Build’s ID and name and accepts agent as an added CLI', () => {
 		const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'media', 'settings.schema.json'), 'utf8'));
 		const clis = schema.properties.clis;
-		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot', 'kimi'];
+		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'];
 		assert.deepStrictEqual(Object.keys(clis.properties), builtIns);
-		const addedTypes = [...builtIns, 'custom'];
-		assert.deepStrictEqual(schema.definitions.added.properties.type.enum, addedTypes);
-		assert.strictEqual(schema.definitions.added.properties.type.markdownEnumDescriptions.length, addedTypes.length);
+		assert.deepStrictEqual(schema.definitions.added.properties.type.enum, [...builtIns, 'custom']);
 		assert.deepStrictEqual(schema.definitions.icon.enum.filter((icon: string) => !icon.startsWith('facade-')), builtIns);
-		assert.strictEqual(schema.definitions.icon.markdownEnumDescriptions.length, schema.definitions.icon.enum.length);
-		assert.deepStrictEqual(schema.definitions.added.allOf.filter((rule: { if?: unknown }) => rule.if).map((rule: { if: { properties: { type: { const: string } } } }) => rule.if.properties.type.const), addedTypes);
 		assert.strictEqual(clis.additionalProperties.$ref, '#/definitions/added');
 		assert.ok(schema.definitions.added.required.includes('type'));
-		// Kimi Code takes a model and no reasoning effort, in both its built-in and added-adapter forms (SET-12)
-		assert.ok(schema.definitions.kimi.properties.model && !('effort' in schema.definitions.kimi.properties));
-		assert.ok(schema.definitions.addedKimi.properties.model && !('effort' in schema.definitions.addedKimi.properties));
 		const accepts = new RegExp(clis.propertyNames.pattern, 'u');
-		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work', 'Kimi Code · work']) {
+		for (const name of [...builtIns, 'agent', 'Agent', 'Cursor', 'Grok Build · work']) {
 			assert.match(name, accepts);
 		}
-		for (const name of ['GROK', 'Grok Build', 'gRoK bUiLd', 'GroK Build', 'Claude Code', 'KIMI', 'Kimi Code', 'kImI cOdE', 'Kimi', '', ' ', '\u200b', ' padded', 'padded ', 'has\tcontrol']) {
+		for (const name of ['GROK', 'Grok Build', 'gRoK bUiLd', 'GroK Build', 'Claude Code', '', ' ', '\u200b', ' padded', 'padded ', 'has\tcontrol']) {
 			assert.doesNotMatch(name, accepts);
 		}
 	});

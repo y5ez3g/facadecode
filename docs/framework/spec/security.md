@@ -32,8 +32,8 @@ flowchart LR
 1. **SEC-1** Each start and resume reads YOLO from the `facade.json` of the machine that runs the agent. YOLO is on
    when the file is missing or empty. A file that cannot be read refuses the launch. The run keeps the value it read.
 2. **SEC-2** With YOLO on, every launch gets the rule's work options, whoever started it. With YOLO off, the CLI's
-   normal approvals and sandbox apply, Oh My Pi gets its explicit ask mode, Grok Build its default mode with only
-   Facade's tools allowed, and Kimi Code its `manual` permission mode in the run's `config.toml` overlay.
+   normal approvals and sandbox apply, Oh My Pi gets its explicit ask mode, and Grok Build its default mode with only
+   Facade's tools allowed.
 3. **SEC-3** Startup trust options need YOLO on and an unattended launch: MCP `start_agent`, `facade start -d` or
    `facade resume -d`. A start forwarded to another machine uses that machine's setting, within SEC-9.
 4. **SEC-4** The daemon answers a CLI's folder trust question only for such a launch. It answers only while the
@@ -164,12 +164,6 @@ flowchart LR
     any key edit does (SEC-33), and opens no connection. It cannot tell who runs it: what keeps it to a person is
     Windows' own prompt, which someone at the desktop has to accept, and the daemon's rule that only a person adds or
     removes machines. Without a desktop, or when the person declines, nothing is edited.
-48. **SEC-48** A run's links to the person's Kimi `sessions` and `credentials` folders are Unix directory
-    symbolic links or Windows NTFS junctions made through base's platform layer, without administrator rights.
-    Preparation creates a missing target folder and creates the links before writing overlay files. Retiring or
-    removing a run removes only the link objects and never recursively deletes through a link into its target; a
-    link remover refuses an ordinary folder. Sessions and credentials, including files written through a link
-    during the run, stay intact.
 
 ### What YOLO adds, per CLI
 
@@ -185,7 +179,6 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | Devin (`devin`) | `--permission-mode dangerous` | `--respect-workspace-trust=false` | none | nothing | setting `permissions.allow: mcp__facade__*` |
 | Grok Build (`grok`) | `--always-approve` | `--trust` | none | `--permission-mode default --allow MCPTool(facade__*)` | with YOLO off, `--allow MCPTool(facade__*)`; with YOLO on, `--always-approve` |
 | Kiro (`kiro-cli`) | `--trust-all-tools` | `--trust-workspace` | trust-all-tools warning: `Yes, I accept` | nothing | shared agent rule allowing `facade/*` |
-| Kimi Code (`kimi`) | `--auto` | none | none (`KIMI_CODE_TRUST_WORKSPACE=1` in every launch's environment) | `default_permission_mode = "manual"` in overlay `config.toml`; no bypass flag | `permission.rules` allow `mcp__facade__*` in overlay `config.toml` |
 | Muse Code (`muse`) | `--disable-approval --disable-sandbox` | `--trust-workspace` | none | nothing | `PermissionRequest` hook allows the run's Facade tools |
 | Oh My Pi (`omp`) | `--approval-mode yolo` | none | none | `--approval-mode always-ask` | setting `tools.approval` per Facade tool |
 | OpenCode (`opencode`) | `--auto` | none | none | nothing | `permission` `facade_*: allow`, after the person's rules |
@@ -217,7 +210,6 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | Grok Build | `FACADE_RUN_TOKEN` in the CLI's environment. The project's shared `[mcp_servers.facade]` table in `.grok/config.toml` passes it and `FACADE_HOME` to its launcher as `${…}` references (SEC-42, SEC-43) |
 | Kiro | `FACADE_RUN_TOKEN` in Kiro's environment, passed on by the launcher in the shared `.kiro/agents/facade.json` agent (SEC-42, SEC-43) |
 | GitHub Copilot CLI, Pi, Oh My Pi, Qoder | a file in the run's private folder |
-| Kimi Code | `<run>/kimi-home/mcp.json` in the run's private `KIMI_CODE_HOME` overlay (START-67) |
 | any run with a token | the relay's own command line: `facade-mcp --run-credential <token>` |
 
 ### Machine commands and SSH authorization
@@ -336,7 +328,7 @@ older first-line rendering. These display choices do not change trust checks, wr
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | SEC-1 | WHEN a start or resume is prepared, THE daemon MUST read YOLO from the executing home's `facade.json` (true when the file is missing or holds only spaces and comments), MUST refuse the launch when the file cannot be read, and MUST record the value for the run. | `framework/crates/daemon/src/operations.rs` `Daemon::check_local_start`, `Daemon::start_in`, `Daemon::resume`; `framework/crates/base/src/settings.rs` `read` | `framework/tests/tests/yolo.rs` `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run`, `a_settings_file_that_cannot_be_read_refuses_every_start`, `a_resume_reads_yolo_from_the_settings_file_as_a_start_does` | implemented |
-| SEC-2 | WHILE the run's YOLO is on, THE rules MUST add the rule's `yolo.work` arguments, settings and variables to every launch; WHILE it is off, THE rules MUST add only `yolo.off_args`. | `framework/crates/rules/src/compose.rs` `rule_args`, `wire`; `framework/crates/rules/src/command_line/yolo.rs` `RunOptions::args` | `framework/crates/rules/src/compose/session_tests.rs` `person_yolo_adds_each_cli_s_work_arguments_and_settings`; `framework/crates/rules/src/compose/tools_tests.rs` `kimi_composes_overlay_auto_and_reused_notes`; `framework/tests/tests/yolo/launch.rs` `mcp_starts_apply_updater_policy_in_both_yolo_modes_and_gate_startup` | implemented |
+| SEC-2 | WHILE the run's YOLO is on, THE rules MUST add the rule's `yolo.work` arguments, settings and variables to every launch; WHILE it is off, THE rules MUST add only `yolo.off_args`. | `framework/crates/rules/src/compose.rs` `rule_args`, `wire`; `framework/crates/rules/src/command_line/yolo.rs` `RunOptions::args` | `framework/crates/rules/src/compose/session_tests.rs` `person_yolo_adds_each_cli_s_work_arguments_and_settings`; `framework/tests/tests/yolo/launch.rs` `mcp_starts_apply_updater_policy_in_both_yolo_modes_and_gate_startup` | implemented |
 | SEC-3 | WHEN a launch is unattended (MCP `start_agent`, Shell `start -d` or `resume -d`) AND the executing home has YOLO on, THE rules MUST add `yolo.startup`; otherwise THE rules MUST NOT add it. | `framework/crates/rules/src/compose.rs` `LaunchPolicy::startup_folder`, `place_overrides`, `wire`; `framework/crates/daemon/src/service.rs` `Daemon::start_request` | `framework/tests/tests/yolo/launch.rs` `attended_shell_starts_leave_trust_and_updates_to_the_person`, `a_forwarded_mcp_start_keeps_agent_policy_and_uses_the_destination_yolo` | implemented |
 | SEC-4 | WHEN a run may answer trust (YOLO on and unattended) AND the rule's question, trusting answer and its selection are on a still screen, THE daemon MUST press the rule's keys once and log it; IF the run may not, THEN THE daemon MUST NOT answer. | `framework/crates/daemon/src/agent/readiness.rs` `Readiness::begin`, `TrustStart::advance`; `framework/crates/daemon/src/operations.rs` `Daemon::start_in` | `framework/crates/daemon/src/agent/tests.rs` `only_an_allowed_run_answers_and_only_the_trust_question_with_its_selection_on_yes`; `framework/tests/tests/yolo.rs` `an_agent_start_answers_claude_s_trust_question_once_when_the_target_home_permits_it` | implemented |
 | SEC-5 | IF a `clis` entry's `args` holds an option or `-c` key the rule reserves, THEN THE settings check MUST report "…, which Facade Framework manages. Remove this argument". | `framework/crates/rules/src/args.rs` `ArgsGrammar::problems` | `framework/crates/rules/src/args.rs` `an_option_facade_sets_or_decides_is_refused_in_every_spelling_its_cli_takes` | implemented |
@@ -382,7 +374,6 @@ older first-line rendering. These display choices do not change trust checks, wr
 | SEC-45 | WHEN a settings problem says what it received, THE settings reader MUST show a string only for a setting with fixed choices (`yolo`; an entry's `type`, `icon` and `enabled`) and MUST show any other string as "a string". | `framework/crates/base/src/settings.rs` `Json::shown`, `Json::shown_choice`, `parse`; `framework/crates/rules/src/command_line/entries.rs` `Reader::fill`, `Reader::added_type` | `framework/crates/rules/src/command_line/entries.rs` `a_problem_never_shows_a_string_of_a_free_form_setting` | implemented |
 | SEC-46 | WHERE the platform is Windows, WHEN the Shell starts the services through a scheduled task (NET-56), THE task MUST name the Shell's own account SID as its principal, MUST use the interactive token at the least privilege level, MUST store no password, MUST run at normal priority and MUST be named `Facade Framework start <16 hex>`; THE Shell MUST choose only a session whose user SID equals its own and MUST delete the task after the start. | `framework/crates/base/src/platform/programs/desktop.rs` `task_definition()`, `own_desktop_session()`, `start_in_desktop()` | `framework/crates/base/src/platform/programs/desktop.rs` `sec_46_the_task_runs_as_the_account_while_signed_in_without_a_password`, `net_56_only_a_signed_in_session_of_the_same_account_is_chosen`, `net_56_task_scheduler_takes_the_task_and_deletes_it` | implemented |
 | SEC-47 | WHEN the Shell needs administrator permission to edit the Administrators key file, THE Shell MUST run `facade machine authorized-keys` through Windows' permission prompt. THE command MUST accept only `add <full machine ID> <marker name> <ed25519 key>` or `remove <full machine ID>`, the latter also with `--ask`, with which it raises that prompt itself for a caller that cannot, such as Facade Extension; it MUST name the file itself, MUST write it as SEC-33 says and MUST NOT connect to the daemon or the network. IF the permission is not given, THEN THE Shell MUST report the edit as not made. | `framework/crates/base/src/platform/ssh/authorization.rs` `KeyEdit`; `framework/crates/base/src/platform/ssh/windows.rs` `fixed_authorization_path`, `run_elevated`; `framework/crates/facade/src/machine.rs` `revoke_key_with_permission` | `framework/tests/tests/machines.rs` `sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else` | implemented |
-| SEC-48 | THE platform layer MUST create Kimi session and credential directory links as Unix symlinks or Windows NTFS junctions without administrator rights, and run retirement and removal MUST remove only link objects and never recursively delete a linked target, refusing to remove an ordinary folder as a link. | `framework/crates/base/src/platform/files.rs` `create_directory_link()`, `remove_directory_link()`, `framework/crates/base/src/platform/files/windows.rs` `create_junction()`, `framework/crates/daemon/src/runs/preparation/folder.rs` `RunFiles::create()`, `retire_run_files()`, `remove()` | `framework/crates/base/src/platform/files.rs` `a_directory_link_reads_and_unlinks_without_touching_its_target`, `framework/crates/daemon/src/runs/preparation/folder.rs` `run_links_leave_target_markers_intact_on_retirement_and_removal` | implemented |
 
 ### Invariants
 
@@ -396,7 +387,6 @@ older first-line rendering. These display choices do not change trust checks, wr
    Revocation and rollback remove nothing else (SEC-32, SEC-38).
 7. Facade Framework is installed on another machine only over a direct connection (SEC-40).
 8. A Guest's YOLO does not change while its connection lasts (SEC-7).
-9. Removing or retiring a run's folder never deletes the target of a directory link it holds (SEC-48).
 
 ### Change guide
 
@@ -416,9 +406,6 @@ older first-line rendering. These display choices do not change trust checks, wr
   `framework/crates/daemon/src/relays.rs` and `framework/crates/daemon/src/mcp/verified.rs`. Run
   `framework/crates/rules/src/compose/tools_tests.rs`, `framework/tests/tests/mcp.rs` and
   `framework/tests/tests/guests.rs`.
-- **Run-private home directory links:** `framework/crates/base/src/platform/files.rs` `create_directory_link` and
-  `remove_directory_link`, `framework/crates/daemon/src/runs/preparation/folder.rs` `RunFiles::create` and
-  `retire_run_files`. Keep SEC-48's target preservation and run `folder.rs`'s link marker tests.
 - **A new CLI:** where it reads MCP servers only from its own and the project's files, give it the shared entry of
   `framework/crates/rules/src/wiring/project_entry.rs` `ProjectEntry` (JSON or TOML) with `ProjectEntry::shared`, which
   carries the token in `FACADE_RUN_TOKEN` through the launcher (SEC-21, SEC-42, SEC-43). Where a person's own entry

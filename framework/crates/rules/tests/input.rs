@@ -68,7 +68,7 @@ fn reads_as_recorded(cli: &str) {
     // Recorded unknown states include Grok Build starting its session, Codex pickers,
     // Muse's unsure drafts, OpenCode's cut input, and Pi's provisioning and cut dialogs.
     let shown: &[&str] = match cli {
-        "codex" | "grok" | "kimi" | "muse" | "opencode" | "pi" => {
+        "codex" | "grok" | "muse" | "opencode" | "pi" => {
             &["draft", "interaction", "unknown", "usable"]
         }
         _ => &["draft", "interaction", "usable"],
@@ -81,129 +81,6 @@ fn claude_screens_read_as_recorded() {
     // TERM-56, MSG-29. The 2.1.333 Mac recordings show a session name on the right and history
     // on the left. The fixtures keep the composer rows and cursor from the screen log.
     reads_as_recorded("claude");
-}
-
-#[test]
-fn kimi_screens_read_as_recorded() {
-    // TERM-56, MSG-30, MSG-33, MSG-34: Kimi 2.10.2 fullscreen frames with a background caret,
-    // shell mode, long literal pastes, menus and the restoring spinner from the M6 recordings.
-    reads_as_recorded("kimi");
-    let screens = recorded("kimi");
-    let screen = |suffix: &str| {
-        screens
-            .iter()
-            .find(|screen| screen["label"] == format!("kimi-2.10.2/{suffix}"))
-            .unwrap()
-            .clone()
-    };
-    let rule = find("kimi").unwrap().unwrap();
-    let typed = read_box(&rule.input, &view_of(&screen("fullscreen-typed-draft")));
-    assert_eq!(typed.info.state, InputState::Draft);
-    assert_eq!(typed.draft.as_deref(), Some("Hello fullscreen pinned"));
-    let shell = read_box(&rule.input, &view_of(&screen("fullscreen-shell-mode")));
-    assert_eq!(shell.info.state, InputState::Usable, "{shell:?}");
-    assert_eq!(shell.line.as_ref().map(|line| line.row), Some(26));
-    let paste = read_box(&rule.input, &view_of(&screen("fullscreen-long-paste-200")));
-    assert_eq!(paste.info.state, InputState::Draft);
-    assert!(
-        paste
-            .draft
-            .as_deref()
-            .is_some_and(|text| text.contains("row189") && text.contains("row200"))
-    );
-    for suffix in [
-        "fullscreen-permission-write",
-        "fullscreen-permission-write-down",
-        "fullscreen-permission-bash",
-    ] {
-        let read = read_box(&rule.input, &view_of(&screen(suffix)));
-        assert_eq!(read.info.state, InputState::Interaction, "{suffix}");
-        assert_eq!(read.wait_kind, Some(WaitKind::Permission), "{suffix}");
-    }
-    let slash = read_box(&rule.input, &view_of(&screen("fullscreen-slash-menu")));
-    assert_eq!(slash.info.state, InputState::Interaction);
-    let at_menu = read_box(&rule.input, &view_of(&screen("fullscreen-at-menu")));
-    assert_eq!(
-        at_menu.info.state,
-        InputState::Draft,
-        "the @ file menu leaves its @ trigger in the draft"
-    );
-    assert_eq!(at_menu.draft.as_deref(), Some("@"));
-    // The restoring spinner has no composer and no background caret: never usable or draft.
-    let restoring = read_box(
-        &rule.input,
-        &view_of(&screen("fullscreen-restoring-session")),
-    );
-    assert_eq!(restoring.info.state, InputState::Unknown);
-}
-
-#[test]
-fn term_56_background_caret_is_unique_blank_and_opt_in() {
-    // TERM-56: only one blank cell on a non-default background inside a complete frame counts.
-    let base: serde_json::Value =
-        serde_json::from_str(include_str!("../../../rules/kimi.json")).unwrap();
-    let mut input_json = base["input"].clone();
-    let rule_for = |value: &serde_json::Value| -> InputRule {
-        serde_json::from_value(value["input"].clone()).unwrap()
-    };
-    let view = |caret: Option<(usize, usize, &str)>, extra: &[(usize, usize)]| {
-        let mut rows: Vec<Vec<VisibleCell>> = (0..8)
-            .map(|y| {
-                let text = match y {
-                    1 => format!(" ╭{}╮", "─".repeat(15)),
-                    2 => format!(" │ > {:<12}│", ""),
-                    3 => format!(" ╰{}╯", "─".repeat(15)),
-                    _ => " ".repeat(20),
-                };
-                text.chars()
-                    .enumerate()
-                    .map(|(x, ch)| VisibleCell::new(&ch.to_string(), x, false, false, false, false))
-                    .collect()
-            })
-            .collect();
-        for &(x, y) in extra {
-            rows[y][x] = VisibleCell::new(" ", x, false, false, false, false);
-            rows[y][x].background = Some(1);
-        }
-        if let Some((x, y, text)) = caret {
-            let mut cell = VisibleCell::new(text, x, false, false, false, false);
-            cell.background = Some(1);
-            rows[y][x] = cell;
-        }
-        ScreenView {
-            rows,
-            cols: 20,
-            continues: vec![false; 8],
-            cursor: (0, 7),
-            cursor_visible: false,
-            synchronized_update: false,
-        }
-    };
-    let kimi_input = rule_for(&base);
-    let single = view(Some((5, 2, " ")), &[]);
-    let sr = read_box(&kimi_input, &single);
-    assert_eq!(sr.info.state, InputState::Usable, "{}", sr.info.evidence);
-
-    // Highlighted text is not a caret space; two background spaces or a caret outside the frame do not place it.
-    for ambiguous in [
-        view(Some((5, 2, "x")), &[]),
-        view(Some((5, 2, " ")), &[(6, 2)]),
-        view(None, &[(5, 5)]),
-        view(None, &[]),
-    ] {
-        let read = read_box(&kimi_input, &ambiguous);
-        assert_eq!(
-            read.info.state,
-            InputState::Unknown,
-            "{} {ambiguous:?}",
-            read.info.evidence
-        );
-    }
-
-    // Opt-in: another frame or the same frame with the flag off keeps refusing a hidden cursor.
-    input_json["drawn_background_cursor"] = serde_json::json!(false);
-    let off: InputRule = serde_json::from_value(input_json).unwrap();
-    assert_eq!(read_box(&off, &single).info.state, InputState::Unknown);
 }
 
 #[test]
@@ -903,6 +780,55 @@ fn codex_footer_screen(cols: usize, typed: &str, footer: &[&str]) -> ScreenView 
     let mut screen = Screen::new(cols as u16, 24, 0);
     screen.feed(bytes.as_bytes());
     screen.view()
+}
+
+/// MSG-53. Constructed from the Windows report for Codex 0.171.0 in #115. The session
+/// title still occupies two rows when typing hides the shortcuts.
+#[test]
+fn msg_53_codex_keeps_a_wrapped_session_title_out_of_the_draft_at_152_columns() {
+    let rule = find("codex").unwrap().unwrap();
+    let model = concat!(
+        r"  GPT-6.1-Sol xhigh · C:\work · Review the Windows terminal input reader when the ",
+        "session title wraps below the working directory and the shortcuts hide",
+    );
+    let title = "  continuation of the long session title";
+    let shortcuts = "  ← for agents · ? for shortcuts";
+    let screen = |typed: &str, hint: &str| codex_footer_screen(152, typed, &[model, title, hint]);
+    let state = |view: &ScreenView| read_box_for_typing(&rule.input, view, true).info.state;
+    let warning = format!("{:>152}", "⚠ 3 warnings · f2 to view");
+    let without_color = |mut view: ScreenView| {
+        for cell in &mut view.rows[view.cursor.1 + 2] {
+            cell.colored = false;
+        }
+        view
+    };
+    for hint in [
+        shortcuts,
+        "  tab to queue message",
+        "  ← for agents · ? for shortcuts    ⚠ 3 warnings · f2 to view",
+        &warning,
+    ] {
+        // Without color the hint itself must anchor the wrapped title.
+        let empty = without_color(screen("", hint));
+        assert_eq!(state(&empty), InputState::Usable, "{hint}");
+    }
+
+    let message = "A message to a session with a long title.";
+    let (info, draft) = read_draft(&rule.input, &screen(message, ""));
+    assert_eq!(info.state, InputState::Draft);
+    assert_eq!(draft.as_deref(), Some(message));
+
+    let unknown = screen("", "  Unrecognized footer");
+    assert_eq!(state(&unknown), InputState::Usable);
+    assert_eq!(state(&without_color(unknown)), InputState::Unknown);
+
+    let mut missing = screen("", shortcuts);
+    let model_row = missing.cursor.1 + 2;
+    missing.rows[model_row - 1] = missing.rows[model_row + 1].clone();
+    assert_eq!(state(&missing), InputState::Unknown);
+    let mut in_title = screen("", shortcuts);
+    in_title.cursor = (2, model_row + 1);
+    assert_eq!(state(&in_title), InputState::Unknown);
 }
 
 /// MSG-53: in a narrow terminal Codex can cut its footer after the drive instead of wrapping it.

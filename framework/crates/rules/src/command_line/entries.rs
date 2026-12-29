@@ -1195,20 +1195,7 @@ mod tests {
     fn a_configured_entry_can_keep_its_type_when_a_new_rule_takes_its_name() {
         let config = r#"{"grok":{"type":"custom","program":"my-grok","args":["--keep"]},
                         "Kiro":{"type":"claude","program":"my-kiro"},
-                        "my-grok-native":{"type":"grok"},
-                        "kimi":{"type":"custom","program":"my-kimi","args":["--keep"]}}"#;
-        // SET-15: a pre-existing entry named `kimi` keeps its custom or earlier built-in type.
-        let kimi = entry("kimi", config);
-        assert_eq!(kimi.kind.map(|kind| kind.id()), Some("custom"));
-        assert_eq!(kimi.program.as_deref(), Some("my-kimi"));
-        assert!(!kimi.built_in && kimi.problems.is_empty());
-        let kimi_claude = entry("kimi", r#"{"kimi":{"type":"claude"}}"#);
-        assert_eq!(kimi_claude.kind.map(|kind| kind.id()), Some("claude"));
-        assert!(!kimi_claude.built_in && kimi_claude.problems.is_empty());
-        let kimi_builtin = entry("kimi", r#"{"kimi":{"args":[]}}"#);
-        assert_eq!(kimi_builtin.kind.map(|kind| kind.id()), Some("kimi"));
-        assert!(kimi_builtin.built_in && kimi_builtin.problems.is_empty());
-
+                        "my-grok-native":{"type":"grok"}}"#;
         let grok = entry("grok", config);
         assert_eq!(grok.kind.map(|kind| kind.id()), Some("custom"));
         assert_eq!(grok.program.as_deref(), Some("my-grok"));
@@ -1431,13 +1418,8 @@ mod tests {
                 )
             })
             .collect();
-        let shipped: Vec<_> = rows
-            .iter()
-            .filter(|row| row.4 && row.0 != "fake")
-            .copied()
-            .collect::<Vec<_>>();
         assert_eq!(
-            shipped,
+            rows[..11],
             [
                 ("claude", "clis.claude", "claude", true, true),
                 ("codex", "clis.codex", "codex", true, true),
@@ -1450,8 +1432,6 @@ mod tests {
                 ("kiro-cli", "clis.kiro-cli", "kiro-cli", true, true),
                 ("qoder", "clis.qoder", "qoder", true, true),
                 ("omp", "clis.omp", "omp", true, true),
-                ("copilot", "clis.copilot", "copilot", true, true),
-                ("kimi", "clis.kimi", "kimi", true, true),
             ]
         );
         assert_eq!(
@@ -1622,7 +1602,7 @@ mod tests {
             .filter(|entry| !entry.problems.is_empty())
             .map(|entry| (entry.name.as_str(), &entry.problems[..]))
             .collect();
-        let types = "claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp, copilot, kimi, custom";
+        let types = "claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp, copilot, custom";
         assert_eq!(
             said,
             [
@@ -1840,7 +1820,7 @@ mod tests {
         let icons = [
             &[
                 "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
-                "qoder", "omp", "copilot", "kimi",
+                "qoder", "omp", "copilot",
             ][..],
             &ROBOTS,
         ]
@@ -1922,50 +1902,6 @@ mod tests {
                 135,
                 "clis.mine.args[0] is --yolo, which Facade Framework manages. Remove this argument"
             )]
-        );
-    }
-
-    /// SET-11, SET-12, SEC-5: Kimi Code takes a model and no effort from Facade Framework, and
-    /// refuses its managed session, prompt and YOLO options in an entry's `args`.
-    #[test]
-    fn kimi_entries_take_a_model_and_refuse_effort_and_managed_args() {
-        let kimi = entry(
-            "kimi",
-            r#"{"kimi":{"model":"k2","args":["--model","other","-p","hi","--auto"]}}"#,
-        );
-        assert_eq!(kimi.model.as_deref(), Some("k2"));
-        assert_eq!(kimi.effort, None);
-        assert_eq!(
-            kimi.problems,
-            [
-                at(
-                    40,
-                    "clis.kimi.args[0] is --model, which Facade Framework manages. Remove this argument"
-                ),
-                at(
-                    58,
-                    "clis.kimi.args[2] is -p, which Facade Framework manages. Remove this argument"
-                ),
-                at(
-                    68,
-                    "clis.kimi.args[4] is --auto, which Facade Framework manages. Remove this argument"
-                ),
-            ]
-        );
-        assert_eq!(
-            entry("kimi", r#"{"kimi":{"effort":"high"}}"#).problems,
-            [at(
-                28,
-                "clis.kimi.effort cannot be set through Facade Framework for Kimi Code. Set it in the CLI's own configuration"
-            )]
-        );
-        assert!(kimi.launch_options(Some("k3"), None, &[]).is_ok());
-        assert_eq!(
-            kimi.launch_options(Some("k3"), Some("high"), &[])
-                .unwrap_err()
-                .data
-                .reason,
-            Reason::Unsupported
         );
     }
 

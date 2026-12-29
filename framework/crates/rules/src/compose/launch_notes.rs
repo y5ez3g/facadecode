@@ -121,7 +121,6 @@ impl<'a> Notes<'a> {
                 | "DISABLE_AUTOUPDATER"
                 | "COPILOT_AUTO_UPDATE"
                 | "KIRO_NO_AUTO_UPDATE"
-                | "KIMI_CODE_NO_AUTO_UPDATE"
                 | "MUSE_NO_AUTO_UPDATE"
                 | "OPENCODE_DISABLE_AUTOUPDATE" => {
                     "to disable startup updates or version checks for this run"
@@ -194,7 +193,7 @@ impl<'a> Notes<'a> {
             let permission_applied = match cli {
                 "agy" | "devin" | "omp" => settings_applied,
                 "kiro-cli" => command.project_entry.is_some(),
-                "claude" | "codex" | "copilot" | "kimi" | "opencode" | "qoder" => true,
+                "claude" | "codex" | "copilot" | "opencode" | "qoder" => true,
                 "grok" => self.policy.yolo.is_none(),
                 _ => false,
             };

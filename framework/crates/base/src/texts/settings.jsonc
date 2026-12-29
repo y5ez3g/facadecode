@@ -34,10 +34,10 @@
 
 	// Each entry supports eight fields. Omitted or commented-out fields use their defaults:
 	// - type: CLI to run (claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp,
-	//   copilot, kimi, custom). Required for added entries.
+	//   copilot, custom). Required for added entries.
 	// - icon: the entry's icon in the panel, New Agent and terminal tab. Two kinds of values:
 	//   A CLI's own icon: claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder,
-	//     omp, copilot, or kimi.
+	//     omp, or copilot.
 	//   A Facade Framework robot: facade-red, facade-orange, facade-amber, facade-lime, facade-green,
 	//     facade-teal, facade-sky, facade-blue, facade-violet, facade-pink, facade-aurora,
 	//     facade-sunset, facade-ocean, facade-orchid, facade-pearl, or facade-graphite.
@@ -71,7 +71,7 @@
 	//   Devin and Grok Build restore or remove their temporary entries after the last run
 	//   using them ends. See each CLI's section for the details.
 	//
-	// Shared rules for all thirteen CLIs, with YOLO on or off:
+	// Shared rules for all twelve CLIs, with YOLO on or off:
 	//
 	// Variables that Facade Framework sets:
 	// Facade Framework sets these variables for every agent, and your own "env" cannot override them:
@@ -479,17 +479,9 @@
 			"enabled": true,
 		},
 
-		"kimi": {
-			"type": "kimi",
-			"icon": "kimi",
-			"args": [],
-			"env": {},
-			"enabled": true,
-		},
-
 		// Adding custom entries:
 		// You can add your own entries under "clis". The key can be any name you like, and New Agent
-		// displays that name. The "type" field is required: choose one of the thirteen CLIs above by
+		// displays that name. The "type" field is required: choose one of the twelve CLIs above by
 		// its type, or use custom for any other terminal program.
 		//
 		// An added entry stands on its own and inherits nothing from the built-in entry of the same

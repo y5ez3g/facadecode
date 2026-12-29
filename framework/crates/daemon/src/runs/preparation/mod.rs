@@ -182,7 +182,6 @@ impl Preparation {
         let credential_digest = (command_line.uses_run_credential
             && command_line.tools == facade_rules::Tools::Injected)
             .then(|| credential_digest(credential));
-        let links = command_line.links(&env);
         let CommandLine {
             command,
             env: added,
@@ -233,7 +232,6 @@ impl Preparation {
             serde_json::to_string(&notes).expect("launch notes are strings"),
         ));
         files.fill(session, contents);
-        files.set_links(links);
         if request.kind == RunKind::Start {
             let created = files.clone();
             file_work(move || created.create()).await?;
@@ -669,175 +667,6 @@ mod tests {
                 _ => unreachable!(),
             }
         }
-    }
-
-    /// START-67, SEC-48: a Kimi preparation links the person's session and credential folders into
-    /// `kimi-home` before writing overlay files, and retirement and removal keep targets intact.
-    #[tokio::test]
-    async fn kimi_preparation_creates_links_and_removes_only_the_links() {
-        let home = crate::test_folder::TestFolder::new("preparation-kimi-links");
-        let bin = home.join("framework/bin");
-        std::fs::create_dir_all(bin.join("test")).unwrap();
-        for program in facade_base::programs::PROGRAMS {
-            std::fs::write(bin.join(program), "program").unwrap();
-            std::fs::write(bin.join("test").join(program), "program").unwrap();
-        }
-        let held = Arc::new(Held::open(&bin.join("test/facade.exe"), "test").unwrap());
-        let runs = home.join("framework/runs");
-        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
-
-        let user = home.join("os-user");
-        let kimi_home = user.join("custom-kimi");
-        std::fs::create_dir_all(kimi_home.join("sessions/wd1")).unwrap();
-        std::fs::create_dir_all(kimi_home.join("credentials")).unwrap();
-        std::fs::write(kimi_home.join("sessions/wd1/marker.json"), "session").unwrap();
-        std::fs::write(kimi_home.join("credentials/oauth.json"), "credential").unwrap();
-        let config = "default_model = \"mine\"\n";
-        std::fs::write(kimi_home.join("config.toml"), config).unwrap();
-        let project = home.join("project");
-        std::fs::create_dir(&project).unwrap();
-
-        let mut rule: facade_rules::Rule =
-            serde_json::from_str(include_str!("../../../../../rules/devin.json")).unwrap();
-        rule.cli = "kimi".to_string();
-        rule.program = "kimi".to_string();
-        rule.session.capture = facade_rules::Capture::SessionStart;
-        let rule: &'static facade_rules::Rule = Box::leak(Box::new(rule));
-        let request = RunRequest {
-            id: "a1",
-            rule: Some(rule),
-            words: &[],
-            program: None,
-            plain_program: "kimi",
-            inherited: BTreeMap::from([
-                ("HOME".into(), user.to_string_lossy().into_owned()),
-                ("USERPROFILE".into(), user.to_string_lossy().into_owned()),
-                (
-                    "KIMI_CODE_HOME".into(),
-                    kimi_home.to_string_lossy().into_owned(),
-                ),
-            ]),
-            entry_variables: Vec::new(),
-            cwd: project.to_str().unwrap(),
-            policy: facade_rules::LaunchPolicy {
-                origin: facade_rules::LaunchOrigin::Person,
-                unattended: false,
-                yolo: None,
-            },
-            session: None,
-            kind: RunKind::Start,
-            notes: Vec::new(),
-        };
-        let prepared = preparation
-            .compose(request, "Instructions".into(), || "ab".repeat(32))
-            .await
-            .unwrap();
-        assert!(matches!(prepared.tools, ToolsGiven::Injected));
-        assert!(prepared.captures);
-        let run = prepared.files.path().to_path_buf();
-        let overlay = run.join("kimi-home");
-        assert_eq!(
-            env_var(&prepared.env, "KIMI_CODE_HOME"),
-            Some(overlay.to_string_lossy().as_ref())
-        );
-        for name in ["config.toml", "mcp.json", "tui.toml"] {
-            assert!(overlay.join(name).is_file(), "{name}");
-        }
-        assert!(run.join(facade_rules::INSTRUCTIONS_FILE).is_file());
-        assert_eq!(
-            std::fs::read_to_string(overlay.join("sessions/wd1/marker.json")).unwrap(),
-            "session"
-        );
-        assert_eq!(
-            std::fs::read_to_string(overlay.join("credentials/oauth.json")).unwrap(),
-            "credential"
-        );
-        assert_eq!(
-            std::fs::read_to_string(kimi_home.join("config.toml")).unwrap(),
-            config
-        );
-
-        preparation.retire_run_files("a1");
-        assert!(std::fs::symlink_metadata(overlay.join("sessions")).is_err());
-        assert_eq!(
-            std::fs::read_to_string(kimi_home.join("sessions/wd1/marker.json")).unwrap(),
-            "session"
-        );
-        preparation.remove_folders("a1");
-        assert!(!runs.join("a1").exists());
-        assert_eq!(
-            std::fs::read_to_string(kimi_home.join("sessions/wd1/marker.json")).unwrap(),
-            "session"
-        );
-        assert_eq!(
-            std::fs::read_to_string(kimi_home.join("credentials/oauth.json")).unwrap(),
-            "credential"
-        );
-        assert_eq!(
-            std::fs::read_to_string(kimi_home.join("config.toml")).unwrap(),
-            config
-        );
-    }
-
-    /// START-57, START-67: a child launch of a Kimi run gets the person's original KIMI_CODE_HOME
-    /// back on both restoration paths, or has it unset where it was unset, and never sees the
-    /// private restoration variable.
-    #[test]
-    fn kimi_child_launch_restores_the_original_kimi_home() {
-        let mut rule: facade_rules::Rule =
-            serde_json::from_str(include_str!("../../../../../rules/devin.json")).unwrap();
-        rule.cli = "kimi".to_string();
-        let original = "/person/kimi-home".to_string();
-        let overlay = "/facade/runs/a1/0123456789abcdef/kimi-home".to_string();
-        let saved = serde_json::to_string(&(overlay.as_str(), Some(original.as_str()))).unwrap();
-        let added = vec![
-            ("KIMI_CODE_HOME".to_string(), overlay.clone()),
-            ("FACADE_KIMI_ORIGINAL_HOME".to_string(), saved),
-        ];
-
-        let mut run_env = BTreeMap::from([
-            ("KIMI_CODE_HOME".to_string(), original.clone()),
-            ("HOME".to_string(), "/person".to_string()),
-        ]);
-        environment::apply(
-            &mut run_env,
-            added.clone(),
-            BTreeMap::new(),
-            Path::new("/nowhere"),
-            &mut Vec::new(),
-        );
-        assert_eq!(run_env["KIMI_CODE_HOME"], overlay);
-
-        let mut via_launch = run_env.clone();
-        environment::restore_launch_environment(&mut via_launch, Some(&rule));
-        assert_eq!(via_launch["KIMI_CODE_HOME"], original);
-        assert!(!via_launch.contains_key("FACADE_KIMI_ORIGINAL_HOME"));
-
-        let mut via_clean = run_env;
-        environment::clean_inherited(&mut via_clean);
-        assert_eq!(via_clean["KIMI_CODE_HOME"], original);
-        assert!(!via_clean.contains_key("FACADE_KIMI_ORIGINAL_HOME"));
-
-        let unset_saved = serde_json::to_string(&(overlay.as_str(), None::<String>)).unwrap();
-        let mut unset_run = BTreeMap::from([("HOME".to_string(), "/person".to_string())]);
-        environment::apply(
-            &mut unset_run,
-            vec![
-                ("KIMI_CODE_HOME".to_string(), overlay),
-                ("FACADE_KIMI_ORIGINAL_HOME".to_string(), unset_saved),
-            ],
-            BTreeMap::new(),
-            Path::new("/nowhere"),
-            &mut Vec::new(),
-        );
-        let mut unset_child = unset_run.clone();
-        environment::restore_launch_environment(&mut unset_child, Some(&rule));
-        assert!(!unset_child.contains_key("KIMI_CODE_HOME"));
-        assert!(!unset_child.contains_key("FACADE_KIMI_ORIGINAL_HOME"));
-        let mut unset_clean = unset_run;
-        environment::clean_inherited(&mut unset_clean);
-        assert!(!unset_clean.contains_key("KIMI_CODE_HOME"));
-        assert!(!unset_clean.contains_key("FACADE_KIMI_ORIGINAL_HOME"));
     }
 
     /// A reason the run has no tools goes into its launch notes and the daemon log on one line,

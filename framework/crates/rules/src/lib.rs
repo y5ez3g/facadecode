@@ -75,7 +75,7 @@ pub struct ManagedServer<'a> {
 }
 
 /// The rule files of the CLIs Facade Framework starts, by name, in the order `facade` lists them.
-const FILES: [(&str, &str); 13] = [
+const FILES: [(&str, &str); 12] = [
     ("claude", include_str!("../../../rules/claude.json")),
     ("codex", include_str!("../../../rules/codex.json")),
     ("agy", include_str!("../../../rules/agy.json")),
@@ -88,7 +88,6 @@ const FILES: [(&str, &str); 13] = [
     ("qoder", include_str!("../../../rules/qoder.json")),
     ("omp", include_str!("../../../rules/omp.json")),
     ("copilot", include_str!("../../../rules/copilot.json")),
-    ("kimi", include_str!("../../../rules/kimi.json")),
 ];
 
 /// The test CLI's rule. Only debug and measurement builds carry it, as only they run test
@@ -690,10 +689,6 @@ pub struct Frame {
     /// A hidden terminal cursor supplies its position inside the complete input frame.
     #[serde(default)]
     pub(crate) hidden_cursor_in_frame: bool,
-    /// The CLI hides and parks the terminal cursor and draws its caret as one blank cell on a
-    /// non-default background inside the frame (TERM-56); that unique cell places the input.
-    #[serde(default)]
-    pub(crate) drawn_background_cursor: bool,
     /// As [`Prompt::wrap_margin`], the columns the input leaves free before the frame's right side,
     /// or before the screen's edge where the frame has no sides.
     #[serde(default)]
@@ -1575,11 +1570,6 @@ impl InputRule {
 
 impl Frame {
     fn check(&self) -> Result<(), String> {
-        if self.hidden_cursor_in_frame && self.drawn_background_cursor {
-            return Err(
-                "hidden_cursor_in_frame and drawn_background_cursor cannot both be set".into(),
-            );
-        }
         one_cell("prompt", &self.prompt)?;
         if let Some(alternate) = &self.alternate_prompt {
             one_cell("alternate_prompt", alternate)?;
@@ -2034,7 +2024,7 @@ mod tests {
             }
             let position = match cli {
                 "agy" | "muse" | "devin" | "qoder" => "rows",
-                "claude" | "pi" | "kimi" => "rules",
+                "claude" | "pi" => "rules",
                 "codex" => "last_column",
                 "omp" | "copilot" => "unmarked",
                 "grok" => "scrollbar",
@@ -2187,7 +2177,7 @@ mod tests {
             names,
             [
                 "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
-                "qoder", "omp", "copilot", "kimi", "fake"
+                "qoder", "omp", "copilot", "fake"
             ]
         );
         let names = |files: &[(&str, &str)]| {
@@ -2200,7 +2190,7 @@ mod tests {
             names(&FILES),
             [
                 "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
-                "qoder", "omp", "copilot", "kimi"
+                "qoder", "omp", "copilot"
             ],
             "what a release carries"
         );
@@ -2577,86 +2567,6 @@ mod tests {
             .map(|rule| rule.cli.as_str())
             .filter(|cli| managed_instructions_from_hook(cli))
             .collect();
-        assert_eq!(from_hook, ["agy", "muse", "pi", "copilot", "kimi"]);
-    }
-
-    #[test]
-    fn kimi_s_rule_uses_native_osc_and_auto_yolo_and_typed_input() {
-        // SET-6, SET-12, SEC-2, START-67, MSG-33.
-        let kimi = find("kimi").unwrap().unwrap();
-        assert_eq!(kimi.display_name, "Kimi Code");
-        assert_eq!(kimi.program, "kimi");
-        for (name, value) in [
-            ("KIMI_CODE_NO_AUTO_UPDATE", "1"),
-            ("KIMI_CODE_TRUST_WORKSPACE", "1"),
-            ("KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION", "0"),
-            ("PI_PROGRAM_STATUS", "1"),
-        ] {
-            assert_eq!(kimi.launch.env.get(name).map(String::as_str), Some(value));
-        }
-        assert!(kimi.status.is_none() && kimi.status_glyph.is_none());
-        assert!(kimi.mcp.managed_instructions_from_hook);
-        assert!(matches!(kimi.mcp.native_relay_chain.as_deref(), Some(chain) if chain.is_empty()));
-        assert_eq!(kimi.session.capture, Capture::SessionStart);
-        assert!(!kimi.session.resume_requires_saved_session);
-        assert_eq!(
-            kimi.resume_args("session_75cc249e-c4cf-47e1-90d0-7fdcb5f7a82a")
-                .unwrap(),
-            [
-                "--session".to_string(),
-                "session_75cc249e-c4cf-47e1-90d0-7fdcb5f7a82a".to_string()
-            ]
-        );
-        assert!(kimi.choices.takes("model") && !kimi.choices.takes("effort"));
-        assert!(kimi.paste.brackets_delivery());
-        assert!(matches!(kimi.input.mechanism(), InputMechanism::Frame));
-        let raw: serde_json::Value =
-            serde_json::from_str(FILES.last().unwrap().1).expect("kimi.json parses as JSON");
-        assert_eq!(raw["yolo"]["work"]["args"], serde_json::json!(["--auto"]));
-        assert_eq!(
-            raw["paste"]["enter_ms"],
-            serde_json::json!(200),
-            "settle time measured on Kimi 2.10.2"
-        );
-        assert_eq!(raw["paste"]["line_ms"], serde_json::json!(0));
-        assert_eq!(raw["paste"]["submit_clear_ms"], serde_json::json!(500));
-        assert_eq!(raw["paste"]["retry_submit_ms"], serde_json::json!(1000));
-    }
-
-    #[test]
-    fn drawn_background_cursor_defaults_off_and_excludes_a_hidden_cursor_position() {
-        // TERM-56: existing rules omit the flag and keep their current cursor handling.
-        let claude: InputRule = serde_json::from_str(
-            &serde_json::json!({
-                "mechanism": "frame", "prompt": ">", "gap": " ",
-                "upper": "^╭─+╮$", "lower": "^╰─+╯$",
-                "scrolled": {"position": "rules", "above": "↑ ([0-9]+)", "below": "↓ ([0-9]+)"},
-                "menus": []
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let InputRule::Frame(frame) = &claude else {
-            unreachable!()
-        };
-        assert!(!frame.drawn_background_cursor && !frame.hidden_cursor_in_frame);
-
-        let kimi: serde_json::Value =
-            serde_json::from_str(include_str!("../../../rules/kimi.json")).unwrap();
-        assert_eq!(
-            kimi["input"]["drawn_background_cursor"],
-            serde_json::json!(true)
-        );
-        let mut both = kimi["input"].clone();
-        both["hidden_cursor_in_frame"] = serde_json::json!(true);
-        let full: serde_json::Value = {
-            let mut rule = kimi.clone();
-            rule["input"] = both;
-            rule
-        };
-        assert!(
-            refusal("kimi", &full.to_string())
-                .contains("hidden_cursor_in_frame and drawn_background_cursor cannot both be set")
-        );
+        assert_eq!(from_hook, ["agy", "muse", "pi", "copilot"]);
     }
 }

@@ -24,7 +24,7 @@
 		"clis": {
 			"type": "object",
 			"default": {},
-			"markdownDescription": "CLI entries available in New Agent. Use a built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`, `kimi`) to configure that CLI. To add another entry, choose a new name and set its `type`. Entries do not inherit settings from one another.",
+			"markdownDescription": "CLI entries available in New Agent. Use a built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) to configure that CLI. To add another entry, choose a new name and set its `type`. Entries do not inherit settings from one another.",
 			"properties": {
 				"claude": { "$ref": "#/definitions/claude", "markdownDescription": "Claude Code." },
 				"codex": { "$ref": "#/definitions/codex", "markdownDescription": "Codex." },
@@ -37,11 +37,10 @@
 				"kiro-cli": { "$ref": "#/definitions/kiro-cli", "markdownDescription": "Kiro." },
 				"qoder": { "$ref": "#/definitions/qoder", "markdownDescription": "Qoder." },
 				"omp": { "$ref": "#/definitions/omp", "markdownDescription": "Oh My Pi." },
-				"copilot": { "$ref": "#/definitions/copilot", "markdownDescription": "GitHub Copilot CLI." },
-				"kimi": { "$ref": "#/definitions/kimi", "markdownDescription": "Kimi Code." }
+				"copilot": { "$ref": "#/definitions/copilot", "markdownDescription": "GitHub Copilot CLI." }
 			},
 			"propertyNames": {
-				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|grok|kiro-cli|qoder|omp|copilot|kimi)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[gG][rR][oO][kKK]|[gG][rR][oO][kKK] [bB][uU][iI][lL][dD]|[kKK][iI][rR][oO]-[cC][lL][iI]|[kKK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI]|[kKK][iI][mM][iI]|[kKK][iI][mM][iI] [cC][oO][dD][eE])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
+				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|grok|kiro-cli|qoder|omp|copilot)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[gG][rR][oO][kKK]|[gG][rR][oO][kKK] [bB][uU][iI][lL][dD]|[kKK][iI][rR][oO]-[cC][lL][iI]|[kKK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
 				"patternErrorMessage": "Use a name with at least one visible character, no leading or trailing spaces, and no control characters. New entries cannot reuse a built-in CLI name or ID, even with different capitalization."
 			},
 			"additionalProperties": { "$ref": "#/definitions/added" },
@@ -112,7 +111,7 @@
 			"markdownDescription": "When `false`, this CLI is hidden from New Agent and cannot be started, resumed, or restored. Running agents are unaffected. The default is `true`."
 		},
 		"icon": {
-			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "kimi", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
+			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
 			"markdownEnumDescriptions": [
 				"Claude Code icon.",
 				"Codex icon.",
@@ -126,7 +125,6 @@
 				"Qoder icon.",
 				"Oh My Pi icon.",
 				"GitHub Copilot CLI icon.",
-				"Kimi Code icon.",
 				"Robot: light red to red.",
 				"Robot: light orange to deep orange.",
 				"Robot: pale yellow to amber.",
@@ -334,27 +332,12 @@
 				"icon": { "$ref": "#/definitions/icon" }
 			}
 		},
-		"kimi": {
-			"type": "object",
-			"allOf": [{ "$ref": "#/definitions/programFields" }],
-			"additionalProperties": false,
-			"properties": {
-				"type": { "const": "kimi", "markdownDescription": "This entry configures Kimi Code. Omit `type` or set it to `kimi`." },
-				"program": { "$ref": "#/definitions/program" },
-				"command": { "$ref": "#/definitions/legacyCommand" },
-				"args": { "$ref": "#/definitions/args" },
-				"env": { "$ref": "#/definitions/env" },
-				"model": { "$ref": "#/definitions/model" },
-				"enabled": { "$ref": "#/definitions/enabled" },
-				"icon": { "$ref": "#/definitions/icon" }
-			}
-		},
 		"added": {
 			"type": "object",
 			"required": ["type"],
 			"properties": {
 				"type": {
-					"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "kimi", "custom"],
+					"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "custom"],
 					"markdownEnumDescriptions": [
 						"Runs Claude Code with Facade Framework integration, using this entry's name and settings.",
 						"Runs Codex with Facade Framework integration, using this entry's name and settings.",
@@ -368,7 +351,6 @@
 						"Runs Qoder with Facade Framework integration, using this entry's name and settings.",
 						"Runs Oh My Pi with Facade Framework integration, using this entry's name and settings.",
 						"Runs GitHub Copilot CLI with Facade Framework integration, using this entry's name and settings.",
-						"Runs Kimi Code with Facade Framework integration, using this entry's name and settings.",
 						"Runs a custom program in a terminal. Facade Framework tools, agent messages, CLI state detection, model and effort settings, and Resume are unavailable. Pin the agent to start the program again when the workspace reopens."
 					],
 					"markdownDescription": "The CLI this entry runs."
@@ -388,7 +370,6 @@
 				{ "if": { "properties": { "type": { "const": "qoder" } } }, "then": { "$ref": "#/definitions/addedQoder" } },
 				{ "if": { "properties": { "type": { "const": "omp" } } }, "then": { "$ref": "#/definitions/addedOmp" } },
 				{ "if": { "properties": { "type": { "const": "copilot" } } }, "then": { "$ref": "#/definitions/addedCopilot" } },
-				{ "if": { "properties": { "type": { "const": "kimi" } } }, "then": { "$ref": "#/definitions/addedKimi" } },
 				{ "if": { "properties": { "type": { "const": "custom" } } }, "then": { "$ref": "#/definitions/addedCustom" } }
 			]
 		},
@@ -404,7 +385,6 @@
 		"addedQoder": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/qoder/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedOmp": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/omp/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedCopilot": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "effort": { "$ref": "#/definitions/copilot/properties/effort" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
-		"addedKimi": { "properties": { "type": {}, "program": { "$ref": "#/definitions/program" }, "command": { "$ref": "#/definitions/legacyCommand" }, "args": { "$ref": "#/definitions/args" }, "env": { "$ref": "#/definitions/env" }, "model": { "$ref": "#/definitions/model" }, "enabled": { "$ref": "#/definitions/enabled" }, "icon": { "$ref": "#/definitions/icon" } }, "additionalProperties": false },
 		"addedCustom": {
 			"anyOf": [{ "required": ["program"] }, { "required": ["command"] }],
 			"properties": {

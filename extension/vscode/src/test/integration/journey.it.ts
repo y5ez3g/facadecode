@@ -175,7 +175,7 @@ function alive(pid: number): boolean {
 	}
 }
 
-(process.env.FACADE_IT_JOURNEY === 'kimi' ? suite.skip : suite)(`Journey: a person starts and closes ${CLI} (J07)`, () => {
+suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 	let firstRun: string | undefined;
 
 	suiteSetup(async () => {

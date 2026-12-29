@@ -59,8 +59,7 @@ impl<'a> RunStart<'a> {
 /// What `facade hook instructions <cli>` prints, for a CLI that shows its model no MCP server's
 /// instructions. Antigravity gets the instructions for each invocation alone, so that nothing piles
 /// up in its conversation, and an empty object without them. Muse Code gets the instructions as
-/// the run's own session starts. Kimi gets them as session-start context because it never passes
-/// MCP server instructions to the model. None where the hook prints nothing.
+/// the run's own session starts. None where the hook prints nothing.
 pub fn run_start_output(cli: &str, start: &RunStart<'_>) -> Option<String> {
     match cli {
         "agy" => Some(match start.instructions {
@@ -69,7 +68,6 @@ pub fn run_start_output(cli: &str, start: &RunStart<'_>) -> Option<String> {
             }
             None => "{}".to_string(),
         }),
-        "kimi" => start.instructions.map(session_start_context),
         "muse" => {
             let input = start.input?;
             let starts = input["hook_event_name"] == "SessionStart";
@@ -262,24 +260,6 @@ fn session_start_context(context: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn kimi_instructions_hook_prints_session_start_context() {
-        let start = super::RunStart::new(None, None, Some("Use Facade tools."));
-        let output: serde_json::Value =
-            serde_json::from_str(&super::run_start_output("kimi", &start).unwrap()).unwrap();
-        assert_eq!(
-            output,
-            serde_json::json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "SessionStart",
-                    "additionalContext": "Use Facade tools.",
-                }
-            })
-        );
-        let without = super::RunStart::new(None, None, None);
-        assert!(super::run_start_output("kimi", &without).is_none());
-    }
 
     #[test]
     fn muse_guards_a_foreign_facade_tool_and_approves_the_run_server() {

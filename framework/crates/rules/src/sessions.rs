@@ -137,13 +137,9 @@ const DEVIN_NAME_LIMIT: usize = 64;
 /// `text` as a session ID in its one accepted spelling, if it is one. Claude Code, Codex,
 /// Antigravity, Muse Code and Pi use UUIDs, accepted in any case and given back in lowercase.
 /// OpenCode uses `ses_` and letters and digits, kept exactly. Kiro V3 prefixes its UUID
-/// with the literal `sess_`. Kimi Code prefixes its UUID with the literal `session_` and spells
-/// the whole ID in lowercase. Devin names a session with two lowercase words joined by a hyphen,
-/// such as `pickled-fighter`, kept exactly. (START-67)
+/// with the literal `sess_`. Devin names a session with two lowercase words joined by a hyphen,
+/// such as `pickled-fighter`, kept exactly.
 pub fn parse_session_id(text: &str) -> Option<String> {
-    if let Some(uuid) = text.strip_prefix("session_") {
-        return is_uuid(uuid).then(|| text.to_ascii_lowercase());
-    }
     if let Some(uuid) = text.strip_prefix("sess_") {
         return is_uuid(uuid).then(|| text.to_ascii_lowercase());
     }
@@ -249,31 +245,20 @@ pub fn session_from_hook(input: &[u8]) -> Option<Option<Reported>> {
     Some(picked.map(|id| Reported { id, saved_in }))
 }
 
-/// The session a prompt report names. Qoder reports its main conversation's ID and transcript
-/// when a prompt is submitted after folder trust; it becomes resumable once that transcript
-/// exists. Kimi Code (START-67) reports the active session on every prompt, including steer
-/// prompts, which corrects `/new`'s deferred SessionStart and `/fork`'s SessionStart for the
-/// fork; its payload names no transcript, so `saved_in` is set only from an absolute
-/// `transcript_path` when one is present.
+/// The session of Qoder's main conversation, reported when a prompt is submitted after folder
+/// trust. It becomes resumable once its transcript exists.
 pub fn session_from_prompt(cli: &str, input: &[u8]) -> Option<Reported> {
     let input: serde_json::Value = serde_json::from_slice(input).ok()?;
-    if !matches!(cli, "qoder" | "kimi")
+    if cli != "qoder"
         || input["hook_event_name"] != "UserPromptSubmit"
         || input.get("agent_id").is_some()
     {
         return None;
     }
-    let text = input["session_id"].as_str()?;
-    if cli == "qoder" {
-        return Some(Reported {
-            id: is_uuid(text).then(|| text.to_ascii_lowercase())?,
-            saved_in: Some(hook_transcript(&input)?),
-        });
-    }
-    let id = parse_session_id(text)?;
+    let id = input["session_id"].as_str().filter(|id| is_uuid(id))?;
     Some(Reported {
-        id,
-        saved_in: hook_transcript(&input),
+        id: id.to_ascii_lowercase(),
+        saved_in: Some(hook_transcript(&input)?),
     })
 }
 
@@ -483,9 +468,6 @@ mod tests {
     use super::*;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
-    const KIMI_ID: &str = "session_15cf782b-f01d-4725-ae82-acbc533080b3";
-    const KIMI_FORK_ID: &str = "session_34341646-5797-4a84-9ad9-e204f5635096";
-    const KIMI_NEW_ID: &str = "session_84f581e4-4e02-4195-a759-00f59b5422ec";
 
     fn folder(test: &str) -> crate::test_folder::TestFolder {
         crate::test_folder::TestFolder::new(&format!("session-{test}"))
@@ -631,203 +613,6 @@ mod tests {
         assert_eq!(
             session_from_prompt("qoder", input.to_string().as_bytes()),
             None
-        );
-    }
-
-    #[test]
-    fn kimi_session_ids_take_a_lowercase_prefix_and_a_uuid() {
-        let uuid = KIMI_ID.strip_prefix("session_").unwrap();
-        assert_eq!(parse_session_id(KIMI_ID).as_deref(), Some(KIMI_ID));
-        assert_eq!(
-            parse_session_id(&format!("session_{}", uuid.to_ascii_uppercase())).as_deref(),
-            Some(KIMI_ID),
-            "hex digits in upper case normalize to the lowercase spelling"
-        );
-        for wrong in [
-            "".to_string(),
-            "session_".to_string(),
-            format!("SESSION_{uuid}"),
-            format!("Session_{uuid}"),
-            "session_15cf782b-f01d-4725-ae82-acbc533080b".into(),
-            "session_15cf782b-f01d-4725-ae82-acbc533080b33".into(),
-            "session_15cf782bf01d4725ae82acbc533080b3".into(),
-            "session_15cf782b-f01d-4725-ae82-acbc533080bg".into(),
-            format!("session_session_{uuid}"),
-            format!(" {KIMI_ID}"),
-            format!("{KIMI_ID} "),
-            format!("{KIMI_ID}\n"),
-            format!("{KIMI_ID}/x"),
-        ] {
-            assert!(parse_session_id(&wrong).is_none(), "{wrong:?}");
-        }
-
-        let dir = folder("kimi-id-file");
-        let path = dir.join(SESSION_FILE);
-        write_session_file(&path, saved(KIMI_ID).as_ref()).unwrap();
-        assert_eq!(
-            read_session_file(&path),
-            SessionFile::Session(KIMI_ID.into())
-        );
-        std::fs::write(&path, format!("{}\n", KIMI_ID.to_ascii_uppercase())).unwrap();
-        assert!(matches!(
-            read_session_file(&path),
-            SessionFile::Unreadable(_)
-        ));
-    }
-
-    #[test]
-    fn kimi_reports_the_active_session_from_each_prompt() {
-        // Recorded from Kimi Code 2.10.2's UserPromptSubmit hook on Windows.
-        let payload = serde_json::json!({
-            "hook_event_name": "UserPromptSubmit",
-            "session_id": KIMI_ID,
-            "cwd": "C:/work",
-            "client_type": "kimi_code_cli",
-            "session_title": "First prompt",
-            "prompt": [{"type": "text", "text": "First prompt"}],
-            "is_steer": false,
-        });
-        let expected = saved(KIMI_ID);
-        assert_eq!(
-            session_from_prompt("kimi", payload.to_string().as_bytes()),
-            expected
-        );
-        assert_eq!(session_from_hook(payload.to_string().as_bytes()), None);
-
-        let mut steer = payload.clone();
-        steer["is_steer"] = true.into();
-        assert_eq!(
-            session_from_prompt("kimi", steer.to_string().as_bytes()),
-            expected,
-            "a steer prompt still names the active session"
-        );
-
-        let transcript = match SYSTEM {
-            System::Unix => "/tmp/kimi/session.jsonl",
-            System::Windows => "C:/kimi/session.jsonl",
-        };
-        let mut with_transcript = payload.clone();
-        with_transcript["transcript_path"] = transcript.into();
-        assert_eq!(
-            session_from_prompt("kimi", with_transcript.to_string().as_bytes()),
-            Some(Reported {
-                id: KIMI_ID.into(),
-                saved_in: Some(transcript.into()),
-            })
-        );
-        with_transcript["transcript_path"] = "relative.jsonl".into();
-        assert_eq!(
-            session_from_prompt("kimi", with_transcript.to_string().as_bytes()),
-            expected,
-            "a non-absolute transcript_path leaves saved_in unset"
-        );
-
-        for bad_id in [
-            serde_json::Value::Null,
-            serde_json::json!(7),
-            serde_json::json!(""),
-            serde_json::json!("session_15cf782b-f01d-4725"),
-            serde_json::json!("SESSION_15cf782b-f01d-4725-ae82-acbc533080b3"),
-        ] {
-            let mut bad = payload.clone();
-            bad["session_id"] = bad_id;
-            assert_eq!(
-                session_from_prompt("kimi", bad.to_string().as_bytes()),
-                None
-            );
-        }
-        let mut subagent = payload.clone();
-        subagent["agent_id"] = "subagent".into();
-        assert_eq!(
-            session_from_prompt("kimi", subagent.to_string().as_bytes()),
-            None
-        );
-        let mut other_event = payload.clone();
-        other_event["hook_event_name"] = "SessionStart".into();
-        assert_eq!(
-            session_from_prompt("kimi", other_event.to_string().as_bytes()),
-            None
-        );
-        let mut no_id = payload.clone();
-        no_id.as_object_mut().unwrap().remove("session_id");
-        assert_eq!(
-            session_from_prompt("kimi", no_id.to_string().as_bytes()),
-            None
-        );
-        assert_eq!(
-            session_from_prompt("claude", payload.to_string().as_bytes()),
-            None
-        );
-        assert_eq!(
-            session_from_prompt("qoder", payload.to_string().as_bytes()),
-            None
-        );
-        assert_eq!(session_from_prompt("kimi", b"{"), None);
-    }
-
-    /// START-67: Kimi's SessionStart lags `/new` and reports the fork's ID on `/fork`, while the
-    /// TUI stays in or switches to another session; each prompt's report settles the file.
-    #[test]
-    fn kimi_prompt_reports_correct_new_and_fork_session_reports() {
-        let dir = folder("kimi-lifecycle");
-        let path = dir.join(SESSION_FILE);
-        let write = |report: Option<Reported>| write_session_file(&path, report.as_ref()).unwrap();
-        let start_hook = |id: &str, source: &str| {
-            serde_json::json!({
-                "hook_event_name": "SessionStart",
-                "session_id": id,
-                "cwd": "C:/work",
-                "source": source,
-            })
-            .to_string()
-        };
-        let prompt = |id: &str| {
-            serde_json::json!({
-                "hook_event_name": "UserPromptSubmit",
-                "session_id": id,
-                "cwd": "C:/work",
-                "prompt": [{"type": "text", "text": "next"}],
-                "is_steer": false,
-            })
-            .to_string()
-        };
-
-        write(session_from_hook(start_hook(KIMI_ID, "startup").as_bytes()).unwrap());
-        assert_eq!(
-            read_session_file(&path),
-            SessionFile::Session(KIMI_ID.into())
-        );
-
-        // `/new` switches the active session immediately without a SessionStart hook until its
-        // first prompt, so the file still names the old session in between.
-        assert_eq!(
-            session_from_prompt("kimi", b""),
-            None,
-            "nothing is reported before the first prompt"
-        );
-        assert_eq!(
-            read_session_file(&path),
-            SessionFile::Session(KIMI_ID.into())
-        );
-        let first_new_prompt = prompt(KIMI_NEW_ID);
-        write(session_from_prompt("kimi", first_new_prompt.as_bytes()));
-        assert_eq!(
-            read_session_file(&path),
-            SessionFile::Session(KIMI_NEW_ID.into())
-        );
-
-        // `/fork` stays in KIMI_NEW_ID yet reports KIMI_FORK_ID through SessionStart resume.
-        write(session_from_hook(start_hook(KIMI_FORK_ID, "resume").as_bytes()).unwrap());
-        assert_eq!(
-            read_session_file(&path),
-            SessionFile::Session(KIMI_FORK_ID.into()),
-            "SessionStart alone cannot tell a fork report from a resume"
-        );
-        write(session_from_prompt("kimi", prompt(KIMI_NEW_ID).as_bytes()));
-        assert_eq!(
-            read_session_file(&path),
-            SessionFile::Session(KIMI_NEW_ID.into()),
-            "the next prompt restores the session the TUI is actually in"
         );
     }
 

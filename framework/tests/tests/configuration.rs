@@ -168,7 +168,7 @@ fn an_added_entry_of_each_built_in_s_type_runs_its_program_with_that_cli_s_rule(
     let fake = &test_binaries().fakecli;
     for cli in [
         "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder",
-        "omp", "copilot", "kimi",
+        "omp", "copilot",
     ] {
         let file = args_file(&home, cli);
         let (entry, agent) = (format!("my {cli}"), format!("added-{cli}"));
@@ -191,83 +191,6 @@ fn an_added_entry_of_each_built_in_s_type_runs_its_program_with_that_cli_s_rule(
         let rule = connect(&home).call("agent.inspect", json!({ "target": agent }));
         assert_eq!(rule["result"]["rule"], cli, "{rule}");
     }
-}
-
-/// The built-in `kimi` entry's `program` points to the fake CLI: it still launches with Kimi's rule
-/// and model choice (SET-6, SET-7, SET-11, START-11).
-#[test]
-fn kimi_built_in_program_override_starts_its_fake_cli_as_kimi() {
-    let home = TestHome::new("configkimi");
-    let file = args_file(&home, "kimi-builtin");
-    settings(
-        &home,
-        &json!({ "clis": {
-            "kimi": {
-                "program": test_binaries().fakecli, "args": ["--from-kimi-entry"],
-                "model": "kimi-test-model", "env": { "FAKECLI_ARGS": file },
-            },
-        } }),
-    );
-    let started = facade(&home, &["start", "-d", "--name", "k-worker", "kimi"], &[]);
-    assert!(started.status.success(), "{}", stderr(&started));
-    let args = args_in(&file);
-    assert!(
-        args.windows(2)
-            .any(|pair| pair == ["--model", "kimi-test-model"]),
-        "{args:?}"
-    );
-    assert!(
-        args.iter().any(|arg| arg == "--from-kimi-entry"),
-        "{args:?}"
-    );
-    assert!(
-        !args.iter().any(|arg| arg == "-p" || arg == "--prompt"),
-        "{args:?}"
-    );
-    assert_eq!(home.listed_agent("k-worker").unwrap()["cli"], "kimi");
-    let rule = connect(&home).call("agent.inspect", json!({ "target": "k-worker" }));
-    assert_eq!(rule["result"]["rule"], "kimi", "{rule}");
-    let listed = connect(&home).call_ok("cli.list", json!({}));
-    let kimi: Vec<&Value> = listed["clis"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["cli"] == "kimi")
-        .collect();
-    assert_eq!(kimi.len(), 1, "{listed}");
-    assert_eq!(kimi[0]["display_name"], "Kimi Code");
-    home.run_facade_ok(&["stop", "k-worker"]);
-}
-
-/// A pre-existing explicit custom entry named `kimi` keeps its custom type when `kimi` is built in
-/// (SET-15): its literal arguments, no Kimi rule and no Facade Framework tools.
-#[test]
-fn a_custom_entry_named_kimi_keeps_its_custom_type() {
-    let home = TestHome::new("configkimicustom");
-    let file = args_file(&home, "kimi-custom");
-    settings(
-        &home,
-        &json!({ "clis": {
-            "kimi": {
-                "type": "custom", "program": test_binaries().fakecli, "args": ["--own-kimi"],
-                "env": { "FAKECLI_ARGS": file },
-            },
-        } }),
-    );
-    let started = facade(&home, &["start", "-d", "--name", "k-custom", "kimi"], &[]);
-    assert!(started.status.success(), "{}", stderr(&started));
-    assert_eq!(args_in(&file), ["--own-kimi"]);
-    let inspected = home.inspect_agent("k-custom");
-    assert_eq!(inspected["agent"]["cli"], "kimi");
-    assert!(
-        inspected.get("rule").is_none() || inspected["rule"].is_null(),
-        "{inspected}"
-    );
-    assert_eq!(
-        inspected["agent"]["tools_state"], "not_injected",
-        "{inspected}"
-    );
-    home.run_facade_ok(&["stop", "k-custom"]);
 }
 
 /// `args` without the `--mcp-config <file>` the test CLI's rule gives its run: Facade Framework's server, in

@@ -12,7 +12,6 @@ export interface ResumePickerState {
 	readonly busy: boolean;
 	readonly labels: readonly string[];
 	readonly themeIcons: readonly (string | undefined)[];
-	readonly iconFiles: readonly (string | undefined)[];
 	readonly descriptions: readonly (string | undefined)[];
 	readonly active: number;
 }
@@ -28,10 +27,6 @@ function createQuickPick<T extends vscode.QuickPickItem>(): vscode.QuickPick<T> 
 		busy: picker.busy,
 		labels: picker.items.map(item => item.label),
 		themeIcons: picker.items.map(item => item.iconPath instanceof vscode.ThemeIcon ? item.iconPath.id : undefined),
-		iconFiles: picker.items.map(item => {
-			const icon = item.iconPath as { fsPath?: string; light?: vscode.Uri } | undefined;
-			return icon?.fsPath ?? icon?.light?.fsPath;
-		}),
 		descriptions: picker.items.map(item => item.description),
 		active: picker.items.indexOf(picker.activeItems[0])
 	}));
