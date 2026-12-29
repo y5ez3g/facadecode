@@ -97,7 +97,7 @@ impl QueriedAgents {
     }
 }
 
-/// The committed launch details and machine selectors for one projection (DAPI-11, DAPI-17).
+/// The committed launch details and machine selectors for one projection (LIFE-2, DAPI-17).
 pub(crate) struct AgentProjection<'a> {
     network: &'a Network,
     launches: HashMap<String, LaunchDetails>,
@@ -1129,7 +1129,7 @@ mod tests {
         }
     }
 
-    /// DAPI-11, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
+    /// LIFE-7, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
     /// the store connection mutex inside the projection, after the machine scope is resolved.
     #[tokio::test]
     async fn record_projections_use_one_launch_snapshot_for_every_nonempty_batch() {

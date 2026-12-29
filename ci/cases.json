@@ -2291,7 +2291,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "attach",
-        "name": "dapi_33_term_20_24_25_attach_views_share_the_smallest_grid_and_resize_only_owned_watches"
+        "name": "term_20_24_25_attach_views_share_the_smallest_grid_and_resize_only_owned_watches"
       }
     },
     {
@@ -2474,7 +2474,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
+        "name": "net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
       }
     },
     {
@@ -3629,7 +3629,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "machines_sessions",
-        "name": "dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
+        "name": "net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes"
       }
     },
     {

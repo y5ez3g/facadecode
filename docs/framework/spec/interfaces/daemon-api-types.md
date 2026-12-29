@@ -74,7 +74,7 @@ Read this page before you use or change a type linked from a daemon API table. T
 | | `agent` | `AgentInfo` | yes |  |
 | | `has_rule` | `boolean` | yes |  |
 | | `session_name` | `string` | no |  |
-| | `stop_pending` | `boolean` | no | DAPI-11, DAPI-13: The holder has accepted a stop of this run. |
+| | `stop_pending` | `boolean` | no | LIFE-4, LIFE-6, DAPI-13: The holder has accepted a stop of this run. |
 | <a id="agentmachinestate"></a>`AgentMachineState` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `state` | `AgentSyncState` | yes |  |

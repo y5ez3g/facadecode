@@ -249,7 +249,7 @@ fn net_9_11_29_42_ovr_7_a_query_that_names_a_machine_installs_nothing() {
 /// send and an Attach work, and nothing upgrades it.
 #[cfg(unix)]
 #[test]
-fn dapi_15_life_6_net_29_ovr_7_operations_on_an_older_machine_s_agent_do_not_upgrade_it() {
+fn life_6_net_29_ovr_7_operations_on_an_older_machine_s_agent_do_not_upgrade_it() {
     let local = TestHome::new("older-ops-local");
     let older = TestHome::new("older-ops-devbox");
     install_machine_ssh(
@@ -585,7 +585,7 @@ fn net_9_48_ovr_7_a_start_upgrades_an_older_machine_it_is_already_connected_to()
 /// older build. The open session still serves queries and Attach, and a later start tries again.
 #[cfg(unix)]
 #[test]
-fn dapi_44_net_49_ovr_7_a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
+fn net_49_ovr_7_a_start_whose_upgrade_fails_says_why_and_the_open_session_still_serves() {
     let machines = OlderDevbox::open("upgrade-fails");
     machines.connect();
     let refused = machines.start("fresh");
@@ -659,7 +659,7 @@ fn a_resume_upgrades_an_older_machine_it_is_already_connected_to() {
 /// older machine once that attempt connects, rather than running on its build.
 #[cfg(unix)]
 #[test]
-fn dapi_44_net_13_50_ovr_7_a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
+fn net_13_50_ovr_7_a_start_behind_a_query_s_connection_still_upgrades_the_older_machine() {
     let machines = OlderDevbox::open("upgrade-race");
     machines.install_succeeds();
     // laptop's daemon marks when the start waits behind the query's connection.

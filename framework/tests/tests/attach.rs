@@ -974,7 +974,7 @@ fn term_5_attach_keeps_the_host_page_until_a_blank_main_screen_draws() {
 }
 
 #[test]
-fn dapi_33_term_20_24_25_attach_views_share_the_smallest_grid_and_resize_only_owned_watches() {
+fn term_20_24_25_attach_views_share_the_smallest_grid_and_resize_only_owned_watches() {
     let home = TestHome::new("attach-grid");
     let agent = home.start_fake_with("Viewer", &[("FAKECLI_WRAP_TRANSCRIPT", "1")]);
     let address = agent.address.as_str();

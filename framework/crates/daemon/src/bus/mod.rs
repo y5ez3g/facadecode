@@ -37,7 +37,7 @@ pub(crate) struct Bus {
     records: Arc<Records>,
     network: Arc<Network>,
     messages: Messages,
-    /// The lock held while saving a send route (MSG-4) or reading the store for a send through a
+    /// The lock held while saving a send route (DAPI-28) or reading the store for a send through a
     /// relay.
     send_store: tokio::sync::Mutex<()>,
     command_replies: CommandReplies,

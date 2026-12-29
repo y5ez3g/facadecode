@@ -533,10 +533,10 @@ mod tests {
         saved.connecting.then_some(saved.installing)
     }
 
-    /// DAPI-44: the machine is added again while a start waits for its upgrade. The new connection
+    /// NET-50: the machine is added again while a start waits for its upgrade. The new connection
     /// answers the query, and the start gets an attempt over it that can upgrade the machine.
     #[tokio::test]
-    async fn dapi_44_a_start_still_upgrades_a_machine_that_is_added_again_while_it_waits() {
+    async fn net_50_a_start_still_upgrades_a_machine_that_is_added_again_while_it_waits() {
         let (local, remote, mut query, mut start) = a_start_behind_a_query();
 
         let saved = Some(saved_ssh(&remote));
@@ -547,12 +547,12 @@ mod tests {
         assert_eq!(under_way(&local, &remote), Some(true));
     }
 
-    /// DAPI-44: the machine connects here by itself, and then the attempt a start waits behind
-    /// fails. The start gets an attempt that can upgrade the machine. Once that one fails too, the
-    /// start gets its error and nothing dials again.
+    /// NET-13, NET-50: the machine connects here by itself, and then the attempt a start waits
+    /// behind fails. The start gets an attempt that can upgrade the machine. Once that one fails
+    /// too, the start gets its error and nothing dials again.
     #[tokio::test]
-    async fn dapi_44_a_start_upgrades_after_a_weaker_attempt_failed_and_dials_no_more_after_its_own()
-     {
+    async fn net_50_a_start_upgrades_after_a_weaker_attempt_failed_and_dials_no_more_after_its_own()
+    {
         let (local, remote, mut query, mut start) = a_start_behind_a_query();
         let (_link, _output) = activate_with_saved(&local, &remote, Origin::Incoming, None);
         assert_eq!(query.try_recv().unwrap().unwrap(), remote.local_hello());

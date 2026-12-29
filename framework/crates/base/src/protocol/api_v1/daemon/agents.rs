@@ -874,7 +874,7 @@ pub struct AgentLookupCandidate {
     pub has_rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
-    /// DAPI-11, DAPI-13: The holder has accepted a stop of this run.
+    /// LIFE-4, LIFE-6, DAPI-13: The holder has accepted a stop of this run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop_pending: bool,
 }

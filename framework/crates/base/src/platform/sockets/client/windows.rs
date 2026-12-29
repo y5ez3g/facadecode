@@ -272,7 +272,7 @@ fn wide(text: &OsStr) -> Vec<u16> {
 }
 
 /// Fails with `PermissionDenied` unless the process serving `pipe` runs as `ours`, this process's
-/// account (DAPI-3, SEC-15).
+/// account (SEC-15).
 fn refuse_other_user(pipe: &OwnedHandle, ours: &TokenUserSid) -> io::Result<()> {
     let mut pid = 0u32;
     // SAFETY: the handle is an open pipe; `pid` is written.
@@ -384,11 +384,10 @@ mod tests {
     use crate::platform::system::random_u64;
     use crate::platform::windows_token::TokenUserSid;
 
-    /// DAPI-3, SEC-15: a client opens the daemon's pipe only where its server runs as the client's
-    /// own account. Naming another account as the client's makes the test's own pipe another
-    /// user's.
+    /// SEC-15: a client opens the daemon's pipe only where its server runs as the client's own
+    /// account. Naming another account as the client's makes the test's own pipe another user's.
     #[test]
-    fn dapi_3_a_client_refuses_a_pipe_another_user_serves() {
+    fn sec_15_a_client_refuses_a_pipe_another_user_serves() {
         let name = format!(
             r"\\.\pipe\facade-framework-client-test-{}-{:016x}",
             std::process::id(),

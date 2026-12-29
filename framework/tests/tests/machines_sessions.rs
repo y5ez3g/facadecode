@@ -10,7 +10,7 @@ use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
 #[test]
-fn net_35_cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
+fn dapi_13_38_cold_roster_and_local_lists_never_use_a_saved_ssh_route() {
     let local = TestHome::new("cold-local");
     let remote = TestHome::new("cold-remote");
     install_machine_ssh(
@@ -287,7 +287,7 @@ fn dapi_13_life_11_net_7_reachable_list_and_stop_query_awake_peers_without_wakin
 /// answered are listed, and the silent one says why.
 #[cfg(unix)]
 #[test]
-fn net_26_list_agents_answers_in_time_when_a_machine_never_answers() {
+fn mcp_9_list_agents_answers_in_time_when_a_machine_never_answers() {
     let local = TestHome::new("partial-local");
     let awake = TestHome::new("partial-awake");
     let silent = TestHome::new("partial-silent");
@@ -371,7 +371,7 @@ fn net_58_a_saved_connection_survives_a_cleaned_tmp_and_leaves_no_folder() {
 }
 
 #[test]
-fn dapi_4_net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
+fn net_16_34_a_foreground_connection_keeps_both_daemons_awake_until_it_closes() {
     let local = TestHome::new("foreground-laptop");
     let remote = TestHome::new("foreground-devbox");
     install_machine_ssh(
@@ -1227,7 +1227,7 @@ fn net_26_status_lists_other_machines_when_one_session_stops_answering() {
 
 /// NET-26. `facade resume` warns when an awake machine times out and receives the other machine's reply.
 #[test]
-fn dapi_16_life_23_net_26_resume_lists_other_machines_when_one_session_stops_answering() {
+fn life_23_net_26_resume_lists_other_machines_when_one_session_stops_answering() {
     let output = query_with_one_silent_machine("resume", "internal.resume_records");
     let said = stderr(&output);
     let warning = |name: &str| {

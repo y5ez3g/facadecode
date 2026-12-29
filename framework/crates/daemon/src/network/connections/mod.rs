@@ -1027,11 +1027,11 @@ mod tests {
         local.0.state.lock().unwrap().direct(&remote_id).cloned()
     }
 
-    /// DAPI-44. A query starts an attempt to open the saved connection. A start request needs an
+    /// NET-50. A query starts an attempt to open the saved connection. A start request needs an
     /// upgrade and waits behind the query. The machine running the older build then connects to
     /// this one. The query completes, the start keeps waiting and no second attempt begins.
     #[tokio::test]
-    async fn dapi_44_a_start_still_upgrades_a_machine_that_connects_here_by_itself() {
+    async fn net_50_a_start_still_upgrades_a_machine_that_connects_here_by_itself() {
         let (local, _events) = machine_running("local", 1, "0.1.2+framework.dev");
         let (remote, _) = machine_running("remote", 2, "0.1.1+framework.dev");
         let remote_id = remote.local_hello().machine_id;

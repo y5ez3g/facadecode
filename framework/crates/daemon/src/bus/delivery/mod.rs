@@ -241,7 +241,7 @@ impl Bus {
         }
     }
 
-    /// Serializes route saves (MSG-4). A relay also needs a handover permit. Neither is held
+    /// Serializes route saves (DAPI-28). A relay also needs a handover permit. Neither is held
     /// while waiting for the other.
     async fn send_save_turn(
         &self,
@@ -523,7 +523,7 @@ impl Bus {
                             .await?;
                         if route.recipient.machine_id == self.records.machine_id() {
                             // Recheck under the save turn. An earlier attempt with this ID may
-                            // have saved while the address was being resolved (MSG-4).
+                            // have saved while the address was being resolved (DAPI-28).
                             let retained = table
                                 .send_target(&sender.from, request, target)
                                 .map_err(ErrorBody::internal)?;

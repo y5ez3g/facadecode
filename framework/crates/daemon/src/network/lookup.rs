@@ -1,5 +1,4 @@
-//! Resolves agent references within the caller's reach (LIFE-3 to LIFE-8, DAPI-10, DAPI-11, SEC-1,
-//! SEC-8).
+//! Resolves agent references within the caller's reach (LIFE-3 to LIFE-8, SEC-1, SEC-8).
 //!
 //! Reach decides which agents a client can find, list, read, type into, stop and send to. The
 //! person, through an editor window or a `facade` command acting for no agent, reaches every agent,
@@ -141,7 +140,7 @@ impl LookupCandidate {
         }
     }
 
-    /// DAPI-11: among a name's matches, a running agent wins. A run whose stop was accepted counts
+    /// LIFE-8: among a name's matches, a running agent wins. A run whose stop was accepted counts
     /// as ended, so the answer stays the same once it ends (LIFE-4).
     fn running(&self) -> bool {
         self.info.process == ProcessState::Running && !self.stop_pending

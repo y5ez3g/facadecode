@@ -107,7 +107,7 @@ fn uid() -> u32 {
 /// short, so a socket's path in it stays within every system's limit. A folder another user owns,
 /// or that is not a folder, is refused; one others may open is made private again. Unix only.
 /// The folder is what keeps other users' processes from the daemon's socket: the daemon checks no
-/// peer's user itself (DAPI-3, SEC-14).
+/// peer's user itself (SEC-14).
 #[cfg(unix)]
 pub(crate) fn socket_dir() -> anyhow::Result<PathBuf> {
     user_socket_dir(Path::new("/tmp"), uid())
@@ -193,11 +193,11 @@ mod tests {
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    /// DAPI-3, SEC-14: another user's process cannot reach the daemon's socket, because the folder
+    /// SEC-14: another user's process cannot reach the daemon's socket, because the folder
     /// it is in lets in its own user alone. Naming another user as the one a folder of this test
     /// must belong to makes it another user's folder.
     #[test]
-    fn dapi_3_the_socket_folder_lets_in_its_own_user_alone() {
+    fn sec_14_the_socket_folder_lets_in_its_own_user_alone() {
         let root = TestFolder::new("socket-folder");
         let user = uid();
         let dir = user_socket_dir(&root, user).unwrap();

@@ -1349,10 +1349,10 @@ mod authorization {
         })
     }
 
-    /// SEC-48, DAPI-38: with a scope the daemon takes the other machine's side too, and its
-    /// result says what became of each side.
+    /// SEC-48: with a scope the daemon takes the other machine's side too, and its result says what
+    /// became of each side.
     #[test]
-    fn dapi_38_sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
+    fn sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
         let local = TestHome::new("scope-laptop");
         let remote = TestHome::new("scope-devbox");
         let (local_id, remote_id, local_keys, remote_keys) = pair(&local, &remote);

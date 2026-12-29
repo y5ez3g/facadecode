@@ -183,7 +183,7 @@ including any module names. First use `--list` and check that the log lists exac
 misspelled name can yield a successful run with no tests.
 
 ```sh
-name=authorization::dapi_38_sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
+name=authorization::sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
 scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact --list
 grep ': test$' target/one.log.full
 scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact

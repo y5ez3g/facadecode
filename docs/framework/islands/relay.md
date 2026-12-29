@@ -5,8 +5,10 @@ between the CLI and the daemon, and replays unanswered requests after a daemon t
 relay while Facade Framework is upgraded, so the relay relies on a small, stable protocol and must almost never change.
 It recognizes request IDs, responses and cancellations, and does not interpret tool calls.
 
-Read this page before you change `facade-relay` (`framework/crates/relay/`) or its contract with the daemon, which is
-DAPI-30 and “The relay” in the [Daemon API](../spec/interfaces/daemon-api.md).
+Read this page before you change `facade-relay` (`framework/crates/relay/`) or its contract with the daemon. SEC-15 to
+SEC-17 in [security](../spec/security.md) describe how the relay checks the daemon's user account and how the daemon
+identifies the relay. The [Daemon API examples](../spec/interfaces/daemon-api.md#examples) show the relay's `hello` and
+how it acknowledges `closing`.
 
 ## What it owns
 
@@ -46,7 +48,7 @@ person can write one by hand with only the program's path.
   `--run-credential`. If the token is missing or malformed, or if there is another argument beside the flag, the relay
   exits with code 1 and prints nothing (SEC-21, SEC-22, SEC-43).
 - **Environment:** the Facade home comes from `FACADE_HOME`, then from the installation, then from `HOME` or
-  `USERPROFILE` (DAPI-1). If `FACADE_HOME` is relative, the relay exits with code 1. The hello includes each remaining
+  `USERPROFILE` (LIFE-44). If `FACADE_HOME` is relative, the relay exits with code 1. The hello includes each remaining
   environment variable whose name and value are both valid UTF-8.
 - **Exit codes:** 0 when the input has ended and either no request is pending or the link is disconnected. 1 if no
   Facade home can be found, standard input cannot be opened, waiting for input fails or standard output cannot be

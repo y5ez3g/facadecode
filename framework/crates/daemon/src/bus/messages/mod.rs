@@ -648,9 +648,9 @@ mod tests {
         assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
     }
 
-    /// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, also
-    /// from a daemon that opens the store again, with what an earlier Facade Framework, which kept
-    /// that, saw of the input.
+    /// DAPI-28, MSG-54: a send repeated with its request ID gets the result its first send got,
+    /// also from a daemon that opens the store again, with what an earlier Facade Framework, which
+    /// kept that, saw of the input.
     #[test]
     fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
         let folder = TestFolder::new("messages-request-seen");

@@ -339,7 +339,7 @@
         },
         "stop_pending": {
           "type": "boolean",
-          "description": "DAPI-11, DAPI-13: The holder has accepted a stop of this run."
+          "description": "LIFE-4, LIFE-6, DAPI-13: The holder has accepted a stop of this run."
         }
       },
       "required": [

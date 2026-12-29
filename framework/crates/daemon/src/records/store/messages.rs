@@ -1374,7 +1374,8 @@ mod tests {
         assert!(matches!(keep(&sent("a3")), Kept::New(new) if new.message_id == "m4"));
     }
 
-    /// The first local Shell send keeps its route, message and number together (MSG-2, MSG-4, MSG-10).
+    /// The first local Shell send keeps its route, message and number together (DAPI-28, MSG-2,
+    /// MSG-10).
     #[test]
     fn a_local_shell_send_and_its_route_and_number_survive_together() {
         let framework = Facade::new("shell-route");
