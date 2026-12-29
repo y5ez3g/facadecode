@@ -91,18 +91,15 @@ impl Shown {
             *self = Self::default();
             return;
         };
-        let started = !self.cut && !self.text.is_empty();
-        if cut && (self.fixed || started) {
+        if cut && (self.fixed || !self.cut && !self.text.is_empty()) {
             self.fixed = true;
-            self.read = Some((text, cut));
-            return;
+        } else {
+            let mut chars = text.chars();
+            self.text = chars.by_ref().take(CARD_CHARS).collect();
+            self.fixed = chars.next().is_some();
+            self.cut = cut;
         }
-        *self = Self {
-            fixed: text.chars().nth(CARD_CHARS).is_some(),
-            text: text.chars().take(CARD_CHARS).collect(),
-            cut,
-            read: Some((text, cut)),
-        };
+        self.read = Some((text, cut));
     }
 
     /// The line for the card: "…" before it where the box never showed its start, and after it
@@ -139,37 +136,26 @@ pub(super) struct CardReader {
     /// screen.
     base: Option<(String, bool)>,
     /// A key of the person's went on since their last Enter outside a question.
-    started: bool,
+    pub(super) started: bool,
     /// MSG-58. The last frame read showed no box, or a question: an Enter then takes no line,
     /// whatever the box showed before.
     missing: bool,
 }
 
 impl CardReader {
-    /// Whether a key of the person's went on since their last Enter outside a question.
-    pub(super) fn started(&self) -> bool {
-        self.started
-    }
-
     /// MSG-60. Whether a frame has anything for the reader: a box to read, a frame to learn the box
     /// from, or a line to follow after its Enter.
     pub(super) fn reads(&self, stored: bool, line: bool) -> bool {
         stored || line || self.learned.is_some() || self.before.is_some()
     }
 
-    /// MSG-61. Whether the reader has yet to learn a box.
-    pub(super) fn learns(&self) -> bool {
-        self.learned.is_none()
-    }
-
-    /// The person's first key since their last Enter, other than an Enter or a key that answers
-    /// a question, as it goes on to the CLI: what the box shows now is the line's base. `before` is
-    /// the complete frame on the screen as the key goes on, to learn the box from where the reader
-    /// has yet to learn one and no message stored one.
+    /// MSG-58, MSG-61. Keep the initial text for comparison. Learn the box only once.
     pub(super) fn start(&mut self, before: Option<Arc<Frame>>) {
         self.started = true;
         self.base = self.shown.read.clone();
-        self.before = before.map(|view| (view, Instant::now() + LEARN_WITHIN));
+        self.before = before
+            .filter(|_| self.learned.is_none())
+            .map(|view| (view, Instant::now() + LEARN_WITHIN));
     }
 
     /// The person's Enter answers a question or a menu: no box is learned across it.
@@ -233,25 +219,21 @@ impl CardReader {
             self.learned = Some(shape);
             self.before = None;
         }
-        let mut read = stored
+        let read = stored
             .or(self.learned.as_ref())
             .map_or(CardRead::Missing, |shape| shape.card_read(view));
-        if line
-            && matches!(read, CardRead::Line { cut: false, .. })
-            && self.hint.as_ref().is_some_and(|hint| hint.matches(view))
-        {
-            read = CardRead::Empty;
-        }
         self.missing = matches!(read, CardRead::Missing);
         match read {
             CardRead::Missing => Showed::Nothing,
-            CardRead::Empty => {
-                self.shown.see(None);
-                Showed::Empty
-            }
-            CardRead::Line { text, cut } => {
+            CardRead::Line { text, cut }
+                if cut || !line || !self.hint.as_ref().is_some_and(|hint| hint.matches(view)) =>
+            {
                 self.shown.see(Some((text, cut)));
                 Showed::Line(self.shown.line_since(&self.base))
+            }
+            CardRead::Empty | CardRead::Line { .. } => {
+                self.shown.see(None);
+                Showed::Empty
             }
         }
     }

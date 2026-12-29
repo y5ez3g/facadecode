@@ -119,19 +119,24 @@ impl Shape {
     /// Otherwise empty or what may be a hint, by whether the box shows any text: with the cursor
     /// right after the left text, hidden, or elsewhere. Hidden, it cannot tell spaces typed.
     pub fn content(&self, view: &Frame, site: &Site) -> Content {
-        let (column, row) = view.cursor;
-        if view.cursor_visible && site.rows().contains(&row) {
-            let cells = &view.rows[site.first];
-            let start = self.left_cells(cells).and_then(|left| cells.get(left));
-            if row > site.first || start.is_some_and(|start| column > start.column) {
-                return Content::Text;
-            }
+        if self.cursor_past_start(view, site) {
+            return Content::Text;
         }
         if visible(&self.text(view, site)).next().is_none() {
             Content::Empty
         } else {
             Content::MaybeHint
         }
+    }
+
+    fn cursor_past_start(&self, view: &Frame, site: &Site) -> bool {
+        let (column, row) = view.cursor;
+        if !view.cursor_visible || !site.rows().contains(&row) {
+            return false;
+        }
+        let cells = &view.rows[site.first];
+        let start = self.left_cells(cells).and_then(|i| cells.get(i));
+        row > site.first || start.is_some_and(|start| column > start.column)
     }
 
     /// MSG-33. Where a symbol at this row and cell landed, by the box this shape finds: in an empty
@@ -166,8 +171,11 @@ impl Shape {
         let Some(site) = self.find(view) else {
             return false;
         };
-        self.content(view, &site) != Content::Text
-            && (hint == Some(self.text(view, &site).as_str()) || !self.shows(view, &site, message))
+        if self.cursor_past_start(view, &site) {
+            return false;
+        }
+        let text = self.text(view, &site);
+        hint == Some(&text) || !Self::shows(&text, message)
     }
 
     /// MSG-39. Whether the box shows the whole message and no other visible character.
@@ -176,24 +184,19 @@ impl Shape {
             .is_some_and(|site| visible(&self.text(view, &site)).eq(visible(message)))
     }
 
-    /// MSG-58, MSG-60. What the box shows of a person's line: missing where no box shows, and
-    /// empty where the box shows its start and reads empty, or nothing is left of it once faint
-    /// cells are left out, as a CLI draws its hints faint, and colored ones too where the
-    /// terminal's cursor does not show past the left text, as some draw them in a color.
+    /// MSG-58, MSG-60. Ignore faint hints. Ignore colored hints too unless the cursor
+    /// shows a draft or the start of the input is off the screen.
     pub fn card_read(&self, view: &Frame) -> CardRead {
         let Some((site, cut)) = self.card_site(view) else {
             return CardRead::Missing;
         };
-        // A box whose start is off the screen shows the cursor in it.
-        let content = if cut {
-            Content::Text
-        } else {
-            self.content(view, &site)
-        };
-        if content == Content::Empty {
-            return CardRead::Empty;
-        }
-        let text = self.card_text(view, &site, cut, content == Content::MaybeHint);
+        let plain = !cut
+            && match self.content(view, &site) {
+                Content::Empty => return CardRead::Empty,
+                Content::MaybeHint => true,
+                Content::Text => false,
+            };
+        let text = self.card_text(view, &site, cut, plain);
         let empty = visible(&text).next().is_none();
         if empty && (!cut || self.starts_elsewhere(view, site.first)) {
             CardRead::Empty
@@ -251,8 +254,8 @@ impl Shape {
     }
 
     /// MSG-35, MSG-36. Does any part of the message still show?
-    fn shows(&self, view: &Frame, site: &Site, message: &str) -> bool {
-        let shown: Vec<_> = visible(&self.text(view, site)).collect();
+    fn shows(text: &str, message: &str) -> bool {
+        let shown: Vec<_> = visible(text).collect();
         if visible(message)
             .next()
             .is_some_and(|symbol| shown.contains(&symbol))
@@ -296,8 +299,7 @@ impl Shape {
             return None;
         }
         let first = (1..=cursor)
-            .rev()
-            .find(|&row| alike(view.line(row - 1), &self.above))
+            .rfind(|&row| alike(view.line(row - 1), &self.above))
             .unwrap_or(0);
         Some((Site { first, below }, !self.starts(view, first)))
     }
@@ -358,31 +360,23 @@ impl Shape {
             } else {
                 inner.trim_end_matches(|c| self.edge(c))
             };
-            if row > site.first && !text.is_empty() && !inner.is_empty() && !wrapped && !wraps {
+            if !text.is_empty() && !inner.is_empty() && !wrapped && !wraps {
                 text.push(' ');
             }
             text.push_str(inner);
-            wraps = self.fills(view, cells);
+            wraps = self.fills(cells);
         }
         text.trim().to_owned()
     }
 
-    /// Whether a row's text, faint cells left out, reaches the box's right edge, or the screen's
-    /// where the box has none: up to the edge's first character, or the screen's last column.
-    fn fills(&self, view: &Frame, cells: &[VisibleCell]) -> bool {
-        let Some(last) = cells
-            .iter()
-            .rposition(|cell| !cell.dim && !self.edge_cell(cell))
-        else {
+    /// A row is full if its last non-dim character touches the border or reaches the last column.
+    fn fills(&self, cells: &[VisibleCell]) -> bool {
+        let Some(last) = cells.iter().rposition(|c| !c.dim && !self.edge_cell(c)) else {
             return false;
         };
-        let end = last + 1;
-        let border = cells[end..]
-            .iter()
-            .find(|cell| !cell.text().trim().is_empty() && self.edge_cell(cell))
-            .map_or(view.cols, |cell| cell.column);
-        let reach = cells.get(end).map_or(view.cols, |next| next.column);
-        reach >= border
+        cells
+            .get(last + 1)
+            .is_none_or(|c| !c.text().trim().is_empty() && self.edge_cell(c))
     }
 }
 
@@ -521,23 +515,23 @@ pub fn plain_landing(
     stored: bool,
 ) -> Landing {
     let cells = &now.rows[row];
-    if has_word(&cells_text(&cells[..cell])) || has_word(&cells_text(&cells[cell + 1..])) {
-        return Landing::Text;
-    }
-    if cell
-        .checked_sub(1)
-        .is_some_and(|left| !cells[left].text().trim().is_empty())
-    {
-        return Landing::Text;
-    }
     let next = cells.get(cell + 1).map_or(now.cols, |next| next.column);
-    if continues_draft(before) || text_on_other_rows(now, (row, next)) {
+    if cells
+        .iter()
+        .enumerate()
+        .any(|(i, c)| i != cell && has_word(c.text()))
+        || cells[..cell]
+            .last()
+            .is_some_and(|c| !c.text().trim().is_empty())
+        || continues_draft(before)
+        || text_on_other_rows(now, (row, next))
+    {
         return Landing::Text;
     }
     let hint = after_cursor(before);
     let under = now.rows.get(row + 1).map_or(&[][..], Vec::as_slice);
     let texts = |cells| shown(cells).map(VisibleCell::text);
-    if has_word(&cells_text(hint)) && texts(hint).eq(texts(under)) {
+    if hint.iter().any(|c| has_word(c.text())) && texts(hint).eq(texts(under)) {
         return Landing::Text;
     }
     let typed = before.cursor.1;
@@ -560,7 +554,7 @@ pub fn plain_landing(
 /// unless the cursor's row contains a letter or digit at or to the right of the cursor. Otherwise,
 /// it counts consecutive rows with text starting just below the cursor's row, regardless of color.
 fn hint_rows(view: &Frame) -> usize {
-    if !has_word(&cells_text(after_cursor(view))) {
+    if !after_cursor(view).iter().any(|c| has_word(c.text())) {
         return 0;
     }
     let below = &view.rows[view.cursor.1 + 1..];
@@ -619,8 +613,7 @@ pub fn text_on_other_rows(view: &Frame, (row, column): (usize, usize)) -> bool {
     };
     let text = |r| shown(line(r)).next().is_some();
     let padding = |r| aligned(r) && !text(r);
-    let above = (0..row).rfind(|&r| !padding(r));
-    if above.is_some_and(|r| aligned(r) && text(r)) {
+    if (0..row).rfind(|&r| !padding(r)).is_some_and(aligned) {
         return true;
     }
     if shown(line(row)).any(|c| c.column >= column) {

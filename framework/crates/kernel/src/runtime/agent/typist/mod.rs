@@ -352,8 +352,6 @@ pub(in crate::runtime) struct MessageTyping {
     submission: Box<Submission>,
     deadline: Instant,
     prompt: bool,
-    /// Whether the typist may still make the first probe for this message (MSG-33).
-    may_probe: bool,
     /// Records when the typist took the symbol back. If the draft disappeared while the typist was
     /// taking the symbol back, the watched rows need not change again (MSG-29).
     retracted: Option<Retracted>,
@@ -383,7 +381,6 @@ impl MessageTyping {
             submission: Box::new(submission),
             deadline,
             prompt: false,
-            may_probe: true,
             retracted: None,
         }
     }
@@ -517,8 +514,8 @@ enum DeliveryPhase {
     AwaitingPaste,
     /// The paste goes in, and its submission key over its draft.
     Draft,
-    /// Its submission key goes, and the paste leaves the input.
-    Submitting,
+    /// MSG-35. Count only frames read after the terminal accepted Enter.
+    Submitting { frames: u64 },
     /// The delivery was reported failed. What it typed stays, and keeps the input until a
     /// reading shows that it left or a person edits it.
     Failed,
@@ -576,17 +573,13 @@ impl Batch {
         }
     }
 
-    fn deadline(&self) -> Option<Instant> {
-        (!self.messages.is_empty()).then_some(self.paste_deadline)
-    }
-
     /// The most bytes that have yet to go to the terminal, which counts those it has (DAPI-34,
     /// TERM-17).
     fn held(&self, console: Option<ConsoleTyping>) -> usize {
         let (_, body) = posting::split(&self.text);
         let submit = typing::most_bytes(console, TypedInput::Submit);
         match self.phase {
-            DeliveryPhase::Draft if self.posting.body_sent => submit,
+            DeliveryPhase::Draft if self.posting.body_changes.is_some() => submit,
             DeliveryPhase::Draft if self.posting.taken_back.is_none() => {
                 typing::most_bytes(console, TypedInput::Body(body)) + submit
             }
@@ -594,15 +587,13 @@ impl Batch {
             DeliveryPhase::AwaitingPaste | DeliveryPhase::Draft => {
                 MessageTyping::bytes_for(&self.text, console)
             }
-            DeliveryPhase::Submitting | DeliveryPhase::Failed => 0,
+            DeliveryPhase::Submitting { .. } | DeliveryPhase::Failed => 0,
         }
     }
 }
 
 /// Serial input state. The actor calls it exclusively; it never writes a PTY or takes a lock.
 pub(super) struct Typist {
-    /// MSG-33. The complete frame the last read of the CLI's output ended in.
-    view: Option<Arc<Frame>>,
     /// How many complete frames the typist read, and how many of them changed the rows it
     /// watches: a delivery's writes are compared with what was read after them.
     frames: u64,
@@ -706,7 +697,6 @@ impl Typist {
         deliveries: Arc<dyn Ledger>,
     ) -> Typist {
         Self {
-            view: None,
             frames: 0,
             changes: 0,
             watch: posting::Watch::default(),
@@ -836,7 +826,7 @@ impl Typist {
             };
             receipt.arrived = Some(arrived);
             // MSG-33. Stillness counts from the last key the typist wrote.
-            self.watch.wrote(arrived);
+            self.watch.wrote = Some(arrived);
             if let Some(call) = &mut self.current {
                 call.completed += receipt.boundaries.len();
             } else if let Some(batch) = &mut self.batch
@@ -1011,12 +1001,15 @@ impl Typist {
     pub(super) fn busy(&self) -> bool {
         self.types_calls() || self.reads_input()
     }
-    /// Reads whether delivery has passed persistence and awaits settlement; no I/O or locks.
+    fn pending(&self) -> Option<&Batch> {
+        self.batch
+            .as_ref()
+            .filter(|b| !matches!(b.phase, DeliveryPhase::Failed))
+    }
+
+    /// Whether a reserved delivery still awaits settlement.
     pub(super) fn pasting(&self) -> bool {
-        self.batch.as_ref().is_some_and(|batch| match batch.phase {
-            DeliveryPhase::Failed => false,
-            _ => !batch.messages.is_empty(),
-        })
+        self.pending().is_some()
     }
 
     /// The deadline of the paste whose submission key the typist has yet to write.
@@ -1024,14 +1017,14 @@ impl Typist {
         self.batch
             .as_ref()
             .filter(|batch| matches!(batch.phase, DeliveryPhase::Draft))
-            .and_then(Batch::deadline)
+            .map(|batch| batch.paste_deadline)
     }
 
     /// Whether this batch's Enter was issued and can be confirmed by an empty frame.
     pub(super) fn awaiting_submission_confirmation(&self) -> bool {
         self.batch
             .as_ref()
-            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
+            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting { .. }))
     }
 
     /// Reads whether a paste is or may be in the input, delivered or not; no I/O or locks.
@@ -1056,10 +1049,12 @@ impl Typist {
     pub(super) fn saw_delivery_interaction(&mut self, after_paste: bool, after_write: bool) {
         if let Some(batch) = &mut self.batch
             && !matches!(batch.phase, DeliveryPhase::AwaitingPaste)
-            && !(batch.posting.body_sent && matches!(batch.phase, DeliveryPhase::Draft))
+            && !(batch.posting.body_changes.is_some()
+                && matches!(batch.phase, DeliveryPhase::Draft))
             && (after_paste
                 || after_write
-                    && (matches!(batch.phase, DeliveryPhase::Submitting) || batch.enter_written))
+                    && (matches!(batch.phase, DeliveryPhase::Submitting { .. })
+                        || batch.enter_written))
         {
             batch.evidence = DeliveryEvidence::InteractionAfterWrite;
         }
@@ -1085,13 +1080,7 @@ impl Typist {
     /// Until when keys wait for the paste in the input, so that they do not mix into it; no I/O or
     /// locks.
     pub(super) fn paste_hold_until(&self) -> Option<Instant> {
-        let batch = self.batch.as_ref()?;
-        match batch.phase {
-            DeliveryPhase::AwaitingPaste | DeliveryPhase::Draft | DeliveryPhase::Submitting => {
-                Some(batch.hold_until)
-            }
-            DeliveryPhase::Failed => None,
-        }
+        Some(self.pending()?.hold_until)
     }
     /// A person can now change the input.
     pub(super) fn input_edited(&mut self) {
@@ -1192,16 +1181,10 @@ impl Typist {
         written: u64,
         observe: &dyn Fn() -> InputObservation,
     ) -> Step {
-        let Some(batch) = self
-            .batch
-            .as_ref()
-            .filter(|b| !matches!(b.phase, DeliveryPhase::Failed))
-        else {
+        let Some(batch) = self.pending() else {
             return Step::default();
         };
-        let Some(deadline) = batch.deadline() else {
-            return Step::default();
-        };
+        let deadline = batch.paste_deadline;
         // The receipt of a call that answers a question is the call's: the delivery wrote nothing
         // since, and only its deadline ends it here (MSG-37).
         let draft = matches!(batch.phase, DeliveryPhase::Draft)
@@ -1255,10 +1238,10 @@ impl Typist {
             .is_some_and(|receipt| receipt.is_call() || receipt.complete(written));
         match batch.phase {
             DeliveryPhase::AwaitingPaste => (TextWritten::None, Some(false)),
-            DeliveryPhase::Submitting => (TextWritten::Full, full.then_some(true)),
+            DeliveryPhase::Submitting { .. } => (TextWritten::Full, full.then_some(true)),
             DeliveryPhase::Failed => (TextWritten::Full, Some(false)),
             DeliveryPhase::Draft => {
-                let body = batch.posting.body_sent;
+                let body = batch.posting.body_changes.is_some();
                 let begun = self.receipt.as_ref().is_some_and(|r| written > r.offset);
                 let text = if body && full {
                     TextWritten::Full
@@ -1311,15 +1294,17 @@ impl Typist {
         };
         let seen = observe();
         let may_write = writes == BoxWrites::Allowed && paused.is_none();
-        if let Some(batch) = self.batch.take() {
-            if !matches!(batch.phase, DeliveryPhase::Failed) {
-                let step = self.post(batch, now, modes, may_write, &seen);
-                // The pause after a pasted answer also holds Enter. Look again at its end.
-                let wake = step.wake.into_iter().chain(paused).min();
-                return Step { wake, ..step };
-            }
-            // What a failed delivery typed stays until the next message reads the box.
-            self.batch = Some(batch);
+        // Leave the input from the failed delivery in place until the typist
+        // checks the box for the next message.
+        if let Some(batch) = self
+            .batch
+            .take_if(|b| !matches!(b.phase, DeliveryPhase::Failed))
+        {
+            let step = self.post(batch, now, modes, may_write, &seen);
+            // The pause after pasting an answer also delays Enter.
+            // Check again when the pause ends.
+            let wake = step.wake.into_iter().chain(paused).min();
+            return Step { wake, ..step };
         }
         if self.inbox.is_empty() {
             return Step::default();
@@ -1338,10 +1323,10 @@ impl Typist {
                 .enumerate()
                 .min_by_key(|(_, message)| (!message.prompt, message.number))
                 .expect("at least one message");
-            let (number, may_probe, due) = (next.number, next.may_probe, next.deadline);
+            let (number, due) = (next.number, next.deadline);
             let retracted = next.retracted.clone();
             // MSG-54. The box is read even while nothing may be written, for the deadline's report.
-            match self.begin(now, &seen, may_probe, retracted.as_ref()) {
+            match self.begin(now, &seen, retracted.as_ref()) {
                 Err(at) => wake = wake.into_iter().chain(at).min(),
                 Ok(()) if !may_write => {}
                 Ok(()) => {
@@ -1413,8 +1398,7 @@ impl Typist {
             Outcome::Unissued { reason },
         );
         if retry {
-            self.batch = Some(batch);
-            Step::wait(Some(now + READ_INTERVAL))
+            self.wait_for(batch, now + READ_INTERVAL)
         } else {
             self.after_batch()
         }
@@ -1424,8 +1408,7 @@ impl Typist {
         self.batch
             .as_ref()
             .expect("the batch owns its delivery write")
-            .deadline()
-            .expect("the write is for a pending delivery")
+            .paste_deadline
     }
 
     /// Records an automatic write that the system accepted.
@@ -1443,14 +1426,10 @@ impl Typist {
                 batch.posting.before_line = self.before_line.take().map(Arc::new);
                 batch.phase = DeliveryPhase::Draft;
             }
-            DeliveryWrite::Body => {
-                batch.posting.body_sent = true;
-                batch.posting.body_changes = Some(changes);
-            }
+            DeliveryWrite::Body => batch.posting.body_changes = Some(changes),
             DeliveryWrite::Retract(spot) => batch.posting.taken_back = Some(spot),
             DeliveryWrite::Submit => {
-                batch.phase = DeliveryPhase::Submitting;
-                batch.posting.entered_frames = Some(frames);
+                batch.phase = DeliveryPhase::Submitting { frames };
             }
         }
         self.rewatch();

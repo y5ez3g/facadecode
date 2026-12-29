@@ -6,6 +6,7 @@ use tokio::time::Instant;
 
 use super::Actor;
 use super::keys::KeysFrom;
+use crate::runtime::agent::card::Showed;
 use crate::runtime::agent::enter::TypedLine;
 use crate::runtime::agent::person::{ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN};
 
@@ -118,12 +119,12 @@ impl Actor {
 
     /// MSG-60. Reads the message box of the frame on the screen, if it is complete and no
     /// synchronized update may still change it.
-    fn card_follow_frame(&mut self, question: bool) {
+    pub(super) fn card_follow_frame(&mut self, question: bool) -> Showed {
         if !self
             .card
             .reads(self.typist.stored.is_some(), self.typed_line.is_some())
         {
-            return;
+            return Showed::Nothing;
         }
         let logged = self.screen.as_ref().expect("attached");
         let showed = self.card.frame(
@@ -133,6 +134,7 @@ impl Actor {
             question,
         );
         TypedLine::saw(&mut self.typed_line, &showed);
+        showed
     }
 
     /// Lets Enter go when the preceding input was drawn, or when its hold expires.

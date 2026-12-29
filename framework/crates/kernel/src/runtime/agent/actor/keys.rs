@@ -436,16 +436,16 @@ impl Actor {
                     // MSG-58. Any other key of the person's ends the line of the Enter before it,
                     // also one that came with the Enter, in the order the keys go on.
                     self.typed_line = None;
-                    if !self.card.started() {
+                    if !self.card.started {
                         // MSG-61. The frame on the screen as the line's first key goes on is the
                         // one before it, unless the CLI is drawing one.
-                        let learns = self.card.learns() && self.typist.stored.is_none();
                         let before = self.whole_frame().then(|| {
                             let view = self.screen().frame();
                             view.input_pane().map(Arc::new).unwrap_or(view)
                         });
                         self.typist.before_line = before.as_deref().and_then(Hint::read);
-                        self.card.start(before.filter(|_| learns));
+                        self.card
+                            .start(before.filter(|_| self.typist.stored.is_none()));
                     }
                 }
                 alone = false;

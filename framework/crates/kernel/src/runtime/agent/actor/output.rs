@@ -310,12 +310,13 @@ impl Actor {
                     || observes_enter
                     || before_next
                     || state.watches_question_composer();
+                let frame = std::cell::LazyCell::new(|| frames.of(screen));
+                let reading =
+                    std::cell::LazyCell::new(|| InputReading::at(cli, ended, None, &frame, keys));
                 if watch {
                     let frame_closed = screen.synchronized_update_deadline().is_none();
                     let frame_follows_write = screen.frame_follows_input_boundary();
                     let complete = frame_closed && frame_follows_write;
-                    let frame = frames.of(screen);
-                    let reading = InputReading::at(cli, ended, None, &frame, keys);
                     let redrawn = complete
                         && screen.output_frame_complete()
                         && (!state.watches_question_composer()
@@ -355,20 +356,16 @@ impl Actor {
                         sent_enters.observe(&reading, frame);
                     }
                 }
-                // MSG-60. The card reads the message box of each complete frame that no
-                // synchronized update may still change, and says a line by the same frames. It
-                // reads after the gate, which this frame can open.
+                // MSG-60. A complete frame can open the gate before the actor reads
+                // that frame for the card.
                 let mut showed = Showed::Nothing;
                 if whole && card.reads(typist.stored.is_some(), typed_line.is_some()) {
                     let question = gate.blocked()
                         || state.native_wait().is_some()
-                        || InputReading::at(cli, ended, None, &frames.of(screen), keys)
-                            .info
-                            .state
-                            == InputState::Interaction;
+                        || reading.info.state == InputState::Interaction;
                     showed = card.frame(
                         typist.stored.as_ref(),
-                        &frames.of(screen),
+                        &frame,
                         typed_line.is_some(),
                         question,
                     );
@@ -495,23 +492,11 @@ impl Actor {
             };
             self.sent_enters.observe(&reading, frame);
         }
-        // MSG-60. The card reads the message box of each complete frame that no synchronized
-        // update may still change, and says a line by the same frames.
-        let mut showed = Showed::Nothing;
-        if whole
-            && self
-                .card
-                .reads(self.typist.stored.is_some(), self.typed_line.is_some())
-        {
-            let question = self.answering(Some(reading.info.state));
-            showed = self.card.frame(
-                self.typist.stored.as_ref(),
-                &logged.frame(),
-                self.typed_line.is_some(),
-                question,
-            );
-            TypedLine::saw(&mut self.typed_line, &showed);
-        }
+        let showed = if whole {
+            self.card_follow_frame(self.answering(Some(reading.info.state)))
+        } else {
+            Showed::Nothing
+        };
         if whole
             && !self.quiet
             && let Some(said) = TypedLine::follow(

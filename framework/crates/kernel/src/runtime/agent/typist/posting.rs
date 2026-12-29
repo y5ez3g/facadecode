@@ -42,7 +42,7 @@ impl Seen {
 pub(super) struct Watch {
     /// What they show now comes last.
     shown: Vec<Shown>,
-    wrote: Option<Instant>,
+    pub(super) wrote: Option<Instant>,
     /// Whether a dialog or native wait has occurred since the typist last read the watched rows.
     asked: bool,
 }
@@ -65,14 +65,14 @@ impl Watch {
         self.shown.last()
     }
 
+    fn view(&self) -> Option<&Frame> {
+        self.now().map(|shown| shown.view.as_ref())
+    }
+
     /// When the rows will have been still for 200 ms, which count from the typist's last write.
     fn quiet_at(&self) -> Option<Instant> {
         let since = self.now().map(|now| now.since);
         since.max(self.wrote).map(|since| since + QUIET)
-    }
-
-    pub(super) fn wrote(&mut self, now: Instant) {
-        self.wrote = Some(now);
     }
 
     /// Records what the watched rows show starting at `at`. A read can end midway through a redraw.
@@ -125,7 +125,6 @@ pub(super) struct Posting {
     learned: Option<Shape>,
     /// MSG-35. What that box showed before the symbol.
     hint: Option<String>,
-    pub(super) body_sent: bool,
     /// MSG-30, MSG-37. A question showed while some of the text was still to go: none of it goes.
     pub(super) stopped: bool,
     /// How many changes of the watched rows had been read when the rest of the message went: a
@@ -136,9 +135,6 @@ pub(super) struct Posting {
     emptied: bool,
     /// Whether the CLI reported work when Enter went: only a new report confirms (MSG-35).
     was_working: bool,
-    /// How many frames had been read when Enter went: a frame read after that can show the box
-    /// without the message.
-    pub(super) entered_frames: Option<u64>,
 }
 
 impl Typist {
@@ -153,7 +149,7 @@ impl Typist {
         let Some(batch) = self.batch.as_ref().filter(|batch| {
             matches!(
                 batch.phase,
-                DeliveryPhase::Draft | DeliveryPhase::Submitting
+                DeliveryPhase::Draft | DeliveryPhase::Submitting { .. }
             )
         }) else {
             return rows_of(self.stored.as_ref()).unwrap_or_else(|| vec![cursor]);
@@ -174,9 +170,14 @@ impl Typist {
         rows
     }
 
-    /// MSG-33. Takes the complete frame a read of the CLI's output ended in, or the current one
-    /// when the typist begins to read the input, with `drawn` the end of the last read: the
-    /// rows it watches have been still since then.
+    fn watched_rows(&self, view: &Frame) -> Vec<(usize, String)> {
+        self.watched(view)
+            .into_iter()
+            .map(|row| (row, view.line(row).to_owned()))
+            .collect()
+    }
+
+    /// MSG-33. On the first read, count quiet time from the last output.
     pub(in crate::runtime::agent) fn observe_view(
         &mut self,
         view: Arc<Frame>,
@@ -185,21 +186,21 @@ impl Typist {
     ) {
         // MSG-33. The sidebar is outside both the draft and the rows watched for quiet.
         let view = view.input_pane().map(Arc::new).unwrap_or(view);
-        let rows: Vec<(usize, String)> = self
-            .watched(&view)
-            .into_iter()
-            .map(|row| (row, view.line(row).to_owned()))
-            .collect();
-        let first = self.view.is_none();
-        if self.watch.now().is_none_or(|now| now.rows != rows) {
-            let at = if first { drawn.min(now) } else { now };
+        let rows = self.watched_rows(&view);
+        if let Some(last) = self.watch.shown.last_mut()
+            && last.rows == rows
+        {
+            last.view = view;
+        } else {
+            let at = if self.watch.now().is_none() {
+                drawn.min(now)
+            } else {
+                now
+            };
             self.changes += 1;
-            self.watch.show(view.clone(), rows, at, self.changes);
-        } else if let Some(now) = self.watch.shown.last_mut() {
-            now.view = view.clone();
+            self.watch.show(view, rows, at, self.changes);
         }
         self.watch.asked = false;
-        self.view = Some(view);
         self.frames += 1;
     }
 
@@ -212,37 +213,26 @@ impl Typist {
 
     /// The typist's own write changed which rows it watches: what they show now is no change.
     pub(super) fn rewatch(&mut self) {
-        if let Some(view) = self.view.take() {
-            let rows = self
-                .watched(&view)
-                .into_iter()
-                .map(|row| (row, view.line(row).to_owned()))
-                .collect();
-            // What other rows showed before says nothing of these.
-            if let Some(now) = self.watch.shown.pop() {
-                self.watch.shown = vec![Shown { rows, ..now }];
-            }
-            self.view = Some(view);
+        if let Some(mut last) = self.watch.shown.pop() {
+            last.rows = self.watched_rows(&last.view);
+            self.watch.shown.clear();
+            self.watch.shown.push(last);
         }
     }
 
-    /// MSG-33. The frame to compare with once the symbol shows: the current one, unless it shows
-    /// nothing from the cursor's row down. A CLI can draw a frame in two parts, its input in the
-    /// second, and on a busy machine the first can stand long enough to count as still. The last
-    /// frame that did show something there then tells where the input was.
+    /// MSG-33. During a partial redraw, the cursor row and all rows below it can be blank.
+    /// In that case, prefer the most recent retained frame that showed text there.
     fn whole_view(&self) -> Option<Arc<Frame>> {
-        let view = self.view.as_ref()?;
-        let earlier = self.watch.shown.iter().rev().map(|shown| &shown.view);
-        let whole = std::iter::once(view).chain(earlier).find(|view| {
-            let mut rows = view.cursor.1..view.rows.len();
-            rows.any(|row| !view.line(row).trim().is_empty())
+        let whole = self.watch.shown.iter().rev().find(|shown| {
+            let view = &shown.view;
+            (view.cursor.1..view.rows.len()).any(|row| !view.line(row).trim().is_empty())
         });
-        Some(whole.unwrap_or(view).clone())
+        Some(whole.or_else(|| self.watch.now())?.view.clone())
     }
 
     /// Whether the typist has a frame to read the input by.
     pub(in crate::runtime::agent) fn has_view(&self) -> bool {
-        self.view.is_some()
+        self.watch.now().is_some()
     }
 
     /// When the watched rows will have been still for 200 ms.
@@ -253,38 +243,25 @@ impl Typist {
 
     /// The typist reads no input: what it saw last does not count for the next message.
     pub(in crate::runtime::agent) fn forget_view(&mut self) {
-        self.view = None;
         self.watch = Watch::default();
     }
 
-    /// MSG-29, MSG-33. Checks whether the typist can write a message's symbol now. The CLI must be
-    /// ready with no dialog open. At least 2.5 seconds must have passed since the person's last
-    /// key, and the watched rows must have been still for 200 ms.
-    ///
-    /// The typist can write directly into a stored box that reads empty. If the box may show a
-    /// hint, is out of view or was never stored, the typist can write the symbol only as a probe.
-    /// If the cursor is visible but no stored box is visible, the typist first checks for draft
-    /// text on other rows of the same box. If it finds any, the message waits. `Err` gives the next
-    /// time to check, if any.
-    ///
-    /// Before writing the symbol again, the typist checks that the watched rows have changed and
-    /// the box reads empty. If the draft disappears while the typist is taking the symbol back,
-    /// that change counts. The typist may probe again only if the previous probe landed beside text
-    /// and the same box now reads empty.
+    /// MSG-29, MSG-33. Wait until the CLI is ready, the input box has settled and the
+    /// person has paused typing. If the probe appeared beside a draft, retry only after
+    /// that same box clears. If the stored box reads as empty, the typist can type the
+    /// symbol directly.
     pub(super) fn begin(
         &mut self,
         now: Instant,
         seen: &InputObservation,
-        may_probe: bool,
         retracted: Option<&Retracted>,
     ) -> Result<(), Option<Instant>> {
         if seen.waiting() {
             self.seen = Seen::Dialog;
             return Err(None);
         }
-        let Some(view) = &self.view else {
-            return Err(None);
-        };
+        let shown = self.watch.now().ok_or(None)?;
+        let view = &shown.view;
         let emptied = retracted.is_some_and(|symbol| {
             symbol
                 .beside_text
@@ -293,9 +270,7 @@ impl Typist {
         });
         // Keep the previous reading until the watched rows change. If the draft disappeared while
         // the typist was taking the symbol back, no further change is needed.
-        let unchanged = !emptied
-            && retracted
-                .is_some_and(|symbol| self.watch.now().is_none_or(|now| now.changed <= symbol.at));
+        let unchanged = !emptied && retracted.is_some_and(|symbol| shown.changed <= symbol.at);
         let content = self.content(view);
         // MSG-54. The deadline reports what the box showed last, whatever held the message.
         if !unchanged {
@@ -323,7 +298,7 @@ impl Typist {
         }
         match content {
             Some(Content::Empty) => Ok(()),
-            Some(Content::MaybeHint) | None if may_probe || emptied => Ok(()),
+            Some(Content::MaybeHint) | None if retracted.is_none() || emptied => Ok(()),
             _ => Err(None),
         }
     }
@@ -353,7 +328,7 @@ impl Typist {
     /// is read after Enter.
     pub(in crate::runtime::agent) fn before_enter(&mut self, working: bool) {
         if let Some(batch) = &mut self.batch
-            && matches!(batch.phase, DeliveryPhase::Submitting)
+            && matches!(batch.phase, DeliveryPhase::Submitting { .. })
         {
             batch.posting.was_working = working;
         }
@@ -378,6 +353,11 @@ impl Typist {
         step
     }
 
+    pub(super) fn wait_for(&mut self, batch: Batch, at: Instant) -> Step {
+        self.batch = Some(batch);
+        Step::wait(Some(at))
+    }
+
     pub(super) fn post(
         &mut self,
         mut batch: Batch,
@@ -386,23 +366,22 @@ impl Typist {
         allowed: bool,
         seen: &InputObservation,
     ) -> Step {
-        let deadline = batch.deadline().expect("pending delivery");
+        let deadline = batch.paste_deadline;
         // Keep a crash test between the paste and its outcome.
         #[cfg(debug_assertions)]
-        if batch.posting.body_sent
+        if batch.posting.body_changes.is_some()
             && !batch.enter_written
             && now < deadline
             && facade_base::test_points::failing_for_test("hold-message-enter")
         {
-            self.batch = Some(batch);
-            return Step::wait(Some((now + READ_INTERVAL).min(deadline)));
+            return self.wait_for(batch, (now + READ_INTERVAL).min(deadline));
         }
         match batch.phase {
             DeliveryPhase::AwaitingPaste => {
                 // MSG-29, MSG-33. A draft, dialog or keystroke can block delivery after the
                 // reservation. Recheck the input until the terminal accepts the symbol.
                 let message = batch.messages.first().expect("a reserved message");
-                let fits = self.begin(now, seen, message.may_probe, message.retracted.as_ref());
+                let fits = self.begin(now, seen, message.retracted.as_ref());
                 if now >= deadline {
                     let reason = self.seen.reason();
                     return self.expire_reserved_paste(batch, now, reason);
@@ -415,8 +394,7 @@ impl Typist {
                 }
                 // MSG-42. During takeover only the reservation can go back to the next daemon.
                 if !allowed || self.paste_held {
-                    self.batch = Some(batch);
-                    return Step::wait(Some(deadline.min(now + READ_INTERVAL)));
+                    return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
                 }
                 batch.trace("c1.typist.header", 0);
                 batch.posting.before = self.whole_view();
@@ -427,7 +405,7 @@ impl Typist {
             // MSG-30. Stop writing the message if a question appears after the symbol, even if the
             // typist has retracted the symbol or the question disappears within the same read.
             DeliveryPhase::Draft
-                if !batch.posting.body_sent
+                if batch.posting.body_changes.is_none()
                     && (seen.waiting()
                         || batch.evidence == DeliveryEvidence::InteractionAfterWrite) =>
             {
@@ -440,15 +418,12 @@ impl Typist {
             DeliveryPhase::Draft if batch.posting.taken_back.is_some() => {
                 self.take_back(batch, now, deadline)
             }
-            DeliveryPhase::Draft if !batch.posting.body_sent => {
+            DeliveryPhase::Draft if batch.posting.body_changes.is_none() => {
                 self.land(batch, now, deadline, allowed)
             }
             DeliveryPhase::Draft => self.submit(batch, now, deadline, allowed, seen),
-            DeliveryPhase::Submitting => self.confirm(batch, now, deadline, seen),
-            DeliveryPhase::Failed => {
-                self.batch = Some(batch);
-                Step::default()
-            }
+            DeliveryPhase::Submitting { frames } => self.confirm(batch, now, frames, seen),
+            DeliveryPhase::Failed => unreachable!("a failed delivery cannot post"),
         }
     }
 
@@ -468,17 +443,15 @@ impl Typist {
             .posting
             .before
             .as_ref()
-            .zip(self.view.as_ref())
+            .zip(self.watch.view())
             .and_then(|(before, view)| {
                 new_symbol(before, view, header).map(|spot| (before, view, spot))
             });
         let Some((before, view, spot)) = spot else {
-            self.batch = Some(batch);
-            return Step::wait(Some(deadline));
+            return self.wait_for(batch, deadline);
         };
         if let Some(at) = self.watch.quiet_at().filter(|at| now < *at) {
-            self.batch = Some(batch);
-            return Step::wait(Some(at.min(deadline)));
+            return self.wait_for(batch, at.min(deadline));
         }
         // MSG-33. A stored box that shows decides alone: a symbol outside it goes back. The rows
         // beside the symbol decide only where no box was stored or the stored one does not show.
@@ -491,8 +464,7 @@ impl Typist {
             None => plain_landing(before, view, spot, self.stored.is_some()),
         };
         if !allowed {
-            self.batch = Some(batch);
-            return Step::wait(Some(deadline.min(now + READ_INTERVAL)));
+            return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
         }
         if landing == Landing::Empty {
             let shape = Shape::learn(view, spot.0, spot.1);
@@ -514,12 +486,8 @@ impl Typist {
         Step::delivery(bytes, DeliveryWrite::Retract(spot), Some(deadline))
     }
 
-    /// MSG-33. After Backspace, the typist normally waits for the symbol's row to show its previous
-    /// contents. If the symbol landed beside a draft and the person sends or clears the draft, the
-    /// typist can instead check that the same box reads empty. In either case, the symbol counts as
-    /// taken back only when no new symbol is visible anywhere on the screen and the watched rows
-    /// have been still for 200 ms. If the deadline passes first, the typist reports a partial
-    /// write. Otherwise, it treats the message as unwritten and returns it to the queue.
+    /// MSG-33. After Backspace, wait for the symbol to disappear and the input to
+    /// settle. The previous row can return, or the person can clear the draft.
     fn take_back(&mut self, batch: Batch, now: Instant, deadline: Instant) -> Step {
         let (row, _) = batch.posting.taken_back.expect("a symbol taken back");
         let (header, _) = split(&batch.text);
@@ -527,28 +495,23 @@ impl Typist {
             .posting
             .before
             .as_ref()
-            .zip(self.view.as_ref())
+            .zip(self.watch.view())
             .is_some_and(|(before, view)| {
                 input_box::restored(before, view, row, header)
                     || (batch.posting.beside_text
                         && new_symbol(before, view, header).is_none()
                         && self.emptied(before, view, batch.posting.before_line.as_deref()))
             });
-        let quiet = self.watch.quiet_at().is_some_and(|at| now >= at);
-        if gone && quiet {
+        let quiet = self.watch.quiet_at().filter(|_| gone);
+        if quiet.is_some_and(|at| now >= at) {
             let mut messages = batch.messages;
-            let number = messages.first().expect("a reserved message").number;
-            if self.deliveries.give_back(number) {
-                let before = batch.posting.before;
-                let beside_text = before.filter(|_| batch.posting.beside_text);
-                for message in &mut messages {
-                    message.may_probe = false;
-                    message.retracted = Some(Retracted {
-                        at: now,
-                        beside_text: beside_text.clone(),
-                        before_line: batch.posting.before_line.clone(),
-                    });
-                }
+            let message = messages.first_mut().expect("a reserved message");
+            if self.deliveries.give_back(message.number) {
+                message.retracted = Some(Retracted {
+                    at: now,
+                    beside_text: batch.posting.before.filter(|_| batch.posting.beside_text),
+                    before_line: batch.posting.before_line,
+                });
                 self.inbox.extend(messages);
                 // The box's rows are watched from here, as they show now.
                 self.rewatch();
@@ -561,13 +524,7 @@ impl Typist {
             let reason = self.seen.reason();
             return self.fail_batch(batch, reason, TextWritten::Partial);
         }
-        let wake = self
-            .watch
-            .quiet_at()
-            .filter(|at| gone && now < *at)
-            .map_or(deadline, |at| at.min(deadline));
-        self.batch = Some(batch);
-        Step::wait(Some(wake))
+        self.wait_for(batch, quiet.map_or(deadline, |at| at.min(deadline)))
     }
 
     /// MSG-34, MSG-36. A folded paste can hide the message. Wait for the rows to change and settle
@@ -597,12 +554,10 @@ impl Typist {
         let typed = batch.began + console_time(self.console, &batch.text);
         let ready = self.watch.quiet_at().map(|quiet| quiet.max(typed));
         if !shown || seen.waiting() || !allowed {
-            self.batch = Some(batch);
-            return Step::wait(Some(deadline.min(now + READ_INTERVAL)));
+            return self.wait_for(batch, deadline.min(now + READ_INTERVAL));
         }
         if let Some(at) = ready.filter(|at| now < *at) {
-            self.batch = Some(batch);
-            return Step::wait(Some(at.min(deadline)));
+            return self.wait_for(batch, at.min(deadline));
         }
         let mut batch = batch;
         if self.without_message(&batch) {
@@ -610,8 +565,7 @@ impl Typist {
         }
         // MSG-39. A key of the person's in the box shows there beside the message.
         if batch.posting.emptied || seen.box_decides && !self.shows_alone(&batch) {
-            self.batch = Some(batch);
-            return Step::wait(Some(deadline));
+            return self.wait_for(batch, deadline);
         }
         facade_base::test_points::pause_for_test("before-message-enter");
         batch.posting.was_working = self.native_working;
@@ -625,7 +579,7 @@ impl Typist {
         posting
             .learned
             .as_ref()
-            .zip(self.view.as_ref())
+            .zip(self.watch.view())
             .is_some_and(|(shape, view)| shape.cleared(view, &batch.text, posting.hint.as_deref()))
     }
 
@@ -636,7 +590,7 @@ impl Typist {
             .posting
             .learned
             .as_ref()
-            .zip(self.view.as_ref())
+            .zip(self.watch.view())
             .is_some_and(|(shape, view)| shape.holds_only(view, &batch.text))
     }
 
@@ -647,24 +601,21 @@ impl Typist {
         &mut self,
         mut batch: Batch,
         now: Instant,
-        deadline: Instant,
+        entered_frames: u64,
         seen: &InputObservation,
     ) -> Step {
+        let deadline = batch.paste_deadline;
         if seen.waiting() {
             batch.evidence = DeliveryEvidence::InteractionAfterWrite;
         }
         let reported = !batch.posting.was_working && self.native_working;
-        let read_after = batch
-            .posting
-            .entered_frames
-            .is_some_and(|frames| self.frames > frames);
-        let cleared = read_after && self.without_message(&batch);
+        let cleared = self.frames > entered_frames && self.without_message(&batch);
         if reported || cleared {
             batch.trace("c1.typist.confirm", u64::from(cleared));
             if batch.evidence == DeliveryEvidence::Pending {
                 self.stored.clone_from(&batch.posting.learned);
                 if cleared {
-                    self.after_delivery = self.view.as_deref().and_then(Hint::read);
+                    self.after_delivery = self.watch.view().and_then(Hint::read);
                 }
             }
             let outcome = batch.outcome(Outcome::Typed);
@@ -677,7 +628,6 @@ impl Typist {
                 TextWritten::Full,
             );
         }
-        self.batch = Some(batch);
-        Step::wait(Some(deadline))
+        self.wait_for(batch, deadline)
     }
 }

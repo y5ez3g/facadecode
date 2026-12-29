@@ -520,15 +520,13 @@ pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
     if notice.is_some_and(|notice| notice.shows(frame)) {
         return Some(WaitKind::Auth);
     }
-    if !dialogs.menus.is_empty() {
-        let page = Page::of(frame);
-        if let Some(menu) = dialogs
-            .menus
-            .iter()
-            .find(|menu| menu.wait_kind != MenuKind::Control && menu.row(&page).is_some())
-        {
-            return Some(menu.wait_kind.into());
-        }
+    let page = std::cell::LazyCell::new(|| Page::of(frame));
+    if let Some(menu) = dialogs
+        .menus
+        .iter()
+        .find(|menu| menu.wait_kind != MenuKind::Control && menu.row(&page).is_some())
+    {
+        return Some(menu.wait_kind.into());
     }
     if let Some(CliState::Blocked { kind, .. }) = state(cli, frame, None) {
         return Some(kind.unwrap_or(WaitKind::Unknown));
@@ -652,38 +650,20 @@ pub struct Page {
 impl Page {
     /// Joins soft-wrapped rows into logical lines.
     pub fn of(view: &Frame) -> Page {
-        // For each logical line, keep its first screen row, all its cells and the end column on its
-        // last row.
-        let mut joined: Vec<(usize, Vec<&VisibleCell>, usize)> =
-            Vec::with_capacity(view.rows.len());
+        let mut lines = Vec::with_capacity(view.rows.len());
         let mut cursor = None;
-        // How many rows the line has over the current one.
-        let mut over = 0;
-        for (at, (row, &continues)) in view.rows.iter().zip(&view.continues).enumerate() {
-            let end = row
-                .iter()
-                .rfind(|cell| !cell.text().trim().is_empty())
-                .map_or(0, |cell| cell.column + cell.text().width().max(1));
-            match joined.last_mut() {
-                Some((_, line, last)) if continues => {
-                    line.extend(row);
-                    *last = end;
-                    over += 1;
-                }
-                _ => {
-                    joined.push((at, row.iter().collect(), end));
-                    over = 0;
-                }
+        let mut first = 0;
+        for row in 0..view.rows.len() {
+            if row == view.cursor.1 {
+                cursor = Some((lines.len(), (row - first) * view.cols + view.cursor.0));
             }
-            if at == view.cursor.1 {
-                cursor = Some((joined.len() - 1, over * view.cols + view.cursor.0));
+            if view.continues.get(row + 1) != Some(&true) {
+                lines.push(Line::of(first, &view.rows[first..=row]));
+                first = row + 1;
             }
         }
         Page {
-            lines: joined
-                .iter()
-                .map(|(row, cells, end)| Line::of(*row, cells, *end))
-                .collect(),
+            lines,
             cut_at_top: view.continues.first().copied().unwrap_or(false),
             width: view.cols,
             cursor,
@@ -954,11 +934,12 @@ impl Menu {
 /// above the footer may belong to an earlier conversation.
 pub fn control_row(profile: &Profile, frame: &Frame) -> Option<usize> {
     let dialogs = &profile.reading.dialogs;
+    let page = std::cell::LazyCell::new(|| Page::of(frame));
     let menu = dialogs
         .menus
         .iter()
         .filter(|menu| menu.wait_kind == MenuKind::Control)
-        .filter_map(|menu| menu.row(&Page::of(frame)))
+        .filter_map(|menu| menu.row(&page))
         .max();
     let cursor = frame.cursor_visible.then_some(frame.cursor.1);
     let mut wrapped = Vec::<String>::new();
@@ -1031,22 +1012,20 @@ struct Line {
 }
 
 impl Line {
-    fn of(row: usize, cells: &[&VisibleCell], end: usize) -> Line {
-        let drawn: Vec<usize> = (0..cells.len())
-            .filter(|&at| !cells[at].text().trim().is_empty())
-            .collect();
-        let (text, dim) = match (drawn.first(), drawn.last()) {
-            (Some(&first), Some(&last)) => (
-                cells[..=last].iter().map(|cell| cell.text()).collect(),
-                cells[first..=last].iter().all(|cell| cell.dim),
-            ),
-            _ => (String::new(), false),
-        };
+    fn of(row: usize, rows: &[Vec<VisibleCell>]) -> Line {
+        let cells: Vec<_> = rows.iter().flatten().collect();
+        let ink = |cell: &&VisibleCell| !cell.text().trim().is_empty();
+        let end = rows
+            .last()
+            .and_then(|last| last.iter().rfind(ink))
+            .map_or(0, |c| c.column + c.text().width().max(1));
+        let len = cells.iter().rposition(ink).map_or(0, |last| last + 1);
+        let drawn = &cells[..len];
         Line {
             row,
-            text,
+            text: drawn.iter().map(|cell| cell.text()).collect(),
             bold: cells.first().is_some_and(|cell| cell.bold),
-            dim,
+            dim: !drawn.is_empty() && drawn.iter().skip_while(|c| !ink(c)).all(|c| c.dim),
             end,
         }
     }
