@@ -318,10 +318,12 @@ Facts the rules above do not state:
   output, the daemon closes the frame at the end of the log. The CLI does not resend output that the previous daemon
   read but did not log. A recovered run whose state is not known yet is not starting.
 - **MSG-48** The state is decided in a fixed order: Ended; a blocked or error report; a question or menu; lost tools;
-  Just finished; Working (held two seconds after it stops); Starting; Idle; Error (showed nothing); Unknown. A CLI whose
-  state is read around its message input shows it by the whole screen, at any terminal height. Where the CLI frames its
-  input, the input's edge is the screen's lowest row of frame characters alone; elsewhere it is the line the terminal's
-  cursor is on, visible or hidden, or goes on from, when that line starts with a prompt sign to the left of the cursor.
+  Just finished; Working (held two seconds after it stops); Starting; Idle; Error (showed nothing); Unknown.
+  For a CLI whose state depends on the area around its message input, the reader can determine that state at any
+  terminal height. Measure indentation from the left edge of the pane containing the cursor. For a framed input box,
+  its edge is the lowest row made up entirely of border characters. Otherwise, the edge is the line containing the
+  cursor, even if the cursor is hidden. If the cursor is on a blank, indented or border line, look above it for
+  the start of the input. The line must start with a prompt sign to the left of the cursor.
   A dialog control below the edge or a starting cue anywhere means that no input shows. A working line counts on the
   edge or anywhere above it. Where no input shows, a sign-in or approval cue counts anywhere on the screen, and no
   working line does. Reading an input this way cannot authorize typing into it. When the output of a custom program
@@ -375,8 +377,10 @@ Facts the rules above do not state:
   after submission cannot change the recorded text. A message from another agent appears only on delivery (MSG-35).
 - **MSG-59** A CLI rule's dialog list contains only patterns for visible text. A match identifies a menu, a command
   prompt, a running shell command that receives keyboard input, a separate answer field or a search field that accepts
-  text outside the conversation. Look anywhere on the screen for complete multi-key instructions for a list that accepts
-  a query. Results can push these instructions far up the screen. Also check every row for patterns in `lists` that
+  text outside the conversation. If a menu rule requires both a selected item and a hint, they must appear in
+  the same frame. Quoting the hint alone does not identify the menu.
+  Look anywhere on the screen for complete multi-key instructions for a list that accepts a query. Results can push
+  these instructions far up the screen. Also check every row for patterns in `lists` that
   identify a running shell command. If a list's keyboard instructions wrap across rows, they count only if they end in
   one of the last six nonblank rows. Check the last six nonblank rows for ordinary controls and for search and sign-in
   hints. A CLI rule can also specify a fixed sign-in notice. If no message input is visible, the notice counts anywhere

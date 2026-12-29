@@ -341,6 +341,8 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
   reports (MSG-30).
   A `sign_in` notice counts anywhere on the screen when no message input is visible. When the input
   is visible, the notice counts only next to it (MSG-59).
+  When a menu rule sets `wait_kind` to `control`, the reader matches the selected item and any hint the rule
+  requires in the same frame. The wait kind is `unknown` unless a more specific kind matches (MSG-59).
   Check `controls` and `notices` in the last six nonblank rows.
   Adjacent rows can form a single instruction, except across a visible input cursor.
   `Page::matched` joins rows when text wraps at word boundaries. The reader uses it to match sign-in and
@@ -463,7 +465,9 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
   - `rewrite_report(cli, state, words)`: the state a report means. A report that withdraws the state is not given to it.
   - `answer_rows(cli, frame)` and `answers_ask(cli)`: the three rows that show an answered question's input frame
     again, and whether the CLI reports such questions (MSG-48). Both functions delegate to the driver's implementation of `Reading`.
-  - `reading.composer.framed` says how the message input is found, so a CLI's JSON holds the words its screen shows and no drawing of its input.
+  - When a vertical divider separates a left sidebar from the rest of the screen on every row,
+    `Frame::input_pane` returns the pane containing the cursor. `reading.composer` measures columns from
+    the left edge of that pane (MSG-48). The reader checks the full frame for dialogs.
   - Each reading uses the patterns of its own layout:
     - The default (Devin, Grok Build, Kiro and Qoder), for a CLI with `reading.composer`, first finds the input's edge, for state only (MSG-48). `input_edge` finds it the same way for every CLI. With `framed`, as Devin and Grok Build have it, it is the lowest line that shows a frame's upper or lower edge and nothing else (`Page::frame_edge`), so Grok Build's margin of one or two columns, its rounded or square corners and Devin's title in the upper rule make no difference. Without it, as for Kiro and Qoder, it is the line with a prompt sign (`Page::prompt_sign`) that the cursor stands right of, on that line or on one that goes on from it. Both hide the cursor and keep it in their input. Kiro's rows of rules frame its notice that all tools are trusted, not its input. A `starting` line anywhere means that no input shows yet: Grok Build's shortcut to resume a session and its session spinner, Kiro's input while it initializes, Qoder's `Resuming session...`. Neither does one show over a dialog control. A working line on the edge or anywhere above it reads as `Working`: Kiro says in its empty input that it works, also once its answer has taken the place of its `Thinking...` line, and Grok Build 1.0.104 draws its `Help improve Grok` notice and the messages it has queued between the two, and otherwise the screen reads as `Idle`. Where no input shows, a sign-in or approval cue anywhere on the screen reads as `Blocked`. Native reports take precedence once received.
     - OpenCode's, over its input box: when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.

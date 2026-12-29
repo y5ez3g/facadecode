@@ -65,11 +65,17 @@
 					"selected": "^ How would you like to log in\\?$",
 					"hint": { "pattern": "^ (?:❭| ) 1 Log in with browser$", "within": 4 },
 					"wait_kind": "auth"
+				},
+				{
+					"selected": "^ ❭ [1-9][0-9]* \\S",
+					"hint": { "pattern": "^ *↑↓ select · ↵ confirm$" },
+					"wait_kind": "control"
 				}
 			],
 			"controls": [
 				"^─+ \\(bash mode\\) ─",
-				"^↑↓ select · (?:(?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · )?↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$",
+				"^↑↓ select · ↵ confirm · (?:(?:opt|alt)\\+↵ this session only(?: · esc cancel)?|esc cancel)$",
+				"^↑↓ select · (?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · ↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$",
 				"^(?:↑↓ select · )?←→ 1-[0-9] scope · (?:e edit · )?↵ confirm · esc cancel$"
 			]
 		}

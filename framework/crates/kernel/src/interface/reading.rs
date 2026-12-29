@@ -123,7 +123,7 @@ pub struct Dialogs {
     )]
     #[schemars(with = "SignIn")]
     pub sign_in: Option<SignIn>,
-    /// Menus and questions whose kind is known. The first that shows counts.
+    /// Menus and questions. A specific wait kind takes precedence over `control`.
     #[serde(default)]
     pub menus: Vec<Menu>,
     /// Key hints and shell mode indicators in the last six nonblank rows. A wrapped hint may start
@@ -148,7 +148,7 @@ pub struct SignIn {
     pub bold: bool,
 }
 
-/// A menu or question whose kind is known.
+/// A menu or question identified by its selected item and any required lines.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Menu {
@@ -200,6 +200,8 @@ pub enum MenuKind {
     Permission,
     /// An answer.
     Question,
+    /// A menu control without a more specific wait kind.
+    Control,
 }
 
 impl From<MenuKind> for WaitKind {
@@ -208,6 +210,7 @@ impl From<MenuKind> for WaitKind {
             MenuKind::Auth => WaitKind::Auth,
             MenuKind::Permission => WaitKind::Permission,
             MenuKind::Question => WaitKind::Question,
+            MenuKind::Control => WaitKind::Unknown,
         }
     }
 }
@@ -519,7 +522,11 @@ pub fn read_wait(cli: &Cli, frame: &Frame) -> Option<WaitKind> {
     }
     if !dialogs.menus.is_empty() {
         let page = Page::of(frame);
-        if let Some(menu) = dialogs.menus.iter().find(|menu| menu.shows(&page)) {
+        if let Some(menu) = dialogs
+            .menus
+            .iter()
+            .find(|menu| menu.wait_kind != MenuKind::Control && menu.row(&page).is_some())
+        {
             return Some(menu.wait_kind.into());
         }
     }
@@ -575,6 +582,38 @@ impl Frame {
     /// A row's text without its trailing spaces; a row past either end of the screen is blank.
     pub fn line(&self, row: usize) -> &str {
         self.lines().get(row).map_or("", |line| line.trim_end())
+    }
+
+    /// MSG-48. When a full-height divider separates a sidebar on the left,
+    /// return the pane containing the cursor, with columns relative to that pane.
+    pub fn input_pane(&self) -> Option<Frame> {
+        let (column, row) = self.cursor;
+        let divider = self.rows.get(row)?.iter().rev().find(|cell| {
+            cell.column < column
+                && cell
+                    .text()
+                    .starts_with(|c| matches!(c, '\u{2500}'..='\u{257f}'))
+                && self.rows.iter().all(|line| {
+                    line.binary_search_by_key(&cell.column, |c| c.column)
+                        .is_ok_and(|at| line[at].text() == cell.text())
+                })
+                && self.rows.iter().any(|line| {
+                    line.iter()
+                        .take_while(|c| c.column < cell.column)
+                        .any(|c| !c.text().trim().is_empty())
+                })
+        })?;
+        let start = divider.column + 1;
+        let mut pane = self.view.clone();
+        pane.cols -= start;
+        pane.cursor.0 -= start;
+        for line in &mut pane.rows {
+            line.drain(..line.partition_point(|cell| cell.column < start));
+            for cell in line {
+                cell.column -= start;
+            }
+        }
+        Some(pane.into())
     }
 
     /// The view, whose row storage another frame can take.
@@ -790,7 +829,8 @@ impl Page {
 /// is absent. Returns `None` if the CLI has no `reading.composer` rule.
 fn composer_state(profile: &Profile, frame: &Frame) -> Option<CliState> {
     let rule = profile.reading.composer.as_ref()?;
-    let page = Page::of(frame);
+    let pane = frame.input_pane();
+    let page = Page::of(pane.as_ref().unwrap_or(frame));
     let shows = |lines: Range<usize>, patterns: &[Pattern]| {
         lines.filter(|&at| page.whole(at)).any(|at| {
             patterns
@@ -890,8 +930,10 @@ fn beside_input(page: &Page, input: usize, at: usize) -> bool {
 }
 
 impl Menu {
-    fn shows(&self, page: &Page) -> bool {
-        (0..page.len()).any(|at| {
+    /// MSG-59. The selected row counts only if the same frame also contains
+    /// all other lines the rule requires.
+    fn row(&self, page: &Page) -> Option<usize> {
+        let at = (0..page.len()).rev().find(|&at| {
             let Some(last) = page.matched(&self.selected, at) else {
                 return false;
             };
@@ -902,7 +944,8 @@ impl Menu {
                 let within = hint.within.map_or(usize::MAX, NonZeroUsize::get);
                 (below.by_ref().take(within)).any(|at| page.matched(&hint.pattern, at).is_some())
             })
-        })
+        })?;
+        Some(page.row(at))
     }
 }
 
@@ -911,6 +954,12 @@ impl Menu {
 /// above the footer may belong to an earlier conversation.
 pub fn control_row(profile: &Profile, frame: &Frame) -> Option<usize> {
     let dialogs = &profile.reading.dialogs;
+    let menu = dialogs
+        .menus
+        .iter()
+        .filter(|menu| menu.wait_kind == MenuKind::Control)
+        .filter_map(|menu| menu.row(&Page::of(frame)))
+        .max();
     let cursor = frame.cursor_visible.then_some(frame.cursor.1);
     let mut wrapped = Vec::<String>::new();
     let mut below = None;
@@ -960,6 +1009,7 @@ pub fn control_row(profile: &Profile, frame: &Frame) -> Option<usize> {
             }
             None
         })
+        .max(menu)
 }
 
 /// MSG-59. Whether `word` and a space before it fit after `line`, which ends at column `end`, on a

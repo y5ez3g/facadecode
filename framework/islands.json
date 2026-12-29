@@ -795,7 +795,7 @@
 						"interface::launch::LaunchPlan": ["command", "give_tools", "pick_session", "share_tools", "warn"],
 						"interface::launch::Run": ["profile"],
 						"interface::reading::CliState": ["waits"],
-						"interface::reading::Frame": ["into_view", "line", "lines", "of"],
+						"interface::reading::Frame": ["input_pane", "into_view", "line", "lines", "of"],
 						"interface::reading::Page": [
 							"blank", "bold", "climb", "dim", "indented", "is_empty", "len", "matched", "of",
 							"reaches_edge", "text", "texts", "whole", "width", "wraps_on"

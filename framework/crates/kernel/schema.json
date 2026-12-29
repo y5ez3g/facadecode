@@ -292,7 +292,7 @@
           "items": {
             "$ref": "#/$defs/Menu"
           },
-          "description": "Menus and questions whose kind is known. The first that shows counts.",
+          "description": "Menus and questions. A specific wait kind takes precedence over `control`.",
           "default": []
         },
         "controls": {
@@ -454,7 +454,7 @@
         "selected",
         "wait_kind"
       ],
-      "description": "A menu or question whose kind is known."
+      "description": "A menu or question identified by its selected item and any required lines."
     },
     "MenuKind": {
       "oneOf": [
@@ -472,6 +472,11 @@
           "type": "string",
           "const": "question",
           "description": "An answer."
+        },
+        {
+          "type": "string",
+          "const": "control",
+          "description": "A menu control without a more specific wait kind."
         }
       ],
       "description": "What a menu waits for."

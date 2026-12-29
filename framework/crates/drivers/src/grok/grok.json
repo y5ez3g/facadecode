@@ -133,6 +133,11 @@
 		"dialogs": {
 			"menus": [
 				{
+					"selected": "^ +[❯>] \\S",
+					"hint": { "pattern": "^ +[│┃] [❯>] /model <model> " },
+					"wait_kind": "control"
+				},
+				{
 					"selected": "^  [┃│]  [1-9][0-9]* \\([○•●]\\) \\S",
 					"hint": { "pattern": "^  [┃│]  (?:z \\([○•●]\\) |↑/↓ navigate\\b)" },
 					"wait_kind": "question"
