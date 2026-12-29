@@ -1,10 +1,7 @@
 //! Processes on Windows. A process's birth is its creation time from `GetProcessTimes`, a decimal
-//! count of 100-nanosecond intervals since 1601-01-01. A line of ancestors asks each process for
-//! its parent directly, with a single Toolhelp snapshot as a fallback; a single parent or process
-//! name comes from a Toolhelp snapshot. A process's environment comes from its process environment
-//! block, and its end from a wait completion packet on a completion port.
+//! count of 100-nanosecond intervals since 1601-01-01. Ask the process for its parent directly,
+//! falling back to a fresh Toolhelp snapshot. Read its environment from its process environment block.
 
-use std::collections::HashMap;
 use std::ffi::{OsString, c_void};
 use std::io;
 use std::os::windows::ffi::OsStringExt;
@@ -168,48 +165,25 @@ impl AsHandle for ProcessObservation {
 }
 
 pub(super) fn parent(pid: u32) -> io::Result<Option<u32>> {
-    Ok(listed(pid)?.map(|entry| entry.th32ParentProcessID))
+    resolve_parent(own_parent(pid), || listed(pid))
 }
 
-/// The parents of the processes of one line of ancestors. Each process is asked for its own, which
-/// takes microseconds. A snapshot of the whole system takes milliseconds, more on a busy machine,
-/// so only one is taken, at the first process that cannot be asked, and serves the rest of the line.
-#[derive(Default)]
-pub(super) struct Parents {
-    listed: Option<HashMap<u32, u32>>,
-}
-
-impl Parents {
-    /// The parent of process `pid`, as [`parent`] gives it.
-    pub(super) fn of(&mut self, pid: u32) -> io::Result<Option<u32>> {
-        if self.listed.is_none() {
-            match own_parent(pid) {
-                Ok(Asked::Parent(parent)) => return Ok(Some(parent)),
-                Ok(Asked::Gone) => return Ok(None),
-                // The system's list says whether it still has a process that ended or that this
-                // one may not open.
-                Ok(Asked::Ended) | Err(_) => {}
-            }
-        }
-        let listed = match &mut self.listed {
-            Some(listed) => listed,
-            none => {
-                let mut parents = HashMap::new();
-                find_listed(|entry| {
-                    parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-                    false
-                })?;
-                none.insert(parents)
-            }
-        };
-        Ok(listed.get(&pid).copied())
+fn resolve_parent(
+    asked: io::Result<Asked>,
+    snapshot: impl FnOnce() -> io::Result<Option<PROCESSENTRY32W>>,
+) -> io::Result<Option<u32>> {
+    match asked {
+        Ok(Asked::Parent(parent)) => Ok(Some(parent)),
+        Ok(Asked::Gone) => Ok(None),
+        // SEC-25: each check needs a fresh list, even when both fail to open the child.
+        Ok(Asked::Ended) | Err(_) => Ok(snapshot()?.map(|entry| entry.th32ParentProcessID)),
     }
 }
 
-/// What a process says of its parent.
+/// The result of a direct parent lookup.
 enum Asked {
     Parent(u32),
-    /// It ended, and something still holds it open.
+    /// The process has exited, but a handle to it is still open.
     Ended,
     /// No process has the ID.
     Gone,
@@ -380,13 +354,6 @@ fn wait_for(process: BorrowedHandle<'_>, milliseconds: u32) -> io::Result<bool> 
 
 /// Process `pid`'s entry in a Toolhelp snapshot; None where it has none.
 fn listed(pid: u32) -> io::Result<Option<PROCESSENTRY32W>> {
-    find_listed(|entry| entry.th32ProcessID == pid)
-}
-
-/// The first entry of a new Toolhelp snapshot that `is_it` accepts.
-fn find_listed(
-    mut is_it: impl FnMut(&PROCESSENTRY32W) -> bool,
-) -> io::Result<Option<PROCESSENTRY32W>> {
     // SAFETY: CreateToolhelp32Snapshot returns a new handle or INVALID_HANDLE_VALUE.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE {
@@ -400,7 +367,7 @@ fn find_listed(
     // SAFETY: the snapshot is open and entry is writable with its size set.
     let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
     while more {
-        if is_it(&entry) {
+        if entry.th32ProcessID == pid {
             return Ok(Some(entry));
         }
         // SAFETY: as above.
@@ -447,10 +414,11 @@ fn nt_result(status: NTSTATUS) -> io::Result<()> {
     let code = unsafe { RtlNtStatusToDosError(status) };
     Err(io::Error::from_raw_os_error(code as i32))
 }
+
 #[cfg(test)]
 mod tests {
     use std::os::windows::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::process::Child;
 
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::Security::{
@@ -463,24 +431,24 @@ mod tests {
         CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcessToken,
     };
 
+    use super::super::parent_identity;
     use super::*;
 
-    /// A running process this account may not open, whichever account runs the tests: this test
-    /// program again, held before its first instruction, with an access list that admits nobody.
-    struct Unopenable {
-        child: Child,
-        pid: u32,
-    }
+    /// Keep the original handle even after denying new opens. It can still terminate the child
+    /// on assertion failure or if the separate test process fails.
+    struct Suspended(Child);
 
-    impl Unopenable {
-        fn start() -> Unopenable {
-            give_up_debug_privilege();
-            let child = Command::new(std::env::current_exe().unwrap())
-                .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
-                .spawn()
-                .unwrap();
-            let pid = child.id();
-            let started = Unopenable { child, pid };
+    impl Suspended {
+        fn start() -> Self {
+            Self(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+
+        fn deny_access(&self) {
             let mut nobody = ACL {
                 AclRevision: ACL_REVISION as u8,
                 AclSize: size_of::<ACL>() as u16,
@@ -495,23 +463,19 @@ mod tests {
             // SAFETY: the child's own handle has full access; the descriptor and list are live.
             let set = unsafe {
                 SetKernelObjectSecurity(
-                    started.child.as_raw_handle(),
+                    self.0.as_raw_handle(),
                     DACL_SECURITY_INFORMATION,
                     (&raw mut descriptor).cast(),
                 )
             };
             assert_ne!(set, 0, "{}", io::Error::last_os_error());
-            let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
-            let refused = open(pid, access).expect_err("the system refuses to open the process");
-            assert_eq!(refused.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
-            started
         }
     }
 
-    impl Drop for Unopenable {
+    impl Drop for Suspended {
         fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
     }
 
@@ -549,18 +513,82 @@ mod tests {
         assert_ne!(adjusted, 0, "{}", io::Error::last_os_error());
     }
 
-    /// A line of ancestors goes on above a process that this one may not open: the system's list
-    /// names its parent, and that of the processes after it.
+    fn listed_parent(pid: u32) -> Option<u32> {
+        listed(pid).unwrap().map(|entry| entry.th32ParentProcessID)
+    }
+
     #[test]
-    fn ancestors_of_a_process_we_cannot_open_are_those_the_system_lists() {
-        let unopenable = Unopenable::start();
+    fn sec_25_a_live_child_reports_its_parent_and_an_ended_child_proves_no_link() {
+        let mut child = Suspended::start();
+        let pid = child.0.id();
         let own = std::process::id();
-        let mine = crate::platform::unix_process::ancestors(own);
-        assert_eq!(mine.first().copied(), parent(own).unwrap());
-        assert!(own_parent(unopenable.pid).is_err());
+        assert_eq!(listed_parent(pid), Some(own));
+        assert!(matches!(own_parent(pid), Ok(Asked::Parent(id)) if id == own));
+        assert_eq!(parent(pid).unwrap(), Some(own));
+        let identity = ProcessIdentity {
+            pid,
+            birth: birth(pid).unwrap().unwrap(),
+        };
+        let stale = ProcessIdentity {
+            pid,
+            birth: "0".into(),
+        };
+        assert_eq!(parent_identity(&stale).unwrap(), None);
+
+        child.0.kill().unwrap();
+        child.0.wait().unwrap();
+        // The original handle keeps the process object alive after exit.
+        assert!(matches!(own_parent(pid), Ok(Asked::Ended)));
+        assert_eq!(parent(pid).unwrap(), listed_parent(pid));
+        assert_eq!(parent_identity(&identity).unwrap(), None);
+    }
+
+    #[test]
+    fn sec_25_only_a_fallback_can_report_a_snapshot_error() {
+        let fail = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
         assert_eq!(
-            crate::platform::unix_process::ancestors(unopenable.pid),
-            [&[own][..], &mine[..]].concat()
+            resolve_parent(Ok(Asked::Parent(42)), fail).unwrap(),
+            Some(42)
         );
+        assert_eq!(resolve_parent(Ok(Asked::Gone), fail).unwrap(), None);
+        for asked in [Ok(Asked::Ended), Err(io::Error::other("query failed"))] {
+            assert_eq!(
+                resolve_parent(asked, fail).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
+
+    #[test]
+    fn sec_25_access_denied_uses_the_listed_parent() {
+        const TARGET: &str = "FACADE_TEST_DENIED_PID";
+        let Ok(target) = std::env::var(TARGET) else {
+            let child = Suspended::start();
+            child.deny_access();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "platform::unix_process::windows::tests::sec_25_access_denied_uses_the_listed_parent",
+                ])
+                .env(TARGET, child.0.id().to_string())
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+                "{result:?}"
+            );
+            return;
+        };
+        // AdjustTokenPrivileges affects every thread in this process.
+        give_up_debug_privilege();
+        let pid = target.parse().unwrap();
+        let Err(refused) = own_parent(pid) else {
+            panic!("access must be denied");
+        };
+        assert_eq!(refused.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
+        let expected = listed_parent(pid);
+        assert!(expected.is_some());
+        assert_eq!(parent(pid).unwrap(), expected);
     }
 }

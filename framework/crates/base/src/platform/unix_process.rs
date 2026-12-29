@@ -574,10 +574,6 @@ pub fn name(pid: u32) -> io::Result<Option<String>> {
 /// The processes `pid` descends from, its parent first, up to and leaving out the system's first
 /// process. The line stops early at a parent that ended meanwhile or cannot be read.
 pub fn ancestors(pid: u32) -> Vec<u32> {
-    #[cfg(windows)]
-    let mut parents = os::Parents::default();
-    #[cfg(windows)]
-    let mut parent = |pid| parents.of(pid);
     let mut line = Vec::new();
     let mut at = pid;
     while let Ok(Some(up)) = parent(at)
