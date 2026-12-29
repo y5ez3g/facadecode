@@ -63,7 +63,7 @@
 	"This entry configures Antigravity. Omit `type` or set it to `agy`.": "Antigravity 설정 항목입니다. `type`은 생략할 수 있으며, 지정하는 경우 값으로 `agy`만 사용할 수 있습니다.",
 	"The default reasoning effort for new agents, passed to Antigravity's `--effort`. A value set at startup takes priority. If neither is set, Antigravity uses its own configuration.": "새 에이전트의 기본 추론 강도이며, Antigravity의 `--effort`에 전달됩니다. 시작 시 설정한 값이 우선합니다. 둘 다 설정되지 않으면 Antigravity는 자체 구성을 사용합니다.",
 	"This entry configures Muse Code. Omit `type` or set it to `muse`.": "Muse Code 설정 항목입니다. `type`은 생략할 수 있으며, 지정하는 경우 값으로 `muse`만 사용할 수 있습니다.",
-	"The default reasoning effort for new agents, set through Muse Code's `reasoning_effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration.": "새 에이전트의 기본 추론 강도이며, Muse Code의 `reasoning_effort`를 통해 설정됩니다. 시작 시 설정한 값이 우선합니다. 둘 다 설정되지 않으면 Muse Code는 자체 구성을 사용합니다.",
+	"The default reasoning effort for new agents, passed to Muse Code's `--effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration.": "새 에이전트의 기본 추론 강도이며, Muse Code의 `--effort`에 전달됩니다. 시작 시 설정한 값이 우선합니다. 둘 다 설정되지 않으면 Muse Code는 자체 구성을 사용합니다.",
 	"This entry configures OpenCode. Omit `type` or set it to `opencode`.": "OpenCode 설정 항목입니다. `type`은 생략할 수 있으며, 지정하는 경우 값으로 `opencode`만 사용할 수 있습니다.",
 	"This entry configures Pi. Omit `type` or set it to `pi`.": "Pi 설정 항목입니다. `type`은 생략할 수 있으며, 지정하는 경우 값으로 `pi`만 사용할 수 있습니다.",
 	"The default model for new agents. Use `provider/model` to specify the provider as well. A model set at startup takes priority. If neither is set, Pi uses its own configuration.": "새 에이전트의 기본 모델입니다. 공급자도 함께 지정하려면 `provider/model` 형식을 사용하세요. 시작 시 설정한 모델이 우선합니다. 둘 다 설정되지 않으면 Pi는 자체 구성을 사용합니다.",

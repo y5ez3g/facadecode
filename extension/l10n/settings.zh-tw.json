@@ -63,7 +63,7 @@
 	"This entry configures Antigravity. Omit `type` or set it to `agy`.": "此項目用於設定 Antigravity。請省略 `type`，或將其設為 `agy`。",
 	"The default reasoning effort for new agents, passed to Antigravity's `--effort`. A value set at startup takes priority. If neither is set, Antigravity uses its own configuration.": "新 Agent 的預設推理強度，會傳遞給 Antigravity 的 `--effort`。啟動時設定的值優先。若兩者皆未設定，Antigravity 會使用其本身的設定。",
 	"This entry configures Muse Code. Omit `type` or set it to `muse`.": "此項目用於設定 Muse Code。請省略 `type`，或將其設為 `muse`。",
-	"The default reasoning effort for new agents, set through Muse Code's `reasoning_effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration.": "新 Agent 的預設推理強度，透過 Muse Code 的 `reasoning_effort` 設定。啟動時設定的值優先。若兩者皆未設定，Muse Code 會使用其本身的設定。",
+	"The default reasoning effort for new agents, passed to Muse Code's `--effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration.": "新 Agent 的預設推理強度，會傳遞給 Muse Code 的 `--effort`。啟動時設定的值優先。若兩者皆未設定，Muse Code 會使用其本身的設定。",
 	"This entry configures OpenCode. Omit `type` or set it to `opencode`.": "此項目用於設定 OpenCode。請省略 `type`，或將其設為 `opencode`。",
 	"This entry configures Pi. Omit `type` or set it to `pi`.": "此項目用於設定 Pi。請省略 `type`，或將其設為 `pi`。",
 	"The default model for new agents. Use `provider/model` to specify the provider as well. A model set at startup takes priority. If neither is set, Pi uses its own configuration.": "新 Agent 的預設模型。使用 `provider/model` 可一併指定提供者。啟動時設定的模型優先。若兩者皆未設定，Pi 會使用其本身的設定。",
