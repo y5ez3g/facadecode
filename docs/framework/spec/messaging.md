@@ -524,6 +524,10 @@ Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-3
 - A message whose last rows hold a row of a CLI's key hints, such as `Enter to confirm · Esc to cancel`, reads as a
   dialog once it is in the box: it gets no Enter, stays in the box and fails as `submission_unconfirmed` at its
   deadline.
+- If an answer or a message in Muse Code quotes a whole choice box, with the selected choice and the hint, the reader
+  can take it for an open one. Messages then wait until the quote leaves the screen, and a message that holds the quote
+  gets no Enter and fails as `submission_unconfirmed` at its deadline. We found this by reading the code and have not
+  seen it in use.
 - A question the CLI does not report, drawn above a box that holds a message of several rows, can stand more than six
   nonblank rows from the bottom and not hold Enter.
 - Where a question took the message and, once it closes, other text, such as a status word, takes the place of the box's

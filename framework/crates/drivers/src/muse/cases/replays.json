@@ -1978,5 +1978,114 @@
       }
     ],
     "last": 119
+  },
+  {
+    "name": "mac 120 choice box",
+    "log": "replays/muse-1.5.5-macos-120-choice-box",
+    "last": 258,
+    "keys": [
+      [
+        10,
+        "Reply with exactly this question: Which one do you want?"
+      ],
+      [
+        11,
+        "\r"
+      ],
+      [
+        88,
+        "Ask me with your question tool to choose A or B."
+      ],
+      [
+        89,
+        "\r"
+      ],
+      [
+        251,
+        "\u001b"
+      ]
+    ],
+    "state": [
+      [
+        12,
+        "working"
+      ],
+      [
+        88,
+        "just_done"
+      ],
+      [
+        90,
+        "working"
+      ],
+      [
+        125,
+        "waiting_for_you"
+      ],
+      [
+        188,
+        "waiting_for_you"
+      ],
+      [
+        251,
+        "waiting_for_you"
+      ],
+      [
+        255,
+        "working"
+      ],
+      [
+        258,
+        "just_done"
+      ]
+    ]
+  },
+  {
+    "name": "mac 120 letter during a choice box",
+    "log": "replays/muse-1.5.5-macos-120-choice-box",
+    "last": 258,
+    "keys": [
+      [
+        10,
+        "Reply with exactly this question: Which one do you want?"
+      ],
+      [
+        11,
+        "\r"
+      ],
+      [
+        88,
+        "Ask me with your question tool to choose A or B."
+      ],
+      [
+        89,
+        "\r"
+      ],
+      [
+        251,
+        "\u001b"
+      ]
+    ],
+    "letters": [
+      {
+        "after": 126,
+        "text": "📨 Message m3 from command line\n测试信：请只回“收到”，不用工具。",
+        "symbol": 259
+      }
+    ],
+    "state": [
+      [
+        125,
+        "waiting_for_you"
+      ],
+      [
+        251,
+        "waiting_for_you"
+      ],
+      [
+        255,
+        "working"
+      ]
+    ]
   }
 ]

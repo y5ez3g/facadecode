@@ -83,6 +83,13 @@
 	},
 	"reading": {
 		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ {2}⟩ [1-9][0-9]*\\.",
+					"hint": { "pattern": "^ {2}Enter to select\\b" },
+					"wait_kind": "question"
+				}
+			],
 			"controls": [
 				"^↑↓ move(?: · .*)?$",
 				"^(?:use|press) up/down or 1/2, then enter\\. esc (?:quits?|exits?)\\.?$",
