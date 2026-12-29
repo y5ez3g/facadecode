@@ -464,12 +464,8 @@ notices for the managed server. Failures and tool notifications remain visible. 
 `mcp.shared: false`, `mcp.idleStopMinutes: 0` and `terminal.programStatus: true`.
 Oh My Pi reports its state only through OSC 7501. The overlay stages long pastes as attachments and disables
 updates on unattended launches with YOLO on. The person's settings select the input layout.
-For an enabled `facade-mcp` server named `facade` in the starting folder's `.codex/config.toml`,
-the overlay replaces `disabledExtensions` with `["mcp:facade"]`. This also applies in the person's home.
-The driver warns about a project's `facade` relay only if the relay has no credential and uses the same
-Facade home as the run. If the entry omits `FACADE_HOME`, the driver assumes the homes match. The driver
-checks `.omp/mcp.json`, `.omp/.mcp.json`, `.cursor/mcp.json`, `mcp.json` and `.mcp.json` in order.
-The warning always names the file. It recommends the managed send tool only if this run has tools.
+A `facade` server that the person set up or that Oh My Pi imports from `.codex/config.toml` loads beside the run's
+plugin. A relay that Oh My Pi starts directly acts as this agent (SEC-25).
 
 **OpenCode.** `OPENCODE_CONFIG_CONTENT` gives the managed server priority. The driver puts the tool allowance
 after the person's rules in `permissions` or the legacy `permission` map. `OPENCODE_CLI_CONFIG_CONTENT` disables

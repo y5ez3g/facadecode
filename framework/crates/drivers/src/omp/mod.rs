@@ -3,9 +3,10 @@
 mod launch;
 mod session;
 
+use facade_base::model::error::ErrorBody;
 use facade_kernel::interface::Program;
 use facade_kernel::interface::reading::Reading;
-use facade_kernel::interface::tools::Tools;
+use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -14,7 +15,14 @@ pub(super) struct Driver {}
 
 impl Program for Driver {}
 
-impl Tools for Driver {}
+impl Tools for Driver {
+    fn relay_owner(&self, relay: &NativeRelay<'_>) -> Result<RelayOwner, ErrorBody> {
+        Ok(match relay.helpers {
+            [] => RelayOwner::Run,
+            _ => RelayOwner::Other,
+        })
+    }
+}
 
 impl Reading for Driver {}
 
@@ -22,14 +30,17 @@ impl Reading for Driver {}
 mod tests {
     use facade_kernel::interface::tools::RelayOwner;
 
-    use crate::test_support::{ID, reach, relay_owner, wait_on};
+    use crate::test_support::{ID, own_process, reach, relay_owner, wait_on};
 
-    /// Checks that a relay without a run credential never belongs to the run, even if Oh My Pi
-    /// starts it directly (SEC-25).
+    /// Checks that a relay without a run credential belongs to the run when Oh My Pi starts it
+    /// directly, with no process between them (SEC-25).
     #[test]
-    fn a_relay_without_a_credential_is_not_the_run_s() {
-        let owner = relay_owner("omp", &[], Some(ID), None);
-        assert_eq!(owner, RelayOwner::Other);
+    fn a_relay_without_a_credential_started_directly_by_oh_my_pi_is_the_run_s() {
+        assert_eq!(relay_owner("omp", &[], Some(ID), None), RelayOwner::Run);
+        assert_eq!(
+            relay_owner("omp", &[own_process()], Some(ID), None),
+            RelayOwner::Other
+        );
     }
 
     #[test]
