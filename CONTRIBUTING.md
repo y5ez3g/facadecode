@@ -91,9 +91,8 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      private module, for example `mod launch;`.
    - Implement `Program`, `Tools` and `Reading` for `Driver` in `mod.rs`. You can put `Tools` in a separate
      [`tools.rs`](framework/crates/drivers/src/muse/tools.rs) file. Use an empty `impl` where the defaults suffice.
-     - `Program` identifies the native command behind a wrapper and checks the CLI's version.
-       If the default program is missing from `PATH`, the kernel calls `Program::installed`.
-       Implement it to look in the CLI's own installation folder.
+     - `Program` identifies the native command behind a wrapper. If the default program is missing from `PATH`, the
+       kernel calls `Program::installed`. Implement it to look in the CLI's own installation folder.
      - `Tools` handles the CLI's hooks and checks whether a relay without a run credential belongs to the run. By
        default, a relay without a run credential does not belong to the run.
      - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient. If the

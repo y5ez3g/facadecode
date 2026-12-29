@@ -579,11 +579,8 @@ impl Control {
             location_id: location,
             command,
         } = destination;
-        // START-68: before the agent gets its number, and never past the start's deadline.
-        let left = effect_time_left(origin.deadline)?;
-        let want = configured.request(&folder, &args);
-        let program = self.runtime.resolve(want, command, left)?;
         effect_time_left(origin.deadline)?;
+        let program = configured.request(&folder, &args).resolve(command)?;
         // SEC-9: an agent's child has YOLO on only where this machine's setting and the agent's
         // own run both have it on, so a run with YOLO off cannot widen its reach through a child.
         // A person's start takes the setting.

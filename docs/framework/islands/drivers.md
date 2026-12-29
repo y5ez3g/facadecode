@@ -58,7 +58,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 
 | Trait | Operations | Why the driver supplies them |
 | --- | --- | --- |
-| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `installed`, `command`, `check_version` | An installer may put the program in a folder that is not on `PATH`. A wrapper can specify the path to an installed executable. Only the driver knows which versions it supports and how to determine the installed version. |
+| [`Program`](../../../framework/crates/kernel/src/interface/mod.rs) | `installed`, `command` | An installer may put the program in a folder that is not on `PATH`. A wrapper can specify the path to an installed executable. |
 | [`Launch`](../../../framework/crates/kernel/src/interface/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
 | | `setting` | A configuration override can select the model or reasoning effort or set a key that Facade Framework manages. Only the driver knows the CLI's keys and value formats. It can also explain why a managed run cannot use an option. |
 | | `on_start`, `on_end` | Some CLIs read MCP server, hook or agent definitions only from their own configuration files and those in the project. The driver adds shared entries to the project files and removes them when the last run of that CLI in the project ends. |
@@ -84,7 +84,7 @@ Each driver implements five kernel traits. Only `Launch::prepare` and `Session::
 3. The kernel reads arguments according to `launch.arguments`. The driver identifies managed options through
    `Launch::setting` and fills in a `LaunchPlan` through `Launch::prepare`. The
    [startup rules](../spec/startup.md#rules) cover argument order (START-7 and START-8), wrappers (START-21),
-   hooks (START-23), session selection (START-64) and version checks (START-68). See also
+   hooks (START-23) and session selection (START-64). See also
    [LIFE-48](../spec/lifecycle.md#rules) for Grok Build's session ID.
 
 In the kernel's [`launch.rs`](../../../framework/crates/kernel/src/interface/launch.rs), `arguments` inserts `args.late`

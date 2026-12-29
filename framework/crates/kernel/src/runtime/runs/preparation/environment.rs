@@ -15,11 +15,6 @@ pub(super) fn own() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Drops an enclosing agent's identity and launch settings before starting another process.
-pub(super) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
-    environment::clean_inherited(inherited, catalog());
-}
-
 /// The environment of run `id` in `cwd` for the Facade home `home`, from what its start `inherited`
 /// and the daemon's `own`.
 pub(super) fn build(

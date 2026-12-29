@@ -10,7 +10,6 @@ mod session;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use facade_base::install::HeldPrograms;
 use facade_base::model::agent::LaunchCommand;
@@ -66,16 +65,6 @@ impl Preparation {
         read: BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
         environment::creator_environment(read, &self.folders, &self.own)
-    }
-
-    /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
-    pub(super) fn resolve(
-        &self,
-        request: ProgramRequest<'_>,
-        command: Vec<String>,
-        left: Option<Duration>,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        request.resolve(command, &self.home, left)
     }
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
@@ -411,7 +400,7 @@ mod tests {
     ) -> ResolvedProgram {
         resolving(catalog, clis, name, folder, env, |request| {
             let command = request.command().unwrap();
-            request.resolve(command, folder, None).unwrap()
+            request.resolve(command).unwrap()
         })
     }
 
@@ -662,9 +651,7 @@ mod tests {
             resolving(catalog::catalog(), "{}", cli, &home, &env, |mut request| {
                 request.options.args = saved.iter().map(|word| word.to_string()).collect();
                 let command = request.command()?;
-                request
-                    .resolve(command, &home, None)
-                    .map(|found| found.words)
+                request.resolve(command).map(|found| found.words)
             })
         };
         let saved = ["--resume", "my-title", "--model", "grok-4"];
@@ -764,50 +751,6 @@ mod tests {
         resume.session = (preparation.session_to_resume("a1", &resume, last_command)).unwrap();
         let second = preparation.prepare("a1", &resume).unwrap();
         assert_eq!(second.launch.args, ["--resume", session.as_str()]);
-    }
-
-    /// START-68. The version check uses the supplied Facade home even if the launch inherits a
-    /// different `FACADE_HOME`. The runtime refuses the launch if the program reports an
-    /// unsupported version.
-    #[cfg(unix)]
-    #[test]
-    fn a_version_check_runs_in_the_given_home() {
-        let home = facade_base::test_support::TestFolder::new("version-given-home");
-        let preparation = preparation(&home);
-        let program = home.join("opencode");
-        let script = "#!/bin/sh\nprintf %s \"$FACADE_HOME\" > told\necho 1.19.6\n";
-        // Another process writes it. A child that another test starts could keep a descriptor of
-        // this process open for writing, and then the program would not run.
-        let written = std::process::Command::new("/bin/sh")
-            .args([
-                "-c",
-                "printf %s \"$0\" > \"$1\" && chmod 700 \"$1\"",
-                script,
-            ])
-            .arg(&program)
-            .status();
-        assert!(written.unwrap().success());
-        let folder = home.to_str().unwrap();
-        let env = [("PATH", folder), ("FACADE_HOME", "/elsewhere/.facade")];
-        let mut refused = None;
-        // A busy machine may not have run it within the check's two seconds.
-        for _ in 0..5 {
-            let resolve = |request: ProgramRequest<'_>| {
-                let command = request.command().unwrap();
-                preparation.resolve(request, command, None).err()
-            };
-            refused = resolving(catalog::catalog(), "{}", "opencode", &home, &env, resolve);
-            if refused.is_some() {
-                break;
-            }
-        }
-        let told = std::fs::read_to_string(home.join("told")).unwrap_or_default();
-        assert_eq!(told, folder);
-        let refused = refused.expect("the launch is refused").message;
-        assert!(
-            refused.starts_with("OpenCode 1.19.6 is not supported."),
-            "{refused}"
-        );
     }
 
     /// START-39. If the driver cannot add the project entries needed for tools, the kernel rebuilds
@@ -974,100 +917,5 @@ mod tests {
             folder::find(&home.join("framework/runs"), "a1").is_none(),
             "no launch notes were written"
         );
-    }
-
-    /// A version command that takes too long ends with the processes it started, and the start goes
-    /// on without its answer.
-    #[cfg(unix)]
-    #[test]
-    fn a_version_check_that_takes_too_long_leaves_no_process_running() {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = facade_base::test_support::TestFolder::new("version-limit");
-        let program = folder.join("opencode");
-        std::fs::write(&program, "#!/bin/sh\nsleep 60 &\necho $! > child\nwait\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let preparation = preparation(&folder);
-        let path = format!("{}:/usr/bin:/bin", folder.display());
-        let mut child = None;
-        // A busy machine may not have started the child by a short limit.
-        for limit in [200, 500, 1000, 2000, 2000, 2000].map(Duration::from_millis) {
-            let env = [("PATH", path.as_str())];
-            let resolve = |request: ProgramRequest<'_>| {
-                let command = request.command().unwrap();
-                preparation.resolve(request, command, Some(limit)).err()
-            };
-            let refused = resolving(catalog::catalog(), "{}", "opencode", &folder, &env, resolve);
-            assert!(refused.is_none(), "{refused:?}");
-            child = std::fs::read_to_string(folder.join("child"))
-                .ok()
-                .and_then(|pid| pid.trim().parse::<u32>().ok());
-            if child.is_some() {
-                break;
-            }
-        }
-        let child = child.expect("the version command started its child");
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while facade_base::process::snapshot(child)
-            .unwrap()
-            .is_some_and(|found| found.exited != Some(true))
-        {
-            assert!(std::time::Instant::now() < until, "the child runs on");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    /// On Windows, a timeout stops only the version command itself. The launch continues without
-    /// waiting for a child process that still has the command's stdout pipe open (START-68).
-    #[cfg(windows)]
-    #[test]
-    fn a_version_check_that_takes_too_long_does_not_wait_for_its_child() {
-        use facade_base::process::{Observed, ProcessIdentity, ProcessObservation, birth};
-        use facade_base::programs::{encoded_powershell, powershell_word};
-        let folder = facade_base::test_support::TestFolder::new("version-output");
-        let file = folder.join("child");
-        let named = powershell_word(file.to_str().unwrap());
-        // The child waits up to 30 seconds for the test to delete its PID file.
-        let script = encoded_powershell(&format!(
-            "[IO.File]::WriteAllText({named}, $PID)
-             for ($i = 0; $i -lt 300 -and [IO.File]::Exists({named}); $i++) {{
-                 [Threading.Thread]::Sleep(100)
-             }}"
-        ));
-        std::fs::write(folder.join("opencode.cmd"), format!("@{script}\r\n")).unwrap();
-        let preparation = preparation(&folder);
-        let root = std::env::var("SystemRoot").unwrap();
-        let path = format!(
-            r"{};{root}\System32\WindowsPowerShell\v1.0",
-            folder.display()
-        );
-        let env = [("PATH", path.as_str()), ("SystemRoot", root.as_str())];
-        let mut child = None;
-        // On a busy machine, the version check can time out before the child writes its PID.
-        for _ in 0..5 {
-            let started = std::time::Instant::now();
-            let resolve = |request: ProgramRequest<'_>| {
-                let command = request.command().unwrap();
-                preparation.resolve(request, command, None).err()
-            };
-            let refused = resolving(catalog::catalog(), "{}", "opencode", &folder, &env, resolve);
-            assert!(refused.is_none(), "{refused:?}");
-            let took = started.elapsed();
-            assert!(took < Duration::from_secs(15), "{took:?}");
-            child = std::fs::read_to_string(&file)
-                .ok()
-                .and_then(|pid| pid.parse::<u32>().ok());
-            if child.is_some() {
-                break;
-            }
-        }
-        let pid = child.expect("the version command started its child");
-        let birth = birth(pid).unwrap().expect("the child runs on");
-        let Observed::Watching(child) =
-            ProcessObservation::open(&ProcessIdentity { pid, birth }).unwrap()
-        else {
-            panic!("the child ended before the test let it");
-        };
-        std::fs::remove_file(&file).unwrap();
-        assert!(child.wait(Duration::from_secs(10)).unwrap());
     }
 }

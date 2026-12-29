@@ -100,8 +100,7 @@ If an entry sets both `program` and `command`, the error points to `program` and
 `command` (SET-14). `Entry::find_program` and `Entry::command` use the effective environment and working folder.
 If the program at an explicit path cannot run, the launch fails immediately (NET-52). Only a failed lookup
 by name sets `program_not_on_path` and, with a `LoginPath`, identifies the login file and where to extend `PATH`.
-`Cli::command` defaults to base's `programs::direct_command`. The driver can use the `ask` callback to check the
-version and give a reason for refusal (START-68).
+`Cli::command` defaults to base's `programs::direct_command`.
 
 `LaunchRule::check` and `Choices::check` validate the arguments. `rule_args` and `startup_args` supply YOLO
 arguments. See [argument order](drivers.md#how-it-works) for late options.

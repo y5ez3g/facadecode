@@ -276,21 +276,6 @@ pub trait Program {
     fn command(&self, file: &Path, env: &Env, folder: &Path) -> Vec<String> {
         programs::direct_command(file, env, folder)
     }
-
-    /// Checks whether the driver supports the CLI version selected by `command` with the launch
-    /// arguments `words`. The kernel calls this method before each start or resume, once it knows
-    /// the command and before it writes any files for the run. The default implementation accepts
-    /// every version. If the driver rejects the launch, `Err` gives the reason. `ask` runs a
-    /// command for up to two seconds and returns up to 4 KiB of standard output. It returns `None`
-    /// if the command fails, times out or produces invalid UTF-8.
-    fn check_version(
-        &self,
-        _command: &[String],
-        _words: &[String],
-        _ask: &dyn Fn(&[String]) -> Option<String>,
-    ) -> Result<(), String> {
-        Ok(())
-    }
 }
 
 /// The catalog of built-in CLIs. It reads and validates each embedded rule once, on first use. A
@@ -617,8 +602,7 @@ mod tests {
         catalog(clis).broken()[0].problem.clone()
     }
 
-    /// By default, `installed` returns `None`, `command` uses the program it receives and
-    /// `check_version` accepts every version without running a command.
+    /// By default, `installed` returns `None` and `command` uses the program it receives.
     #[test]
     fn a_driver_that_names_no_command_starts_the_program_found() {
         let catalog = catalog(&[("one", json!({}))]);
@@ -627,8 +611,6 @@ mod tests {
         assert_eq!(one.driver().installed(&env), None);
         let command = one.command(Path::new("bin/one"), &env, Path::new("."));
         assert_eq!(command, ["bin/one"]);
-        let ask = |_: &[String]| -> Option<String> { panic!("no command runs") };
-        assert_eq!(one.driver().check_version(&command, &[], &ask), Ok(()));
     }
 
     #[test]

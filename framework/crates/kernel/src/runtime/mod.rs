@@ -212,19 +212,6 @@ impl Runtime {
         self.0.runs.restore_environment(env);
     }
 
-    /// Resolves `request` to a [`ResolvedProgram`] for use in a [`RunRequest`].
-    /// [`ProgramRequest::command`] supplies `command`. Rejects arguments that managed runs cannot
-    /// use and CLI versions that the driver does not support (START-68). The CLI may still start if
-    /// the version check times out. The limit is two seconds, or `left` if it is shorter.
-    pub fn resolve(
-        &self,
-        request: ProgramRequest<'_>,
-        command: Vec<String>,
-        left: Option<Duration>,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        blocking_in_place(|| self.0.runs.resolve(request, command, left))
-    }
-
     /// Counts a start from now until its run is started or it fails: the runtime is busy meanwhile.
     pub fn reserve_start(&self) -> StartReservation {
         StartReservation {

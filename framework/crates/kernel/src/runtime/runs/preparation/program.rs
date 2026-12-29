@@ -1,22 +1,13 @@
-//! Resolves the command, arguments and environment for each launch. Runs any commands the driver
-//! requests to check the CLI's version.
+//! Resolves the command, arguments and environment for each launch.
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 use facade_base::model::agent::LaunchCommand;
 use facade_base::model::error::ErrorBody;
-use facade_base::system::set_env_var;
 use facade_kernel::interface::Cli;
 use facade_kernel::interface::entries::{Entry, LaunchOptions};
 use facade_kernel::interface::history::SavedSession;
-
-use super::environment::clean_inherited;
-
-/// The maximum time allowed for a command the kernel runs on behalf of a driver.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_ANSWER_BYTES: u64 = 4096;
 
 /// What a start or a resume asks to run.
 pub struct ProgramRequest<'a> {
@@ -33,9 +24,8 @@ pub struct ProgramRequest<'a> {
     pub folder: &'a str,
 }
 
-/// The command, arguments, environment and working folder for a launch. Callers obtain this value
-/// through [`Runtime::resolve`](crate::runtime::Runtime::resolve), so each start and resume goes
-/// through the driver's version check where one applies (START-68).
+/// The command, arguments, environment and working folder for a launch, obtained through
+/// [`ProgramRequest::resolve`].
 pub struct ResolvedProgram {
     pub(super) entry: Entry,
     /// What starts the program: its file, or what its wrapper runs, such as Node and a script.
@@ -62,16 +52,9 @@ impl ProgramRequest<'_> {
     }
 
     /// Builds a [`ResolvedProgram`] from this request and the `command` returned by
-    /// [`Self::command`]. Rejects arguments that managed runs cannot use and CLI versions that the
-    /// driver does not support (START-68). Runs each command the driver requests with `FACADE_HOME`
-    /// set to `home`. The time limit is two seconds, or `left` if it is shorter. Blocking.
-    pub(super) fn resolve(
-        self,
-        command: Vec<String>,
-        home: &Path,
-        left: Option<Duration>,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        let (entry, folder) = (self.entry, Path::new(self.folder));
+    /// [`Self::command`]. Rejects arguments that managed runs cannot use.
+    pub fn resolve(self, command: Vec<String>) -> Result<ResolvedProgram, ErrorBody> {
+        let entry = self.entry;
         let env = entry.environment(self.env);
         let LaunchOptions {
             args,
@@ -88,9 +71,6 @@ impl ProgramRequest<'_> {
             words = cli.replay_choices(model.as_deref(), effort.as_deref(), &args);
         }
         words.extend(args);
-        let limit = left.map_or(ANSWER_TIMEOUT, |left| left.min(ANSWER_TIMEOUT));
-        let ask = |command: &[String]| answer(command, folder, &env, home, limit);
-        entry.check_version(&command, &words, &ask)?;
         Ok(ResolvedProgram {
             entry: entry.clone(),
             command,
@@ -99,41 +79,6 @@ impl ProgramRequest<'_> {
             folder: self.folder.to_owned(),
         })
     }
-}
-
-/// Runs `command` in `folder` using `env` with `FACADE_HOME` set to `home`. Returns up to 4 KiB of
-/// standard output, or `None` if the command fails, exceeds `limit` or produces invalid UTF-8.
-fn answer(
-    command: &[String],
-    folder: &Path,
-    env: &BTreeMap<String, String>,
-    home: &Path,
-    limit: Duration,
-) -> Option<String> {
-    let (program, args) = command.split_first()?;
-    let mut env = env.clone();
-    let home = home.to_string_lossy().into_owned();
-    set_env_var(&mut env, "FACADE_HOME", home);
-    clean_inherited(&mut env);
-    let mut command = tokio::process::Command::from(facade_base::programs::command(program));
-    command.args(args).current_dir(folder).env_clear().envs(env);
-    facade_base::perf_count!("spawn.version", 1);
-    let answer = facade_base::process::output_within(command, limit, MAX_ANSWER_BYTES);
-    // A separate runtime enforces the timeout even if every thread in the daemon's runtime is
-    // waiting for a command to finish.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    let answer = runtime.block_on(answer);
-    // On Windows, dropping the runtime here could block as long as a child process keeps the version
-    // command's stdout pipe open.
-    runtime.shutdown_background();
-    let (status, output) = answer.ok()??;
-    if !status.success() {
-        return None;
-    }
-    String::from_utf8(output).ok()
 }
 
 impl ResolvedProgram {

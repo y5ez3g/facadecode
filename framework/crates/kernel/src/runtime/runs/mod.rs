@@ -302,16 +302,6 @@ impl Runs {
         Ok(self.preparation.creator_environment(read))
     }
 
-    /// Resolves `request` through [`ProgramRequest::resolve`]. This call blocks.
-    pub(super) fn resolve(
-        &self,
-        request: ProgramRequest<'_>,
-        command: Vec<String>,
-        left: Option<Duration>,
-    ) -> Result<ResolvedProgram, ErrorBody> {
-        self.preparation.resolve(request, command, left)
-    }
-
     /// Which session a resume of agent `id` continues, of the one that its record holds.
     /// `last_command` started the agent's last run. Blocking.
     pub(super) fn session_to_resume<'a>(

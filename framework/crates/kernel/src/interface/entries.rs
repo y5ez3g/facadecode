@@ -289,22 +289,6 @@ impl Entry {
         })
     }
 
-    /// Checks whether the driver supports the CLI version selected by `command` and the launch
-    /// arguments `words`. The driver can use `ask` to run a command. See
-    /// [`Program::check_version`](crate::interface::Program::check_version).
-    pub fn check_version(
-        &self,
-        command: &[String],
-        words: &[String],
-        ask: &dyn Fn(&[String]) -> Option<String>,
-    ) -> Result<(), ErrorBody> {
-        let Some(cli) = self.cli() else {
-            return Ok(());
-        };
-        (cli.driver().check_version(command, words, ask))
-            .map_err(|why| self.error(Reason::Unsupported, why))
-    }
-
     /// Whether its type accepts a model from Facade Framework (SET-12).
     pub fn takes_model(&self) -> bool {
         self.takes("model")

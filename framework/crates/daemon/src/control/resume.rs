@@ -1146,8 +1146,7 @@ impl Control {
             folder: &info.cwd,
         };
         let command = blocking_in_place(|| want.command())?;
-        // START-68: the CLI may be another version than the one the agent ran.
-        let program = self.runtime.resolve(want, command, None)?;
+        let program = want.resolve(command)?;
         let slot = self
             .startup_slots
             .acquire(false, args.wait, self.records.lifecycle())
