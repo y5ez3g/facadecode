@@ -732,6 +732,18 @@ impl Typist {
         self
     }
 
+    /// Types as on Windows, or as elsewhere, whatever system the test runs on.
+    #[cfg(test)]
+    pub(super) fn type_as_on(&mut self, windows: bool) {
+        self.console = self.cli.and_then(|cli| typing::console(cli, windows));
+        self.typing = self
+            .console
+            .or_else(|| typing::key_records(self.cli?, windows));
+        self.drops_final_breaks = self
+            .cli
+            .is_some_and(|cli| typing::drops_final_breaks(cli, windows));
+    }
+
     /// The messages that failed since the last call, for the daemon's log.
     pub(super) fn take_failures(&mut self) -> Vec<FailureNote> {
         std::mem::take(&mut self.failed)

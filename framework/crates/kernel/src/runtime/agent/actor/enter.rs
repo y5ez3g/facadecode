@@ -216,12 +216,13 @@ mod tests {
     use facade_base::terminal::TestCli;
 
     use super::*;
+    use crate::runtime::agent::actor::replay::{Record, feed, recorded_output, records};
     use crate::runtime::agent::actor::tests::{
         BLOCKED, BODY, IDLE, advance_delivery, assert_unconfirmed_paste, draw_input,
         expect_cli_input, hold_clock, issue_delivery, next_run, plain_claude_frame,
-        queue_a_message, read_output, read_queued_input, recorded_output, send_body, shown,
-        store_box, synchronized, test_actor, test_actor_for, test_actor_sized, until_offered,
-        write_input, write_person_bytes,
+        queue_a_message, read_output, read_queued_input, send_body, shown, store_box, synchronized,
+        test_actor, test_actor_for, test_actor_sized, until_offered, write_input,
+        write_person_bytes,
     };
     use crate::runtime::agent::card::CARD_CHARS;
     use crate::runtime::agent::state::state_file;
@@ -299,8 +300,7 @@ mod tests {
     }
 
     async fn replay(actor: &mut Actor, cli: &mut TestCli, read: &[u8]) {
-        let event = actor.terminal.replay_read(read);
-        actor.take_terminal(event);
+        feed(actor, Record::Output(read));
         read_queued_input(actor, cli).await;
     }
 
@@ -1802,39 +1802,12 @@ mod tests {
         /// The Windows console journal of Devin 3000.15.14 from its start at 120×30 until the turn
         /// the person began with `1+1` ended. The working folder and the plan's remaining share are
         /// replaced with equal-width text.
-        fn journal() -> Vec<Option<&'static [u8]>> {
-            let log: &'static [u8] =
-                include_bytes!("../../../../../drivers/src/devin/cases/agent/devin-said.log");
-            let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
-            let mut records = Vec::new();
-            while !bytes.is_empty() {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                bytes = &tail[1..];
-                if head == b"sync_end" {
-                    records.push(None);
-                    continue;
-                }
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = bytes.split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                records.push(Some(output));
-            }
+        fn journal() -> Vec<Record<'static>> {
+            let records = records(include_bytes!(
+                "../../../../../drivers/src/devin/cases/agent/devin-said.log"
+            ));
             assert_eq!(records.len(), 50);
             records
-        }
-
-        fn replay(actor: &mut Actor, record: Option<&[u8]>) {
-            match record {
-                Some(bytes) => {
-                    let event = actor.terminal.replay_read(bytes);
-                    actor.take_terminal(event);
-                }
-                None => actor.end_sync(),
-            }
         }
 
         async fn person_enters(actor: &mut Actor, cli: &mut TestCli) {
@@ -1863,17 +1836,18 @@ mod tests {
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 120, 30).await;
             for record in &records[..DRAFT] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 read_queued_input(&mut actor, &mut cli).await;
             }
             write_person_bytes(&mut actor, &mut cli, b"1+1").await;
-            replay(&mut actor, records[DRAFT]);
+            feed(&mut actor, records[DRAFT]);
             assert_eq!(actor.person.text.line(), Some("1+1"));
             person_enters(&mut actor, &mut cli).await;
             let mut replaced = 0;
             for record in &records[ENTER_AFTER..] {
-                let record = record.map(|bytes| {
-                    let mut bytes = bytes.to_vec();
+                let mut bytes = Vec::new();
+                if let Record::Output(output) = record {
+                    bytes.extend_from_slice(output);
                     while let Some(at) = bytes
                         .windows(WORKING_HINT.len())
                         .position(|window| window == WORKING_HINT && window != hint)
@@ -1881,9 +1855,10 @@ mod tests {
                         bytes[at..at + hint.len()].copy_from_slice(hint);
                         replaced += 1;
                     }
-                    bytes
-                });
-                replay(&mut actor, record.as_deref());
+                    feed(&mut actor, Record::Output(&bytes));
+                } else {
+                    feed(&mut actor, *record);
+                }
                 actor.follow_enter();
             }
             assert_eq!(replaced > 0, hint != WORKING_HINT);

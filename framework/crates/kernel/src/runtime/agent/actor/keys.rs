@@ -506,6 +506,7 @@ mod tests {
 
     use super::*;
     use crate::runtime::agent::actor::Begins;
+    use crate::runtime::agent::actor::replay::{Record, feed, recorded_output};
     use crate::runtime::agent::actor::tests::{
         BODY, CLAUDE_PLAIN_HINT, DraftInput, HEADER, Harness, MENU, advance_delivery, after_quiet,
         answered, assert_delivered, assert_unconfirmed_paste, claude_trust_frame,
@@ -513,10 +514,10 @@ mod tests {
         hold_clock, home, issue_delivery, issue_message, message_settled, next_input_or_output,
         pending_delivery_bytes, pending_paste_in, person_enter, plain_claude_frame, press,
         queue_a_message, raw_terminal, reach_receipt_deadline, read_buffered_frames, read_output,
-        read_queued_input, receive_delivery, recorded_output, shown, started_claude, store_box,
-        synchronized, test_actor, test_actor_for, test_actor_sized, test_actor_unstarted,
-        type_after, typing_at, until_offered, was_delivered, write_automatic_submission,
-        write_composer_keys, write_input, write_person_bytes, write_raw_escape,
+        read_queued_input, receive_delivery, shown, started_claude, store_box, synchronized,
+        test_actor, test_actor_for, test_actor_sized, test_actor_unstarted, type_after, typing_at,
+        until_offered, was_delivered, write_automatic_submission, write_composer_keys, write_input,
+        write_person_bytes, write_raw_escape,
     };
     use crate::runtime::agent::terminal::{TerminalEvent, TerminalWait};
     use crate::runtime::agent::typist::{DeliveryWrite, Typing};
@@ -695,8 +696,7 @@ mod tests {
 
     async fn replay_records(actor: &mut Actor, cli: &mut TestCli, records: &[&[u8]]) {
         for record in records {
-            let event = actor.terminal.replay_read(record);
-            actor.take_terminal(event);
+            feed(actor, Record::Output(record));
             read_queued_input(actor, cli).await;
         }
     }

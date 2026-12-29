@@ -404,6 +404,7 @@ mod tests {
     use tokio::sync::{oneshot, watch};
 
     use super::*;
+    use crate::runtime::agent::actor::replay::{Record, feed, recorded_output, records};
     use crate::runtime::agent::actor::tests::{
         BLOCKED, BODY, CLAUDE_PLAIN_HINT, DraftInput, HEADER, Harness, IDLE, MENU, actor_with_cli,
         advance_delivery, after_quiet, answered, assert_delivered, assert_unconfirmed_paste,
@@ -411,11 +412,10 @@ mod tests {
         hold_clock, home, issue_delivery, issue_message, message_settled, next_input_or_output,
         pending_delivery_bytes, pending_paste, pending_paste_in, person_enter, plain_claude_frame,
         queue_a_message, queue_test_delivery, reach_receipt_deadline, read_buffered_frames,
-        read_output, read_queued_input, read_to, receive_delivery, record, recorded_output,
-        send_body, shown, started_claude, synchronized, test_actor, test_actor_for,
-        test_actor_sized, until_offered, waiting_for_the_paste_frame, was_delivered,
-        write_automatic_submission, write_composer_keys, write_input, write_person_bytes,
-        write_raw_escape,
+        read_output, read_queued_input, read_to, receive_delivery, record, send_body, shown,
+        started_claude, synchronized, test_actor, test_actor_for, test_actor_sized, until_offered,
+        waiting_for_the_paste_frame, was_delivered, write_automatic_submission,
+        write_composer_keys, write_input, write_person_bytes, write_raw_escape,
     };
     use crate::runtime::agent::person::{Enter, PersonKeys};
     use crate::runtime::agent::state::Viewing;
@@ -431,7 +431,7 @@ mod tests {
     async fn replay_header(actor: &mut Actor, cli: &mut TestCli, first: char) {
         let (col, row) = actor.screen().screen().cursor();
         let frame = synchronized(&format!("\x1b[K{first}\x1b[{};{}H", row + 1, col + 1));
-        replay_terminal_output(actor, frame.as_bytes());
+        feed(actor, Record::Output(frame.as_bytes()));
         until_offered(actor).await;
         let intent = actor
             .pending_delivery
@@ -441,11 +441,6 @@ mod tests {
         let bytes = intent.write.clone();
         issue_delivery(actor).await;
         expect_cli_input(cli, &bytes);
-    }
-
-    fn replay_terminal_output(actor: &mut Actor, bytes: &[u8]) {
-        let read = actor.terminal.replay_read(bytes);
-        actor.take_terminal(read);
     }
 
     // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are
@@ -779,7 +774,7 @@ mod tests {
             messages.delivery_handle(),
         );
         for bytes in &frames[..begins] {
-            replay_terminal_output(&mut actor, bytes);
+            feed(&mut actor, Record::Output(bytes));
         }
         let _ = read_queued_input(&mut actor, &mut cli).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
@@ -1169,24 +1164,18 @@ mod tests {
     }
 
     async fn replay_codex_console_paste(actor: &mut Actor, cli: &mut TestCli, log: &[u8]) {
-        let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
         let mut timeouts = 0;
-        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-            let head = std::str::from_utf8(&rest[..end]).unwrap();
-            rest = &rest[end + 1..];
-            if head == "sync_end" {
-                actor.end_sync();
+        for record in records(log) {
+            if let Record::Output(bytes) = record {
+                for chunk in bytes.chunks(512) {
+                    read_output(actor, cli, chunk).await;
+                }
+            } else {
+                assert_eq!(record, Record::SyncEnd);
+                feed(actor, record);
                 timeouts += 1;
-                continue;
-            }
-            let length = head.strip_prefix("output ").unwrap().parse().unwrap();
-            let (bytes, after) = rest.split_at(length);
-            rest = after.strip_prefix(b"\n").unwrap();
-            for chunk in bytes.chunks(512) {
-                read_output(actor, cli, chunk).await;
             }
         }
-        assert!(rest.is_empty());
         assert_eq!(timeouts, 6);
         assert!(actor.screen().screen().output_frame_complete());
     }
@@ -2119,8 +2108,7 @@ mod tests {
                 let mut writes = Vec::new();
                 collect_writes(&mut actor, &mut cli, &mut writes).await;
                 for (read, record) in recorded_output(RECORDED).into_iter().enumerate() {
-                    let event = actor.terminal.replay_read(record);
-                    actor.take_terminal(event);
+                    feed(&mut actor, Record::Output(record));
                     if read == 2 {
                         advance_delivery(&mut actor, 200).await;
                     }
@@ -2242,39 +2230,12 @@ mod tests {
         /// The Windows console journal of the smoke test's driver, Codex with a DeepSeek model, at
         /// 120×30 in the signed build ae3afa990, from its start through the frame that draws m307.
         /// The working folder's name is replaced with equal-width text.
-        fn journal() -> Vec<Option<&'static [u8]>> {
-            let log: &'static [u8] =
-                include_bytes!("../../../../../drivers/src/codex/cases/agent/codex-m307.log");
-            let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
-            let mut records = Vec::new();
-            while !bytes.is_empty() {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                bytes = &tail[1..];
-                if head == b"sync_end" {
-                    records.push(None);
-                    continue;
-                }
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = bytes.split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                records.push(Some(output));
-            }
+        fn journal() -> Vec<Record<'static>> {
+            let records = records(include_bytes!(
+                "../../../../../drivers/src/codex/cases/agent/codex-m307.log"
+            ));
             assert_eq!(records.len(), DRAWN);
             records
-        }
-
-        fn replay(actor: &mut Actor, record: Option<&[u8]>) {
-            match record {
-                Some(bytes) => {
-                    let event = actor.terminal.replay_read(bytes);
-                    actor.take_terminal(event);
-                }
-                None => actor.end_sync(),
-            }
         }
 
         // MSG-34. Codex drew m307's first row over a history row that held the same letters in
@@ -2298,7 +2259,7 @@ mod tests {
             };
             actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
             for record in &records[..BEFORE_PASTE] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 read_queued_input(&mut actor, &mut cli).await;
             }
             assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
@@ -2321,7 +2282,7 @@ mod tests {
             expect_cli_input(&mut cli, &bytes);
             replay_header(&mut actor, &mut cli, M307.chars().next().unwrap()).await;
             for record in &records[BEFORE_PASTE..] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
             }
             assert!(actor.typist.owns_draft(), "{}", shown(&actor));
 
@@ -2375,46 +2336,12 @@ mod tests {
         /// model, at 120×30 in the build b6c4f1d59 while 75 agents started, from its start through
         /// the frame the daemon read when m2's deadline passed. The working folder's name and the
         /// run's token are replaced with equal-width text.
-        fn journal() -> Vec<Option<&'static [u8]>> {
-            let records = records_of(include_bytes!(
+        fn journal() -> Vec<Record<'static>> {
+            let records = records(include_bytes!(
                 "../../../../../drivers/src/codex/cases/agent/codex-w264-a1.log"
             ));
             assert_eq!(records.len(), DRAWN);
             records
-        }
-
-        /// The records of a Windows console journal: each terminal output, or None where a
-        /// synchronized update ended.
-        fn records_of(log: &'static [u8]) -> Vec<Option<&'static [u8]>> {
-            let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
-            let mut records = Vec::new();
-            while !bytes.is_empty() {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                bytes = &tail[1..];
-                if head == b"sync_end" {
-                    records.push(None);
-                    continue;
-                }
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = bytes.split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                records.push(Some(output));
-            }
-            records
-        }
-
-        fn replay(actor: &mut Actor, record: Option<&[u8]>) {
-            match record {
-                Some(bytes) => {
-                    let event = actor.terminal.replay_read(bytes);
-                    actor.take_terminal(event);
-                }
-                None => actor.end_sync(),
-            }
         }
 
         /// Plays the journal until Codex waits with its input empty, then types `text` as m2 with
@@ -2423,7 +2350,7 @@ mod tests {
         async fn paste_m2(
             home: &Path,
             messages: &Messages,
-            records: &[Option<&'static [u8]>],
+            records: &[Record<'_>],
             text: &str,
         ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
             let deadline = Instant::now() + Duration::from_secs(30);
@@ -2436,7 +2363,7 @@ mod tests {
         async fn paste_after(
             home: &Path,
             messages: &Messages,
-            before: &[Option<&'static [u8]>],
+            before: &[Record<'_>],
             text: &str,
             deadline: Instant,
         ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
@@ -2449,7 +2376,7 @@ mod tests {
         async fn paste_numbered(
             home: &Path,
             messages: &Messages,
-            before: &[Option<&'static [u8]>],
+            before: &[Record<'_>],
             text: &str,
             deadline: Instant,
         ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, u64) {
@@ -2464,7 +2391,7 @@ mod tests {
             };
             actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
             for record in before {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 read_queued_input(&mut actor, &mut cli).await;
             }
             assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
@@ -2513,7 +2440,7 @@ mod tests {
             let (messages, _) = messages();
             let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2).await;
             for record in &records[BEFORE_PASTE..] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
             }
 
             assert!(enter_follows(&mut actor).await, "the Enter over m2's draft");
@@ -2543,10 +2470,10 @@ mod tests {
                  \x1b[26;1H\x1b[2K  {first}\x1b[27;1H\x1b[2K  {second}\x1b[27;{caret}H",
                 rule = "─".repeat(120),
             );
-            replay(&mut actor, Some(frame.as_bytes()));
-            replay(&mut actor, None);
+            feed(&mut actor, Record::Output(frame.as_bytes()));
+            feed(&mut actor, Record::SyncEnd);
             let caret_only = format!("\x1b[?2026h\x1b[27;{caret}H\x1b[?25h\x1b[?2026l");
-            replay(&mut actor, Some(caret_only.as_bytes()));
+            feed(&mut actor, Record::Output(caret_only.as_bytes()));
 
             assert!(enter_follows(&mut actor).await, "the Enter over m2's draft");
             issue_delivery(&mut actor).await;
@@ -2569,7 +2496,7 @@ mod tests {
             let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2).await;
             write_person_bytes(&mut actor, &mut cli, b"x\x7f").await;
             for record in &records[BEFORE_PASTE..] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
             }
             assert!(shown(&actor).contains("📨 Message m2"));
             assert_unconfirmed_paste(&settled, false);
@@ -2586,11 +2513,11 @@ mod tests {
             let (mut actor, mut cli, _settled) = paste_m2(&home, &messages, &records, M2).await;
             write_person_bytes(&mut actor, &mut cli, b"\x7f\x7f").await;
             for record in &records[BEFORE_PASTE..] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
             }
-            replay(
+            feed(
                 &mut actor,
-                Some(b"\x1b[?2026h\x1b[27;59H \x1b[27;59H\x1b[?2026l"),
+                Record::Output(b"\x1b[?2026h\x1b[27;59H \x1b[27;59H\x1b[?2026l"),
             );
             assert!(shown(&actor).contains(" word ready"));
 
@@ -2642,13 +2569,14 @@ mod tests {
 
         /// How many of `records` Codex had drawn when it last waited with its input empty before it
         /// showed any of `text`: where the typist pasted it.
-        fn paste_point(records: &[Option<&[u8]>], text: &str) -> usize {
+        fn paste_point(records: &[Record<'_>], text: &str) -> usize {
             let mut screen = facade_screen::Screen::new(120, 30, 0);
             let mut empty = None;
             for (index, record) in records.iter().enumerate() {
                 let _ = match record {
-                    Some(bytes) => screen.feed(bytes),
-                    None => screen.end_synchronized_update(),
+                    Record::Output(bytes) => screen.feed(bytes),
+                    Record::SyncEnd => screen.end_synchronized_update(),
+                    Record::Resize(..) => panic!("these journals keep their size"),
                 };
                 if crate::runtime::agent::reading::visible(&screen)
                     .contains(text.chars().next().unwrap())
@@ -2670,7 +2598,7 @@ mod tests {
             let body = M2.split_once('\n').unwrap().1;
             let mut missed = Vec::new();
             for (seat, number, log) in SLOW_SEATS {
-                let records = records_of(log);
+                let records = records(log);
                 let text = format!("📨 Message m{number} from command line\n{body}");
                 let pasted = paste_point(&records, &text);
                 let home = facade_base::test_support::TestFolder::new("codex-w264-slow-draft");
@@ -2681,7 +2609,7 @@ mod tests {
                 tokio::time::pause();
                 let (last, growing) = records[pasted..].split_last().unwrap();
                 for record in growing {
-                    replay(&mut actor, *record);
+                    feed(&mut actor, *record);
                     actor.type_next();
                     assert!(
                         actor.pending_delivery.is_none(),
@@ -2693,7 +2621,7 @@ mod tests {
                     "{seat}: the draft grew before the deadline"
                 );
                 tokio::time::sleep_until(deadline + Duration::from_millis(100)).await;
-                replay(&mut actor, *last);
+                feed(&mut actor, *last);
                 if !enter_follows(&mut actor).await {
                     missed.push(seat);
                     tokio::time::resume();
@@ -2719,7 +2647,7 @@ mod tests {
         async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadline() {
             let body = M2.split_once('\n').unwrap().1;
             let (seat, number, log) = SLOW_SEATS[0];
-            let records = records_of(log);
+            let records = records(log);
             let text = format!("📨 Message m{number} from command line\n{body}");
             let pasted = paste_point(&records, &text);
             let home = facade_base::test_support::TestFolder::new("codex-w264-slow-send");
@@ -2739,7 +2667,7 @@ mod tests {
             });
             let (last, growing) = records[pasted..].split_last().unwrap();
             for record in growing {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 actor.type_next();
                 assert!(
                     actor.pending_delivery.is_none(),
@@ -2757,7 +2685,7 @@ mod tests {
                 "{seat}: the backstop waits for the moved deadline"
             );
 
-            replay(&mut actor, *last);
+            feed(&mut actor, *last);
             assert!(
                 enter_follows(&mut actor).await,
                 "{seat}: Enter over the whole draft"
@@ -2767,8 +2695,10 @@ mod tests {
             // Restore this seat's actual recorded prompt and neighboring lines, which
             // differ from the prompt in the separate Windows L25 recording.
             let mut original = facade_screen::Screen::new(120, 30, 0);
-            for output in records[..pasted].iter().flatten() {
-                original.feed(output);
+            for record in &records[..pasted] {
+                if let Record::Output(output) = record {
+                    original.feed(output);
+                }
             }
             let previous = crate::runtime::agent::reading::visible(&original);
             let empty = synchronized(&format!(
@@ -2798,39 +2728,10 @@ mod tests {
         /// The Windows console journal of Devin 3000.15.14 (a79, build d803c7b39), from its start
         /// at 200×50. The test folder, the hook's path and the account's plan are replaced with
         /// equal-width text.
-        fn journal() -> Vec<Option<&'static [u8]>> {
-            let log: &'static [u8] = include_bytes!(
+        fn journal() -> Vec<Record<'static>> {
+            records(include_bytes!(
                 "../../../../../drivers/src/devin/cases/agent/devin-moved-probe.log"
-            );
-            let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
-            let mut records = Vec::new();
-            while !bytes.is_empty() {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                bytes = &tail[1..];
-                if head == b"sync_end" {
-                    records.push(None);
-                    continue;
-                }
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = bytes.split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                records.push(Some(output));
-            }
-            records
-        }
-
-        fn replay(actor: &mut Actor, record: Option<&[u8]>) {
-            match record {
-                Some(bytes) => {
-                    let event = actor.terminal.replay_read(bytes);
-                    actor.take_terminal(event);
-                }
-                None => actor.end_sync(),
-            }
+            ))
         }
 
         #[tokio::test]
@@ -2840,12 +2741,12 @@ mod tests {
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 200, 50).await;
             for record in &records[..=IDLE] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 read_queued_input(&mut actor, &mut cli).await;
             }
-            assert!(records[ECHO].is_some());
+            assert!(matches!(records[ECHO], Record::Output(_)));
             for record in &records[IDLE + 1..=BACK] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 actor.type_next();
                 assert!(actor.pending_delivery.is_none());
                 assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
@@ -2884,29 +2785,11 @@ mod tests {
         /// 120×30 to the two reads after the probe space's echo, each read with its original
         /// boundary. The test folder in its status bar is replaced with equal-width text.
         fn journal() -> Vec<&'static [u8]> {
-            let log: &'static [u8] = include_bytes!(
+            let records = recorded_output(include_bytes!(
                 "../../../../../drivers/src/kiro-cli/cases/agent/kiro-windows-probe.log"
-            );
-            let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
-            let mut records = Vec::new();
-            while !bytes.is_empty() {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = tail[1..].split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                records.push(output);
-            }
+            ));
             assert_eq!(records.len(), 761);
             records
-        }
-
-        fn replay(actor: &mut Actor, bytes: &[u8]) {
-            let event = actor.terminal.replay_read(bytes);
-            actor.take_terminal(event);
         }
 
         #[tokio::test]
@@ -2920,12 +2803,12 @@ mod tests {
             actor.untouched_input = true;
             actor.before_input_box = true;
             for record in &records[..=IDLE] {
-                replay(&mut actor, record);
+                feed(&mut actor, Record::Output(record));
                 read_queued_input(&mut actor, &mut cli).await;
             }
             assert!(!records[ECHO].is_empty());
             for record in &records[IDLE + 1..=CURSOR_MOVE] {
-                replay(&mut actor, record);
+                feed(&mut actor, Record::Output(record));
                 actor.type_next();
                 assert!(actor.pending_delivery.is_none());
                 assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
@@ -3892,40 +3775,13 @@ mod tests {
 
         /// The Windows console L50 journal of Devin 3000.15.14 (a18, signed build 31da8cb63), from
         /// its start at 120×30. The hook path's user folder is replaced with equal-width text.
-        fn journal() -> Vec<Option<&'static [u8]>> {
-            let log: &'static [u8] =
-                include_bytes!("../../../../../drivers/src/devin/cases/agent/devin-m121.log");
-            let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
-            let mut records = Vec::new();
-            while !bytes.is_empty() {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                bytes = &tail[1..];
-                if head == b"sync_end" {
-                    records.push(None);
-                    continue;
-                }
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = bytes.split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                records.push(Some(output));
-            }
+        fn journal() -> Vec<Record<'static>> {
+            let records = records(include_bytes!(
+                "../../../../../drivers/src/devin/cases/agent/devin-m121.log"
+            ));
             assert_eq!(records.len(), 210);
-            assert!(records[TIMEOUT].is_none());
+            assert_eq!(records[TIMEOUT], Record::SyncEnd);
             records
-        }
-
-        fn replay(actor: &mut Actor, record: Option<&[u8]>) {
-            match record {
-                Some(bytes) => {
-                    let event = actor.terminal.replay_read(bytes);
-                    actor.take_terminal(event);
-                }
-                None => actor.end_sync(),
-            }
         }
 
         /// Replays the journal up to m121's draft, pastes m121, replays its draft and writes the
@@ -3933,11 +3789,11 @@ mod tests {
         async fn entered(
             home: &Path,
             messages: &Messages,
-            records: &[Option<&[u8]>],
+            records: &[Record<'_>],
         ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
             let (mut actor, mut cli) = test_actor_sized(home, messages, "devin", 120, 30).await;
             for record in &records[..DRAFT] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
                 read_queued_input(&mut actor, &mut cli).await;
             }
             assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
@@ -3963,7 +3819,7 @@ mod tests {
             expect_cli_input(&mut cli, &bytes);
             replay_header(&mut actor, &mut cli, '📨').await;
             for record in &records[DRAFT..ENTER_AFTER] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
             }
             assert!(actor.typist.owns_draft(), "{}", shown(&actor));
             advance_delivery(&mut actor, 200).await;
@@ -3983,10 +3839,10 @@ mod tests {
             let (messages, _) = messages();
             let (mut actor, _cli, settled) = entered(&home, &messages, &records).await;
             for record in &records[ENTER_AFTER..CLOSE] {
-                replay(&mut actor, *record);
+                feed(&mut actor, *record);
             }
             assert!(settled.borrow().is_none(), "not before the update closes");
-            replay(&mut actor, records[CLOSE]);
+            feed(&mut actor, records[CLOSE]);
             advance_delivery(&mut actor, 200).await;
             assert!(was_delivered(&settled));
         }
@@ -4000,7 +3856,7 @@ mod tests {
             let (messages, _) = messages();
             let (mut actor, _cli, settled) = entered(&home, &messages, &records).await;
             let hint = b"Guide Devin while it works";
-            let composer = records[COMPOSER].unwrap();
+            let composer = records[COMPOSER].output();
             let at = composer
                 .windows(hint.len())
                 .position(|window| window == hint)
@@ -4013,11 +3869,11 @@ mod tests {
             .concat();
             for (index, record) in records.iter().enumerate().take(CLOSE + 1).skip(ENTER_AFTER) {
                 let record = if index == COMPOSER {
-                    Some(other.as_slice())
+                    Record::Output(&other)
                 } else {
                     *record
                 };
-                replay(&mut actor, record);
+                feed(&mut actor, record);
             }
             assert!(was_delivered(&settled));
         }
@@ -4033,46 +3889,22 @@ mod tests {
 
         /// The signed Windows L50 journal through m129's first submitted frame, starting at its
         /// blank 120×30 checkpoint. The workspace label is replaced with equal-width text.
-        fn journal() -> [Option<&'static [u8]>; 27] {
-            let mut bytes =
-                include_bytes!("../../../../../drivers/src/opencode/cases/agent/opencode-m129.log")
-                    .strip_prefix(b"facade screen log\n")
-                    .unwrap();
-            let records = std::array::from_fn(|_| {
-                let (head, tail) =
-                    bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
-                bytes = &tail[1..];
-                if head == b"sync_end" {
-                    return None;
-                }
-                let size = std::str::from_utf8(head.strip_prefix(b"output ").unwrap())
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let (output, tail) = bytes.split_at(size);
-                bytes = tail.strip_prefix(b"\n").unwrap();
-                Some(output)
-            });
-            assert!(bytes.is_empty());
+        fn journal() -> Vec<Record<'static>> {
+            let records = records(include_bytes!(
+                "../../../../../drivers/src/opencode/cases/agent/opencode-m129.log"
+            ));
+            assert_eq!(records.len(), 27);
             records
-        }
-
-        fn replay_read(actor: &mut Actor, bytes: &[u8]) {
-            let event = actor.terminal.replay_read(bytes);
-            actor.take_terminal(event);
         }
 
         async fn enter_ready(
             home: &Path,
             messages: &Messages,
-            records: &[Option<&[u8]>; 27],
+            records: &[Record<'_>],
         ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
             let (mut actor, mut cli) = test_actor_sized(home, messages, "opencode", 120, 30).await;
             for record in &records[..17] {
-                match record {
-                    Some(bytes) => replay_read(&mut actor, bytes),
-                    None => actor.end_sync(),
-                }
+                feed(&mut actor, *record);
                 read_queued_input(&mut actor, &mut cli).await;
             }
             assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
@@ -4099,7 +3931,7 @@ mod tests {
             replay_header(&mut actor, &mut cli, '📨').await;
             // OpenCode replaced the paste, its symbol too, with its label: the screen moved after
             // the paste, and Enter follows once it is still, whatever it shows (MSG-36).
-            replay_read(&mut actor, records[17].unwrap());
+            feed(&mut actor, Record::Output(records[17].output()));
             until_offered(&mut actor).await;
             assert!(settled.borrow().is_none());
             assert_eq!(
@@ -4113,12 +3945,12 @@ mod tests {
         async fn replay_through_open_clear(
             actor: &mut Actor,
             cli: &mut TestCli,
-            records: &[Option<&[u8]>; 27],
+            records: &[Record<'_>],
         ) {
             issue_delivery(actor).await;
             expect_cli_input(cli, b"\r");
             for record in &records[18..25] {
-                replay_read(actor, record.unwrap());
+                feed(actor, Record::Output(record.output()));
             }
             assert!(actor.screen().screen().is_drawing());
         }
@@ -4137,7 +3969,7 @@ mod tests {
                     Instant::now() + Duration::from_secs(20),
                 );
                 replay_through_open_clear(&mut actor, &mut cli, &records).await;
-                assert!(records[25].is_none());
+                assert_eq!(records[25], Record::SyncEnd);
                 if keep_timeout {
                     actor.end_sync();
                 }
@@ -4148,7 +3980,7 @@ mod tests {
                     assert!(actor.pending_delivery.is_none());
                 }
 
-                replay_read(&mut actor, records[26].unwrap());
+                feed(&mut actor, Record::Output(records[26].output()));
                 advance_delivery(&mut actor, 200).await;
                 assert!(was_delivered(&first), "timeout present: {keep_timeout}");
                 actor.type_next();
@@ -4177,7 +4009,7 @@ mod tests {
         #[tokio::test]
         async fn m129_a_native_turn_before_a_timed_out_update_stays_confirmed() {
             let records = journal();
-            let r26_open = records[26].unwrap().strip_suffix(END_SYNC).unwrap();
+            let r26_open = records[26].output().strip_suffix(END_SYNC).unwrap();
             let report = b"\x1b]7501;state=working:app=opencode\x1b\\".as_slice();
             for (name, after) in [
                 ("nothing", Vec::new()),
@@ -4196,12 +4028,12 @@ mod tests {
                     actor.state.native_working() && was_delivered(&settled),
                     "{name}"
                 );
-                replay_read(&mut actor, r26_open);
+                feed(&mut actor, Record::Output(r26_open));
                 actor.end_sync();
                 advance_delivery(&mut actor, 200).await;
                 assert!(was_delivered(&settled), "{name}");
                 if !after.is_empty() {
-                    replay_read(&mut actor, &after);
+                    feed(&mut actor, Record::Output(&after));
                 }
                 assert!(was_delivered(&settled), "{name}");
             }
@@ -4242,13 +4074,11 @@ mod tests {
             issue_delivery(&mut actor).await;
             expect_cli_input(&mut cli, b"\r");
             // Isolate restoration from the native acknowledgement in records 18–23.
-            replay_read(&mut actor, records[24].unwrap());
+            feed(&mut actor, Record::Output(records[24].output()));
             actor.end_sync();
             let restored = synchronized("\x1b[25;6H📨[Pasted ~3 lines]\x1b[25;23H");
-            replay_read(
-                &mut actor,
-                &[records[26].unwrap(), restored.as_bytes()].concat(),
-            );
+            let redrawn = [records[26].output(), restored.as_bytes()].concat();
+            feed(&mut actor, Record::Output(&redrawn));
             advance_delivery(&mut actor, 201).await;
             // MSG-37. This label moved from row 17 to row 25. The old site is no longer
             // occupied. Neither its disappearance nor the reappearing fold confirms delivery.

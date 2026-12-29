@@ -1,0 +1,21 @@
+[
+  {
+    "name": "windows 120 wrapped draft m307",
+    "log": "agent/codex-m307",
+    "windows": true,
+    "size": [
+      120,
+      30
+    ],
+    "last": 7006,
+    "letters": [
+      {
+        "text": "📨 Message m307 from command line\nPHASE2: Send \"What is 1+1?\" with send_message to EVERY agent you started in PHASE 1 (all 100 agents, in order, in batches of 10; you may make 10 calls in one response). Do NOT reply to their 📨 messages; keep count of replies and notices. When all have replied or I tell you time is up, print \"PHASE2_DONE replies=R\" and wait for PHASE3.",
+        "after": 6994,
+        "body": 7000,
+        "gone": 7007,
+        "symbol": 6995
+      }
+    ]
+  }
+]

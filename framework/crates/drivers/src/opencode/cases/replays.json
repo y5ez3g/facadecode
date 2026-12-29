@@ -1,0 +1,22 @@
+[
+  {
+    "name": "windows 120 folded paste m129",
+    "log": "agent/opencode-m129",
+    "windows": true,
+    "size": [
+      120,
+      30
+    ],
+    "last": 27,
+    "letters": [
+      {
+        "text": "📨 Message m129 from command line · no reply address: answer in your terminal\nperf-busy-50-30\ncount from 1 to 300, one number per line, no tools",
+        "after": 17,
+        "body": 18,
+        "enter": 19,
+        "works": 19,
+        "gone": 27
+      }
+    ]
+  }
+]

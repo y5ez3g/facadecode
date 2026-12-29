@@ -11,6 +11,8 @@ mod end;
 mod enter;
 mod keys;
 mod output;
+#[cfg(test)]
+mod replay;
 mod report;
 mod start;
 mod viewers;
@@ -1057,24 +1059,6 @@ mod tests {
     /// The status as clients see it, where the actor reported a change since the last call.
     pub(super) fn published(actor: &Actor, events: &mut Events) -> Option<Status> {
         events.next_now().map(|_| actor.links.shared.show())
-    }
-
-    /// The output records of a screen log, in order.
-    pub(super) fn recorded_output(log: &'static [u8]) -> Vec<&'static [u8]> {
-        let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
-        std::iter::from_fn(|| {
-            let end = rest.iter().position(|&byte| byte == b'\n')?;
-            let size = std::str::from_utf8(&rest[..end])
-                .unwrap()
-                .strip_prefix("output ")
-                .unwrap()
-                .parse()
-                .unwrap();
-            let (output, remaining) = rest[end + 1..].split_at(size);
-            rest = remaining.strip_prefix(b"\n").unwrap();
-            Some(output)
-        })
-        .collect()
     }
 
     pub(super) async fn pending_paste_in(

@@ -163,10 +163,11 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::runtime::agent::actor::replay::{Record, feed, recorded_output};
     use crate::runtime::agent::actor::tests::{
         Harness, answered, claude, exit_with, expect_cli_input, home, published, raw_terminal,
-        read_queued_input, receive_delivery, record, recorded_output, recovered, reports,
-        test_actor_sized, write_input, write_person_bytes,
+        read_queued_input, receive_delivery, record, recovered, reports, test_actor_sized,
+        write_input, write_person_bytes,
     };
     use crate::runtime::agent::screen::{SCROLLBACK_ROWS, ScreenLog};
     use crate::runtime::agent::startup::START_TIMEOUT;
@@ -1447,8 +1448,7 @@ mod tests {
         /// are written, and the turn ends with the state recorded.
         async fn replay(actor: &mut Actor, cli: &mut TestCli, records: &[&[u8]]) {
             for &record in records {
-                let event = actor.terminal.replay_read(record);
-                actor.take_terminal(event);
+                feed(actor, Record::Output(record));
                 read_queued_input(actor, cli).await;
                 actor.release_held();
                 if actor.state_changed {
