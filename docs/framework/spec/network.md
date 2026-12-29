@@ -82,7 +82,7 @@ Facts the rules above do not state:
   error.
 - **NET-9** For `facade resume NAME@X`, even the lookup uses a full wake if the route to X is direct.
 - **NET-10** `internal.ensure_route` carries only a Boolean `wake` flag. Each forwarding machine enforces its own
-  limits.
+  limits. Installing Facade Framework on an intermediate machine would change a machine the person did not name.
 - **NET-12** The machine with the newer build can still initiate a session with the machine running the older build.
   Both machines can then use that session.
 - **NET-17** Only one end of a one-way connection can open a session. Keeping it open lets the result travel back. A
@@ -167,7 +167,7 @@ NET-11 and NET-12.
   (`framework/crates/daemon/src/network/session.rs` `Peer::read()`).
 - No downgrade (`framework/crates/base/src/bootstrap/install/mod.rs` `Bin::should_select()`).
 - `facade upgrade` does not upgrade other machines (`framework/crates/facade/src/upgrade.rs` `run()`).
-- No install through another machine (a machine in between that still runs 0.0.1 can install on the machine behind it),
+- No install through another machine,
   and no install by a query, an operation on a running agent or `machine connect`
   (`framework/crates/daemon/src/network/connections/wake.rs` `passing_through()`,
   `framework/crates/daemon/src/network/machines.rs` `Network::open_route()`).

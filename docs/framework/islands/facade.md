@@ -65,6 +65,8 @@ handler. Commands in `machine/` manage their own connections. The connection fun
 - **`reconnect`** lets Attach cancel a connection attempt while the socket is opening.
 - **`machine_socket`** serves another machine's session and wakes the services only if the caller allows it.
 
+While a command monitors service startup, it prints the current startup stage to standard error every 10 seconds.
+
 A command waiting for a failed startup reports the cause. The next command retries immediately, with one exception. For
 ten seconds, `--detach` from the installed relay reports the last failure without retrying. The relay retries whenever
 the daemon lock changes hands. A failed start also changes the lock holder, so immediate retries could loop

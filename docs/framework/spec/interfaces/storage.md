@@ -63,7 +63,7 @@ The owner of a path is the island whose code writes to it (ARCH-3).
 | `framework/daemon.lock`, `framework/keeper.lock` | `base/bootstrap` | Each service's lock file contains the process ID and birth token of the lock holder. Neither file is ever replaced. |
 | `framework/startup/` | `base/bootstrap` | A folder for each attempt to start the services, with its progress and outcome (LIFE-49). `current` names the latest attempt. |
 | `framework/clean-end` | `base/bootstrap` | The previous daemon's build ID. The daemon writes it if it stops reading every agent's terminal in time for takeover (NET-39). The next daemon removes the file at startup. |
-| `framework/bin/` | `base/bootstrap` | The installed builds, the `facade` and `facade-mcp` launchers and, on macOS, the keeper's program (START-66) |
+| `framework/bin/` | `base/bootstrap` | The installed builds, the `facade` and `facade-mcp` launchers and, on macOS, the keeper's program (START-66). On macOS and Linux, each launcher is a symbolic link to the corresponding program in the selected build. On Windows, each launcher is a copy of that program (NET-43), and `current-build` names the selected build. |
 | `framework/programs.lock` | `base/bootstrap` | The lock held while a build is installed or selected |
 | `framework/ssh/` | `base/bootstrap` | This home's SSH key pair, `id_ed25519` and `id_ed25519.pub` (SEC-32) |
 

@@ -123,6 +123,7 @@ Facts the rules above do not state:
 
 ## Not done
 
+- The services start on demand (LIFE-37) and exit when idle (LIFE-39). Logging in does not start them.
 - No automatic restart of a CLI that exits or crashes; a person resumes it.
 - No stop of a creator's children when the creator ends; no stop or resume of a Guest.
 - No removal of worktrees, branches or CLI history sessions.
