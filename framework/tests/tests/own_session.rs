@@ -160,7 +160,7 @@ impl Run {
         }
     }
 
-    /// Saves `session` as Copilot does, which resumes only a session it saved (START-51).
+    /// Saves `session` as Copilot does, which resumes only a session it saved (LIFE-24).
     fn saves_copilot_session(&self, session: &str) {
         let saved = self
             .home

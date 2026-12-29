@@ -158,8 +158,8 @@ pub enum Setting {
 
 impl Cli {
     /// Reports problems in the `args` of the entry at `setting` (SET-11, SET-5, SET-9, SET-13,
-    /// SET-17, SEC-45). Each problem includes the argument index, location and option or key. It
-    /// omits the value because it may contain a secret.
+    /// SET-17). Each problem includes the argument index, location and option or key. It omits the
+    /// value because it may contain a secret.
     pub fn problems_at(&self, args: &[String], setting: &str) -> Vec<(usize, String)> {
         let grammar = self.profile().arguments();
         let found = grammar.problems(args).into_iter();

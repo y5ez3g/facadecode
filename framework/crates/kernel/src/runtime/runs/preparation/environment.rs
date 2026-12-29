@@ -44,7 +44,7 @@ pub(super) fn restore_launch_environment(
     own: &BTreeMap<String, String>,
 ) {
     // The daemon may have started inside a run. Undo that run's changes on a copy of the daemon's
-    // environment before using the copy to restore values in `env` (SEC-22, START-41).
+    // environment before using the copy to restore values in `env` (SEC-22, SEC-29).
     let mut own = own.clone();
     // Undo the launch changes in reverse order. The launch applied the CLI entry's `env` first,
     // then the driver's changes, then the settings.
@@ -59,7 +59,7 @@ pub(super) fn restore_launch_environment(
 
 /// The environment a creator's CLI started with, `env` as read from its process, less the wiring
 /// and launch settings its rule added and what its entry's `env` set or removed, so one CLI's
-/// settings never reach another's (START-41, START-57). The caller read the running process by its
+/// settings never reach another's (SEC-29, START-57). The caller read the running process by its
 /// keeper-verified identity.
 pub(super) fn creator_environment(
     mut env: BTreeMap<String, String>,

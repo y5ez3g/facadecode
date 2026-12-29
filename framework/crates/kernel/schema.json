@@ -674,7 +674,7 @@
       "properties": {
         "question": {
           "$ref": "#/$defs/StartupQuestion",
-          "description": "A question the CLI asks at its start, for Facade Framework to answer (START-13)."
+          "description": "A question the CLI asks at its start, for Facade Framework to answer (SEC-4)."
         },
         "tools": {
           "$ref": "#/$defs/ToolsPanel",

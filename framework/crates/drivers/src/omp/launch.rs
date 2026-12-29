@@ -343,10 +343,10 @@ mod tests {
         }
     }
 
-    /// START-11. On both start and resume, Oh My Pi's approval mode is `yolo` with YOLO on and
+    /// SEC-2. On both start and resume, Oh My Pi's approval mode is `yolo` with YOLO on and
     /// `always-ask` with YOLO off.
     #[test]
-    fn start_11_the_approval_mode_follows_yolo() {
+    fn sec_2_the_approval_mode_follows_yolo() {
         let on = LaunchPolicy {
             yolo: Some(Path::new(YOLO_FOLDER)),
             ..PERSON

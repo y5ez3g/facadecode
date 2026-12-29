@@ -204,7 +204,7 @@ mod tests {
     };
 
     /// Grok Build needs a recorded session ID to resume. It continues if the session was saved or
-    /// the last run reported an unsaved session (START-51).
+    /// the last run reported an unsaved session (LIFE-24).
     #[test]
     fn a_resume_needs_a_session_that_was_saved_or_reported() {
         let (continued, refused) = (Some(Resume::Continue(ID)), Some(Resume::NoSession));

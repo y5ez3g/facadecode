@@ -126,7 +126,7 @@ How the CLI's screen and reports are read.
 | `reading.dialogs.notices` | list of regular expressions | `[]` | Search and sign-in hints in the last six rows with text. |
 | `reading.dialogs.lists` | list of regular expressions | `[]` | Keyboard instructions for a list or a status line for a running shell command, on any row. |
 | `reading.startup` | object | `{}` | What a start recognizes, and what it types then. |
-| `reading.startup.question` | object | none | A question the CLI asks at its start, for Facade Framework to answer (START-13). |
+| `reading.startup.question` | object | none | A question the CLI asks at its start, for Facade Framework to answer (SEC-4). |
 | `reading.startup.question.shown` | regular expression | required | Some line of the question. |
 | `reading.startup.question.answer` | regular expression | required | The answer to give, selected or not. |
 | `reading.startup.question.selected` | regular expression | required | The answer to give while it is selected. |

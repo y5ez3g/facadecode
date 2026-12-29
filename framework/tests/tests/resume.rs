@@ -25,12 +25,12 @@ fn recorded_cli_args(file: &Path) -> Vec<String> {
     argv.unwrap()
 }
 
-/// SHELL-14, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
+/// LIFE-24, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
 /// omits the agent, `facade status` and the resume list show it as stopped, and a resume by name
 /// waits for the stop and then resumes the agent in its session.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
-fn dapi_13_life_4_23_24_shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
+fn dapi_13_life_4_23_24_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
     let home = TestHome::new("resume-pending-stop");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
@@ -85,7 +85,7 @@ fn dapi_13_life_4_23_24_shell_14_a_resume_right_after_a_stop_waits_for_it_and_re
     assert!(records_session(&home, "painter", Some(FIRST)));
 }
 
-/// SHELL-14, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
+/// LIFE-24, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
 /// returns, `facade list` omits them and `facade status` shows them as stopped. Each agent is Idle
 /// before the stop and comes back to Idle after its resume.
 #[test]
@@ -203,8 +203,7 @@ fn start_resume(home: &TestHome, agent: &str) -> Child {
 }
 
 #[test]
-fn life_25_start_50_a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen()
-{
+fn life_25_a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen() {
     let home = TestHome::new("resume");
     let first = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
@@ -311,8 +310,7 @@ fn life_23_resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
 /// default or in the background with `-d`.
 #[test]
-fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices()
- {
+fn dapi_22_life_23_25_26_resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
     let home = TestHome::new("resume-choices");
     let first_args = home.folder().join("first-argv.json");
     let mut launch = home.command(&test_binaries().facade);
@@ -447,8 +445,7 @@ fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reus
 }
 
 #[test]
-fn life_24_start_24_50_resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session()
-{
+fn life_24_start_24_resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session() {
     let home = TestHome::new("refusals");
     let running = home.start_named_fake("running", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "running", Some(FIRST)));
@@ -1066,7 +1063,7 @@ fn life_25_a_resume_continues_the_session_that_the_ended_run_saves_last() {
 /// Resuming a saved session whose agent was removed creates a new agent and passes the original
 /// session to the CLI.
 #[test]
-fn life_27_start_52_resuming_a_saved_session_after_removal_creates_a_new_agent() {
+fn life_27_resuming_a_saved_session_after_removal_creates_a_new_agent() {
     let home = TestHome::new("continue");
     std::fs::write(
         home.path.join("facade.json"),
@@ -1666,8 +1663,7 @@ fn dapi_17_claude_and_pi_show_current_native_names_through_resume() {
 /// unshared one stays eight characters. Either value, copied into `facade resume -d`, resumes
 /// that session, and no managed session is listed twice.
 #[test]
-fn life_26_start_49_a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix()
- {
+fn life_26_a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix() {
     const VISIBLE: &str = "c0ffee00-2bae-4a45-b193-a5664c198261";
     const ENDED: &str = "c0ffee00-2bae-4a45-b193-a5664c198262";
     const RUNNING: &str = "c0ffee00-2bae-4a45-b193-a5664c198263";
@@ -1771,7 +1767,7 @@ fn life_26_start_49_a_saved_row_s_reference_resumes_its_session_where_managed_se
 /// The session ID of an ended agent, in full or qualified by its CLI, resumes that agent, as its
 /// reference does. It does not start a second agent from the CLI's saved session.
 #[test]
-fn life_26_start_49_an_ended_agent_s_session_id_resumes_that_agent() {
+fn life_26_an_ended_agent_s_session_id_resumes_that_agent() {
     let home = TestHome::new("resume-session-id");
     std::fs::write(
         home.path.join("facade.json"),

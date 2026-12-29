@@ -108,7 +108,7 @@ impl Readiness {
         self.is_under_way().then_some(deadline)
     }
 
-    // START-13. A setup sequence or a banner alone does not show whether a question will come.
+    // SEC-4. A setup sequence or a banner alone does not show whether a question will come.
     pub(super) fn stop_answering(&mut self) {
         if self
             .answer
@@ -709,7 +709,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_13_a_split_read_cannot_end_the_trust_watch() {
+    fn sec_4_a_split_read_cannot_end_the_trust_watch() {
         let sample: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
         ))

@@ -301,7 +301,7 @@ mod tests {
         );
     }
 
-    /// START-11, START-61. With YOLO off, the driver sets Grok Build's default approval mode and
+    /// SEC-2, START-61. With YOLO off, the driver sets Grok Build's default approval mode and
     /// allows Facade Framework's tools on both start and resume. It passes these options even when
     /// the run has no Facade Framework tools.
     #[test]

@@ -567,7 +567,7 @@ fn expect_session(home: &TestHome, name: &str, file: impl AsRef<Path>) {
 /// In a run Facade Framework started, the run's hooks record its own session and do nothing else: they join
 /// no guest and take nothing, and its typist delivers its messages.
 #[test]
-fn store_10_a_run_s_hooks_record_its_session_and_join_no_guest() {
+fn start_17_a_run_s_hooks_record_its_session_and_join_no_guest() {
     let home = TestHome::new("ownrun");
     let ada = home.start_fake_with("ada", &[KEEPS_WRITING]);
     let file = hook_session_file(&home, &ada.id);

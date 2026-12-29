@@ -4,8 +4,8 @@
 //!
 //! - a file that does not exist, or holds nothing but spaces and comments, holds every default;
 //! - anything else Facade Framework cannot read as it must stops every launch, each problem said with the
-//!   file's path and, where known, its line and column (SET-5, SET-9, SET-13, SET-17, SEC-45). Nothing is guessed, and
-//!   no default stands in.
+//!   file's path and, where known, its line and column (SET-5, SET-9, SET-13, SET-17). Nothing is
+//!   guessed, and no default stands in.
 //!
 //! Facade Framework validates the whole file in the same way as the extension. It keeps `yolo`, the
 //! names in `names` and the entries in `clis` separate. `facade_kernel::interface::entries` reads
@@ -123,10 +123,10 @@ fn wrapped(comment: &str) -> String {
 /// The settings a launch takes from the file.
 #[derive(Clone)]
 pub struct Settings {
-    /// Whether a launch runs with YOLO on (SEC-1, SEC-8, MCP-16, SET-4, START-14, LIFE-9): true unless the file says
+    /// Whether a launch runs with YOLO on (SEC-1, SEC-8, SET-4, LIFE-9): true unless the file says
     /// false.
     pub yolo: bool,
-    /// The names an agent started without one is named from (SET-4, SEC-1, START-14, LIFE-9, LIFE-19),
+    /// The names an agent started without one is named from (SET-4, SEC-1, LIFE-9, LIFE-19),
     /// each trimmed: None where the file gives none, for the built-in names.
     pub names: Option<Vec<String>>,
     /// The members of `clis` in the file's order: each CLI entry's name, and its value as the file
@@ -868,7 +868,8 @@ mod tests {
     }
 
     /// Each whole-file problem is said with the file's path, and the line and column of where it
-    /// is, in the words the editor uses (SET-5, SET-9, SET-13, SET-17, SEC-45); every problem of a file is said.
+    /// is, in the words the editor uses (SET-5, SET-9, SET-13, SET-17); every problem of a file is
+    /// said.
     #[test]
     fn each_whole_file_problem_is_said_with_where_it_is() {
         let said = |text: &str| read(text).unwrap_err();

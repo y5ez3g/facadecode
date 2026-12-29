@@ -189,7 +189,7 @@ delegates CLI-specific operations to methods on `Driver`.
   order (SET-10, START-57). It calls `environment::restore_settings` first, then `Cli::leave_run` for each CLI and
   finally `environment::take_back_entry`. If the daemon started inside a run, Facade Framework also undoes that run's
   changes on a copy of the daemon's environment. `environment::take_back_entry` first undoes the CLI entry's changes
-  on that copy, then uses the copy to restore variables for the new agent (SEC-22, START-41). If the daemon has no
+  on that copy, then uses the copy to restore variables for the new agent (SEC-22, SEC-29). If the daemon has no
   value of its own for `PATH`, `HOME` (Unix) or `USERPROFILE` (Windows), the new agent keeps the inherited value of
   that variable so it can find programs and the person's home folder. `environment::clean_inherited` drops an
   enclosing agent's identity and launch settings before another process starts.
@@ -277,14 +277,14 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
     A terminal too narrow for the title or the consent text wraps them, as Kiro 3.8.2 does 40
     columns wide, so the first line of each counts cut after any of its words, from `running` in
-    the title and from `confirm` in the consent text on (START-13).
+    the title and from `confirm` in the consent text on (SEC-4).
   - Claude Code wraps its folder trust question the same way, as 2.1.339 does 40 columns wide, so
     the first line of "Quick safety check: Is this a project you created" counts cut after any of
-    its words from `Is` on (START-13).
+    its words from `Is` on (SEC-4).
   - Codex 0.180.0 asks whether to switch to a newer model on a screen of its own, before it opens the
     session. The rule selects `2. Use existing model`, which Codex offers only while the current model
     is available. Codex saves the answer in the person's `config.toml`, or in the selected profile's
-    file, and does not ask about that change again (START-13).
+    file, and does not ask about that change again (SEC-4).
   - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
     `start_agent`, Shell `start -d` and Shell `resume -d`. Muse Code sets
     `MUSE_LAUNCHER_INSTALL=0` together with `MUSE_NO_AUTO_UPDATE=1` for these launches.

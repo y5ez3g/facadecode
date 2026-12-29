@@ -276,7 +276,7 @@ impl Host {
                     "idle" | "just_done" if info["tools_state"] == "available" => {
                         ensure!(
                             info["yolo"] == true,
-                            "{} {}: the relay test home must enable YOLO (MSG-6)",
+                            "{} {}: the relay test home must enable YOLO (SEC-8)",
                             agent.profile,
                             agent.address
                         );

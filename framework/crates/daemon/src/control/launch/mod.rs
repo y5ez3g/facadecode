@@ -175,7 +175,7 @@ impl Configured {
 
     /// Finds what the start `args` runs in `cwd`, once that folder is made (a worktree it asks for:
     /// SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry or its type
-    /// names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45), with the CLIs that can.
+    /// names cannot run there (SET-5, SET-9, SET-13, SET-17), with the CLIs that can.
     pub(super) fn command(
         &self,
         cwd: &str,
@@ -319,11 +319,11 @@ pub(super) async fn read_login_environment() -> Result<LoginContext, ErrorBody> 
     Ok(LoginContext { environment, home })
 }
 
-/// The CLIs a start with `environment` can run in `folder` (SET-5, SET-9, SET-13, SET-17, SEC-45): the settings
-/// file's, built-ins then those it adds, without those turned off that are right there. Each says
-/// whether it can start there, else why not: what is wrong with its entry, or that its program
-/// cannot run there. A settings file wrong as a whole lists none, and its problems, which stand
-/// for every start, are said once.
+/// The CLIs a start with `environment` can run in `folder` (SET-5, SET-9, SET-13, SET-17): the
+/// settings file's, built-ins then those it adds, without those turned off that are right there.
+/// Each says whether it can start there, else why not: what is wrong with its entry, or that its
+/// program cannot run there. A settings file wrong as a whole lists none, and its problems, which
+/// stand for every start, are said once.
 fn clis_from(environment: &BTreeMap<String, String>, folder: &str) -> CliListResult {
     let settings = match blocking_in_place(settings) {
         Ok(settings) => settings,

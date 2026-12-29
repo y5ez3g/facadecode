@@ -9,7 +9,7 @@ use facade_scenarios::*;
 
 /// Initial tables are acknowledged after machine hello. Later announcements are id-less.
 #[test]
-fn dapi_35_net_5_initial_and_live_machine_advertisements_route_exact_calls() {
+fn dapi_35_sec_39_initial_and_live_machine_advertisements_route_exact_calls() {
     let origin = TestHome::new("advertise-origin");
     let middle = TestHome::new("advertise-middle");
     let first = TestHome::new("advertise-first");

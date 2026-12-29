@@ -25,12 +25,12 @@ use regex::{Captures, Regex};
 use crate::interface::{Catalog, Cli, Env, PROGRAM_TYPE};
 
 /// Every field an entry may have. Problems with an entry come in this order
-/// (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).
+/// (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17).
 const FIELDS: [&str; 8] = [
     "type", "icon", "program", "args", "env", "model", "effort", "enabled",
 ];
 
-/// The robot icons an entry can pick by name (SET-7, SEC-45).
+/// The robot icons an entry can pick by name (SET-7, SET-9).
 pub const ROBOTS: [&str; 16] = [
     "facade-red",
     "facade-orange",
@@ -50,7 +50,7 @@ pub const ROBOTS: [&str; 16] = [
     "facade-graphite",
 ];
 
-/// What a bare program shows when its entry picks no icon (SET-7, SEC-45).
+/// What a bare program shows when its entry picks no icon (SET-7, SET-9).
 const BARE_PROGRAM_ICON: &str = "facade-pearl";
 
 /// `${env:NAME}` inside an `env` value: the variable `NAME` as the start passes it in
@@ -108,7 +108,7 @@ impl Kind {
     }
 }
 
-/// One key of `clis` after reading (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45). Fields
+/// One key of `clis` after reading (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17). Fields
 /// hold only valid values; every mistake found is listed in `problems`.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -121,7 +121,7 @@ pub struct Entry {
     /// How to run the entry. A missing or unknown `type` or an invalid built-in rule leaves this
     /// field as `None` and adds an error to `problems`.
     pub kind: Option<Kind>,
-    /// The icon on its card (SET-7, SEC-45): its own pick, or else its type's. Terminal
+    /// The icon on its card (SET-7, SET-9): its own pick, or else its type's. Terminal
     /// commands of Facade Framework show no icon.
     pub icon: String,
     /// The program as written in `program` or legacy `command`. None means the type's program,
@@ -243,7 +243,7 @@ impl Entry {
         }
     }
 
-    /// Its problems when started with `env` (SET-10, SET-5, SET-9, SET-13, SET-17, SEC-45): the ones
+    /// Its problems when started with `env` (SET-10, SET-5, SET-9, SET-13, SET-17): the ones
     /// found in reading, and then one for every `${env:NAME}` whose variable `env` does not have. A
     /// missing variable is a problem, never an empty value.
     pub fn problems_with(&self, env: &Env) -> Vec<String> {
@@ -751,7 +751,7 @@ impl Reader<'_> {
     }
 
     /// An added CLI's `type`: `custom` or a built-in's ID. A wrong one is reported with the
-    /// allowed types, never with what was written (SET-5, SET-9, SET-13, SET-17, SEC-45).
+    /// allowed types, never with what was written (SET-5, SET-9, SET-13, SET-17).
     fn added_type(&mut self, written: Option<&Node>) -> Option<Kind> {
         let shipping: Vec<_> = self.catalog.shipping().collect();
         let allowed = shipping.join(", ") + ", " + PROGRAM_TYPE;
@@ -923,7 +923,7 @@ impl Reader<'_> {
     }
 
     /// `icon`: a built-in's ID or a robot's name. A wrong one is reported with the allowed
-    /// icons, never with what was written (SET-7, SEC-45, SET-5, SET-9, SET-13, SET-17).
+    /// icons, never with what was written (SET-7, SET-9, SET-5, SET-13, SET-17).
     fn icon(&mut self, written: Option<&Node>) -> Option<String> {
         let written = written?;
         let allowed: Vec<&str> = self.catalog.shipping().chain(ROBOTS).collect();

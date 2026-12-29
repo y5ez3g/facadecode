@@ -258,7 +258,7 @@ mod tests {
         }
     }
 
-    /// SEC-42. A symbolic link in the path to the agent file could lead outside the project. The
+    /// START-69. A symbolic link in the path to the agent file could lead outside the project. The
     /// driver leaves the link intact and the run gets no tools.
     #[test]
     fn a_link_on_the_way_to_the_file_stays() {
@@ -282,8 +282,8 @@ mod tests {
         }
     }
 
-    /// SEC-42. If a linked folder points into another project, cleanup leaves that project's shared
-    /// agent file intact.
+    /// START-69. If a linked folder points into another project, cleanup leaves that project's
+    /// shared agent file intact.
     #[test]
     fn an_agent_behind_a_link_stays() {
         let kiro = built_in("kiro-cli");

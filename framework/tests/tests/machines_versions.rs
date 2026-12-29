@@ -13,7 +13,7 @@ use facade_scenarios::*;
 /// is named with the reason.
 #[cfg(unix)]
 #[test]
-fn dapi_15_net_8_25_status_wakes_saved_machines_without_installing() {
+fn net_8_29_status_wakes_saved_machines_without_installing() {
     let local = TestHome::new("status-wake-local");
     let older = TestHome::new("status-wake-older");
     let missing = TestHome::new("status-wake-missing");
@@ -141,7 +141,7 @@ const INSTALLS_IT: &str = "Start an agent there over a direct connection, or use
 /// over the direct connection, still installs.
 #[cfg(unix)]
 #[test]
-fn dapi_15_net_9_11_25_42_ovr_7_sec_40_a_query_that_names_a_machine_installs_nothing() {
+fn net_9_11_29_42_ovr_7_a_query_that_names_a_machine_installs_nothing() {
     let local = TestHome::new("named-query-local");
     let older = TestHome::new("named-query-older");
     let missing = TestHome::new("named-query-missing");
@@ -310,7 +310,7 @@ fn dapi_15_life_6_net_29_ovr_7_operations_on_an_older_machine_s_agent_do_not_upg
 /// nothing there.
 #[cfg(unix)]
 #[test]
-fn dapi_36_net_9_10_ovr_7_sec_40_a_start_through_another_machine_installs_nothing_behind_it() {
+fn dapi_36_net_9_10_ovr_7_a_start_through_another_machine_installs_nothing_behind_it() {
     let origin = TestHome::new("hop-install-origin");
     let middle = TestHome::new("hop-install-middle");
     let provider = TestHome::new("hop-install-provider");
@@ -364,7 +364,7 @@ fn dapi_36_net_9_10_ovr_7_sec_40_a_start_through_another_machine_installs_nothin
 /// nothing is installed. `machine add` still installs over its direct route.
 #[cfg(unix)]
 #[test]
-fn dapi_15_37_net_34_ovr_7_shell_19_a_foreground_connection_installs_nothing() {
+fn net_34_ovr_7_a_foreground_connection_installs_nothing() {
     let local = TestHome::new("connect-install-local");
     let older = TestHome::new("connect-install-older");
     let missing = TestHome::new("connect-install-missing");
@@ -559,7 +559,7 @@ impl OlderDevbox {
 /// runs there, and the agents already running there keep running.
 #[cfg(unix)]
 #[test]
-fn dapi_44_net_9_48_ovr_7_start_58_a_start_upgrades_an_older_machine_it_is_already_connected_to() {
+fn net_9_48_ovr_7_a_start_upgrades_an_older_machine_it_is_already_connected_to() {
     let machines = OlderDevbox::open("upgrade-connected");
     machines.connect();
     machines.install_succeeds();

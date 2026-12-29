@@ -189,14 +189,14 @@ mod tests {
         assert_eq!(read_wait(built_in("claude"), &screen.view().into()), auth);
     }
 
-    /// START-13. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
+    /// SEC-4. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
     /// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. The rule
     /// still finds the question, its trusting answer and that answer's selection, so a start with YOLO
     /// on can answer it. The sentence's first line counts cut after any of its words from `Is` on. A
     /// line that goes on with other words, or has these words further in, is not the question, and no
     /// recorded screen shows the question without its trusting answer.
     #[test]
-    fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
+    fn sec_4_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
         let cli = built_in("claude");
         let question = startup(cli).question.as_ref().unwrap();
         let patterns = [&question.shown, &question.answer, &question.selected];

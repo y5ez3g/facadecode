@@ -236,7 +236,7 @@ mod tests {
         }
     }
 
-    /// SEC-42. If the person adds settings or reformats the file while Devin is running, cleanup
+    /// START-69. If the person adds settings or reformats the file while Devin is running, cleanup
     /// removes only the shared server entry.
     #[test]
     fn a_file_changed_meanwhile_loses_only_the_server() {
@@ -342,7 +342,7 @@ mod tests {
         );
     }
 
-    /// SEC-42. If the parent folder is a symbolic link, cleanup preserves the link even when the
+    /// START-69. If the parent folder is a symbolic link, cleanup preserves the link even when the
     /// target folder is empty.
     #[test]
     fn a_link_in_place_of_the_folder_stays() {
@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(fs::read_dir(&theirs).unwrap().count(), 0);
     }
 
-    /// SEC-42. If the project file is a symbolic link, the driver leaves the link and its target
+    /// START-69. If the project file is a symbolic link, the driver leaves the link and its target
     /// intact, even if the target already contains the shared server entry.
     #[cfg(unix)]
     #[test]

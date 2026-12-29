@@ -189,7 +189,7 @@ both files again from a finished run.
 ### Real-CLI relay
 
 Build `facade-stress` and `facade-fakecli` from `facade-scenarios` and keep them together. Supply the release package
-under test and an exclusive prepared test home with YOLO enabled (ENG-23, MSG-6). Configure `relay-claude`,
+under test and an exclusive prepared test home with YOLO enabled (ENG-23, SEC-8). Configure `relay-claude`,
 `relay-codex`, `relay-opencode` and `relay-pi` as built-in CLI entries with their test accounts and models.
 `--relay-profiles` can select four other configured names in the same order. The Pi entry also runs a separate attach
 probe on the same daemon.

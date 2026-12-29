@@ -1,5 +1,4 @@
-//! CLI entries and agent names in `facade.json` (LIFE-9, LIFE-19, SEC-1, SEC-45, SET-4 to SET-12,
-//! SET-16, START-14).
+//! CLI entries and agent names in `facade.json` (LIFE-9, LIFE-19, SEC-1, SET-4 to SET-12, SET-16).
 //!
 //! `facade start` and `start_agent` use the entry's program, `args`, `env`, `model` and `effort`.
 //! An added entry with a built-in CLI's type uses that CLI's driver. A `custom` entry runs the
@@ -857,7 +856,7 @@ fn an_entry_s_args_are_merged_as_their_cli_reads_them() {
 }
 
 /// The error names the entry's setting, the program and whose PATH was searched, or the file that
-/// cannot run (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45). The Shell says what it could
+/// cannot run (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17). The Shell says what it could
 /// not start, then prints the same words.
 #[test]
 fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
@@ -934,7 +933,7 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
 }
 
 /// An entry its `enabled` turns off is refused with what is wrong where it is wrong: a variable its
-/// `env` reads that the agent's environment has not (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17, SEC-45).
+/// `env` reads that the agent's environment has not (SET-7, SET-9, SET-13, SET-14, SET-5, SET-17).
 #[test]
 fn a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong() {
     let home = TestHome::new("configoffwrong");
@@ -960,7 +959,7 @@ fn a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong() {
 }
 
 /// A settings file wrong as a whole lists no CLI: its problems, which stand for every start, are
-/// said once beside the catalog (SET-5, SET-9, SET-13, SET-17, SEC-45).
+/// said once beside the catalog (SET-5, SET-9, SET-13, SET-17).
 #[test]
 fn a_file_wrong_as_a_whole_lists_no_cli_and_says_its_problems_once() {
     let home = TestHome::new("configwhole");
@@ -1410,8 +1409,7 @@ fn dumped(file: &std::path::Path) -> Vec<String> {
 /// An agent that starts agents from its tools gives them its environment, except what its own
 /// entry's `env` set or removed: each of those variables has the daemon's value, or none where the
 /// daemon has none, so no agent it starts reads the key its entry set. The started CLI's own entry
-/// applies on top: a string, a `null` and a missing reference (SET-10, LIFE-29, START-41,
-/// START-57).
+/// applies on top: a string, a `null` and a missing reference (SET-10, SEC-29, START-57).
 #[test]
 fn an_agent_starts_agents_with_its_own_environment() {
     let home = TestHome::new("configenvtools");

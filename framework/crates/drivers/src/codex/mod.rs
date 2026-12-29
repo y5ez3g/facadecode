@@ -265,11 +265,11 @@ mod tests {
         assert_eq!(wait_on("codex", 80, &scrolled), None);
     }
 
-    /// START-13. The rule finds the answer that keeps the current model, and takes it for selected
+    /// SEC-4. The rule finds the answer that keeps the current model, and takes it for selected
     /// only with the marker in front of it. Codex offers no such answer once the model is no longer
     /// available, so nothing is pressed then.
     #[test]
-    fn start_13_codex_keeps_its_model_when_it_asks_about_a_newer_one() {
+    fn sec_4_codex_keeps_its_model_when_it_asks_about_a_newer_one() {
         let question = startup(built_in("codex")).question.as_ref().unwrap();
         let found = |rows: &[&str]| {
             [&question.shown, &question.answer, &question.selected]

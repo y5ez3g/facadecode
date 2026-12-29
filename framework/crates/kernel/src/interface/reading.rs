@@ -216,7 +216,7 @@ impl From<MenuKind> for WaitKind {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StartupRule {
-    /// A question the CLI asks at its start, for Facade Framework to answer (START-13).
+    /// A question the CLI asks at its start, for Facade Framework to answer (SEC-4).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

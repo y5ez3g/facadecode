@@ -259,7 +259,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
 /// A managed relay can initialize while the keeper's response is held. Once the run is installed
 /// and tools/list completes, the same run has working tools.
 #[test]
-fn start_4_a_server_started_before_its_agent_is_listed_serves_the_installed_run() {
+fn sec_19_a_server_started_before_its_agent_is_listed_serves_the_installed_run() {
     let home = TestHome::new("mcpearly");
     home.start_facade_with(&[(
         "FACADE_TEST_GATES",

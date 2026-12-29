@@ -12,7 +12,7 @@ use facade_scenarios::*;
 /// the file the login shell reads, rather than that no session matches.
 #[cfg(unix)]
 #[test]
-fn dapi_22_life_24_27_28_net_52_start_59_a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path()
+fn life_24_27_28_net_52_a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path()
  {
     const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
     let local = TestHome::new("resume-path-local");

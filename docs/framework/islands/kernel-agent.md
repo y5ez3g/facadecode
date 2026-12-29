@@ -431,7 +431,7 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
   releases the person and withdraws unissued strokes. At the deadline startup reports a
   possible remaining command and that the first turn may lack tools. The panel close interval
   starts when Terminal writes the key. Each key that answers the startup question needs one second of
-  stillness, and the last one an authorized, selected answer (START-13, START-47).
+  stillness, and the last one an authorized, selected answer (SEC-4, START-47).
 - **Never does:** type (it hands each `Press` to the actor, which gives it to the typist); read the terminal; hold input; change the state.
 - **Interface:** `new(rule, id)`, `begin(started, tools, allow_auto_answer) -> Option<Instant>`, `end()`,
   `step(now, &StartView, press) -> StartStep`, `tool_write_matches(screen, input, composer_allowed)`,

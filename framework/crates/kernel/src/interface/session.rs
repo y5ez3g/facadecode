@@ -227,7 +227,7 @@ impl Cli {
     }
 
     /// Determines whether to continue the `last` session, start a new one or refuse the resume
-    /// (LIFE-24, START-51). A CLI that cannot accept an ID for a new session continues the recorded
+    /// (LIFE-24). A CLI that cannot accept an ID for a new session continues the recorded
     /// session if there is one.
     pub fn session_to_resume<'a>(
         &self,
@@ -503,7 +503,7 @@ mod tests {
 
     /// The default driver starts a new session if the CLI accepts a new ID and the report or
     /// history shows the previous session was never saved. Otherwise, it keeps the recorded ID,
-    /// even if the history is unreadable (LIFE-24, START-51).
+    /// even if the history is unreadable (LIFE-24).
     #[test]
     fn a_resume_continues_the_last_session_or_starts_a_new_one() {
         let resume = json!(["-r", "${session_id}"]);

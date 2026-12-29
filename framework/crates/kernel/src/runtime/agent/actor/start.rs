@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_13_focus_reports_do_not_cancel_authorized_trust() {
+    async fn sec_4_focus_reports_do_not_cancel_authorized_trust() {
         let recording: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
         ))
@@ -536,7 +536,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn start_13_terminal_setup_and_half_frames_have_unknown_input() {
+    async fn sec_4_terminal_setup_and_half_frames_have_unknown_input() {
         let home = facade_base::test_support::TestFolder::new("startup-setup");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
@@ -1880,7 +1880,7 @@ mod tests {
     }
 
     /// A run with permission answers Claude Code's question about trusting the launch's folder as a
-    /// person would (START-12, START-13, SEC-4), each key once the screen has been still for a
+    /// person would (SEC-3, SEC-4), each key once the screen has been still for a
     /// moment, as Claude Code 2.1.322 loses keys that come before it draws its question again: Down
     /// once the question shows, then Enter once the selection shows on the answer that trusts,
     /// never Enter alone, which would end the run. It answers once: the question coming back is the

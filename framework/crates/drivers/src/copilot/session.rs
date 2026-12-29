@@ -190,7 +190,7 @@ mod tests {
 
     use crate::test_support::{ID, replays, resumed_after};
 
-    /// Copilot starts a new session if it never saved the previous one (LIFE-24, START-51).
+    /// Copilot starts a new session if it never saved the previous one (LIFE-24).
     #[test]
     fn a_resume_starts_a_new_session_where_the_last_was_never_saved() {
         let (continued, new) = (Some(Resume::Continue(ID)), Some(Resume::New));

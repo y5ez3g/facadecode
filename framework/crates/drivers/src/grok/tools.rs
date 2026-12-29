@@ -471,9 +471,9 @@ mod tests {
         assert_eq!(env.as_table().unwrap().len(), 2);
     }
 
-    /// SEC-42. When the project folder is the person's home folder, Grok Build reformats the
-    /// project file as it saves its settings. The driver still recognizes the shared server table
-    /// and removes only that table. The other settings stay as Grok Build saved them.
+    /// SEC-42, START-69. When the project folder is the person's home folder, Grok Build reformats
+    /// the project file as it saves its settings. The driver still recognizes the shared server
+    /// table and removes only that table. The other settings stay as Grok Build saved them.
     #[test]
     fn the_table_that_grok_build_saved_in_its_own_layout_is_still_the_shared_one() {
         let saved = toml::to_string_pretty(&table().parse::<toml::Table>().unwrap()).unwrap();
@@ -500,7 +500,7 @@ mod tests {
         }
     }
 
-    /// SEC-42. With either LF or CRLF line endings, cleanup removes the server table and leaves
+    /// START-39. With either LF or CRLF line endings, cleanup removes the server table and leaves
     /// identical text inside a string untouched.
     #[test]
     fn the_table_goes_from_its_own_place_beside_a_string_that_repeats_it() {
@@ -674,9 +674,9 @@ args = ["--run-credential-from-env"]"#,
         }
     }
 
-    /// SEC-42. Cleanup preserves the project folder even if it is named `.grok` and ends up empty.
-    /// It also preserves a `.grok` symbolic link inside the project even if its target ends up
-    /// empty.
+    /// START-69. Cleanup preserves the project folder even if it is named `.grok` and ends up
+    /// empty. It also preserves a `.grok` symbolic link inside the project even if its target ends
+    /// up empty.
     #[test]
     fn a_link_and_the_project_itself_stay() {
         let grok = built_in("grok");
@@ -699,7 +699,7 @@ args = ["--run-credential-from-env"]"#,
         assert_eq!(fs::read_dir(&theirs).unwrap().count(), 0);
     }
 
-    /// SEC-42. If the project file is a symbolic link, the driver leaves the link and its target
+    /// START-69. If the project file is a symbolic link, the driver leaves the link and its target
     /// intact, even if the target already contains the shared server table.
     #[cfg(unix)]
     #[test]
@@ -723,8 +723,8 @@ args = ["--run-credential-from-env"]"#,
         }
     }
 
-    /// SEC-42. If a linked folder points into another project, cleanup leaves that project's shared
-    /// hook file intact.
+    /// START-69. If a linked folder points into another project, cleanup leaves that project's
+    /// shared hook file intact.
     #[test]
     fn a_hook_behind_a_link_stays() {
         let grok = built_in("grok");

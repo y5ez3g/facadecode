@@ -11,7 +11,7 @@ use facade_scenarios::*;
 
 #[cfg(unix)]
 #[test]
-fn mcp_4_sec_25_start_4_a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
+fn mcp_4_sec_25_a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent() {
     native_relay_reconnects(true);
 }
 

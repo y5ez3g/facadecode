@@ -60,7 +60,7 @@ impl Preparation {
     }
 
     /// The environment that a launch by an agent starts with, `read` from the process of its CLI
-    /// (START-41, START-57). Blocking.
+    /// (SEC-29, START-57). Blocking.
     pub(super) fn creator_environment(
         &self,
         read: BTreeMap<String, String>,
@@ -79,7 +79,7 @@ impl Preparation {
     }
 
     /// Which session the resume `request` of agent `id` continues, of the one that the agent's
-    /// record holds (LIFE-24, START-51). `last_command` started the agent's last run. Blocking.
+    /// record holds (LIFE-24). `last_command` started the agent's last run. Blocking.
     pub(super) fn session_to_resume<'a>(
         &self,
         id: &str,
@@ -593,7 +593,7 @@ mod tests {
         }
     }
 
-    /// Checks what a child launch inherits when the daemon started inside a run (SEC-22, START-41,
+    /// Checks what a child launch inherits when the daemon started inside a run (SEC-22, SEC-29,
     /// START-57). If only the driver changed a variable, the child gets the person's original
     /// value. If the run's CLI entry set the variable, the child leaves it unset. The child uses
     /// the daemon's own `PATH` when available. If the daemon's `PATH` came from a CLI entry, the

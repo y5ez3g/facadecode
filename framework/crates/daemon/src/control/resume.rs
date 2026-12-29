@@ -331,7 +331,7 @@ impl Control {
             .collect();
         let mut candidates = Vec::new();
         for agent in self.records.agents() {
-            // SHELL-14: a run whose stop was accepted is offered, as its resume waits for its end.
+            // LIFE-23: a run whose stop was accepted is offered, as its resume waits for its end.
             let (info, stop_pending) = agent.stop_projection();
             let Some(session) = info.session.clone() else {
                 continue;
@@ -402,7 +402,7 @@ impl Control {
         {
             let environment = self.resume_login(&login).await?.environment.clone();
             let sessions = self.saved_candidates(folder, environment, None, true)?;
-            // START-49: even saved sessions already held by an agent count toward collisions.
+            // LIFE-26: even saved sessions already held by an agent count toward collisions.
             let prefixes = saved_session_prefixes(&sessions);
             let mut seen = BTreeSet::new();
             for (rule, item) in &sessions {
@@ -1083,7 +1083,7 @@ impl Control {
         let busy =
             || (self.network).agent_refusal(agent, Reason::Unavailable, "is already running.");
         let (mut when_called, mut then) = agent.installed_record();
-        // SHELL-14: a resume right after an accepted stop waits until that stop settles.
+        // LIFE-24: a resume right after an accepted stop waits until that stop settles.
         if then.process == ProcessState::Running
             && let Some(stop) = agent.pending_stop(when_called)
         {

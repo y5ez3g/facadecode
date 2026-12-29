@@ -489,7 +489,7 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
 /// A Claude Code driver whose entry sets `CODEX_HOME` and a gateway key starts Codex agents of the
 /// `codex` entry, which sets neither. Each one, started with the driver's tools or with
 /// `facade start` in the driver's terminal, gets the daemon's own `CODEX_HOME` and no key
-/// (SET-10, START-41, START-57).
+/// (SET-10, SEC-29, START-57).
 #[test]
 fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
     let home = TestHome::new("launch-driver-codex");
@@ -766,7 +766,7 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         let (argv, _) = capture.read();
         assert_eq!(option(&argv, "--model"), Some(MODEL));
         let overrides = overrides(&argv);
-        // START-12. Facade Framework adds no notice setting to the person's own.
+        // SEC-3. Facade Framework adds no notice setting to the person's own.
         let untouched: Vec<_> = overrides
             .iter()
             .copied()
