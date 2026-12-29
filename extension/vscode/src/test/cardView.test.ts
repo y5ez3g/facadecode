@@ -127,10 +127,10 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 	});
 
 	test('avatars: each built-in\'s maker avatar and each robot, files of media/agents; a name with no icon known shows a program\'s (VIEW-15)', () => {
-		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'];
+		const builtIns = ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot', 'kimi'];
 		assert.deepStrictEqual(builtIns.map(icon => avatarOf(icon)), [
 			{ file: 'avatar-claude.png' }, { file: 'avatar-codex.png' }, { file: 'avatar-antigravity.png' }, { file: 'avatar-muse.png' }, { file: 'avatar-opencode.png' }, { file: 'avatar-pi.png' },
-			{ file: 'avatar-devin.png' }, { file: 'avatar-grok.png' }, { file: 'avatar-kiro.png' }, { file: 'avatar-qoder.png' }, { file: 'avatar-omp.png' }, { file: 'avatar-copilot.png' }
+			{ file: 'avatar-devin.png' }, { file: 'avatar-grok.png' }, { file: 'avatar-kiro.png' }, { file: 'avatar-qoder.png' }, { file: 'avatar-omp.png' }, { file: 'avatar-copilot.png' }, { file: 'avatar-kimi.png' }
 		]);
 		// A robot: its face, and its eyes over it, which look toward the pointer
 		assert.deepStrictEqual(ROBOT_ICONS.map(icon => avatarOf(icon)), ROBOTS.map(robot => ({ file: `robot-${robot}-face.svg`, eyes: 'robot-eyes.svg' })));
@@ -160,6 +160,18 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			const glyph = manifest.contributes.icons[cliTerminalIcon(entry).id].default.fontCharacter;
 			assert.strictEqual(tabIconOf(entry), String.fromCodePoint(parseInt(glyph.slice(1), 16)));
 		}
+		assert.strictEqual(tabIconOf('kimi'), String.fromCodePoint(0xE00D));
+		const panel = fs.readFileSync(path.join(root, 'src', 'webview', 'panel.ts'), 'utf8');
+		const tabIconMatch = /tabIcon: value => typeof value === 'string' && \/(.+?)\/([a-z]*)\.test\(value\)/.exec(panel);
+		assert.ok(tabIconMatch, 'panel.ts validates tabIcon with a regular expression');
+		const tabIconPattern = new RegExp(tabIconMatch[1], tabIconMatch[2]);
+		for (const entry of [...builtIns, ...ROBOT_ICONS, 'custom']) {
+			const icon = tabIconOf(entry);
+			assert.ok(icon && tabIconPattern.test(icon), `${entry}'s tabIcon (${icon}) passes panel.ts validation`);
+		}
+		for (const invalid of ['\uE000', '\uE00E', '\uE1FF', '\uE210', '\uE00D\uE200']) {
+			assert.ok(!tabIconPattern.test(invalid));
+		}
 		for (const cli of builtIns) {
 			const icon = cliTerminalIcon(cli);
 			assert.strictEqual(icon.id, `facade-cli-${cli}`);
@@ -178,5 +190,20 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		const cardFor = (more: Partial<RunFacts>, icon?: string) => cardOf(run(more), { ...input, ...icon ? { icon } : {} });
 		assert.deepStrictEqual([cardFor({}).avatar, cardFor({ cli: 'my-cli', displayName: 'my-cli' }).avatar, cardFor({ cli: 'my-cli', displayName: 'my-cli' }, 'facade-pearl').avatar, cardFor({}, 'facade-red').avatar],
 			[{ file: 'avatar-claude.png' }, ...['pearl', 'pearl', 'red'].map(robot => ({ file: `robot-${robot}-face.svg`, eyes: 'robot-eyes.svg' }))]);
+	});
+	test('a custom kimi entry keeps its icon and unknown icons use pearl (VIEW-15, VIEW-16, TAB-13)', () => {
+		const facts = run({ cli: 'kimi', displayName: 'kimi', command: 'my-tool' });
+		const { entryIcon } = withModules({
+			vscode: {},
+			fs: { readFileSync: () => JSON.stringify({ clis: { kimi: { type: 'custom', program: 'my-tool', icon: configured } } }) }
+		})<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
+		let configured: string | undefined;
+		for (configured of [undefined, 'facade-blue', 'future-icon']) {
+			const icon = entryIcon('facade.json', facts.cli);
+			const expected = configured === 'facade-blue' ? 'facade-blue' : 'facade-pearl';
+			assert.deepStrictEqual(cardOf(facts, { ...input, icon }).avatar, avatarOf(expected));
+			assert.strictEqual(cardOf(facts, { ...input, icon, style: 'session' }).tabIcon, tabIconOf(expected));
+		}
+		assert.strictEqual(cardOf(facts, { ...input, style: 'session' }).tabIcon, '\uE00D');
 	});
 });
