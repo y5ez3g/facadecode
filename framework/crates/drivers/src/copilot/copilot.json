@@ -63,7 +63,7 @@
 			"effort": ["--reasoning-effort", "${value}"],
 			"spelling": { "model": ["--model"], "effort": ["--reasoning-effort", "--effort"] }
 		},
-		"yolo": { "work": { "args": ["--allow-all"] } },
+		"yolo": { "work": { "args": ["--allow-all", "--no-sandbox"] } },
 		"env": {
 			"variables": [
 				{ "name": "COPILOT_AUTO_UPDATE", "unattended": "false" }

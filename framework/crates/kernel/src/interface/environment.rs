@@ -247,7 +247,7 @@ pub fn entry_changes(env: &mut Env, given: &Env, names: &[String]) {
 
 /// Restores the previous settings recorded in [`LAUNCH_ENV`], skipping the driver's own records. If
 /// the invoking shell later changed or unset a variable, that change takes precedence.
-pub fn restore_settings(env: &mut Env, catalog: &Catalog) {
+pub fn restore_settings(env: &mut Env) {
     let changed = env_var(env, LAUNCH_ENV)
         .and_then(|text| serde_json::from_str::<BTreeMap<String, Value>>(text).ok())
         .unwrap_or_default();
@@ -256,9 +256,7 @@ pub fn restore_settings(env: &mut Env, catalog: &Catalog) {
         let Ok(setting) = serde_json::from_value::<LaunchSetting>(value) else {
             continue;
         };
-        if env_var(env, &name) == Some(&setting.generated)
-            && is_launch_value(catalog, &name, &setting.generated)
-        {
+        if env_var(env, &name) == Some(&setting.generated) {
             remove_env_var(env, &name);
             if let Some(previous) = setting.previous {
                 env.insert(name, previous);
@@ -330,13 +328,6 @@ fn is_per_run(catalog: &Catalog, name: &str) -> bool {
     variables(catalog).any(|known| known.per_run && same_variable(&known.name, name))
 }
 
-/// Whether a launch setting of some CLI can set this exact variable and value.
-fn is_launch_value(catalog: &Catalog, name: &str, value: &str) -> bool {
-    variables(catalog)
-        .filter(|known| same_variable(&known.name, name))
-        .any(|known| known.values().any(|generated| generated == value))
-}
-
 /// Yields the variables declared by CLI rules that passed validation.
 fn variables(catalog: &Catalog) -> impl Iterator<Item = &Variable> {
     (catalog.clis().iter()).flat_map(|cli| &cli.profile().variables().variables)
@@ -386,9 +377,6 @@ mod tests {
     /// restore its own variables (START-57).
     #[test]
     fn a_driver_s_record_goes_beside_the_settings_and_its_variable_stays() {
-        let variables = json!([{ "name": "IMPORTS", "conditional": "0" }]);
-        let more = json!({ "launch": { "env": { "variables": variables } } });
-        let catalog = catalog(&[("sample", more)]);
         let env = |name: &str, value: &str| BTreeMap::from([(name.to_owned(), value.to_owned())]);
         let mut run = env("CONFIG", "mine");
         let added = RunVariables {
@@ -404,7 +392,7 @@ mod tests {
             run[LAUNCH_ENV],
             r#"{"CONFIG":{"run":"/runs/a1/1f","fingerprint":"ab"},"IMPORTS":{"generated":"0","previous":null}}"#
         );
-        restore_settings(&mut run, &catalog);
+        restore_settings(&mut run);
         assert_eq!(run, env("CONFIG", "mine and ours"));
 
         let own = RunVariables {
@@ -514,18 +502,15 @@ mod tests {
     }
 
     #[test]
-    fn a_child_gets_no_variable_of_the_run_and_a_generated_value_is_known_by_name_and_value() {
+    fn a_child_gets_no_variable_of_the_run() {
         let more = json!({ "launch": { "env": { "variables": [
             { "name": "RUN_TOKEN", "per_run": true },
-            { "name": "IMPORTS", "conditional": "0" },
+            { "name": "IMPORTS", "set": "0" },
         ] } } });
         let catalog = catalog(&[("sample", more)]);
         let mut env =
             BTreeMap::from(["RUN_TOKEN", "IMPORTS"].map(|name| (name.into(), "0".into())));
         clean_inherited(&mut env, &catalog);
         assert_eq!(env.keys().collect::<Vec<_>>(), ["IMPORTS"]);
-        assert!(is_launch_value(&catalog, "IMPORTS", "0"));
-        assert!(!is_launch_value(&catalog, "IMPORTS", "1"));
-        assert!(!is_launch_value(&catalog, "RUN_TOKEN", "0"));
     }
 }

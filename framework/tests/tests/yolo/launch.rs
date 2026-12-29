@@ -45,6 +45,8 @@ impl Capture {
             &[
                 "PI_SKIP_VERSION_CHECK",
                 "OPENCODE_CONFIG_CONTENT",
+                "DEVIN_SANDBOX",
+                "GROK_SANDBOX",
                 "LAUNCH_QA_MARKER",
             ],
         ]
@@ -137,6 +139,7 @@ fn check_cli(
         "codex" => &["--dangerously-bypass-approvals-and-sandbox"],
         "muse" => &["--disable-approval", "--disable-sandbox"],
         "opencode" => &["--auto"],
+        "copilot" => &["--allow-all", "--no-sandbox"],
         _ => &[],
     };
     for &flag in work {
@@ -285,6 +288,7 @@ fn check_cli(
                 yolo.then_some("dangerous")
             );
             assert_eq!(has("--respect-workspace-trust=false"), startup);
+            assert_eq!(env["DEVIN_SANDBOX"], if yolo { "false" } else { "true" });
             let path = option(args, "--config").unwrap();
             let settings: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(
@@ -299,6 +303,7 @@ fn check_cli(
             let allow = (!yolo).then_some("MCPTool(facade__*)");
             assert_eq!(option(args, "--allow"), allow);
             assert_eq!(has("--trust"), startup);
+            assert_eq!(env["GROK_SANDBOX"], if yolo { "off" } else { "workspace" });
             // Grok Build's updater is turned off only for an unattended launch.
             assert_eq!(has("--no-auto-update"), unattended);
         }
@@ -352,6 +357,9 @@ fn exercise_starts(agent: bool, detached: bool) {
     let native_settings = json!({"general": {"enableAutoUpdate": true, "preferredEditor": "vim"}});
     std::fs::write(&qoder_settings, native_settings.to_string()).unwrap();
     clis["qoder"]["args"] = json!(["--settings", qoder_settings]);
+    // SEC-2. The person's own environment turns these CLIs' sandboxes on.
+    clis["devin"]["env"]["DEVIN_SANDBOX"] = json!("true");
+    clis["grok"]["env"]["GROK_SANDBOX"] = json!("workspace");
     for yolo in [true, false] {
         set_clis(&home, yolo, &clis);
         for cli in CLIS {

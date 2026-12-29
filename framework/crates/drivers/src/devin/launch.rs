@@ -25,8 +25,14 @@ use serde_json::{Map, Value, json};
 use super::Driver;
 use super::tools::{PROJECT_FILE, add, is_shared, take_out};
 
+/// The variable that turns Devin's sandbox on.
+const SANDBOX: &str = "DEVIN_SANDBOX";
+
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        if run.yolo && env_var(run.env, SANDBOX).is_some_and(|value| !value.is_empty()) {
+            plan.env.settings.insert(SANDBOX.into(), "false".into());
+        }
         let config_dir = self.config_dir(run.env);
         let tools = plan.give_tools(run, |relay| {
             Ok((relay, tools(run, &relay, config_dir.clone())?))
@@ -519,9 +525,9 @@ mod tests {
     use super::super::tools::shared_server;
     use super::*;
     use crate::test_support::{
-        self, Server, adds_to_environment, after, given_file, in_run, json_of, launch_in,
-        launch_with_server, launcher_text, reports_its_session, scratch, starts_with_report,
-        test_server, write,
+        self, LaunchPolicy, PERSON, Server, YOLO_FOLDER, adds_to_environment, after, built_in,
+        given_file, in_run, json_of, launch_in, launch_with_server, launcher_text,
+        reports_its_session, resume, scratch, start, starts_with_report, test_server, write,
     };
 
     /// On every system the Devin runs in a folder share one project entry, which holds no run's
@@ -626,6 +632,32 @@ mod tests {
             given_file(launch, "--config", "devin-settings.json")
                 .is_some_and(|text| starts_with_report(&json_of(text)["hooks"], "devin"))
         });
+    }
+
+    /// SEC-2. With YOLO on, a start and a resume turn off the sandbox that the environment turns on.
+    /// They leave the variable alone if it is empty or missing or if YOLO is off.
+    #[test]
+    fn sec_2_yolo_turns_off_the_sandbox_the_environment_turns_on() {
+        let devin = built_in("devin");
+        let on = LaunchPolicy {
+            yolo: Some(Path::new(YOLO_FOLDER)),
+            ..PERSON
+        };
+        for (own, policy, given) in [
+            (Some("true"), on, Some("false")),
+            (Some(""), on, None),
+            (None, on, None),
+            (Some("true"), PERSON, None),
+        ] {
+            let own = own.map(|value| (SANDBOX.to_string(), value.to_string()));
+            let environment = BTreeMap::from_iter(own);
+            let started = start(devin, &[], None, None, &environment, policy);
+            let resumed = resume(devin, "quiet-harbor", &[], None, None, &environment, policy);
+            for launch in [started, resumed.unwrap()] {
+                let value = launch.env.settings.get(SANDBOX);
+                assert_eq!(value.map(String::as_str), given, "{environment:?}");
+            }
+        }
     }
 
     #[test]

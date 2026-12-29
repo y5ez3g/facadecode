@@ -17,9 +17,12 @@
 		// - Facade Framework passes --no-auto-update for unattended launches.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch with YOLO on,
-		//   Facade Framework also passes --trust. Grok Build saves the starting folder as trusted for future
-		//   sessions.
+		// - When YOLO is on, Facade Framework passes --always-approve. For a new conversation, it also sets
+		//   GROK_SANDBOX=off, which turns Grok Build's sandbox off. A resumed conversation keeps its original
+		//   sandbox setting. With YOLO on, Facade Framework passes --sandbox= on resume only if GROK_SANDBOX is
+		//   nonempty and you haven't supplied --sandbox.
+		//   For an unattended launch with YOLO on, Facade Framework also passes --trust. Grok Build saves the
+		//   starting folder as trusted for future sessions.
 		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
 		//   --allow; Grok Build asks for approval of everything else normally.
 		//

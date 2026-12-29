@@ -33,7 +33,9 @@ const APPROVALS: [&str; 4] = [
 
 impl Launch for Driver {
     fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
-        if !run.yolo {
+        if run.yolo {
+            turn_sandbox_off(run, plan);
+        } else {
             plan.args.tools.extend(APPROVALS.map(String::from));
         }
         if let Some(relay) = plan.give_tools(run, Ok) {
@@ -46,7 +48,7 @@ impl Launch for Driver {
                     plan.warn(skipped_import(switch));
                 }
             }
-            plan.env.settings = off;
+            plan.env.settings.extend(off);
         }
         if run.session_file.is_some() {
             // The project's shared hook reports the session.
@@ -93,6 +95,26 @@ impl Launch for Driver {
                  the session, or run 'facade resume' to choose a saved session."
             ))
         })
+    }
+}
+
+/// The variable that names the profile of Grok Build's sandbox.
+const SANDBOX: &str = "GROK_SANDBOX";
+
+/// Turns Grok Build's sandbox off for a new session. Grok Build saves the profile with the session
+/// and refuses to resume the session with another one, so a resume keeps the saved profile. The
+/// empty option takes precedence over a profile that the environment names.
+fn turn_sandbox_off(run: &Run, plan: &mut LaunchPlan) {
+    let given = |names: &[&str]| {
+        let mut options = run.profile().arguments().options(run.words);
+        options.any(|option| names.contains(&option.name.as_str()))
+    };
+    if run.resume.is_none() && !given(&["--resume", "-r"]) {
+        plan.env.settings.insert(SANDBOX.into(), "off".into());
+    } else if env_var(run.env, SANDBOX).is_some_and(|profile| !profile.is_empty())
+        && !given(&["--sandbox"])
+    {
+        plan.args.tools.push("--sandbox=".into());
     }
 }
 
@@ -202,13 +224,13 @@ mod tests {
 
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::interface::launch::GivenTools;
+    use facade_kernel::interface::launch::{CommandLine, GivenTools};
     use serde_json::json;
 
     use super::*;
     use crate::test_support::{
         LaunchPolicy, PERSON, RUN_TOKEN, YOLO_FOLDER, built_in as rule, entry, home_environment,
-        launch, refused, report, resume, start, test_server,
+        launch, refused, report, resume, start, test_server, words,
     };
 
     /// SEC-21, START-39. The shared server entry identifies no individual run. Grok Build passes
@@ -350,6 +372,53 @@ mod tests {
                 launch.command.iter().any(|arg| arg == "--trust"),
                 unattended
             );
+        }
+    }
+
+    /// SEC-2, START-61. With YOLO on, a new session runs without Grok Build's sandbox, whatever the
+    /// environment names. Grok Build refuses to resume a session with a profile other than the saved
+    /// one, so a resume only hides the environment's, unless the person's words name one. With YOLO
+    /// off, a launch leaves the sandbox alone.
+    #[test]
+    fn sec_2_yolo_turns_the_sandbox_off_for_a_new_session_only() {
+        let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let on = LaunchPolicy {
+            yolo: Some(Path::new(YOLO_FOLDER)),
+            ..PERSON
+        };
+        let unset = BTreeMap::new();
+        let set = BTreeMap::from([(SANDBOX.to_string(), "workspace".to_string())]);
+        // The run's value of the variable, and the sandbox options in its command.
+        let given = |launch: CommandLine| {
+            let options = launch.command.into_iter();
+            let options = options.filter(|word| word.starts_with("--sandbox"));
+            let value = launch.env.settings.get(SANDBOX).cloned();
+            (value, options.collect::<Vec<_>>())
+        };
+        let started = |line: &[&str], environment, policy| {
+            let line = words(line);
+            given(start(rule("grok"), &line, None, None, environment, policy))
+        };
+        let resumed = |line: &[&str], environment, policy| {
+            let line = words(line);
+            let launch = resume(rule("grok"), id, &line, None, None, environment, policy);
+            given(launch.unwrap())
+        };
+        let alone = (None, vec![]);
+        let off = (Some("off".to_string()), vec![]);
+        let hidden = (None, words(&["--sandbox="]));
+        let own = (None, words(&["--sandbox=strict"]));
+
+        for environment in [&unset, &set] {
+            assert_eq!(started(&[], environment, on), off);
+            assert_eq!(started(&["-s", id], environment, on), off);
+            assert_eq!(resumed(&["--sandbox=strict"], environment, on), own);
+            assert_eq!(started(&[], environment, PERSON), alone);
+            assert_eq!(resumed(&[], environment, PERSON), alone);
+        }
+        for (environment, kept) in [(&unset, &alone), (&set, &hidden)] {
+            assert_eq!(resumed(&[], environment, on), *kept);
+            assert_eq!(started(&["--resume", id], environment, on), *kept);
         }
     }
 

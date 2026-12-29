@@ -119,7 +119,8 @@ unattended launches in either mode. Muse Code sets `MUSE_LAUNCHER_INSTALL=0` and
 #### Environment and launch
 
 - `environment::build` and `clean_inherited` filter Facade Framework variables, the listed editor and terminal
-  variables and variables marked `per_run`. `apply` records launch changes and `entry_changes` tracks entry overrides.
+  variables and variables marked `per_run`. `apply` records the variables that a rule or a driver sets for the run
+  (`RunVariables::settings`), and `entry_changes` tracks entry overrides.
   Before applying the next entry, undo the changes in reverse order. Call `restore_settings`, then
   `Cli::leave_run` for each CLI, then `take_back_entry`. Later shell edits take precedence (SET-10, START-57).
 - For a daemon started inside a run, undo that run's changes on a copy of the daemon environment first.

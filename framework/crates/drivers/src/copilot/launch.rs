@@ -156,7 +156,7 @@ mod tests {
 
     use crate::test_support::{
         SESSION, adds_to_environment, file_of, given_tools, in_run, json_of, launch, launch_in,
-        refused, reports_its_session, scratch, second_values_refused, write,
+        refused, reports_its_session, scratch, second_values_refused, write, yolo_adds,
     };
 
     /// START-18. The tools are part of its start.
@@ -295,6 +295,12 @@ mod tests {
         let has = |option: &str| launch.command.iter().any(|arg| arg == option);
         assert!(has("--allow-tool=facade"), "{:?}", launch.command);
         assert!(has("--allow-all-mcp-server-instructions"));
+    }
+
+    /// SEC-2. With YOLO on, Copilot approves every tool and runs without its sandbox.
+    #[test]
+    fn person_yolo_adds_the_work_arguments_and_settings() {
+        yolo_adds("copilot", &["--allow-all", "--no-sandbox"], None);
     }
 
     /// A `facade` server the person disabled, by option or in settings, withholds no tools and

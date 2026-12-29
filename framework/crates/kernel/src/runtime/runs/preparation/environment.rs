@@ -44,7 +44,7 @@ pub(super) fn restore_launch_environment(
     // Undo the launch changes in reverse order. The launch applied the CLI entry's `env` first,
     // then the driver's changes, then the settings.
     for env in [&mut *env, &mut own] {
-        restore_settings(env, catalog());
+        restore_settings(env);
         for cli in catalog().clis() {
             cli.leave_run(env, runs);
         }
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(run[key], "1");
 
         let mut child = run.clone();
-        restore_settings(&mut child, catalog());
+        restore_settings(&mut child);
         assert_eq!(child[key], "0", "the rule's setting is undone first");
         take_back_entry(&mut child, own);
         assert!(!child.contains_key(key));
