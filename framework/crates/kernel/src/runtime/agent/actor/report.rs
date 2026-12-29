@@ -38,7 +38,7 @@ impl Actor {
         self.show_glyph();
     }
 
-    /// Reads the first usable startup frame once the input and the tools are ready (START-42).
+    /// Reads the first usable startup frame once the input is ready (START-42).
     fn read_initial_screen_status(&mut self) {
         if self.before_input_box
             && self.screen_status_at.is_some()
@@ -101,11 +101,11 @@ impl Actor {
     /// error.
     pub(super) fn record_state(&mut self) -> Option<bool> {
         let prior_bound = self.state.start_bound();
-        let connections = *self.links.tools_connections.borrow_and_update();
-        if connections.run == self.run {
-            for line in self.state.tools_connections(connections) {
-                log("info", &format!("#{}: {line}", self.id));
-            }
+        let first_relay = *self.links.first_relay.borrow_and_update();
+        if let Some(relay) = first_relay.filter(|relay| relay.run == self.run)
+            && let Some(line) = self.state.relay_connected(relay.at)
+        {
+            log("info", &format!("#{}: {line}", self.id));
         }
         let now = Instant::now();
         let process = self.start_process.as_ref();
@@ -115,9 +115,7 @@ impl Actor {
         if self.readiness.waiting_for_input() && self.state.start_bound() != prior_bound {
             self.ready_at = Some(now);
         }
-        if connections.run == self.run && connections.accepting {
-            self.read_initial_screen_status();
-        }
+        self.read_initial_screen_status();
         self.state_changed = false;
         let viewing = if self.viewers.is_watched() {
             Viewing::Watched
@@ -125,10 +123,11 @@ impl Actor {
             Viewing::Unwatched
         };
         let mut reading = self.state.read(now, viewing);
-        if self.start_slot.is_some() && self.state.startup_settled(&reading) {
+        if reading.state != ManagedAgentState::Starting {
+            // START-63: a person can answer a startup question without holding up other starts.
             self.start_slot = None;
         }
-        if self.state.missed_native_start(now, &reading) {
+        if reading.missed_start() {
             // START-70: publish the timeout while the diagnostic runs.
             self.startup_diagnostic.start();
             if let Some(hint) = self.startup_diagnostic.hint()
@@ -153,7 +152,11 @@ impl Actor {
             self.glyph_state = self.state.has_report_evidence().then_some(reading.state);
             self.show_glyph();
         }
-        self.state_at = reading.wake;
+        // START-42. A start prompt still waiting goes in when the start's bound passes.
+        let prompt_bound = (self.prompt_ready.as_ref())
+            .and(self.state.start_bound())
+            .filter(|bound| now < *bound);
+        self.state_at = reading.wake.into_iter().chain(prompt_bound).min();
         if let Some(kept) = self.kept.as_ref() {
             let mut facts = self.state.kept();
             facts.keep_input_box(self.typist.stored.as_ref());

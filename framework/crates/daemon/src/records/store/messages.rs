@@ -862,8 +862,8 @@ impl MessageTable {
         )
     }
 
-    /// Begins the delivery of prompt `number`, kept with no deadline while its CLI's tools connect:
-    /// gives it `deadline`, and `from_name` where it was kept without one. Returns whether the
+    /// Begins the delivery of prompt `number`, kept with no deadline while its CLI starts: gives it
+    /// `deadline`, and `from_name` where it was kept without one. Returns whether the
     /// prompt was still pending without a deadline.
     pub(crate) fn begin_prompt(
         &self,

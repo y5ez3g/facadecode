@@ -76,10 +76,8 @@
 //! drives the rest: `/fake block <kind> <words>` waits for the person (`permission`, `question`, or
 //! `auth`) and `/fake error <words>` reports an error, each until the next message; `/fake clear`
 //! takes its report back; `/fake status <state> [<words>]` reports `<state>`, such as `done`, with
-//! those words, and ends the turn; `/fake exit <code>` ends it with that code, and `/fake exit <code> <ms>`
-//! first ends its MCP server, then ends that many milliseconds later, as a CLI that closes its servers
-//! on /exit does. `/fake menu <question>` asks
-//! from its screen, as a CLI's permission question does: the question and a menu in place of its
+//! those words, and ends the turn; `/fake exit <code>` ends it with that code. `/fake menu <question>`
+//! asks from its screen, as a CLI's permission question does: the question and a menu in place of its
 //! input, the cursor hidden, until Enter or Escape.
 //!
 //! Title: `FAKECLI_TITLE=<text>` sets its terminal's title before its first frame, as OpenCode
@@ -120,8 +118,7 @@
 //! Tools: `--mcp-config <file>` gives the CLI Facade Framework's relay command, arguments and environment.
 //! It starts the server's MCP session at once and holds it until it ends. Older test launches
 //! supply the program through `FAKECLI_MCP`.
-//! `/fake mcp stop` ends the server while the CLI goes on, and `/fake mcp restart` then starts it
-//! again, as Grok Build replaces its first connection. `FAKECLI_MCP_DELAY_MS` starts it that
+//! `/fake mcp stop` ends the server while the CLI goes on. `FAKECLI_MCP_DELAY_MS` starts it that
 //! long after the CLI's start, as a server that starts slowly does. `/fake vanish <ms>`, with or
 //! without status reports, clears the screen and ends with code 0 that many milliseconds later,
 //! as a CLI that clears its screen on /exit does.
@@ -1005,24 +1002,6 @@ impl FakeCli {
             let _ = server.wait();
             self.transcript.push("mcp server stopped".into());
         }
-        if first.trim() == "/fake mcp restart" {
-            if let Some(mut server) = self.server.take() {
-                let _ = server.kill();
-                let _ = server.wait();
-            }
-            let arguments: Vec<String> = std::env::args_os()
-                .skip(1)
-                .map(|word| word.to_string_lossy().into_owned())
-                .collect();
-            let native = std::env::var("FAKECLI_LOOK")
-                .ok()
-                .and_then(|look| Native::of(&look));
-            self.server = configured_server(&arguments, native)
-                .ok()
-                .flatten()
-                .and_then(|command| start_server(command, self.server_answered.clone()).ok());
-            return;
-        }
         let Some(status) = self.status.as_mut() else {
             return;
         };
@@ -1044,14 +1023,7 @@ impl FakeCli {
                 status.turn_ends = None;
                 status.reports.push(report(state, None, words))
             }
-            (Some("/fake"), Some("exit"), code, later) => {
-                if let Some(ms) = later.and_then(|ms| ms.trim().parse().ok()) {
-                    if let Some(mut server) = self.server.take() {
-                        let _ = server.kill();
-                        let _ = server.wait();
-                    }
-                    std::thread::sleep(Duration::from_millis(ms));
-                }
+            (Some("/fake"), Some("exit"), code, _) => {
                 self.exit = Some(code.and_then(|code| code.parse().ok()).unwrap_or(0))
             }
             _ => {

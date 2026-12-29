@@ -9,7 +9,6 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::{Actor, MAX_DRAIN_BYTES, OUTPUT_DRAIN_TIMEOUT};
-use crate::runtime::agent::ToolsConnections;
 use crate::runtime::agent::card::CardReader;
 
 impl Actor {
@@ -44,9 +43,6 @@ impl Actor {
         stopped_by: Option<Stopper>,
     ) {
         self.publish_at = None;
-        self.links
-            .tools
-            .send_modify(|tools| tools.accepting = false);
         self.state.ended(&exit, stopped, stopped_by);
         self.process = ProcessState::Ended;
         self.exit = Some(exit.clone());
@@ -93,9 +89,6 @@ impl Actor {
         self.record_title();
         // Input bound to the ended run is refused from now on, also for senders waiting for room.
         self.run = run;
-        self.links
-            .tools
-            .send_replace(ToolsConnections::new(run, false));
         self.links.shared.run.store(run, Ordering::SeqCst);
         self.stop_input(&format!("Agent {} is resuming.", self.id));
         self.pending_size = None;
@@ -150,17 +143,15 @@ impl Actor {
 mod tests {
     //! Tests how output, exit, recovery and resume affect viewers and the agent's record.
 
-    use std::path::Path;
     use std::sync::Arc;
     use std::time::Duration;
 
     use facade_base::model::agent::{ManagedAgentState, ToolsState};
     use facade_base::model::error::Reason;
     use facade_base::model::message::{Sender, TextWritten};
-    use facade_base::model::terminal::{InputState, TerminalColors};
+    use facade_base::model::terminal::InputState;
     use facade_base::terminal::{TestCli, test_terminal};
     use facade_screen::Screen;
-    use tokio::sync::mpsc;
 
     use super::*;
     use crate::runtime::agent::actor::replay::{Record, feed, recorded_output};
@@ -170,19 +161,16 @@ mod tests {
         write_input, write_person_bytes,
     };
     use crate::runtime::agent::screen::{SCROLLBACK_ROWS, ScreenLog};
-    use crate::runtime::agent::startup::START_TIMEOUT;
-    use crate::runtime::agent::state::Kept;
     use crate::runtime::agent::terminal::{self, TerminalEvent};
     use crate::runtime::agent::typist::{MessageTyping, Typing};
     use crate::runtime::agent::viewers::{
         self, ViewKind, ViewerChange, ViewerRequest, viewer_channel,
     };
     use crate::runtime::agent::{
-        ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection,
-        MAX_QUEUED_COMMANDS, ScreenStart, StateStart, Submission, screen as screen_log, spawn,
+        AgentCommand, FIRST_RUN, Input, InputRejection, ScreenStart, Submission,
+        screen as screen_log,
     };
-    use crate::runtime::events::{Events, Reporter, RunId};
-    use crate::runtime::runs::ToolsGiven;
+    use crate::runtime::events::{Events, RunId};
     use crate::runtime::test_support::ledger::{
         Messages, Settled, message, messages, number, post_new,
     };
@@ -1143,91 +1131,8 @@ mod tests {
         harness.stop().await;
     }
 
-    /// A daemon that recovers a run its Facade Framework server connected to long ago waits the
-    /// start's bound from the recovery for the server to connect to it.
-    #[tokio::test]
-    async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
-        let home = home("toolsrecovered");
-        let long_ago = Instant::now()
-            .checked_sub(START_TIMEOUT * 2)
-            .expect("a clock that has run two minutes");
-        let (handle, _cli) =
-            recovered_tools_run(&home, Kept::new_run(ToolsGiven::Injected), false, long_ago);
-        assert_eq!(handle.status().tools_state, ToolsState::Connecting);
-        remove_actor(&handle).await;
-    }
-
-    /// START-71: A recovered relay's last reading is held only when the keeper started the stop.
-    #[tokio::test]
-    async fn start_71_a_recovered_run_uses_the_keepers_stop_evidence() {
-        for keeper_stopping in [false, true] {
-            let home = home("recovered-stop-tools");
-            let mut kept = Kept::new_run(ToolsGiven::Injected);
-            kept.stopped = true;
-            let (handle, _cli) = recovered_tools_run(&home, kept, keeper_stopping, Instant::now());
-            assert_eq!(handle.status().tools_state, ToolsState::Connecting);
-            let relay = handle.tools_connected();
-            drop(relay);
-            assert_eq!(handle.holds_tools_to_the_end(), keeper_stopping);
-            remove_actor(&handle).await;
-        }
-    }
-
-    fn recovered_tools_run(
-        home: &Path,
-        kept: Kept,
-        keeper_stopping: bool,
-        started: Instant,
-    ) -> (AgentHandle, TestCli) {
-        let (master, cli) = test_terminal(80, 24).unwrap();
-        let dir = home.join("screens").join("a1");
-        let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
-        let state = StateStart {
-            folder: dir.clone(),
-            kept,
-            keeper_stopping,
-            started,
-            process: None,
-            start_slot: None,
-        };
-        let screen = ScreenStart::Recovered {
-            restart_size: None,
-            screen: Box::new(Screen::new(80, 24, SCROLLBACK_ROWS)),
-            log: None,
-        };
-        let messages = messages().0;
-        let start = ActorStart {
-            colors: TerminalColors::default(),
-            id: "a1".into(),
-            status: record(ProcessState::Running, None, 80, 24),
-            master: Some(master),
-            screen,
-            untouched_input: false,
-            rule: None,
-            captures: false,
-            allow_auto_answer: false,
-            launch_command: None,
-            deliveries: messages.delivery_handle(),
-            state,
-        };
-        (
-            spawn(start, rx, tx, Reporter::new(RunId(FIRST_RUN)).0).unwrap(),
-            cli,
-        )
-    }
-
-    async fn remove_actor(handle: &AgentHandle) {
-        let (reply, removed) = oneshot::channel();
-        handle
-            .mailbox()
-            .send(AgentCommand::Remove { reply })
-            .await
-            .unwrap();
-        removed.await.unwrap();
-    }
-
     /// An agent that ends says so in its record before anything that waits on the run learns it: a
-    /// start prompt that waited for the CLI's tools fails as ended only once the record shows the
+    /// start prompt that waited for the CLI to start fails as ended only once the record shows the
     /// run ended and its tools unavailable, so that the result the prompt writes says so. Here a
     /// reader holds the record while the run ends: the prompt learns nothing until it lets go.
     #[tokio::test(flavor = "multi_thread")]
@@ -1246,8 +1151,8 @@ mod tests {
         let (reply, inspected) = oneshot::channel();
         harness.send(AgentCommand::Inspect { reply }).await;
         assert_eq!(
-            inspected.await.unwrap().status.tools_state,
-            ToolsState::Connecting
+            inspected.await.unwrap().status.state,
+            ManagedAgentState::Starting
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
         // Exercise record-before-notification ordering by holding the shared leaf lock.

@@ -50,8 +50,7 @@ use super::typist::input_gate::InputGate;
 use super::typist::{MessageTyping, Typist};
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
-    ActorStart, AgentCommand, FIRST_RUN, Inspection, ScreenStart, Shared, StartSlot,
-    ToolsConnections,
+    ActorStart, AgentCommand, FIRST_RUN, FirstRelay, Inspection, ScreenStart, Shared, StartSlot,
 };
 use crate::runtime::events::Reporter;
 use crate::runtime::events::RunId;
@@ -93,9 +92,7 @@ pub(super) struct Links {
     pub(super) output: watch::Sender<()>,
     /// Where the installed run reports.
     pub(super) events: Reporter,
-    /// The actor changes the generation and whether it accepts tool connections.
-    pub(super) tools: Arc<watch::Sender<ToolsConnections>>,
-    pub(super) tools_connections: watch::Receiver<ToolsConnections>,
+    pub(super) first_relay: watch::Receiver<Option<FirstRelay>>,
 }
 
 /// How the actor's first run begins.
@@ -152,7 +149,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
     }
     let person = PersonKeys::default();
     let input_box = state.kept.input_box();
-    let mut tracker = {
+    let tracker = {
         let replayed = match &screen {
             ScreenStart::Recovered {
                 screen,
@@ -169,9 +166,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
             replayed,
         )
     };
-    if recovered {
-        tracker.recovered(Instant::now());
-    }
     let mut input_gate = InputGate::default();
     input_gate.report(tracker.native_wait());
     let terminal = Terminal::new(master)?;
@@ -486,7 +480,7 @@ impl Actor {
             // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
             slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
             event = self.terminal.ready_with_input(wait, input) => self.take_terminal(event),
-            Ok(()) = self.links.tools_connections.changed() => {
+            Ok(()) = self.links.first_relay.changed() => {
                 self.state_changed = true;
             }
             _ = sleep_until(self.typist_at), if self.typist_at.is_some() => self.type_next(),
@@ -851,10 +845,6 @@ impl Actor {
                     allow_auto_answer,
                 );
                 self.record_state();
-                if self.early_exit.is_none() {
-                    // Offer the new generation before the installed run becomes visible.
-                    self.links.tools.send_modify(|tools| tools.accepting = true);
-                }
                 let status = {
                     let mut record = self.links.shared.record.lock().unwrap();
                     record.status.run = RunId(run);
@@ -904,10 +894,6 @@ impl Actor {
                 self.confirm_input_drained();
             }
             AgentCommand::LetGoBeforeStop { reply } => {
-                // START-71: Mark the stop before releasing the signal pipe.
-                self.links
-                    .tools
-                    .send_modify(|tools| tools.stop(Instant::now()));
                 self.terminal.let_go_before_stop();
                 let _ = reply.send(());
             }
@@ -923,6 +909,7 @@ impl Actor {
                     self.start_prompt_bytes =
                         Some(MessageTyping::bytes_for(&text, self.typist.typing()));
                     self.prompt_ready = Some(ready);
+                    self.state_changed = true;
                 }
             }
             AgentCommand::StartPrompt { run, prompt, reply } => {
@@ -1009,7 +996,6 @@ mod tests {
     ) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(cols, rows).unwrap();
         let status = record(ProcessState::Running, None, cols, rows);
-        let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
@@ -1017,8 +1003,7 @@ mod tests {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             events: Reporter::new(RunId(FIRST_RUN)).0,
-            tools: Arc::new(tools),
-            tools_connections,
+            first_relay: watch::channel(None).1,
         };
         let start = ActorStart {
             id: "a1".into(),
@@ -1035,7 +1020,6 @@ mod tests {
             state: StateStart {
                 folder: folder.to_owned(),
                 kept: Kept::read(folder),
-                keeper_stopping: false,
                 started: Instant::now(),
                 process: None,
                 start_slot: None,
@@ -1095,7 +1079,6 @@ mod tests {
     ) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();
         let status = record(ProcessState::Running, None, 80, 24);
-        let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
@@ -1103,8 +1086,7 @@ mod tests {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             events: Reporter::new(RunId(FIRST_RUN)).0,
-            tools: Arc::new(tools),
-            tools_connections,
+            first_relay: watch::channel(None).1,
         };
         let start = ActorStart {
             id: "a1".into(),
@@ -1121,7 +1103,6 @@ mod tests {
             state: StateStart {
                 folder: folder.to_owned(),
                 kept: Kept::default(),
-                keeper_stopping: false,
                 started: Instant::now(),
                 process: None,
                 start_slot: None,
@@ -1905,7 +1886,6 @@ mod tests {
             let state = StateStart {
                 folder: dir.clone(),
                 kept,
-                keeper_stopping: false,
                 started,
                 process: None,
                 start_slot: None,

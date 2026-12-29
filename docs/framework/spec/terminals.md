@@ -142,7 +142,9 @@ the following behaviors.
   until then or until Antigravity's next report (MSG-28, START-45). On Windows, that report comes before the input
   box shows.
 - **Codex** hides its cursor while the person browses its transcript.
-- **Copilot** positions its cursor immediately after it ends a synchronized update.
+- **Copilot** positions its cursor immediately after it ends a synchronized update. It reports Idle before it asks about
+  the folder and shows its input box. While its screen is empty or ends with its tabs or its logo, no message goes in
+  (MSG-28).
 - **Devin** can ask at startup: "Detected dark theme but configured for light. Switch?"
 - **Grok Build** can show its prompt before its session is ready.
 - **Kiro** may show hints without color if it receives no reply to OSC 11. In recordings, it reports its state via OSC

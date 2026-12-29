@@ -72,7 +72,6 @@ How the CLI receives Facade Framework's tools and managed instructions.
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tools.managed_instructions_from_hook` | boolean | `false` | Whether the CLI gets the managed instructions through its own channel. |
-| `tools.deferred_tool_list` | boolean | `false` | Whether the CLI starts the relay at launch and defers requesting the tool list until the model first needs a Facade Framework tool. If so, Facade Framework treats the tools as available as soon as the relay answers `initialize` (START-46). |
 
 ## `session`
 

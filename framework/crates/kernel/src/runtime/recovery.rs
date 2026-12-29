@@ -361,8 +361,7 @@ impl Runtime {
         .await?;
         // A run with a stop pending ends by that stop; who asked for it is known only for its
         // creator (LIFE-15).
-        let keeper_stopping = held.as_ref().is_some_and(|run| run.stopping);
-        kept.stopped |= keeper_stopping;
+        kept.stopped |= held.as_ref().is_some_and(|run| run.stopping);
         if stopped_by.is_some() {
             (kept.stopped, kept.stopped_by) = (true, stopped_by);
         }
@@ -418,7 +417,6 @@ impl Runtime {
                 state: StateStart {
                     folder,
                     kept,
-                    keeper_stopping,
                     started,
                     process,
                     start_slot: None,

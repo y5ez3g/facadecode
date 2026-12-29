@@ -1044,20 +1044,6 @@ impl Through {
     }
 }
 
-/// Waits until the tools of each agent `named` are there: its CLI's own server has answered its
-/// `tools/list`, as the test CLI's does soon after it starts.
-fn wait_for_tools(home: &TestHome, named: &[&str]) {
-    for name in named {
-        assert!(
-            wait_until(secs(30), || home
-                .agent_from_watch(name)
-                .is_some_and(|row| row["tools_state"] == "available")),
-            "{name}'s tools: {:?}",
-            home.agent_from_watch(name)
-        );
-    }
-}
-
 /// `text` with each path that follows a placeholder, such as `<test>\project`, written with `/`, as
 /// the golden files record it on every system. On Unix nothing changes.
 fn slashed_after_placeholders(text: &str) -> String {
@@ -1137,7 +1123,9 @@ fn each_tool_responds_as_recorded(through: Through) {
     let mut golden = Golden::new(&home);
     let ada = home.start_named_fake("ada", &[]);
     let bob = home.start_named_fake("bob", &[]);
-    wait_for_tools(&home, &["ada", "bob"]);
+    for name in ["ada", "bob"] {
+        home.wait_for_relay(name);
+    }
     let cwd = home.agent_from_watch("ada").unwrap()["cwd"].clone();
     let ada_pid = ada.pid;
     let mut ada = through.open(&home, &ada.id);
@@ -1487,7 +1475,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
         let home = TestHome::new(&format!("mcpgold-{cli}"));
         std::fs::write(home.path.join("facade.json"), &settings).unwrap();
         let host = home.start_named_fake("host", &[]);
-        wait_for_tools(&home, &["host"]);
+        home.wait_for_relay("host");
         // The host's server is its own relay program. A direct connection comes from this test's
         // process, which the daemon knows as the guest once the guest joins: each relay is a
         // process of its own.

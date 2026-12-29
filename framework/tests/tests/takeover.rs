@@ -460,15 +460,10 @@ fn start_asking_from_its_screen(home: &TestHome, name: &str) {
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
     // Its start readies its tools in a panel, which closes before the input shows again.
-    let ready = || {
-        home.agent_from_watch(name)
-            .is_some_and(|agent| agent["tools_state"] == "available")
-            && home.screen(name).contains("? for shortcuts")
-    };
+    home.wait_for_relay(name);
     assert!(
-        wait_until(secs(15), ready),
-        "{:?} {}",
-        home.agent_from_watch(name),
+        wait_until(secs(15), || home.screen(name).contains("? for shortcuts")),
+        "{}",
         home.screen(name)
     );
     home.run_facade_ok(&["type", name, "/fake menu Which branch?"]);
@@ -1404,10 +1399,13 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             assert!(result["agent"].is_object(), "{result}");
             result["agent"].clone()
         };
+        let id = old_run()["reference"]["agent_id"].clone();
         assert!(
-            wait_until(secs(30), || old_run()["tools_state"] == "available"),
-            "{cli}'s tools before: {}",
-            old_run()
+            wait_until(secs(30), || home.relay_connections(id.as_str().unwrap())
+                == 1),
+            "{cli}'s relay before: {}\n{}",
+            old_run(),
+            home.daemon_log()
         );
         let pid = old_run()["pid"].as_i64().unwrap() as i32;
         runs.push((cli, name, process_identity(pid)));
@@ -1448,13 +1446,15 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             "{cli} keeps its process: {}",
             run(name)
         );
+        let id = run(name)["reference"]["agent_id"].clone();
+        assert!(
+            wait_until(secs(30), || home.relay_connections(id.as_str().unwrap())
+                == 2),
+            "{cli}'s relay after: {}\n{}",
+            run(name),
+            home.daemon_log()
+        );
         if *cli == "devin" {
-            // Devin's tools are available again once the relay reconnects.
-            assert!(
-                wait_until(secs(30), || run(name)["tools_state"] == "available"),
-                "after reconnect: {}",
-                run(name)
-            );
             assert_eq!(takeover_responses(&probe, &[2]).0, devin_relay);
             std::fs::write(probe.join("read-roster"), "").unwrap();
             let (relay, replies) = takeover_responses(&probe, &[2, 3]);
@@ -1472,21 +1472,11 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
                         && agent["type"] == "managed"),
                 "{roster}"
             );
-            let current = run(name);
-            assert_eq!(
-                current["tools_state"], "available",
-                "after list_agents: {current}"
-            );
             std::fs::write(probe.join("read-catalog"), "").unwrap();
             let (relay, replies) = takeover_responses(&probe, &[2, 3, 4]);
             assert_eq!(relay, devin_relay);
             assert_eq!(replies[2]["result"], replies[0]["result"], "{replies:?}");
         }
-        assert!(
-            wait_until(secs(30), || run(name)["tools_state"] == "available"),
-            "{cli}'s tools after: {}",
-            run(name)
-        );
     }
     // What each run was given, its arguments, its environment and its files, names Facade Framework's
     // programs by their launchers only.
@@ -1653,7 +1643,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
     }
     for (cli, name, process) in &runs {
         assert!(
-            alive(process) && run(name)["tools_state"] == "available",
+            alive(process),
             "{cli} after the build before was deleted: {}",
             run(name)
         );

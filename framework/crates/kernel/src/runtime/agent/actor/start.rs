@@ -1,6 +1,5 @@
 //! Plans input during startup and checks when the run is ready for the start prompt.
 
-use facade_base::model::agent::ToolsState;
 use facade_base::model::message::Sender;
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::reading;
@@ -15,18 +14,33 @@ use crate::runtime::agent::typist::Typing;
 const ERASE_SAVED_LINES: &[u8] = b"\x1b[3J";
 
 impl Actor {
-    /// Whether the start prompt can enter the delivery queue. It waits only while `tools_state` is
-    /// `connecting` (START-42).
+    /// START-42. Whether the start prompt can enter the delivery queue: the CLI has started and is
+    /// idle, or its start's bound has passed, and its screen shows no question. The screen is read
+    /// now, because a CLI can report Idle while it still shows a question. A program without a rule
+    /// takes no messages, so its prompt fails at once.
     pub(super) fn start_prompt_ready(&self) -> bool {
-        self.links.shared.record.lock().unwrap().status.tools_state != ToolsState::Connecting
+        let bound = self.state.start_bound();
+        let late = bound.is_some_and(|bound| Instant::now() >= bound);
+        self.cli.is_none()
+            || (late || self.state.is_idle() && !self.cli_starts())
+                && match self.read_screen_input().info.state {
+                    InputState::Interaction => false,
+                    // The CLI is still drawing, perhaps a question.
+                    InputState::Unknown => late,
+                    _ => true,
+                }
     }
 
-    /// MSG-28. The CLI is starting, shows that it still prepares its start, or its start still holds
-    /// the input: no message goes in yet.
-    /// MSG-43. A recovered run whose state is not known yet is not starting.
+    /// MSG-28. The CLI is starting or its start prompt is still to go in: no message goes in yet.
     pub(super) fn starting(&self) -> bool {
+        self.start_prompt_bytes.is_some() || self.cli_starts()
+    }
+
+    /// The CLI is starting, shows that it still prepares its start, or its start still holds the
+    /// input.
+    /// MSG-43. A recovered run whose state is not known yet is not starting.
+    fn cli_starts(&self) -> bool {
         self.readiness.holds_delivery()
-            || self.start_prompt_bytes.is_some()
             || (!self.recovered && self.state.cli_starting(Instant::now()))
             || (self.cli).is_some_and(|cli| reading::still_starting(cli, &self.screen().frame()))
     }
@@ -87,7 +101,6 @@ impl Actor {
         if asking && self.readiness.interrupt_tools_for_question() {
             let revoked = self.pending_tool_write.take().is_some();
             self.typist.withdraw_tool_writes(revoked, |_| true);
-            self.state.tools_not_started();
             self.state_changed = true;
         }
         let input = if native_wait {
@@ -137,10 +150,6 @@ impl Actor {
         if step.answered {
             self.drop_start_rows();
         }
-        if step.tools_not_started {
-            self.state.tools_not_started();
-            self.state_changed = true;
-        }
     }
 
     pub(super) fn yield_start_input_to_person(&mut self) {
@@ -150,10 +159,7 @@ impl Actor {
             } else {
                 self.read_screen_input().info.state
             };
-            if self.readiness.yield_to_input(input) {
-                self.state.tools_not_started();
-                self.state_changed = true;
-            }
+            self.state_changed |= self.readiness.yield_to_input(input);
         }
     }
 
@@ -183,19 +189,19 @@ mod tests {
 
     use facade_base::model::agent::{ManagedAgentState, StateReason, WaitKind};
     use facade_base::model::terminal::TerminalColors;
-    use facade_base::process::{ProcessExit, ProcessState};
-    use facade_base::terminal::{TestCli, test_terminal};
+    use facade_base::process::ProcessState;
+    use facade_base::terminal::TestCli;
     use facade_screen::Screen;
-    use tokio::sync::{mpsc, oneshot};
+    use tokio::sync::{mpsc, oneshot, watch};
 
     use super::*;
     #[cfg(windows)]
     use crate::runtime::agent::InputRejection;
     use crate::runtime::agent::actor::tests::{
-        Harness, IDLE_REPORT, actor_with_cli, answered, claude, expect_cli_input, hold_clock, home,
-        next_input_or_output, plain_claude_frame, published, raw_terminal, read_output,
-        read_queued_input, record, reports, synchronized, test_actor, test_actor_sized,
-        write_input,
+        Harness, IDLE_REPORT, actor_with_cli, advance_delivery, answered, claude, expect_cli_input,
+        hold_clock, home, issue_delivery, next_input_or_output, pending_delivery_bytes, published,
+        raw_terminal, read_output, read_queued_input, record, reports, synchronized, test_actor,
+        test_actor_for, test_actor_sized, write_input,
     };
     use crate::runtime::agent::readiness::Readiness;
     use crate::runtime::agent::screen::{SCROLLBACK_ROWS, ScreenLog};
@@ -204,35 +210,105 @@ mod tests {
     use crate::runtime::agent::terminal::{TerminalEvent, TerminalWait};
     use crate::runtime::agent::typist::{MessageTyping, Typist};
     use crate::runtime::agent::{
-        ActorStart, AgentCommand, ESCAPE_DELAY, FIRST_RUN, Input, MAX_QUEUED_COMMANDS, ScreenStart,
-        StateStart, Submission, ToolsConnection, ToolsConnections, screen as screen_log, spawn,
+        ActorStart, AgentCommand, ESCAPE_DELAY, FIRST_RUN, FirstRelay, Input, MAX_QUEUED_COMMANDS,
+        ScreenStart, StateStart, Submission, screen as screen_log, spawn,
     };
     use crate::runtime::events::{Reporter, RunId};
     use crate::runtime::ledger::Ledger;
     use crate::runtime::runs::ToolsGiven;
     use crate::runtime::test_support::ledger::{Messages, message, messages, number, post_new};
 
-    /// START-42. The current run's tools can release the start prompt before the CLI shows a state.
-    /// Another run's tools cannot.
+    /// START-42. The start prompt waits until the CLI is idle and for the answer to each question
+    /// before that, but no longer than the start's bound.
     #[tokio::test(start_paused = true)]
-    async fn start_42_ready_tools_release_the_prompt_without_a_screen_state() {
-        let home = facade_base::test_support::TestFolder::new("prompt-ready-tools");
+    async fn start_42_the_prompt_waits_for_the_cli_s_start_and_its_questions() {
+        let home = facade_base::test_support::TestFolder::new("prompt-ready");
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor(&home, &messages).await;
+        actor.state.restarted(Instant::now(), ToolsGiven::Injected);
+        assert!(!actor.start_prompt_ready(), "nothing shown yet");
+        let mut screen = Screen::new(80, 24, 0);
+        let mut reports = |actor: &mut Actor, state: &str| {
+            let report = format!("\x1b]7501;state={state}\x07");
+            let event = screen.feed(report.as_bytes()).status.remove(0);
+            actor.state.take_event(event, false);
+        };
+        let reads_no_question = |actor: &mut Actor| actor.state.asks(None, Instant::now());
+        // As Antigravity 1.6.5 starts in a folder that it does not trust yet.
+        reports(&mut actor, "working");
+        assert!(!actor.start_prompt_ready(), "at work on its start");
+        reports(&mut actor, "blocked:kind=permission");
+        assert!(!actor.start_prompt_ready(), "the report of a question");
+        reads_no_question(&mut actor);
+        tokio::time::advance(START_TIMEOUT * 2).await;
+        assert!(!actor.start_prompt_ready(), "still the question");
+        reports(&mut actor, "idle");
+        reads_no_question(&mut actor);
+        assert!(actor.start_prompt_ready(), "answered");
+
+        actor.state.restarted(Instant::now(), ToolsGiven::Injected);
+        reports(&mut actor, "working");
+        let (ready, _started) = oneshot::channel();
+        let text = "fix it".into();
         actor
-            .state
-            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
-        actor.record_state();
-        assert!(!actor.start_prompt_ready());
-        let mut connections = ToolsConnections::new(actor.run + 1, true);
-        connections.connect();
-        actor.links.tools.send_replace(connections);
-        actor.record_state();
-        assert!(!actor.start_prompt_ready(), "the tools of another run");
-        connections.run = actor.run;
-        actor.links.tools.send_replace(connections);
-        actor.record_state();
-        assert!(actor.start_prompt_ready());
+            .take_command(AgentCommand::AwaitPrompt { text, ready })
+            .await;
+        actor.publish_state();
+        assert_eq!(actor.state_at, Some(Instant::now() + START_TIMEOUT));
+        tokio::time::advance(START_TIMEOUT).await;
+        assert!(actor.start_prompt_ready(), "the bound");
+    }
+
+    /// START-42, MSG-30. At the bound the prompt only goes to the front of the queue: it types
+    /// nothing while a question shows, and goes in once the input box is back.
+    #[tokio::test]
+    async fn start_42_a_prompt_let_go_at_the_bound_types_nothing_into_a_question() {
+        let home = facade_base::test_support::TestFolder::new("prompt-bound-question");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "qoder").await;
+        actor.state.restarted(Instant::now(), ToolsGiven::Injected);
+        read_output(&mut actor, &mut cli, b"\x1b]7501;state=working\x07").await;
+        advance_delivery(&mut actor, START_TIMEOUT.as_millis() as u64).await;
+        assert!(actor.start_prompt_ready(), "the bound");
+        let text = "a first task";
+        let prompt = MessageTyping::start_prompt(
+            text.into(),
+            number(&post_new(&messages, message(0, "a1")).0),
+            Instant::now() + Duration::from_secs(20),
+            Submission {
+                text: text.into(),
+                sender: Sender::person(),
+            },
+        );
+        actor.take_prompt(prompt, actor.run).unwrap();
+
+        let question = synchronized("\x1b[?2004h\x1b[2J\x1b[H Waiting for user confirmation...");
+        read_output(&mut actor, &mut cli, question.as_bytes()).await;
+        advance_delivery(&mut actor, 3_000).await;
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        assert_eq!(actor.terminal.written(), 0, "nothing was typed");
+
+        let composer = synchronized("\x1b[2J\x1b[H conversation\r\n\r\n > \r\n status\x1b[3;4H");
+        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
+        advance_delivery(&mut actor, 250).await;
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\x1b[200~a\x1b[201~");
+    }
+
+    /// START-44. The first relay gives only its own run's CLI more time to start.
+    #[tokio::test(start_paused = true)]
+    async fn start_44_the_first_relay_buys_time_for_its_own_run() {
+        let home = facade_base::test_support::TestFolder::new("first-relay");
+        let (messages, _) = messages();
+        let (mut actor, _cli) = test_actor(&home, &messages).await;
+        let at = Instant::now();
+        actor.state.restarted(at, ToolsGiven::Injected);
+        let grace = Duration::from_secs(120);
+        for (run, bound) in [(actor.run + 1, START_TIMEOUT), (actor.run, grace)] {
+            actor.links.first_relay = watch::channel(Some(FirstRelay { run, at })).1;
+            actor.record_state();
+            assert_eq!(actor.state.start_bound(), Some(at + bound));
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -257,10 +333,6 @@ mod tests {
         let status =
             published(&actor, &mut events).expect("the startup error is reported at the deadline");
         assert_eq!(status.state, ManagedAgentState::Error);
-        assert_eq!(
-            status.tools_reason,
-            Some(facade_base::model::agent::ToolsReason::NotConnected)
-        );
         let detail = status.state_detail.unwrap();
         assert_eq!(
             (detail.reason, detail.text),
@@ -304,33 +376,6 @@ mod tests {
         ))
     }
 
-    #[tokio::test]
-    async fn startup_reads_the_usable_screen_when_verified_tools_arrive() {
-        let home = facade_base::test_support::TestFolder::new("grok-ready-screen");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = starting_grok(&home, &messages).await;
-        let frame = grok_startup_frame("");
-        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-        actor.end_turn().await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.state,
-            ManagedAgentState::Starting,
-        );
-        assert!(actor.screen_status_at.is_some());
-
-        actor.links.tools.send_modify(ToolsConnections::connect);
-        // START-42, START-46: the tools watch wakes the actor before the screen timer.
-        actor.links.tools_connections.changed().await.unwrap();
-        actor.state_changed = true;
-        actor.end_turn().await;
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.state,
-            ManagedAgentState::Idle,
-        );
-        assert!(actor.screen_status_at.is_none());
-    }
-
     /// MSG-48. The actor keeps the previous state during a synchronized update and reads the screen
     /// again when the update ends.
     #[tokio::test]
@@ -355,126 +400,11 @@ mod tests {
         assert!(actor.screen_status_at.is_none());
     }
 
-    async fn actor_with_ready_tools(folder: &Path) -> (Actor, TestCli, ToolsConnection) {
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(folder, &messages).await;
-        actor
-            .state
-            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
-        read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        actor.links.tools.send_modify(ToolsConnections::connect);
-        let relay = ToolsConnection {
-            tools: actor.links.tools.clone(),
-            run: actor.run,
-        };
-        actor.publish_state();
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.tools_state,
-            ToolsState::Available
-        );
-        (actor, cli, relay)
-    }
-
-    /// START-71: The relay can close before the keeper reports the exit from a stop.
-    #[tokio::test]
-    async fn start_71_a_stopping_run_keeps_its_tools_until_ended() {
-        use facade_base::model::agent::HowEnded;
-
-        let home = facade_base::test_support::TestFolder::new("stopping-run-tools");
-        let (mut actor, _cli, relay) = actor_with_ready_tools(&home).await;
-        let before = actor.links.shared.record.lock().unwrap().status.state;
-        assert_ne!(before, ManagedAgentState::Error);
-        let mut events = reports(&mut actor);
-        let (reply, released) = oneshot::channel();
-        assert!(
-            actor
-                .take_command(AgentCommand::LetGoBeforeStop { reply })
-                .await
-        );
-        released.await.unwrap();
-
-        drop(relay);
-        actor.publish_state();
-        {
-            let record = actor.links.shared.record.lock().unwrap();
-            assert_eq!(record.status.state, before);
-            assert_eq!(record.status.tools_state, ToolsState::Available);
-            assert_eq!(record.status.tools_reason, None);
-        }
-        assert!(published(&actor, &mut events).is_none());
-
-        assert!(
-            actor
-                .take_command(AgentCommand::ProcessExited {
-                    run: actor.run,
-                    exit: ProcessExit {
-                        code: Some(0),
-                        signal: None,
-                        reason: None,
-                        at: "2026-11-10T00:00:00.000Z".into(),
-                    },
-                    stopped: true,
-                    stopped_by: None,
-                })
-                .await
-        );
-        let status = published(&actor, &mut events).expect("the stopped run is reported");
-        assert_eq!(status.state, ManagedAgentState::Ended);
-        assert_eq!(
-            status.state_detail.and_then(|detail| detail.how),
-            Some(HowEnded::Stopped)
-        );
-        assert_eq!(
-            status.tools_reason,
-            Some(facade_base::model::agent::ToolsReason::Ended)
-        );
-    }
-
-    /// START-71: Losing a verified relay while the CLI runs keeps the agent as it was for two
-    /// seconds, long enough for a CLI that exits by itself to end, then reports Error.
-    #[tokio::test(start_paused = true)]
-    async fn start_71_a_disconnect_without_a_stop_reports_error_after_two_seconds() {
-        // The clock moves only when the test advances it.
-        let (keep_clock, blocked) = hold_clock();
-        let home = facade_base::test_support::TestFolder::new("live-run-tools-lost");
-        let (mut actor, _cli, relay) = actor_with_ready_tools(&home).await;
-        let before = actor.links.shared.record.lock().unwrap().status.state;
-        let mut events = reports(&mut actor);
-        let closed = Instant::now();
-        drop(relay);
-        actor.publish_state();
-        {
-            let record = actor.links.shared.record.lock().unwrap();
-            assert_eq!(
-                (record.status.state, record.status.tools_state),
-                (before, ToolsState::Available)
-            );
-        }
-        assert_eq!(
-            actor.state_at,
-            Some(closed + crate::runtime::agent::STATE_HOLD)
-        );
-        assert!(published(&actor, &mut events).is_none());
-
-        tokio::time::advance(crate::runtime::agent::STATE_HOLD).await;
-        actor.publish_state();
-        let status = published(&actor, &mut events).expect("the error is reported");
-        assert_eq!(status.state, ManagedAgentState::Error);
-        assert_eq!(status.tools_state, ToolsState::Unavailable);
-        assert_eq!(
-            status.tools_reason,
-            Some(facade_base::model::agent::ToolsReason::Disconnected)
-        );
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
     #[tokio::test]
     async fn startup_leaves_the_screen_timer_armed_until_grok_input_is_usable() {
         let home = facade_base::test_support::TestFolder::new("grok-preparing-screen");
         let (messages, _) = messages();
         let (mut actor, mut cli) = starting_grok(&home, &messages).await;
-        actor.links.tools.send_modify(ToolsConnections::connect);
         let frame = grok_startup_frame("   ⠋ Starting session… 0.1s");
         read_output(&mut actor, &mut cli, frame.as_bytes()).await;
         actor.end_turn().await;
@@ -1105,73 +1035,19 @@ mod tests {
         harness.stop().await;
     }
 
-    /// A Facade Framework server that connects before its agent's actor first runs still counts:
-    /// the actor follows its connections from the moment the agent can be found.
-    #[tokio::test]
-    async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_available() {
-        let home = home("toolsearly");
-        // The CLI's side stays open until the test ends.
-        let (master, _cli) = test_terminal(80, 24).unwrap();
-        let dir = home.join("screens").join("a1");
-        let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
-        let state = StateStart {
-            folder: dir.clone(),
-            kept: Kept::new_run(ToolsGiven::Injected),
-            keeper_stopping: false,
-            started: Instant::now(),
-            process: None,
-            start_slot: None,
-        };
-        let start = ActorStart {
-            colors: TerminalColors::default(),
-            id: "a1".into(),
-            status: record(ProcessState::Running, None, 80, 24),
-            master: Some(master),
-            screen: ScreenStart::New(dir),
-            untouched_input: false,
-            rule: None,
-            captures: false,
-            allow_auto_answer: false,
-            launch_command: None,
-            deliveries: messages().0.delivery_handle(),
-            state,
-        };
-        let handle = spawn(start, rx, tx, Reporter::new(RunId(FIRST_RUN)).0).unwrap();
-        // This runtime runs one task at a time: the actor has not run yet when the server connects.
-        let _connection = handle.tools_connected();
-        let tools = || handle.status().tools_state;
-        let until = Instant::now() + Duration::from_secs(5);
-        while tools() != facade_base::model::agent::ToolsState::Available && Instant::now() < until
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(tools(), facade_base::model::agent::ToolsState::Available);
-        let (reply, removed) = oneshot::channel();
-        handle
-            .mailbox()
-            .send(AgentCommand::Remove { reply })
-            .await
-            .unwrap();
-        removed.await.unwrap();
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    /// A run's start prompt waits for its start to settle, the CLI's tools connected, and a message
-    /// sent meanwhile waits behind it as behind a draft. Once the prompt comes, it goes first, then
-    /// the message.
+    /// A run's start prompt waits until its CLI has started, and a message sent meanwhile waits behind
+    /// it as behind a draft. Once the prompt comes, it goes first, then the message.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_behind_it() {
+    async fn a_start_prompt_waits_for_the_cli_and_messages_sent_meanwhile_wait_behind_it() {
         let home = home("startprompt");
         let (master, mut cli) = raw_terminal(40, 6);
-        // The test CLI's empty input, with bracketed paste on, and its state reported.
-        cli.write_all(IDLE_REPORT).unwrap();
+        // The test CLI's empty input, with bracketed paste on. It has not reported its state.
         cli.write_all("\x1b[?2004hready\r\n❯ ".as_bytes()).unwrap();
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
         let state = StateStart {
             folder: dir.clone(),
             kept: Kept::new_run(ToolsGiven::Injected),
-            keeper_stopping: false,
             started: Instant::now(),
             process: None,
             start_slot: None,
@@ -1238,7 +1114,7 @@ mod tests {
         assert_eq!(
             settled.try_recv(),
             Err(oneshot::error::TryRecvError::Empty),
-            "the start settles once its tools connected"
+            "the start settles once its CLI shows a state"
         );
         let mut harness = Harness {
             handle,
@@ -1252,7 +1128,7 @@ mod tests {
                 .is_empty(),
             "the message waits behind the prompt to come"
         );
-        let _connection = harness.handle.tools_connected();
+        harness.cli.write_all(IDLE_REPORT).unwrap();
         tokio::time::timeout(Duration::from_secs(5), &mut settled)
             .await
             .unwrap()
@@ -1454,8 +1330,6 @@ mod tests {
             "the panel stays while the tools start"
         );
         harness.agy_panel(true);
-        // The panel shows the server ready: its relay has connected.
-        let _connection = harness.handle.tools_connected();
         assert_eq!(harness.cli_reads(1), b"\x1b");
         assert!(
             harness
@@ -1496,9 +1370,9 @@ mod tests {
 
     /// The start types nothing where the input first reads anything but empty, as a draft or a
     /// question of the CLI's, or the CLI is working. A completion beside `/mcp` leaves its command
-    /// unsubmitted. The start reports that the first turn may run without the tools.
+    /// unsubmitted.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_start_readies_no_tools_over_other_input_or_a_turn_and_says_so() {
+    async fn a_start_readies_no_tools_over_other_input_or_a_turn() {
         let home = home("readynothing");
         let mut drafted = antigravity(&home.join("drafted"));
         drafted.agy_input("hello");
@@ -1528,17 +1402,6 @@ mod tests {
                 .is_empty(),
             "the command and completion stay available to the person"
         );
-        let not_started = (
-            ManagedAgentState::Error,
-            Some(facade_base::model::agent::ToolsReason::NotStarted),
-        );
-        for harness in [&drafted, &working, &joined] {
-            assert!(
-                tools_read(harness, not_started).await,
-                "{:?}",
-                tools_now(harness)
-            );
-        }
         for harness in [drafted, working, joined] {
             harness.stop().await;
         }
@@ -1607,19 +1470,6 @@ mod tests {
         );
         harness.agy_panel(true);
         assert_eq!(harness.cli_reads(1), b"\x1b");
-        harness.agy_input("");
-        let _connection = harness.handle.tools_connected();
-        let tools = || harness.handle.status().tools_state;
-        let until = Instant::now() + Duration::from_secs(5);
-        while tools() != facade_base::model::agent::ToolsState::Available && Instant::now() < until
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(
-            (tools(), tools_now(&harness).1),
-            (facade_base::model::agent::ToolsState::Available, None),
-            "the tools are ready"
-        );
         harness.stop().await;
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -1743,14 +1593,7 @@ mod tests {
         );
         assert_eq!(answered(answer).await, Ok(()));
         assert!(
-            tools_read(
-                &harness,
-                (
-                    ManagedAgentState::Error,
-                    Some(facade_base::model::agent::ToolsReason::NotStarted)
-                )
-            )
-            .await,
+            tools_read(&harness, (ManagedAgentState::Error, None)).await,
             "{:?}",
             tools_now(&harness)
         );
@@ -1758,7 +1601,7 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
-    /// An unready panel releases the person's keys at the startup bound and reports the outcome.
+    /// An unready panel releases the person's keys at the startup bound.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unready_tools_panel_releases_the_person_at_the_startup_deadline() {
         let home = home("readybound");
@@ -1784,15 +1627,11 @@ mod tests {
                 "held while the tool panel can still become ready"
             );
         }
-        let not_started = (
-            ManagedAgentState::Error,
-            Some(facade_base::model::agent::ToolsReason::NotStarted),
-        );
         for harness in [&mut open, &mut closed] {
             assert!(
                 tools_read_within(
                     harness,
-                    not_started,
+                    (ManagedAgentState::Error, None),
                     START_TIMEOUT.saturating_sub(started.elapsed()) + Duration::from_secs(10)
                 )
                 .await,
@@ -1862,14 +1701,9 @@ mod tests {
         // The first run's own step ends before the resume: its input first shows a draft.
         harness.agy_input("left over");
         assert!(
-            tools_read(
-                &harness,
-                (
-                    ManagedAgentState::Error,
-                    Some(facade_base::model::agent::ToolsReason::NotStarted)
-                )
-            )
-            .await
+            harness
+                .cli_reads_within(4, Duration::from_millis(2500))
+                .is_empty()
         );
         harness.end_run(FIRST_RUN, 0).await;
         harness.prepare_restart(2, 80, 24).await;

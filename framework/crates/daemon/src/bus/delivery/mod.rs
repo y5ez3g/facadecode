@@ -1461,8 +1461,8 @@ impl Bus {
         }
     }
 
-    /// Delivers `agent`'s start prompt once its start settled, as `place` tells: its CLI's tools
-    /// connected or will not. It goes before every message held for it until it starts or settles.
+    /// Delivers `agent`'s start prompt once its CLI is ready for it, as `place` tells (START-42). It
+    /// goes before every message held for it until it starts or settles.
     /// A run that ends first fails it as ended. Nobody waits on it; its result, where it owes one,
     /// and the log say how it went. A prompt not delivered in time fails: withdrawn where nothing
     /// of it was typed, kept as failed otherwise.

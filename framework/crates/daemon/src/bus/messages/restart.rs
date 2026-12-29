@@ -90,8 +90,8 @@ pub(in crate::bus) fn decide(
 }
 
 /// What is left at `now` of `message`'s deadline, at most [`delivery_ceiling`]: a restart never
-/// lengthens it. A start's prompt kept while its CLI's tools connected has no deadline yet and gets
-/// a whole delivery's time; a deadline that cannot be read has passed.
+/// lengthens it. A start's prompt kept while its CLI started has no deadline yet and gets a whole
+/// delivery's time; a deadline that cannot be read has passed.
 fn time_left(message: &Message, now: SystemTime) -> Duration {
     let Some(deadline) = message.delivery.deadline.as_deref() else {
         return time_limits::delivery_limit();

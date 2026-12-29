@@ -6,9 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 use serde_json::{Value, json, value::RawValue};
 
 use crate::access::mcp::replies::{ReplyTarget, tool_result};
-use crate::access::mcp::{
-    Relay, RelayEvent, TOOLS, Tool, ToolCall, ToolEntry, VerifiedRun, verified_tools,
-};
+use crate::access::mcp::{Relay, TOOLS, Tool, ToolCall, ToolEntry, verified_tools};
 use crate::access::server::Outbox;
 use crate::bus::SendTurn;
 use crate::records::RelayLink;
@@ -313,10 +311,7 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
         .into_iter()
         .find(|known| Some(*known) == asked)
         .unwrap_or(MCP_VERSIONS[0]);
-    let VerifiedRun {
-        instructions,
-        acquire,
-    } = relay
+    let instructions = relay
         .verified
         .initialize(
             relay,
@@ -329,18 +324,13 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
                 INTERNAL_ERROR,
                 "Could not load the managed agent's instructions".into(),
             )
-        })?;
-    let instructions =
-        instructions.unwrap_or_else(facade_base::texts::instructions::for_connection);
-    let reply = json!({
+        })?
+        .unwrap_or_else(facade_base::texts::instructions::for_connection);
+    Ok(json!({
         "protocolVersion": version, "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": "facade", "version": facade_base::build::VERSION },
         "instructions": instructions,
-    });
-    if let Some(acquire) = acquire {
-        relay.acquire_presence(acquire);
-    }
-    Ok(reply)
+    }))
 }
 
 /// The answer to `tools/list`: the shipped definitions. Every tool returns the same envelope
@@ -348,9 +338,8 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
 async fn list_tools(relay: &Relay, meta: Option<&Value>) -> Value {
     facade_base::test_points::gate_for_test("mcp-before-tools-list");
     let tools: Vec<&Value> = TOOLS.iter().map(|entry| &entry.definition).collect();
-    let catalog = json!({ "tools": tools });
-    relay.hold_verified_presence(RelayEvent::Listed, meta).await;
-    catalog
+    relay.find_run(meta).await;
+    json!({ "tools": tools })
 }
 
 async fn call_tool(

@@ -573,8 +573,8 @@ Read this page before you use or change a type linked from a daemon API table. T
 | | `cursor` | `string` | no |  |
 | <a id="terminalinput"></a>`TerminalInput` | | `{ readonly kind: 'text'; readonly text: string; readonly enter?: boolean } \| { readonly kind: 'keys'; readonly keys: string[] } \| { readonly kind: 'raw'; readonly raw: string } \| { readonly kind: 'sequence'; readonly steps: InputStep[] }` | |  |
 | <a id="textwritten"></a>`TextWritten` | | `'none' \| 'partial' \| 'full' \| 'unknown'` | | How much of a message reached the recipient's terminal. |
-| <a id="toolsreason"></a>`ToolsReason` | | `'not_given' \| 'not_connected' \| 'not_started' \| 'disconnected' \| 'ended'` | | Why an agent's CLI cannot use the Facade Framework tools it was given. |
-| <a id="toolsstate"></a>`ToolsState` | | `'not_injected' \| 'connecting' \| 'available' \| 'unavailable'` | | Whether an agent's CLI can use Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started by its rule is given for its run. |
+| <a id="toolsreason"></a>`ToolsReason` | | `'not_given' \| 'not_connected' \| 'not_started' \| 'disconnected' \| 'ended'` | | Why an agent's CLI has no Facade Framework tools to use. |
+| <a id="toolsstate"></a>`ToolsState` | | `'not_injected' \| 'connecting' \| 'available' \| 'unavailable'` | | Whether an agent's CLI got Facade Framework's tools: `facade-mcp`, the MCP server that a CLI started by its rule is given for its run (START-46). |
 | <a id="typeresult"></a>`TypeResult` | | object | |  |
 | | `agent` | `AgentLabel` | no |  |
 | <a id="unwatchparams"></a>`UnwatchParams` | | object | |  |

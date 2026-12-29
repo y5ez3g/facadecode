@@ -835,13 +835,13 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             // START-44, START-63: readiness releases the slot before the next start.
             assert!(
                 wait_until(LOADED_TIMEOUT, || {
-                    home.agent_from_watch(&name).is_some_and(|agent| {
-                        agent["state"] == "idle" && agent["tools_state"] == "available"
-                    })
+                    home.agent_from_watch(&name)
+                        .is_some_and(|agent| agent["state"] == "idle")
                 }),
-                "{name} must be idle with its tools available: {:?}",
+                "{name} must be idle: {:?}",
                 home.agent_from_watch(&name)
             );
+            home.wait_for_relay(&name);
             agent
         })
         .collect();

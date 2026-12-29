@@ -404,7 +404,7 @@
 					],
 					"members": {
 						"records::AgentHandle": [
-							"accept_stop", "ended_before", "exit", "finish_stop", "hold_tools_connection", "id",
+							"accept_stop", "ended_before", "exit", "finish_stop", "id",
 							"incidents", "info", "info_at", "installed_record", "is_guest", "is_unavailable",
 							"keep_end", "lock_run_change", "mark_ended", "pending_stop", "prompt_result_facts",
 							"publish", "published", "removed", "rename", "rule", "run", "runs", "set_yolo",
@@ -515,8 +515,8 @@
 									"runtime::RunEnd", "runtime::RunId", "runtime::RunIdentity",
 									"runtime::RunRequest", "runtime::Runtime", "runtime::SavedRun",
 									"runtime::Seat", "runtime::StartSlot", "runtime::Status", "runtime::StopBy",
-									"runtime::Submission", "runtime::ToolsConnection", "runtime::Trouble",
-									"runtime::Typing", "runtime::View", "runtime::Viewer",
+									"runtime::Submission", "runtime::Trouble", "runtime::Typing",
+									"runtime::View", "runtime::Viewer",
 									"runtime::ViewerChange", "runtime::ledger::Ledger",
 									"runtime::ledger::Outcome", "runtime::ledger::PasteDecision",
 									"runtime::ledger::Settlement"
@@ -528,8 +528,8 @@
 					],
 					"members": {
 						"runtime::Agent": [
-							"attach", "enqueue", "environment", "environment_for_child", "hold_tools_connection",
-							"id", "input_run", "inspect", "is_unavailable", "launch_notes", "mark_status_shown",
+							"attach", "enqueue", "environment", "environment_for_child", "id",
+							"input_run", "inspect", "is_unavailable", "launch_notes", "mark_status_shown",
 							"note_relay_connected", "read_screen", "refuse_input", "saved_session", "status",
 							"stop", "type_in", "wait_drained", "wait_for_exit", "write_raw"
 						],
@@ -593,7 +593,7 @@
 									"does": "Schedules tool setup requests from the driver and plans answers to authorized startup questions."
 								},
 								"startup": {
-									"does": "Limits how long a CLI or its relay may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
+									"does": "Limits how long a CLI may take to become ready. Checks whether the account has reached its `inotify` instance limit when a CLI misses its startup deadline on Linux."
 								}
 							}
 						},
@@ -743,7 +743,7 @@
 								]
 							},
 							"promises": "These operations use only the data the caller supplies. `Cli::start_tools` returns `None` when there is no plan. The actor checks each request before writing.",
-							"on_error": "When `ToolStep.outcome` holds `Err`, the kernel logs the reason and sets `tools_not_started`. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
+							"on_error": "When `ToolStep.outcome` holds `Err`, the kernel logs the reason and types nothing more for the tools in that run. Elsewhere `None` can mean that a screen element is missing, a rule omits a setting or a typing mode does not apply."
 						},
 						{
 							"for": "Plan the launch command and files for a run. Have the CLI's driver add or remove shared project entries. Track the session the CLI reports.",
@@ -776,7 +776,7 @@
 							"installed", "new", "settings_template", "shipping"
 						],
 						"interface::Cli": [
-							"canonical_session_id", "chosen_in", "command", "defers_tool_list", "display_name",
+							"canonical_session_id", "chosen_in", "command", "display_name",
 							"instructs_by_hook", "leave_run", "legacy_entry", "name", "on_end", "on_hook",
 							"on_start", "order", "problems_at", "profile", "refused_option", "relay_owner",
 							"renews_unsaved_session", "replay_choices", "replayable", "requires_saved_session",

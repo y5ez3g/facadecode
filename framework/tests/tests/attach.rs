@@ -1767,25 +1767,20 @@ fn an_empty_title_is_a_reset_only_after_a_title() {
     ends_with_the_host_s_title(&mut term, b"\x04", "reset");
 }
 
-/// Claude Code starts with its own `✳` before its title, reports idle while Facade Framework's tools still
-/// connect, then sets its title without the glyph, in a later read. The console goes from its own
-/// title to `✳ <title>` and stays there: never the title alone after the report, never two glyphs.
+/// Claude Code starts with its own `✳` before its title, reports idle, then sets its title without
+/// the glyph, in a later read. The console goes from its own title to `✳ <title>` and stays there:
+/// never the title alone after the report, never two glyphs.
 #[test]
 fn claude_code_s_own_glyph_at_start_gives_way_to_facade_s_without_a_flicker() {
     let home = TestHome::new("attach-glyphstart");
     let _wire = claude_is_the_test_cli(&home);
     let mut env = reporting("0");
-    env.extend([("FAKECLI_OWN_GLYPH", "✳"), ("FAKECLI_MCP_DELAY_MS", "3000")]);
+    env.push(("FAKECLI_OWN_GLYPH", "✳"));
     let mut term = host_running(&home, &["start", "--name", "starting", "claude"], &env);
     assert!(
         term.wait_for(LOADED_TIMEOUT, |view| view.contains("negotiated title")),
         "{}",
         term.text()
-    );
-    assert_eq!(
-        state_of(&home, "starting"),
-        "Starting",
-        "the title came while Facade Framework's tools still connect"
     );
     assert!(
         wait_until(LOADED_TIMEOUT, || state_of(&home, "starting") == "Idle"),

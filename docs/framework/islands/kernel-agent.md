@@ -41,9 +41,8 @@ The daemon owns the database, including the [agent record](daemon.md#the-listed-
 - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
   viewers were told the exit after the run's last output. `mark_status_shown()` also notes the state that clients see
   (MSG-48). `send(AgentCommand)` addresses the actor. `refuse_input(run) -> Option<Refusal>` keeps a run from taking
-  input until the `Refusal` drops (LIFE-12). `hold_tools_connection(run: u64) -> Option<ToolsConnection>` counts one
-  verified relay connection toward the current run's tool readiness. Dropping the guard removes that connection from
-  the count.
+  input until the `Refusal` drops (LIFE-12). `note_relay_connected(run, at)` records when the
+  run's first verified relay connected, which can give its CLI more time to start (START-44).
 - `Status::incident` numbers what a run needs someone for: a wait for the person or an error. The number tells one
   trouble from the next of its kind. The daemon times it for the creator's notice (LIFE-31).
 - `AgentCommand` includes `WriteInput` and `ResizeTerminal`, `AttachViewer`, `ResizeViewer` and `RemoveViewer`,
@@ -230,7 +229,7 @@ manages `framework/screens/`, which contains one folder per agent.
 
 `StateTracker`: which of the 8 states the agent is in, from what its CLI reports and shows and from Facade Framework's own facts.
 
-- **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, the tools' connection, how the run ended and who asked for the stop that ended it (LIFE-15), what was last said to the agent, and the file `framework/screens/<id>/state`.
+- **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, whether the run got its tools, how the run ended and who asked for the stop that ended it (LIFE-15), what was last said to the agent, and the file `framework/screens/<id>/state`.
 - **Keeps:**
   - `Ended` takes priority, followed by the CLI's own `WaitingForYou` or `Error`, a question in
     place of the input box (`WaitingForYou`), and unavailable tools (`Error`). Current work reads
@@ -265,37 +264,29 @@ manages `framework/screens/`, which contains one folder per agent.
     footer may appear later. A permission request still needs an answer.
   - Another run with native reports needs a live, complete input row after recovery before
     delivery. A native wait or dialog still blocks typing.
-  - Native readiness and the tools' connection each get 30 seconds. The actor checks the
-    identified process's CPU time and live terminal bytes in the five seconds before expiry
-    (START-44, START-46). Startup progress can add five seconds at a time. The first verified
-    relay of that run can allow another 120 seconds from that connection. Both allowances end
-    by the 150-second cap. A recognized startup question pauses the timers. An answer starts
-    a new window (START-45).
+  - The CLI gets 30 seconds to show native readiness. The actor checks the identified process's CPU time and live
+    terminal bytes in the five seconds before expiry (START-44). Startup progress can add five seconds at a time. The
+    first verified relay of that run can allow another 120 seconds from that connection. Both allowances end by the
+    150-second cap. A recognized startup question pauses the timer. An answer starts a new window (START-45).
   - The actor drops the launch's `StartSlot`, which gives its place back, when the run reaches readiness, needs the
     person, errors or ends (START-63).
   - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor publishes the startup
-    Error and the tool state at the deadline (START-70). It checks inotify capacity in the background and adds
+    Error at the deadline (START-70). It checks inotify capacity in the background and adds
     the result to the existing detail text while the same run still has that startup error. Each failing run confirms
     that the kernel refuses another instance for the account. Concurrent failures share a count of visible inotify
     descriptors for the daemon's account for up to one second. The diagnosis relies on the Linux inotify limit and
     `/proc`. [Startup diagnosis](../../../framework/crates/kernel/src/runtime/agent/startup.rs)
-  - At startup the actor reads the first complete screen with a usable composer as soon as the
-    input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
-    are scheduled 200 ms after the first pending output.
-  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds (START-71), so a CLI
-    that exits by itself ends without showing Error. The connection watch records the disconnect and the time the hold
-    expires, even if the actor misses an intermediate update. The actor checks again when the hold expires. A relay that
-    connects within the two seconds ends the hold. A stop that has begun, or that begins within the two seconds, keeps
-    the reading until the run ends, and a refused stop gives back the actual reading. The hold applies independently of
-    the startup deadline and the daemon does not renew it on recovery.
-  - The first prompt enters the delivery queue as soon as `tools_state` is no longer `connecting`, regardless of what
-    the screen shows (START-42). The typist checks whether it can safely write the prompt (MSG-33).
+  - At startup the actor reads the first complete screen with a usable composer at once (START-42, START-44, START-45).
+    Other screen status reads are scheduled 200 ms after the first pending output.
+  - The first prompt enters the delivery queue once the CLI has started and is idle, and no question shows. A CLI that is
+    not idle by the start's deadline gets it then (START-42). The typist checks whether it can safely write the prompt
+    (MSG-33).
   - Only `keep` writes the state file, through a private temporary file and a rename. What the screen shows is read again, never kept.
   - The state file keeps who asked for the stop beside `stopped`, so the next daemon still names them (LIFE-15). A
     file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
     the stopper and drop it when they save the state again.
 - **Never does:** touch the terminal; change the agent's status; report a change.
-- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
+- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `relay_connected(at)`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `is_idle()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `Kept::read` and `instant_of`.
 
 ### Status glyph
 
@@ -445,8 +436,8 @@ The plan reports whether it is watching, has taken the input or has finished.
   and calls. A question observed during startup suspends its deadlines until the native wait
   clears, then starts a new window of the same duration. The actor releases held input in its
   accepted order.
-  The tools count as not started after the person takes over, and become available once the
-  relay connects. The next run tries startup again.
+  After the person takes over, the actor types nothing more for the tools in that run. The next run
+  tries startup again.
 - **While the plan owns the input**, the actor holds keys and calls. It reads available output and checks
   `can_write` on a complete frame before each stroke. To type in the input box, the actor also requires
   a usable input box, an open input gate and no work in progress. The actor can send only the configured

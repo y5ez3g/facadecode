@@ -714,11 +714,6 @@
           "type": "boolean",
           "description": "Whether the CLI gets the managed instructions through its own channel.",
           "default": false
-        },
-        "deferred_tool_list": {
-          "type": "boolean",
-          "description": "Whether the CLI starts the relay at launch and defers requesting the tool list until the\nmodel first needs a Facade Framework tool. If so, Facade Framework treats the tools as\navailable as soon as the relay answers `initialize` (START-46).",
-          "default": false
         }
       },
       "description": "How the CLI receives Facade Framework's tools and managed instructions."

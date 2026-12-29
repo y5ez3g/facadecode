@@ -822,10 +822,9 @@ fn until_ready(
                 .to_string();
             let cli = &clis[agent.cli].cli;
             let at = began.elapsed().as_secs_f64();
-            // Facade's start limits (tools not connected, no state within 30 s) put an agent in
-            // an Error it leaves by itself once its tools connect or it shows a state: not final.
-            let recoverable =
-                state == "error" && matches!(reason.as_str(), "tools_unavailable" | "not_ready");
+            // Facade's start limit (no state within 30 s) puts an agent in an Error it leaves by
+            // itself once its CLI shows a state: not final.
+            let recoverable = state == "error" && reason == "not_ready";
             match state.as_str() {
                 // Just done: its turn ended and nobody has read it yet.
                 "idle" | "just_done" | "waiting_for_you" => {

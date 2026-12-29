@@ -54,9 +54,8 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
     let folder = home.project.to_str().unwrap();
     assert!(
         wait_until(LOADED_TIMEOUT, || {
-            home.agent_from_watch("boss").is_some_and(|agent| {
-                agent["state"] == "idle" && agent["tools_state"] == "available"
-            })
+            home.agent_from_watch("boss")
+                .is_some_and(|agent| agent["state"] == "idle")
         }),
         "the caller is ready and has released its startup slot: {:?}",
         home.agent_from_watch("boss")
@@ -67,7 +66,7 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
     let args = |name: &str| {
         json!({
             "cli": "fake", "name": name, "folder": folder, "size": { "cols": 80, "rows": 24 },
-            "env": { "FAKECLI_MCP_DELAY_MS": "120000" },
+            "env": { "FAKECLI_STATUS": "1", "FAKECLI_STATUS_DELAY_MS": "600000" },
         })
     };
     let started: Vec<_> = (0..2)
@@ -146,6 +145,12 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
     assert!(command.contains("facade-fakecli"), "{command}");
     assert!(!command.contains("earlier"), "{command}");
 }
+
+/// The environment of a test CLI that draws its input box and shows no state, as one still starting.
+const SILENT_START: [(&str, &str); 2] = [
+    ("FAKECLI_STATUS", "1"),
+    ("FAKECLI_STATUS_DELAY_MS", "600000"),
+];
 
 /// The machine part of the addresses Facade Framework gives in this test's home.
 fn host(home: &TestHome) -> String {
@@ -340,14 +345,15 @@ fn a_prompt_whose_agent_ends_first_gets_a_result_saying_so() {
     );
 }
 
-/// A prompt whose agent ends while its tools still connect fails as ended too, not at a deadline it
+/// A prompt whose agent ends while its CLI still starts fails as ended too, not at a deadline it
 /// never had, and its result says so.
 #[test]
-fn a_prompt_whose_agent_ends_before_its_tools_settle_fails_as_ended() {
+fn a_prompt_whose_agent_ends_before_its_cli_is_ready_fails_as_ended() {
     let home = TestHome::new("promptendedearly");
-    // The child takes boss's environment, so its CLI starts its Facade Framework server a minute after its
-    // own start.
-    home.start_named_fake("boss", &[("FAKECLI_MCP_DELAY_MS", "60000")]);
+    // The child takes boss's environment, so its CLI shows no state. boss is told to show one and
+    // takes the result.
+    home.start_named_fake("boss", &SILENT_START);
+    submit(&home, "boss", "/fake status idle");
     let host = host(&home);
     let cwd = home.listed_agent("boss").unwrap()["folder"]
         .as_str()
@@ -355,7 +361,7 @@ fn a_prompt_whose_agent_ends_before_its_tools_settle_fails_as_ended() {
         .to_string();
     let mut boss = McpTestClient::open(&home, "a1");
     start_child(&mut boss, &cwd, "fix the bug");
-    assert_eq!(record(&home, "child")["tools_state"], "connecting");
+    assert_eq!(record(&home, "child")["state"], "starting");
     home.run_facade_ok(&["stop", "child"]);
     assert!(
         wait_for_ended_result(&home, &host),
@@ -437,11 +443,11 @@ fn a_guest_s_successful_start_prompt_leaves_its_waiting_read_empty() {
 #[test]
 fn a_guest_that_ends_before_its_start_s_prompt_is_settled_gets_no_result() {
     let home = TestHome::new("promptguestgone");
-    // The child takes the guest's environment, so its Facade Framework server starts a minute after it, and
-    // its prompt is still waiting when the guest ends.
-    let (mut guest, _) = guest(&home, &[("FAKECLI_MCP_DELAY_MS", "60000")]);
+    // The child takes the guest's environment, so its CLI shows no state, and its prompt is still
+    // waiting when the guest ends.
+    let (mut guest, _) = guest(&home, &SILENT_START);
     start_from_the_guest(&home, &mut guest, "hello child");
-    assert_eq!(record(&home, "child")["tools_state"], "connecting");
+    assert_eq!(record(&home, "child")["state"], "starting");
     let (_, status) = guest.close(secs(20));
     assert!(status.success(), "{status:?}");
     home.run_facade_ok(&["stop", "child"]);
@@ -463,9 +469,9 @@ fn a_guest_that_ends_before_its_start_s_prompt_is_settled_gets_no_result() {
 fn a_prompt_settled_while_a_guest_s_inbox_goes_writes_it_no_result() {
     let home = TestHome::new("promptguestgoing");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-guest-inbox-removal")]);
-    let (mut guest, address) = guest(&home, &[("FAKECLI_MCP_DELAY_MS", "60000")]);
+    let (mut guest, address) = guest(&home, &SILENT_START);
     start_from_the_guest(&home, &mut guest, "hello child");
-    assert_eq!(record(&home, "child")["tools_state"], "connecting");
+    assert_eq!(record(&home, "child")["state"], "starting");
     let (_, status) = guest.close(secs(20));
     assert!(status.success(), "{status:?}");
     home.wait_for_gate("before-guest-inbox-removal");
@@ -600,7 +606,7 @@ fn a_failure_result_read_before_it_is_typed_is_never_typed() {
 
 /// A prompt pending before a daemon replacement is delivered once and success stays silent.
 #[test]
-fn a_prompt_waiting_for_the_tools_outlives_its_daemon_and_succeeds_silently() {
+fn a_prompt_still_to_type_outlives_its_daemon_and_succeeds_silently() {
     let home = TestHome::new("promptrestart");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-prompt-delivery")]);
     let (mut boss, here) = boss(&home);

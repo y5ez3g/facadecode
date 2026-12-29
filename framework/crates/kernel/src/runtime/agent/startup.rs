@@ -1,6 +1,5 @@
-//! Limits how long a CLI or its relay may take to become ready (START-44, START-46). Checks whether
-//! the account has reached its `inotify` instance limit when a CLI misses its startup deadline on
-//! Linux.
+//! Limits how long a CLI may take to become ready (START-44). Checks whether the account has reached
+//! its `inotify` instance limit when a CLI misses its startup deadline on Linux.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -8,13 +7,13 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-/// How long a run may start without evidence of startup progress (START-44, START-46).
+/// How long a run may start without evidence of startup progress (START-44).
 pub(super) const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Grace period measured from the first verified relay connection, subject to `MAX_START_TIME`
-/// (START-44, START-46).
+/// (START-44).
 const RELAY_GRACE: Duration = Duration::from_secs(120);
 /// Startup limit with evidence of progress. A relay that connects at the initial deadline still
-/// gets the full grace period (START-44, START-46).
+/// gets the full grace period (START-44).
 pub const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
 
 const STEP: Duration = Duration::from_secs(5);
@@ -66,7 +65,7 @@ pub(super) struct StartupWindow {
     // The outer option records that sampling was attempted even if the OS returned no counter.
     cpu_at_window_start: Option<Option<Duration>>,
     last_progress: Option<Instant>,
-    expired: Option<Instant>,
+    expired: bool,
 }
 
 impl StartupWindow {
@@ -76,7 +75,7 @@ impl StartupWindow {
             deadline: since + START_TIMEOUT,
             cpu_at_window_start: None,
             last_progress: None,
-            expired: None,
+            expired: false,
         }
     }
 
@@ -85,7 +84,7 @@ impl StartupWindow {
     }
 
     pub(super) fn pending(&self) -> bool {
-        self.expired.is_none()
+        !self.expired
     }
 
     pub(super) fn native_timeout_words(&self) -> Option<String> {
@@ -99,11 +98,6 @@ impl StartupWindow {
             let elapsed = (at - self.since).as_secs();
             format!("its CLI last showed startup progress {elapsed} seconds after it started")
         })
-    }
-
-    pub(super) fn tools_timeout_words(&self) -> String {
-        let elapsed = (self.expired.unwrap_or(self.deadline) - self.since).as_secs();
-        format!("its Facade Framework tools did not connect within {elapsed} seconds of startup")
     }
 
     /// A first, verified relay is a startup milestone even if the CLI's screen stays still.
@@ -132,7 +126,7 @@ impl StartupWindow {
         let cap = self.since + MAX_START_TIME;
         if self.deadline == cap {
             if now >= cap {
-                self.expired = Some(now);
+                self.expired = true;
                 return None;
             }
             return Some(cap);
@@ -149,7 +143,7 @@ impl StartupWindow {
         }
 
         if now >= self.deadline + STEP {
-            self.expired = Some(now);
+            self.expired = true;
             return None;
         }
         let cpu_now = can_sample_cpu.then(cpu);
@@ -164,7 +158,7 @@ impl StartupWindow {
             output.latest_progress(first, self.deadline)
         };
         let Some(at) = progress else {
-            self.expired = Some(now);
+            self.expired = true;
             return None;
         };
         self.last_progress = Some(at);

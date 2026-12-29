@@ -2,7 +2,7 @@
 //! the actor reads a screen or types a message: it gets output, a message and the person's keys,
 //! and shows the bytes for the CLI, the message's outcome, the card and the state.
 //!
-//! The rows are data, `cases/replays.json` in each driver's folder.
+//! The rows are data, `cases/replays.json` and `cases/starts.json` in each driver's folder.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,9 +29,9 @@ use crate::runtime::agent::state::Kept;
 use crate::runtime::agent::typist::MessageTyping;
 use crate::runtime::agent::{
     ActorStart, AgentCommand, FIRST_RUN, Input, MAX_QUEUED_COMMANDS, ScreenStart, Shared,
-    StateStart, Status, Submission, ToolsConnections, recover_screen,
+    StateStart, Status, Submission, recover_screen,
 };
-use crate::runtime::catalog::cli_if_valid;
+use crate::runtime::catalog::{catalog, cli_if_valid};
 use crate::runtime::events::{Reporter, RunId};
 use crate::runtime::test_support::ledger::{
     DELIVERY_LIMIT, Messages, Settled, message, messages, number, post_new,
@@ -328,7 +328,6 @@ impl Player {
                 ManagedAgentState::Starting
             })
         };
-        let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
             shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
@@ -336,8 +335,7 @@ impl Player {
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
             events: Reporter::new(RunId(FIRST_RUN)).0,
-            tools: Arc::new(tools),
-            tools_connections,
+            first_relay: watch::channel(None).1,
         };
         let (messages, _) = messages();
         let start = ActorStart {
@@ -355,7 +353,6 @@ impl Player {
             state: StateStart {
                 folder: folder.clone(),
                 kept: Kept::read(&folder),
-                keeper_stopping: false,
                 started: Instant::now(),
                 process: None,
                 start_slot: None,
@@ -1083,6 +1080,46 @@ fn play_cli(folder: &Path) -> Vec<String> {
         );
     }
     wrong
+}
+
+/// START-42, MSG-28. Plays each row of `starts.json` until the prompt goes. That is after the row's
+/// last record, the first with the input box, even if the CLI reports Idle before or under a
+/// question.
+#[tokio::test(start_paused = true)]
+async fn start_42_the_prompt_waits_for_the_input_box_in_recorded_starts() {
+    let drivers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../drivers/src");
+    let mut played = 0;
+    for cli in catalog().clis() {
+        let Ok(cases) = drivers.join(cli.name()).join("cases").canonicalize() else {
+            continue;
+        };
+        let rows = read_case(&cases, Path::new("starts.json"));
+        let rows = rows.map(|rows| serde_json::from_slice::<Vec<Row>>(&rows).unwrap());
+        for row in rows.unwrap_or_default() {
+            let read = |kind| read_case(&cases, Path::new(&format!("{}.{kind}", row.log)));
+            let times =
+                read("times.csv").map(|times| Times::read(std::str::from_utf8(&times).unwrap()));
+            let (times, log) = (times.unwrap_or_default(), read("log").unwrap());
+            let mut player = Player::start(cli.name(), &row, None).await;
+            let (ready, mut let_go) = oneshot::channel();
+            let text = "a first task".into();
+            let waits = AgentCommand::AwaitPrompt { text, ready };
+            assert!(player.actor.take_command(waits).await);
+            let mut last = 0;
+            for (at, record) in (1..).zip(parse_log(&log)) {
+                feed(&mut player.actor, record);
+                player.actor.end_turn().await;
+                player.run_for(times.after(at)).await;
+                last = at;
+                if let_go.try_recv().is_ok() {
+                    break;
+                }
+            }
+            assert_eq!(last, row.last, "{}, {}", cli.name(), row.name);
+            played += 1;
+        }
+    }
+    assert!(played > 0);
 }
 
 /// Plays every row in the drivers' folders and reports all differences together.

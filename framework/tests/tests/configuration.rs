@@ -1717,14 +1717,11 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         home.submitted_messages().is_empty(),
         "inspect sends no keys"
     );
-    // The test CLI runs the Facade Framework server its rule gives it, which connects.
-    assert!(
-        wait_until(
-            secs(10),
-            || inspect(&home, "reader")["agent"]["tools_state"] == "available"
-        ),
-        "{}",
-        inspect(&home, "reader")
+    // The test CLI's rule gives it Facade Framework's tools.
+    let inspected = inspect(&home, "reader");
+    assert_eq!(
+        inspected["agent"]["tools_state"], "available",
+        "{inspected}"
     );
     let plain = home.run_facade_ok(&["status", "reader"]);
     assert!(!plain.contains("Launch notes"), "{plain}");

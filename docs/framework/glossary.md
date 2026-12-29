@@ -155,7 +155,7 @@ spelling of names used on the wire. [Names on the wire](#names-on-the-wire) list
 |---|---|---|
 | state | What an agent is doing. A managed agent has one of eight states, such as `working` or `waiting_for_you`. A connected Guest is `online` | status (for this) |
 | waiting | The state of an agent that needs the person; its kind is `WaitKind` | blocked (for this) |
-| tools | Whether an agent's CLI can use Facade Framework's tools, and why not | — |
+| tools | Whether an agent's CLI got Facade Framework's tools, and why not | — |
 
 ## Windows, locations and folders
 

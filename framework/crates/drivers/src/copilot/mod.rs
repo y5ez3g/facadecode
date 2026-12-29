@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::interface::Program;
 use facade_kernel::interface::arguments::ArgsGrammar;
-use facade_kernel::interface::reading::Reading;
+use facade_kernel::interface::reading::{Frame, Reading};
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner, Tools};
+use facade_kernel::interface::{Profile, Program};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -34,7 +34,18 @@ impl Tools for Driver {
     }
 }
 
-impl Reading for Driver {}
+impl Reading for Driver {
+    // MSG-28. Copilot reports Idle before it asks about the folder and shows its input box. Until
+    // then its screen is empty or ends with its tabs or its logo.
+    fn still_starting(&self, _: &Profile, frame: &Frame) -> bool {
+        let lines = frame.lines().iter();
+        let mut shown = lines
+            .map(|line| line.trim_matches([' ', '│', '╰', '─', '╯']))
+            .filter(|line| !line.is_empty());
+        let last = shown.next_back();
+        last.is_none_or(|last| last == "▔▔▔▔" || shown.next().is_none())
+    }
+}
 
 /// Copilot's configuration folder: the one `--config-dir` or `COPILOT_HOME` names, or else
 /// `.copilot` in the home folder, with a relative path taken from `launch_cwd`.
@@ -66,7 +77,8 @@ fn config_dir(
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_kernel::interface::reading::read_wait;
+    use facade_kernel::interface::reading::{read_wait, still_starting};
+    use facade_screen::Screen;
     use serde_json::{Value, json};
 
     use crate::test_support::recorded::view_of;
@@ -79,6 +91,32 @@ mod tests {
     #[test]
     fn only_a_relay_that_it_started_directly_is_the_run_s() {
         owns_only_direct_relays("copilot");
+    }
+
+    /// MSG-28. Copilot 1.0.125 at 20 and at 40 columns, up to its input box.
+    #[test]
+    fn msg_28_its_tabs_or_its_logo_alone_hold_startup() {
+        let logo = "\r\n [Current] →\r\n\r\n ╭─╮╭─╮\r\n ╰─╯╰─╯\r\n █ ▘▝ █\r\n  ▔▔▔▔\r\n";
+        let framed = "\r\n│   ▔▔▔▔   │              │\r\n│          │              │\r\n╰─────────────────────────╯";
+        for (output, starting) in [
+            (String::new(), true),
+            ("\r\n [Current] →".into(), true),
+            (logo.into(), true),
+            (format!("{logo}{framed}"), true),
+            (
+                format!("{logo}\r\n────\r\n❯\r\n────\r\n Interact… Copilot…"),
+                false,
+            ),
+        ] {
+            let mut screen = Screen::new(40, 24, 0);
+            screen.feed(output.as_bytes());
+            let frame = screen.view().into();
+            assert_eq!(
+                still_starting(built_in("copilot"), &frame),
+                starting,
+                "{output}"
+            );
+        }
     }
 
     /// MSG-59. Copilot without a login draws a bold notice over its input, with the folder's rows

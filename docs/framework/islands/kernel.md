@@ -266,7 +266,8 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
     CLI reports its own state or a synchronized update is still in progress (MSG-30).
   - `still_starting(cli, frame)` returns `true` if the frame shows that the CLI is still starting. This blocks
     message delivery regardless of the state the CLI reports (MSG-28). Pi's driver returns `true` while the
-    screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle.
+    screen shows that Pi is downloading fd or ripgrep, even if Pi reports Idle. Copilot's driver returns `true` while
+    the screen is empty or ends with its tabs or its logo.
   - `rewrite_report(cli, state, words)`: the state a report means. A report that withdraws the state is not given to it.
   - A CLI may report a wait both for an interactive prompt and for a reply that ends its turn.
     `answers_ask(cli)` gives the wait kind and the state to record when ordinary input returns.
@@ -443,7 +444,7 @@ before `devin/sessions.db`.
 **Grok Build.** A project entry in `.grok/config.toml` keeps sign-in, sessions, trust and memory in place.
 `--rules` supplies instructions. If Claude Code's `.claude.json` or Cursor's `mcp.json` defines
 `facade`, the driver disables that import with `GROK_CLAUDE_MCPS_ENABLED=0` or `GROK_CURSOR_MCPS_ENABLED=0`. See
-LIFE-48 for `-s` and `--resume` and START-71 for the first MCP reconnect.
+LIFE-48 for `-s` and `--resume`.
 
 Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok --home <home>`.
   The whole JSON entry names the Facade home and contains no run ID, session path or credential. `FACADE_AGENT`

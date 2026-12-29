@@ -726,7 +726,7 @@ impl Control {
             location_id: info.location_id.clone(),
         };
         // The prompt is committed with the record, so that a start answered with it never loses
-        // it; its delivery time begins once the CLI's tools connected or will not.
+        // it; its delivery time begins once the CLI is ready for it (START-42).
         let table = self.records.agent_table();
         let source = origin.source();
         let options = configured.saved_options();

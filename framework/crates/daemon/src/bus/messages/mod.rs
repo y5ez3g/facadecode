@@ -468,7 +468,7 @@ impl Messages {
         Deliveries::open(&mut open, prompt, false, true, owes)
     }
 
-    /// Begins the delivery of prompt `number` once its agent's tools connected or never will: gives
+    /// Begins the delivery of prompt `number` once its agent's CLI is ready for it (START-42): gives
     /// it `deadline`, and `from_name` where it had no sender's name. Returns the prompt as it now
     /// stands, or None where it is no longer open. A deadline the table could not write is only
     /// logged: after a restart the prompt gets a whole delivery's time.
@@ -1456,8 +1456,8 @@ mod tests {
             decide(&pending("soon"), None, Recipient::Running, now),
             TakeUp::Settle(Outcome::untyped(DeliveryFailure::Timeout))
         );
-        // A start's prompt kept while its CLI's tools connected has no deadline yet: its whole
-        // delivery time begins now.
+        // A start's prompt kept while its CLI started has no deadline yet: its whole delivery time
+        // begins now.
         let held = Message {
             delivery: Delivery {
                 deadline: None,

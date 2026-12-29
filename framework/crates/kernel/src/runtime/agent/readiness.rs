@@ -47,8 +47,6 @@ pub(super) struct StartView<'a> {
 pub(super) struct StartStep {
     /// When to look again; the actor also looks whenever the CLI draws.
     pub(super) wake: Option<Instant>,
-    /// Readying the tools failed: they stay unavailable until their server connects.
-    pub(super) tools_not_started: bool,
     /// Facade Framework answered the CLI's startup question.
     pub(super) answered: bool,
 }
@@ -138,7 +136,6 @@ impl Readiness {
     ) -> StartStep {
         let mut result = StartStep {
             wake: None,
-            tools_not_started: false,
             answered: false,
         };
         if let Some(tools) = &mut self.tools {
@@ -174,7 +171,6 @@ impl Readiness {
                 self.pending = None;
             }
             if let Some(outcome) = step.outcome {
-                result.tools_not_started = outcome.is_err();
                 self.log_tools(outcome);
             }
             if !step.keep {
@@ -549,7 +545,6 @@ mod tests {
             let paused = readiness.step(answered, &view, &mut |_| {
                 panic!("the composer can redraw before the actor settles the question")
             });
-            assert!(!paused.tools_not_started);
             assert_eq!(paused.wake, None);
 
             let resumed = answered + START_TIMEOUT;
@@ -564,7 +559,7 @@ mod tests {
                 strokes += 1;
                 Ok(())
             });
-            assert!(!step.tools_not_started);
+            assert!(step.wake.is_some());
             assert_eq!(strokes, 1);
         }
     }
@@ -735,14 +730,14 @@ mod tests {
             };
             let mut stroke = None;
             let now = started + Duration::from_secs(elapsed);
-            let step = readiness.step(now, &view, &mut |press| {
+            readiness.step(now, &view, &mut |press| {
                 let Press::Tool(ToolPress::Text { text, .. }) = press else {
                     panic!("the tool command is the first startup stroke");
                 };
                 stroke = Some(text);
                 Ok(())
             });
-            assert!(!step.tools_not_started, "after {elapsed} s");
+            assert!(readiness.readies_tools(), "after {elapsed} s");
             assert_eq!(stroke.as_deref(), typed, "after {elapsed} s");
         }
     }
@@ -792,15 +787,10 @@ mod tests {
             };
 
             step(1, InputState::Usable, "> ");
-            let (echo, holds) = step(4, InputState::Usable, "> ");
-            assert!(
-                !echo.tools_not_started,
-                "the command can still echo by the bound"
-            );
-            assert!(holds);
+            let (_, holds) = step(4, InputState::Usable, "> ");
+            assert!(holds, "the command can still echo by the bound");
             if !echoes {
-                let (expired, holds) = step(START_TIMEOUT.as_secs(), InputState::Usable, "> ");
-                assert!(expired.tools_not_started);
+                let (_, holds) = step(START_TIMEOUT.as_secs(), InputState::Usable, "> ");
                 assert!(!holds, "a missing command releases the person at the bound");
                 assert_eq!(presses, ["/mcp"]);
                 continue;
@@ -817,10 +807,6 @@ mod tests {
                 InputState::Interaction,
                 "MCP Servers\r\n  ⋯ facade_facade",
             );
-            assert!(
-                !waiting.tools_not_started,
-                "the panel is still starting its tools"
-            );
             assert!(holds, "the person's first turn still waits");
             assert_eq!(waiting.wake, Some(started + START_TIMEOUT));
             let (elapsed, row) = if finishes {
@@ -828,12 +814,11 @@ mod tests {
             } else {
                 (START_TIMEOUT.as_secs(), "  ⋯ facade_facade")
             };
-            let (settled, _) = step(
+            step(
                 elapsed,
                 InputState::Interaction,
                 &format!("MCP Servers\r\n{row}"),
             );
-            assert_eq!(settled.tools_not_started, !finishes);
             if !finishes {
                 assert_eq!(
                     presses,

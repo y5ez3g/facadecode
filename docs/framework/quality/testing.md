@@ -29,7 +29,7 @@ The NET-26 `status` and `resume` scenarios drop one query on an open machine lin
 deadline and time the matching cancellation from the outgoing query. They also observe the other machine's reply
 and check that the silent peer's daemon still answers locally.
 
-Startup deadline tests use a controlled clock for START-44 through START-46. They cover a silent
+Startup deadline tests use a controlled clock for START-44 and START-45. They cover a silent
 resume with a verified relay, five-second renewals, and expiry with stalled and continuously active
 CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
 daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
@@ -89,11 +89,6 @@ After these gates, the [release process](../release/process.md) requires two mor
    defect at the frozen head. The Compatibility Reviewer checks upgrades and mixed versions on real devices.
 2. **On the release head (REL-17).** All checks in the record's Verification section pass on the release branch head.
    The owner tries the Pre-release before accepting it (REL-19).
-
-For Grok Build's first-turn MCP reload (START-71), send the first turn after the 30-second startup window and
-record the old stdin close and the replacement tool list. The state tests cover a timely reconnect, a disconnect
-that outlasts the two-second hold and a later disconnect. The tools stay `Available` while the replacement
-connects. A lost connection becomes `Unavailable` when its hold ends. [Startup rule](../spec/startup.md#rules)
 
 ## Commands
 

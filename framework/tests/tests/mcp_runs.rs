@@ -1,4 +1,4 @@
-//! How managed runs get Facade Framework's MCP tools and when the tools become available. The
+//! How managed runs get Facade Framework's MCP tools and how their relays connect. The
 //! scenarios also cover CLIs that already have a `facade` server configured to run `facade-mcp`.
 //! The tests use isolated homes and CLI settings folders to protect the person's configuration.
 
@@ -10,21 +10,17 @@ use std::time::Instant;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
-/// A CLI started by its rule is given Facade Framework's tools: the test CLI runs facade-mcp, whose
-/// connection makes them available, and the run has a folder of its own. Once that server ends
-/// while the CLI goes on, the tools are unavailable and the agent is an error, saying why.
+/// START-46. A CLI started by its rule is given Facade Framework's tools, and the run has a folder of
+/// its own. The tools read available whatever the server does that the CLI runs for them: once it
+/// ends while the CLI goes on, the agent stays as it was.
 #[test]
-fn a_cli_started_by_its_rule_gets_facade_s_tools_while_their_server_is_connected() {
+#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
+fn a_cli_started_by_its_rule_gets_facade_s_tools_and_keeps_its_state_without_their_server() {
     let home = TestHome::new("mcpwired");
-    std::fs::write(home.path.join("facade.json"), r#"{"yolo":true}"#).unwrap();
+    home.start_facade_with(&[("FACADE_TEST_GATES", "none")]);
     let ada = home.start_named_fake("ada", &[]);
-    let bob = home.start_named_fake("bob", &[]);
     let row = || home.agent_record(&ada.id).unwrap();
-    assert!(
-        wait_until(secs(10), || row()["tools_state"] == "available"),
-        "{}",
-        row()
-    );
+    home.wait_for_relay("ada");
     assert_eq!(
         std::fs::read_dir(home.path.join("framework/runs").join(&ada.id))
             .unwrap()
@@ -32,30 +28,22 @@ fn a_cli_started_by_its_rule_gets_facade_s_tools_while_their_server_is_connected
         1,
         "a folder for the run"
     );
-    let mut bob = McpTestClient::open_configured(&home, &bob.id);
-    home.run_facade_ok(&["type", "ada", "/fake mcp stop", "--enter"]);
-    assert!(
-        wait_until(secs(10), || row()["tools_state"] == "unavailable"),
-        "{}",
-        row()
-    );
-    let row = row();
+    let with_its_server = row();
     assert_eq!(
-        (&row["tools_reason"], &row["state"], &row["state_detail"]),
-        (
-            &json!("disconnected"),
-            &json!("error"),
-            &json!({ "reason": "tools_unavailable" })
-        )
+        (&with_its_server["state"], &with_its_server["tools_state"]),
+        (&json!("idle"), &json!("available")),
+        "{with_its_server}"
     );
-    let roster = bob.call("list_agents", json!({}));
-    let listed = roster["data"]["agents"]
-        .as_array()
-        .expect("the MCP roster")
-        .iter()
-        .find(|row| row["id"] == ada.address)
-        .expect("Ada remains listed while her process runs");
-    assert_eq!(listed["state"], "error", "{roster}");
+    home.run_facade_ok(&["type", "ada", "/fake mcp stop", "--enter"]);
+    home.wait_for_gate("relay-disconnected");
+    let without = row();
+    for field in ["state", "state_detail", "tools_state", "tools_reason"] {
+        assert_eq!(
+            without.get(field),
+            with_its_server.get(field),
+            "{field}: {without}"
+        );
+    }
 }
 
 /// A prompt given to `facade start claude` stays its prompt: Claude Code's `--mcp-config` and
@@ -93,8 +81,8 @@ fn a_prompt_given_to_claude_stays_its_prompt() {
     );
 }
 
-/// A terminal client's first prompt is delivered when the 30-second startup window closes
-/// with the CLI's tools still unavailable. It is the first thing the CLI submits.
+/// START-42. A terminal client's first prompt is delivered when the 30-second startup window closes
+/// with the CLI still showing no state. It is the first thing the CLI submits.
 #[test]
 fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
     let home = TestHome::new("startprompt");
@@ -103,7 +91,12 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
         "ada",
         "fake",
         "say hi",
-        &[("FAKECLI_MCP_DELAY_MS", "90000")],
+        &[
+            ("FAKECLI_STATUS", "1"),
+            ("FAKECLI_STATUS_DELAY_MS", "600000"),
+            // A relay would give the CLI more time (START-44).
+            ("FAKECLI_MCP_DELAY_MS", "600000"),
+        ],
     );
     assert!(started["result"].is_object(), "{started}");
     assert!(
@@ -111,13 +104,10 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
         "{}",
         home.screen("ada")
     );
-    assert_eq!(
-        home.agent_from_watch("ada").unwrap()["tools_state"],
-        "connecting"
-    );
+    assert_eq!(home.agent_from_watch("ada").unwrap()["state"], "starting");
     assert!(home.submitted_messages().is_empty());
 
-    // The relay is still delayed when the startup cutoff releases the first prompt.
+    // The CLI still shows no state when the startup cutoff releases the first prompt.
     let said = || {
         home.agent_from_watch("ada")
             .is_some_and(|row| row["said"]["text"] == "say hi")
@@ -137,8 +127,6 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
         ["📨 Message m1 from command line\nsay hi"]
     );
     let row = home.agent_from_watch("ada").unwrap();
-    assert_eq!(row["tools_state"], "unavailable", "{row}");
-    assert_eq!(row["tools_reason"], "not_connected", "{row}");
     assert_eq!(row["said"]["from"], "command_line", "{row}");
     assert!(
         wait_until(secs(10), || home
@@ -149,45 +137,32 @@ fn a_start_prompt_is_delivered_at_the_30_second_startup_cutoff() {
     );
 }
 
-/// A CLI's tools connect once its Facade Framework server answered the CLI's `tools/list`, not its
-/// `initialize`: while that answer is held, the tools read `connecting` and a start's prompt waits,
-/// though the server answered `initialize`, which reads where the agent works.
+/// START-42. A start's prompt goes in once the CLI shows what it does. It does not wait for the CLI's
+/// Facade Framework server, which starts after the test here.
 #[test]
-fn the_tools_connect_once_the_cli_has_asked_for_them() {
-    let home = TestHome::new("toolslisted");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "mcp-before-tools-list")]);
-    let started = home.start_with_prompt("ada", "fake", "say hi", &[]);
+fn a_start_prompt_does_not_wait_for_the_cli_s_server() {
+    let home = TestHome::new("promptbeforetools");
+    let started = home.start_with_prompt(
+        "ada",
+        "fake",
+        "say hi",
+        &[("FAKECLI_MCP_DELAY_MS", "600000")],
+    );
     assert!(started["result"].is_object(), "{started}");
-    home.wait_for_gate("mcp-before-tools-list");
     assert!(
-        wait_until(secs(30), || home.screen("ada").contains("❯")),
-        "{}",
-        home.screen("ada")
-    );
-    std::thread::sleep(secs(2));
-    assert_eq!(
-        home.agent_from_watch("ada").unwrap()["tools_state"],
-        "connecting"
-    );
-    assert_eq!(
-        home.submitted_messages(),
-        Vec::<String>::new(),
-        "the prompt waits for the tools"
-    );
-    home.release_gate("mcp-before-tools-list");
-    assert!(
-        wait_until(secs(30), || !home.submitted_messages().is_empty()),
-        "{}",
+        wait_until(LOADED_TIMEOUT, || !home.submitted_messages().is_empty()),
+        "{:?}\n{}",
+        home.agent_from_watch("ada"),
         home.screen("ada")
     );
     assert_eq!(
         home.submitted_messages(),
         ["📨 Message m1 from command line\nsay hi"]
     );
-    assert_eq!(
-        home.agent_from_watch("ada").unwrap()["tools_state"],
-        "available"
-    );
+    let ada = home.agent_from_watch("ada").unwrap();
+    assert_eq!(ada["tools_state"], "available", "{ada}");
+    let id = ada["reference"]["agent_id"].as_str().unwrap();
+    assert_eq!(home.relay_connections(id), 0, "{}", home.daemon_log());
 }
 
 /// Shell commands from an agent's terminal still act for the command line, whether starting
@@ -257,7 +232,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
 }
 
 /// A managed relay can initialize while the keeper's response is held. Once the run is installed
-/// and tools/list completes, the same run has working tools.
+/// and tools/list completes, the daemon knows the relay as that run's.
 #[test]
 fn sec_19_a_server_started_before_its_agent_is_listed_serves_the_installed_run() {
     let home = TestHome::new("mcpearly");
@@ -277,17 +252,8 @@ fn sec_19_a_server_started_before_its_agent_is_listed_serves_the_installed_run()
     home.wait_for_gate("mcp-before-tools-list");
     home.release_gate("after-run-start-response");
     assert!(start.wait().unwrap().success());
-    assert_eq!(
-        home.agent_from_watch("ada").unwrap()["tools_state"],
-        "connecting"
-    );
     home.release_gate("mcp-before-tools-list");
-    let tools = || home.agent_from_watch("ada").unwrap()["tools_state"].clone();
-    assert!(
-        wait_until(secs(10), || tools() == "available"),
-        "{}",
-        tools()
-    );
+    home.wait_for_relay("ada");
 }
 
 /// A `facade` command acting for an agent sends its own environment: only a start from an agent's
@@ -379,7 +345,7 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
     );
     assert_eq!(
         home.agent_from_watch("ada").unwrap()["tools_state"],
-        "connecting"
+        "available"
     );
     let args: Vec<_> = args.iter().map(|arg| arg.as_str().unwrap()).collect();
     let relay = McpTestClient::relay(&home, &args, &[]);
@@ -527,11 +493,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
                 .contains(facade_kernel::interface::mcp::RUN_CREDENTIAL_ARG)
         );
     }
-    assert!(
-        wait_until(secs(15), || row("ada")["tools_state"] == "available"),
-        "{}",
-        row("ada")
-    );
+    home.wait_for_relay("ada");
     assert!(
         home.submitted_messages()
             .iter()
@@ -654,11 +616,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("plugin.json"), r#"{"name":"mine"}"#).unwrap();
     start("carol");
-    assert!(
-        wait_until(secs(15), || row("carol")["tools_state"] == "available"),
-        "{}",
-        row("carol")
-    );
+    home.wait_for_relay("carol");
     assert!(private_root("carol").join(".agents/plugins.json").is_file());
     assert_eq!(
         std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
@@ -729,14 +687,7 @@ fn keys_typed_while_an_antigravity_start_readies_its_tools_wait_for_it() {
             .any(|message| message == "turn without Facade Framework's server"),
         "the first turn had the tools: {messages:?}"
     );
-    assert!(
-        wait_until(
-            secs(10),
-            || home.agent_from_watch("ada").unwrap()["tools_state"] == "available"
-        ),
-        "{}",
-        home.agent_from_watch("ada").unwrap()
-    );
+    home.wait_for_relay("ada");
 }
 
 /// A slow host's split and whole OSC replies are still Shell's input while the composer starts.
@@ -767,14 +718,7 @@ fn late_host_colors_do_not_take_over_antigravity_startup() {
     );
     term.send(b"34/56\x1b\\\x1b]12;rgb:ff/ff/ff\x07");
     std::fs::write(gate, "").unwrap();
-    assert!(
-        wait_until(LOADED_TIMEOUT, || home
-            .agent_from_watch("ada")
-            .is_some_and(|agent| agent["tools_state"] == "available")),
-        "{}\n{:?}",
-        term.text(),
-        std::fs::read(&keys),
-    );
+    home.wait_for_relay("ada");
     term.send(b"first-");
     term.send(b"\x1b]4;3;rgb:2/3/4\x07second\r");
     assert!(wait_until(LOADED_TIMEOUT, || home
@@ -1156,27 +1100,25 @@ fn the_approve_hook_approves_facade_s_own_tools_alone() {
     }
 }
 
-/// A daemon that replaces another finds the tools there again: the CLI's server connects to it at
-/// once.
+/// The server a CLI runs for Facade Framework's tools connects at once to a daemon that replaces
+/// another.
 #[test]
-fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
+fn a_cli_s_server_connects_to_the_daemon_that_replaces_another() {
     let home = TestHome::new("mcpreconnect");
     let agent = home.start_named_fake("ada", &[]);
     let started = std::time::Instant::now();
     let mut polls = Vec::new();
-    let tools = |home: &TestHome, polls: &mut Vec<Value>, phase: &str| {
+    let connections = |home: &TestHome, polls: &mut Vec<Value>, phase: &str| {
         let begin = reconnect_time(started);
-        let record = home.agent_record(&agent.id).unwrap();
-        let state = record["tools_state"].clone();
+        let connections = home.relay_connections(&agent.id);
         polls.push(json!({ "phase": phase, "begin": begin,
-            "end": reconnect_time(started), "record": record }));
-        state
+            "end": reconnect_time(started), "relay_connections": connections }));
+        connections
     };
     assert!(
-        wait_until(secs(10), || tools(&home, &mut polls, "initial")
-            == "available"),
+        wait_until(secs(10), || connections(&home, &mut polls, "initial") == 1),
         "{}",
-        tools(&home, &mut polls, "initial failure value")
+        home.daemon_log()
     );
     // This read precedes the kill; it is not the kill instant or proof of what recovery reads.
     let before_kill = reconnect_state(&home, &agent, started);
@@ -1188,12 +1130,15 @@ fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
         .wait_for_daemon_after(old.clone(), secs(30))
         .expect("a replacement daemon");
     let replacement_end = reconnect_time(started);
-    let available = wait_until(secs(10), || {
-        tools(&home, &mut polls, "replacement") == "available"
+    let connected = wait_until(secs(10), || {
+        connections(&home, &mut polls, "replacement") == 2
     });
-    if !available {
-        // Freeze the original assertion's extra tools() read before any late diagnostic reads.
-        let failure = format!("{}", tools(&home, &mut polls, "original failure value"));
+    if !connected {
+        // Read the value of the failed assertion before any late diagnostic reads.
+        let failure = format!(
+            "{} relay connections",
+            connections(&home, &mut polls, "original failure value")
+        );
         let diagnostic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             reconnect_diagnostics(
                 &home,
@@ -1216,7 +1161,7 @@ fn a_daemon_that_replaces_another_finds_the_tools_there_again() {
                 "MCP reconnect diagnostics unavailable: diagnostic panicked"
             );
         }
-        assert!(available, "{failure}");
+        assert!(connected, "{failure}");
     }
 }
 
@@ -1489,7 +1434,7 @@ fn a_run_beside_the_person_s_own_facade_line_gets_facade_s_tools() {
         let run = test.agent_record(&id).expect("the run is listed");
         let given = matches!(
             run["tools_state"].as_str(),
-            Some("connecting" | "available" | "unavailable")
+            Some("available" | "unavailable")
         ) && run["tools_reason"] != "not_given";
         assert!(
             given,

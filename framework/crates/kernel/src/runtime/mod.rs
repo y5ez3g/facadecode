@@ -71,8 +71,8 @@ use runs::{
 };
 
 pub use agent::{
-    Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, ToolsConnection,
-    Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
+    Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, Trouble, Typing,
+    ViewerChange, ViewerReceiver, ViewerSnapshot,
 };
 pub use events::{EndCause, Event, Events, Receipt, RunEnd, RunId};
 pub use recovery::{
@@ -518,7 +518,6 @@ impl Started {
                     state: StateStart {
                         folder: screen,
                         kept: Kept::new_run(run.prepared.tools),
-                        keeper_stopping: false,
                         started,
                         process: Some(process),
                         start_slot: Some(run.slot),
@@ -819,7 +818,7 @@ pub struct PromptHold {
 }
 
 impl PromptHold {
-    /// Waits until the CLI's tools are connected or will not be. Returns false where the run ends
+    /// Waits until the prompt can go to the typist (START-42). Returns false where the run ends
     /// first.
     pub async fn wait_ready(&mut self) -> bool {
         let mut exit = self.handle.exit();
@@ -946,12 +945,9 @@ impl Agent {
         let deadline = Instant::now() + STOP_TIMEOUT;
         let running = match runs.stop(id, run, by, by_creator).await {
             Ok(running) => running,
-            // LIFE-12, START-71: A lost reply can still be followed by the original run's exit.
+            // LIFE-12: A lost reply can still be followed by the original run's exit.
             Err(_) if runs.stop_in_progress(id, run) => true,
-            Err(error) => {
-                self.handle.clear_tools_stop(run);
-                return Err(error);
-            }
+            Err(error) => return Err(error),
         };
         match tokio::time::timeout_at(deadline, exit.wait_for(Option::is_some)).await {
             Ok(Ok(exit)) => Ok(Stopped {
@@ -1170,13 +1166,6 @@ impl Agent {
     /// Notes when the first relay of run `run` reached the daemon, once it is known whose it is.
     pub fn note_relay_connected(&self, run: RunId, at: Instant) {
         self.handle.note_relay_connected(run.0, at);
-    }
-
-    /// Counts a verified relay connection toward tool readiness for `run` until the returned guard
-    /// is dropped. Returns `None` if `run` is no longer active.
-    #[must_use = "the connection counts until this is dropped"]
-    pub fn hold_tools_connection(&self, run: RunId) -> Option<ToolsConnection> {
-        self.handle.hold_tools_connection(run.0)
     }
 
     /// The environment the running CLI started with, as it is: what its own launch added is still in

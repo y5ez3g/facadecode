@@ -134,9 +134,7 @@ sleep 120
     };
     assert_eq!(kinds(&native), ["managed"]);
     assert_eq!(kinds(&nested), ["guest", "managed"]);
-    assert!(wait_until(LOADED_TIMEOUT, || home
-        .agent_from_watch("native-run")
-        .is_some_and(|agent| agent["tools_state"] == "available")));
+    home.wait_for_relay("native-run");
     assert_eq!(std::fs::read_to_string(config).unwrap(), source.to_string());
 
     // SEC-14: the socket selecting this home is reachable only through its owner's directory.
@@ -530,9 +528,7 @@ sleep 60
     std::fs::write(home.folder().join("session-ready"), "").unwrap();
 
     assert!(read("catalog")["result"]["tools"].is_array());
-    assert!(wait_until(LOADED_TIMEOUT, || home
-        .agent_from_watch("native-session")
-        .is_some_and(|agent| agent["tools_state"] == "available")));
+    home.wait_for_relay("native-session");
     std::fs::write(home.folder().join("catalog-checked"), "").unwrap();
 
     assert_eq!(

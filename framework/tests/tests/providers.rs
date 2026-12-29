@@ -550,10 +550,10 @@ impl Stand {
         assert_eq!(body, format!("{text} "));
     }
 
-    /// Checks what a launch with YOLO on or off was given, and that its tools connected through it.
+    /// Checks what a launch with YOLO on or off was given, and that its relay connected through it.
     fn is_wired(&self, name: &str, args: &[String], yolo: bool, unattended: bool) {
         let provider = self.provider;
-        self.reads(name, "tools_state", "available");
+        self.home.wait_for_relay(name);
         let given = Given {
             args,
             home: &self.home.path,
@@ -902,11 +902,12 @@ fn resume_external_session(provider: &'static Provider, profile: Option<&str>) {
         if profile.is_some() {
             assert_eq!(option_value(&args, "--agent"), Some("facade"));
         }
+        let id = agent["reference"]["agent_id"].as_str().unwrap();
         assert!(
-            wait_until(secs(30), || stand.row_of(agent)["tools_state"]
-                == "available"),
-            "{}",
-            stand.row_of(agent)
+            wait_until(secs(30), || stand.home.relay_connections(id) > 0),
+            "{}\n{}",
+            stand.row_of(agent),
+            stand.home.daemon_log()
         );
     }
 }
@@ -1089,34 +1090,6 @@ fn store_15_the_next_daemon_cleans_up_what_0_1_1_left_in_a_project() {
     assert_eq!(files_in(&records), [copy]);
 }
 
-/// START-42, START-46. Devin requests the tool list only when a turn needs it. While the test
-/// delays the reply to `tools/list`, the tools show as `available` and Devin receives its start
-/// prompt.
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "uses the daemon's debug-only test gate"
-)]
-fn devin_s_tools_are_available_before_it_lists_them() {
-    const LIST: &str = "mcp-before-tools-list";
-    let stand = Stand::new(&DEVIN, "tools-before-list");
-    stand.home.start_facade_with(&[("FACADE_TEST_GATES", LIST)]);
-    stand.start(None, Some("say hi"), (120, 30));
-    stand.home.wait_for_gate(LIST);
-    stand.reads("ada", "tools_state", "available");
-    assert!(
-        wait_until(secs(30), || !stand.home.submitted_messages().is_empty()),
-        "{}\n{}",
-        stand.home.screen("ada"),
-        stand.home.daemon_log()
-    );
-    assert_eq!(
-        stand.home.submitted_messages(),
-        ["📨 Message m1 from command line\nsay hi"]
-    );
-    stand.home.release_gate(LIST);
-}
-
 #[test]
 fn devin_asks_with_yolo_off() {
     asks_with_yolo_off(&DEVIN);
@@ -1290,7 +1263,7 @@ fn grok_accepts_typing_before_its_tools_connect() {
         !stand.mcp_initialize_file().exists(),
         "the first turn arrived after the server connected"
     );
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
 
     term.send(b"abcd");
     assert!(
@@ -1385,7 +1358,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             }),
         );
         assert!(started["result"].is_object(), "{started}");
-        stand.reads("ada", "tools_state", "available");
+        stand.home.wait_for_relay("ada");
         let hello = stand.home.hello_result().unwrap();
         stand.home.run_facade_ok(&[
             "machine",
@@ -1491,7 +1464,7 @@ fn two_kiro_runs_in_one_folder_share_one_facade_agent() {
         let args = stand.arguments();
         assert_eq!(option_value(&args, "--agent"), Some("facade"));
         stand.reads(name, "session", &session);
-        stand.reads(name, "tools_state", "available");
+        stand.home.wait_for_relay(name);
         assert!(wait_until(secs(5), || initialize.is_file()));
         let reply = std::fs::read_to_string(initialize).unwrap();
         let address = started_ref(&start);
@@ -1648,7 +1621,7 @@ fn oh_my_pi_keeps_an_explicit_pi_composer() {
         facade_scenarios::serde_json::from_slice(&std::fs::read(configs[1]).unwrap()).unwrap();
     assert!(overlay.get("composer").is_none(), "{overlay}");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), contents);
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     assert!(wait_for_screen_text(&stand.home, "ada", "────────"));
     stand.send("ada", "typed into the configured composer");
 }
@@ -1728,7 +1701,7 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     // The default band shows 11 content rows at 80 by 24. Two smaller pastes stay visible.
     let stand = Stand::new(&OMP, "full");
     stand.start(None, None, (80, 24));
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     assert!(wait_for_screen_text(&stand.home, "ada", "╰─"));
     let lines: Vec<String> = (1..=11).map(|line| format!("my line {line}")).collect();
     let paste = format!(
@@ -1819,7 +1792,7 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
             } else {
                 stand.start(None, None, (cols, rows));
             }
-            stand.reads("ada", "tools_state", "available");
+            stand.home.wait_for_relay("ada");
             let outcome = stand.home.run_facade(&["send", "ada", &text, "-w"]);
             if provider.native == Native::Grok {
                 assert!(outcome.status.success(), "{size}, {what}: {outcome:?}");
@@ -1901,7 +1874,7 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
         .home
         .add_custom_cli_with("child-sh", &shell(), &["-c", &script]);
     stand.start(None, None, (120, 30));
-    stand.reads("ada", "tools_state", "available");
+    stand.home.wait_for_relay("ada");
     let pid = stand.row("ada")["pid"].as_i64().unwrap() as i32;
     let devin = facade_base::process::environment(&process_identity(pid))
         .unwrap()

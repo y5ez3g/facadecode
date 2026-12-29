@@ -45,7 +45,7 @@
 			"startup": { "args": ["--respect-workspace-trust=false"] }
 		}
 	},
-	"tools": { "deferred_tool_list": true },
+	"tools": {},
 	"session": {
 		"resume": ["--resume", "${session_id}"],
 		"options": ["--resume", "-r", "--continue", "-c"],

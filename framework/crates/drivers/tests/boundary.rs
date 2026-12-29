@@ -391,10 +391,6 @@ const SHARED: &[(&str, &str)] = &[
         "a start picks the session and names it to the CLI",
     ),
     (
-        "tools.deferred_tool_list",
-        "a relay's agent shows its tools before it lists them",
-    ),
-    (
         "typing.line_ms",
         "Enter waits longer for each line typed; not at all by default",
     ),
