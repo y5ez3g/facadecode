@@ -93,16 +93,6 @@ because it comes immediately before them, the kernel moves the entire group of t
 It inserts the startup arguments last, still before any `--`. When the person supplies `--mcp-config`, Claude Code's
 driver puts the run's `--mcp-config` in `args.late`.
 
-### Keys before the first message
-
-Antigravity's `ToolStart` in `agy/mod.rs` checks the cursor row before requesting `/mcp` (START-47).
-It waits while Antigravity checks the saved sign-in, because that screen has no input box.
-When the actor sends the command to the terminal, the plan saves the contents of the cursor row.
-It waits for a fresh echo on that row, even if the row moves. The echo must remain visible for 200 ms
-before Enter. The driver requests Escape only when a single complete frame shows both the open
-panel and the server's ready status. The pause starts when the terminal finishes writing Escape.
-If the plan times out, the person can type. Messages still wait while the command or panel remains.
-
 ## Change guide
 
 - Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). For screen readings, see
