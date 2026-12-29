@@ -2079,5 +2079,40 @@
         "gone": 152
       }
     ]
+  },
+  {
+    "name": "mac 125 resume",
+    "log": "replays/agy-1.6.5-macos-125-20-resume-busy",
+    "last": 61,
+    "letters": [
+      {
+        "after": 45,
+        "text": "📨 Message m7 from command line\n测试信 D：请只回“收到 D”，不用工具。",
+        "symbol": 46,
+        "body": 47,
+        "gone": 48
+      }
+    ]
+  },
+  {
+    "name": "mac 20 busy",
+    "log": "replays/agy-1.6.5-macos-125-20-resume-busy",
+    "last": 218,
+    "letters": [
+      {
+        "after": 195,
+        "text": "📨 Message m9 from command line\n测试信 B：答完手上的题以后，请只回“收到 B”，不用工具。",
+        "symbol": 196,
+        "body": 202,
+        "gone": 208,
+        "enter": 204
+      }
+    ],
+    "state": [
+      [
+        195,
+        "working"
+      ]
+    ]
   }
 ]
