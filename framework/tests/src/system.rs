@@ -367,7 +367,7 @@ pub fn resume_process(pid: i32) {
     });
 }
 
-/// Whether process `pid` is paused: stopped by a signal, or every thread of it suspended.
+/// Whether process `pid` is paused: stopped by a signal, or its threads suspended.
 #[cfg(unix)]
 pub fn stopped(pid: i32) -> bool {
     let state = std::process::Command::new("ps")
@@ -382,7 +382,8 @@ pub fn stopped(pid: i32) -> bool {
     // A thread waiting with reason Suspended (KTHREAD_STATE Waiting = 5, KWAIT_REASON Suspended = 5),
     // read from the system's process list: SYSTEM_PROCESS_INFORMATION (0x100 bytes on x64, the
     // process ID at 0x50) followed by its SYSTEM_THREAD_INFORMATION (0x50 bytes, the state at 0x44 and
-    // the reason at 0x48).
+    // the reason at 0x48). Suspending a process misses a thread that starts at that moment, so the
+    // others being suspended is enough while that one waits too.
     let mut buffer = vec![0u8; 1 << 20];
     loop {
         let mut needed = 0u32;
@@ -410,11 +411,11 @@ pub fn stopped(pid: i32) -> bool {
         let threads = read_u32(entry + 4) as usize;
         let id = usize::from_ne_bytes(buffer[entry + 0x50..entry + 0x58].try_into().unwrap());
         if id == pid as usize {
-            return threads > 0
-                && (0..threads).all(|thread| {
-                    let at = entry + 0x100 + thread * 0x50;
-                    read_u32(at + 0x44) == 5 && read_u32(at + 0x48) == 5
-                });
+            let threads: Vec<_> = (0..threads)
+                .map(|thread| entry + 0x100 + thread * 0x50)
+                .map(|at| (read_u32(at + 0x44), read_u32(at + 0x48)))
+                .collect();
+            return threads.contains(&(5, 5)) && threads.iter().all(|&(state, _)| state == 5);
         }
         let next = read_u32(entry) as usize;
         if next == 0 {
