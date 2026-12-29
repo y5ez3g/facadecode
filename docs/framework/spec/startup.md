@@ -206,30 +206,30 @@ Known limits of shared project entries (START-39), found by reading the code or 
   in one project folder, runs from the second home get no Facade tools until the first home's runs end. A launch note
   explains why. Each entry names its own home's `facade-mcp`, so the other home treats it as a different server
   (SEC-42).
-- **Shared project entries can remain too long or disappear too soon (known issue).** For Devin, Grok Build and Kiro,
-  agents running the same CLI in the same project folder share entries in the project's files (START-39). In rare cases,
-  shared entries remain in the project files after a run ends or fails to start. This can happen if startup is
-  interrupted before the keeper replies or if a CLI exits immediately and the daemon then fails to save the agent's
-  record. If the daemon lists no agent for that CLI in that folder when it restarts, it leaves those entries in place.
-  The entries then remain until another run of the same CLI in the same folder ends. In other rare cases, an entry
-  disappears while an agent still needs it. This can happen if the daemon cannot read the project folder or the agent's
-  record at startup. It can also happen if two Facade homes start Kiro at the same time and this is the first Kiro run
-  in that folder for each home. Read from the code, not seen in use.
+- **Shared project entries can remain too long or disappear too soon.** For Devin, Grok Build and Kiro, agents running
+  the same CLI in the same project folder share entries in the project's files (START-39). In rare cases, shared entries
+  remain in the project files after a run ends or fails to start. This can happen if startup is interrupted before the
+  keeper replies or if a CLI exits immediately and the daemon then fails to save the agent's record. If the daemon lists
+  no agent for that CLI in that folder when it restarts, it leaves those entries in place. The entries then remain until
+  another run of the same CLI in the same folder ends. In other rare cases, an entry disappears while an agent still
+  needs it. This can happen if the daemon cannot read the project folder or the agent's record at startup. It can also
+  happen if two Facade homes start Kiro at the same time and this is the first Kiro run in that folder for each home.
+  Read from the code, not seen in use.
 
-Known limits of starts and resumes (START-4, START-45, SEC-4, LIFE-31, START-64):
+Known limits of starts and resumes (START-4, START-42, START-44, START-45, SEC-4, LIFE-31, START-64):
 
 - **OpenCode 1.x is not supported.** Facade Framework needs OpenCode 2.x and does not check the version. OpenCode 1.x
   starts, but Facade Framework was never tested with it, so its state and message delivery can be wrong.
 - **Copilot older than 1.0.70.** Facade Framework passes `--allow-all-mcp-server-instructions` (START-34), which
   requires Copilot 1.0.66 or later. With YOLO on, it also passes `--no-sandbox` (SEC-2), which requires 1.0.70 or later.
   It does not check the version.
-- **A relay can be mistaken for a Guest if the keeper exits during startup (known issue).** If the keeper exits after
-  starting a CLI but before the daemon lists the agent, the CLI can keep running. The keeper no longer appears in the
-  process ancestry of the CLI's relay. If the relay first connects without a credential during that interval, the daemon
-  may treat it as a Guest without waiting for the agent to be listed (START-4). Read from the code, not seen in use.
-- **Restored text can be mistaken for a startup question (known issue).** When you run `facade resume -d` with YOLO on,
-  Facade Framework looks for a startup question for about 30 seconds from the time the CLI process starts. It searches
-  the entire screen for rows matching the question, the answer and the selected answer. It does not check that the rows
+- **A relay can be mistaken for a Guest if the keeper exits during startup.** If the keeper exits after starting a CLI
+  but before the daemon lists the agent, the CLI can keep running. The keeper no longer appears in the process ancestry
+  of the CLI's relay. If the relay first connects without a credential during that interval, the daemon may treat it as
+  a Guest without waiting for the agent to be listed (START-4). Read from the code, not seen in use.
+- **Restored text can be mistaken for a startup question.** When you run `facade resume -d` with YOLO on, Facade
+  Framework looks for a startup question for about 30 seconds from the time the CLI process starts. It searches the
+  entire screen for rows matching the question, the answer and the selected answer. It does not check that the rows
   belong to the same question (SEC-4). Matching text in the restored conversation can cause Facade Framework to press
   `Enter` by mistake, sometimes after pressing `Down`. It stops as soon as anyone types into the agent. This can happen
   with Claude Code, Codex and Kiro. To avoid it, resume the agent in the foreground. Read from the code, not seen in
@@ -242,13 +242,18 @@ Known limits of starts and resumes (START-4, START-45, SEC-4, LIFE-31, START-64)
 - **Claude Code's other startup questions.** With YOLO on, Claude Code can still pause during unattended startup to ask
   whether to read files that `CLAUDE.md` imports from outside the project folder or whether to use the Chrome extension.
   Facade Framework does not answer either.
+- **A question at the end of the start window.** If a CLI reports a question just before its start window ends
+  (START-44) and shows it only afterwards, the 29.5-second delivery window for the first prompt can begin while the
+  question is open (START-42). If the person does not answer in time, the prompt expires. Facade Framework does not type
+  the prompt while the question is open. We found this by reading the code and have not seen it in use.
 - **Background starts from the Shell.** If an agent started with `facade start -d` waits for a person or enters Error,
   nobody receives a notice. Check `facade list`.
-- **An unlisted flag can cause `facade resume` to repeat a subcommand (known issue).** If a flag missing from the CLI's
-  rule file immediately precedes a session subcommand, Facade Framework saves the subcommand as the flag's value. This
-  affects `resume` in Codex and Muse Code and `fork` in Codex. A later `facade resume` passes the subcommand again.
-  Codex treats the repeated word as a prompt. Muse Code exits. Both `framework/crates/drivers/src/codex/codex.json` and
-  `framework/crates/drivers/src/muse/muse.json` list flags that take no value in `launch.arguments.flags`.
+- **An unlisted flag can cause `facade resume` to repeat a subcommand.** If a flag missing from the CLI's rule file
+  immediately precedes a session subcommand, Facade Framework saves the subcommand as the flag's value. This affects
+  `resume` in Codex and Muse Code and `fork` in Codex. A later `facade resume` passes the subcommand again. Codex treats
+  the repeated word as a prompt. Muse Code exits. Version 0.1.1 did not repeat the subcommand. Both
+  `framework/crates/drivers/src/codex/codex.json` and `framework/crates/drivers/src/muse/muse.json` list flags that take
+  no value in `launch.arguments.flags`.
 
 ## Change guide
 

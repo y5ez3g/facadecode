@@ -462,7 +462,7 @@ input reader found (SHELL-18).
   line and from Facade Framework.
 - No exception to SEC-8 for replies. An agent with YOLO off cannot answer an agent outside its creation tree.
 
-Known limits of reading the message box (MSG-29, MSG-30, MSG-33 to MSG-37, MSG-39, MSG-42, MSG-54):
+Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-37, MSG-39, MSG-42, MSG-54):
 
 - When a CLI such as Kiro, Pi or Qoder hides its cursor, a box that contains only spaces can look empty. Without a
   stored box, the typist sends the spaces along with the message. With a stored box, the typist takes the symbol back.
@@ -527,7 +527,7 @@ Known limits of reading the message box (MSG-29, MSG-30, MSG-33 to MSG-37, MSG-3
 - A question the CLI does not report, drawn above a box that holds a message of several rows, can stand more than six
   nonblank rows from the bottom and not hold Enter.
 - Where a question took the message and, once it closes, other text, such as a status word, takes the place of the box's
-  top edge for 250 ms or more before the edge returns, Enter goes into the emptied box and the delivery is reported as
+  top edge for 200 ms or more before the edge returns, Enter goes into the emptied box and the delivery is reported as
   done.
 - Keys held for a paste go to a question that opens meanwhile, and a question that no list knows can open while a
   message is typed.
@@ -543,6 +543,9 @@ Known limits of reading the message box (MSG-29, MSG-30, MSG-33 to MSG-37, MSG-3
 - A CLI that neither reports its state nor shows one its rule recognizes counts as starting until its start window
   ends (START-44): a message that comes meanwhile waits that long and can miss its deadline. In recorded runs,
   each supported CLI reported its state within 1.2 seconds of starting.
+- If the window is so short that GitHub Copilot CLI shows only one row with text, the typist treats the CLI as still
+  starting (MSG-28). Messages wait until the window is taller or until they expire. We found this by reading the code
+  and have not seen it in use.
 - If a probe finds the person's draft, the message waits. After the person sends or clears the draft, delivery can
   resume only if the screen shows that the same box is empty. If the stored box reads empty, the cursor can be outside
   it. Otherwise, the cursor must be at the start of the input. Any text after the cursor must be a faint or
