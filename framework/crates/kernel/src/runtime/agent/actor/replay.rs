@@ -141,7 +141,7 @@ struct Row {
     /// The CLI ran on Windows.
     #[serde(default)]
     windows: bool,
-    /// What the person types after a record.
+    /// What the person types after a record. On Windows it can be the console's key records.
     #[serde(default)]
     keys: Vec<(usize, String)>,
     #[serde(default)]
@@ -199,11 +199,14 @@ fn keys(bytes: &[u8]) -> String {
     while let Some(next) = rest.chars().next() {
         if let Some((fields, tail)) = key_record(rest) {
             let [key, _, unit, down, held, _] = fields;
-            if down == 1 && key == 13 && held != 0 {
+            // Shift, Ctrl and Alt make Enter a line break. NumLock and CapsLock do not.
+            if down == 1 && key == 13 && held & 0x1f != 0 {
                 plain.push(u16::from(b'\n'));
             } else if down == 1 && unit != 0 {
-                plain.push(unit);
-            } else if down == 1 {
+                // The console gives Backspace as 8.
+                plain.push(if unit == 8 { 0x7f } else { unit });
+            } else if down == 1 && !matches!(key, 16..=18) {
+                // Shift, Ctrl and Alt alone give nothing.
                 plain.push(KEY as u16);
             }
             rest = tail;
@@ -658,7 +661,11 @@ async fn play(
         }
     }
     let enters = |text: &str| text.matches('\r').count();
-    let person: usize = row.keys.iter().map(|(_, keys)| enters(keys)).sum();
+    let person: usize = row
+        .keys
+        .iter()
+        .map(|(_, text)| enters(&keys(text.as_bytes())))
+        .sum();
     let delivered = row.letters.iter().filter(|letter| letter.result.is_none());
     if enters(&typed) > person + delivered.count() {
         wrong.push(format!("an Enter too many: {typed:?}"));
@@ -804,7 +811,7 @@ async fn play_records(
                     symbol: true,
                 });
             }
-            line = line_after(line, text);
+            line = line_after(line, &keys(text.as_bytes()));
             for hands in hands.iter_mut().chain(&mut question) {
                 hands.person.push_str(&keys(text.as_bytes()));
             }
