@@ -1,0 +1,41 @@
+facade screen log
+output 23
+[1t[c[?1004h[?9001h
+output 12
+]0;claude\
+output 13
+7[r8[?25h
+output 40
+[?2004h[?2031h[?1004h[?9001l[?9001h
+output 17
+]0;Claude Code\
+output 1245
+[?1049h[2J[H[?1000h[?1002h[?1003h[?1006h[?25l[?25l[m]8;;[2H ▐▛███▛█   Claude Code v2.1.358[3H▝▜██████▀  Opus 5.6 with medium effort · Claude Basic[4H ▝▝  [6G ▝▝  [11G ~\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[6H  ✉ [5GYou've got mail · [23Ga letter from the Claude Code team · [60G/letter to open[26H────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ Try "write a test for <filepath>"[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[30H  ⏵⏵ auto mode on[27;3H[?25h
+output 21
+]0;✳ Claude Code\
+output 217
+[?25l[25H  You've used 55% of your weekly limit · [42Gresets Jan 1, 2000, 1am (Example/One_Example) · [90G/usage-credits to keep using Claude …[30;19H(shift+tab to cycle) · [42G← [44G1 agent[27;3H[?25h
+output 9
+[>0q[?u
+output 9
+]7501;?
+output 3
+[c
+output 34
+]7501;state=idle:app=claude-code
+output 17
+]0;Claude Code\
+output 58
+[?25l[27H❯   [3G📨[5G[K[30;39H[K[27;5H[?25h
+output 790
+[?25l[24H  You've used 55% of your weekly limit · [42Gresets Jan 1, 2000, 1am (Example/One_Example) · [90G/usage-credits to keep using Claude …[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯   [3G📨[5G Message m1 from command line[K[B  测试信 C：   [13G⚠️[16G  [16G注[18G意，   [22G❤️[25G  [25G谢[27G谢，  [31G👍🏽[33G 好的。请只回“收到 [52GC”，不用工具。[K[67G[?25h
+output 37
+]7501;state=working:app=claude-code
+output 898
+[?25l[8H❯ [3G  [3G📨[5G Message m1 from command line[K[9H  测试信 C：   [13G⚠️[16G  [16G注[18G意，   [22G❤️[25G  [25G谢[27G谢，  [31G👍🏽[33G 好的。请只回“收到 [52GC”，不用工具。[K[24H✢ [3GCombobulating…[K[B  You've used 55% of your weekly limit · [42Gresets Jan 1, 2000, 1am (Example/One_Example) · [90G/usage-credits to keep using Claude …[K[B────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[B❯ [K[30;40H· [42Gesc to interrupt · [61G← [63G1 agent[27;3H[?25h
+output 69
+[?25l[24;18H(running UserPromptSubmit hook · [51G0s)[27;3H[?25h
+output 25
+[?25l[24H*[27;3H[?25h
+output 27
+[?25l[24H✶[27;3H[?25h

@@ -1,0 +1,469 @@
+facade screen log
+output 23
+[1t[c[?1004h[?9001h
+output 8
+[?2004h
+output 8
+[?1004h
+output 5
+[0 q
+output 6
+[?25l
+output 2
+
+
+output 2
+
+
+output 2
+
+
+output 2
+
+
+output 2
+
+
+output 4
+
+
+
+output 2
+
+
+output 2
+
+
+output 2
+
+
+output 2
+
+
+output 2
+
+
+output 6
+[1;1H
+output 3
+[K
+output 6
+[2;1H
+output 3
+[K
+output 6
+[3;1H
+output 3
+[K
+output 6
+[4;1H
+output 3
+[K
+output 6
+[5;1H
+output 3
+[K
+output 6
+[6;1H
+output 3
+[K
+output 6
+[7;1H
+output 3
+[K
+output 6
+[8;1H
+output 3
+[K
+output 9
+[9;1H[K
+output 7
+[10;1H
+output 3
+[K
+output 7
+[11;1H
+output 3
+[K
+output 7
+[12;1H
+output 3
+[K
+output 7
+[13;1H
+output 3
+[K
+output 6
+[1;1H
+output 726
+[1;1H[1mDo you trust this workspace?[2;1HWorkspace: [22mC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[3;1H[1mTrust target: [22m\\?\C:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[5;1HTrusting[5;10Hallows[5;17Hproject-local[5;31Hskills,[5;39Hrules,[5;46Hhooks,[5;53Hand[5;57Hplugin[5;64Hconfig[5;71Hto[5;74Hload[5;79Hbefore[5;86Hthe[5;90Hmodel[5;96Hruns.[6;1HOnly[6;6Htrust[6;12Hthis[6;17Hworkspace[6;27Hwhen[6;32Hyou[6;36Htrust[6;42Hits[6;46Hcontents.[7;1H[1m⟩[7;3H1  Trust and continue[8;3H2[8;6H[22mQuit[10;1HUse[10;5HUp/Down[10;13Hor[10;16H1/2,[10;21Hthen[10;26HEnter.[10;33HEsc[10;37Hquits.[m[m[m[0m[?25l
+output 6
+[1;1H
+output 6
+[1;1H
+output 3
+[J
+output 16
+[?1004l[?1004h
+output 8
+[?2004l
+output 5
+[0 q
+output 6
+[?25h
+output 16
+[?2004h[?1004h
+output 5
+[0 q
+output 6
+[?25l
+output 5
+
+
+
+
+
+output 1153
+[5;1H[2K[1;1H[2K[2;1H[2K[3;1H[2K[2;3H[1mMuse Code[2;13H[22m1.4.28[m[m[m[0m[4;1H[J[m[m[m[0m[1;1H[K[2;1H[K[3;1H[K[2;1H  [1mMuse Code[22m 1.4.28[m[m[m[0m[4;1H[J[22;0t]0;testroom[4;1H[2m── [22mVoice[4;10Hinput[4;16H(Alt+V[4;23Hto[4;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[5;1H[22m❯[6;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[7;3H[22mmuse-ember-1.1[7;18H·[7;20Hmax[7;24H·[7;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[m[m[m[0m[5;3H[?25h
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 48
+[7;106H·[7;108HAuto-review[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 19
+[m[m[m[0m[5;3H
+output 28
+[5;3H你[m[m[m[0m[5;5H
+output 28
+[5;5H好[m[m[m[0m[5;7H
+output 28
+[5;7H，[m[m[m[0m[5;9H
+output 29
+[5;9H请[m[m[m[0m[5;11H
+output 30
+[5;11H只[m[m[m[0m[5;13H
+output 30
+[5;13H回[m[m[m[0m[5;15H
+output 30
+[5;15H一[m[m[m[0m[5;17H
+output 30
+[5;17H个[m[m[m[0m[5;19H
+output 30
+[5;19H字[m[m[m[0m[5;21H
+output 30
+[5;21H：[m[m[m[0m[5;23H
+output 30
+[5;23H好[m[m[m[0m[5;25H
+output 1126
+[4;1H[J[4;1H❯[4;3H你[4;5H好[4;7H，[4;9H请[4;11H只[4;13H回[4;15H一[4;17H个[4;19H字[4;21H：[4;23H好[6;1H◇[6;3HThin[1mkin[22mg[8;1H[2m── [22mVoice[8;10Hinput[8;16H(Alt+V[8;23Hto[8;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[9;1H[22m❯[10;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[11;3H[22mmuse-ember-1.1[11;18H·[11;20Hmax[11;24H·[11;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[11;106H·[11;108HAuto-review[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 38
+[6;7Hk[6;10H[1mg[m[m[m[0m[9;3H
+output 107
+]0;⠙ testroom[6;3HWorkin[1mg[22m (0s[6;15H·[6;17Hesc[6;21Hto[6;24Hinterrupt)[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 26
+[6;9Hg[m[m[m[0m[9;3H
+output 45
+]0;⠹ testroom[6;1H◈[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 49
+]0;⠸ testroom[6;1H[1m◆[m[m[m[0m[9;3H
+output 30
+[6;2H[1m [m[m[m[0m[9;3H
+output 18
+]0;⠸ testroom\
+output 47
+]0;⠼ testroom[6;3H[1mW[m[m[m[0m[9;3H
+output 39
+[6;1H◈[6;4H[1mo[m[m[m[0m[9;3H
+output 54
+]0;⠴ testroom[6;2H [6;5H[1mr[m[m[m[0m[9;3H
+output 46
+[6;1H◇[6;3HW[6;6H[1mk[m[m[m[0m[9;3H
+output 54
+]0;⠦ testroom[6;4Ho[6;7H[1mi[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 37
+[6;5Hr[6;8H[1mn[m[m[m[0m[9;3H
+output 54
+]0;⠧ testroom[6;6Hk[6;9H[1mg[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 73
+[6;3HThink[1ming[22m (0s · esc to inte[6;30Hrupt)[m[m[m[0m[9;3H
+output 43
+]0;⠇ testroom[6;8Hi[m[m[m[0m[9;3H
+output 26
+[6;9Hn[m[m[m[0m[9;3H
+output 53
+]0;⠏ testroom[6;1H◈[6;10Hg[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 49
+]0;⠋ testroom[6;1H[1m◆[m[m[m[0m[9;3H
+output 30
+[6;2H[1m [m[m[m[0m[9;3H
+output 60
+]0;⠙ testroom[6;3H[1mT[6;13H[22m1[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 39
+[6;1H◈[6;4H[1mh[m[m[m[0m[9;3H
+output 54
+]0;⠹ testroom[6;2H [6;5H[1mi[m[m[m[0m[9;3H
+output 46
+[6;1H◇[6;3HT[6;6H[1mn[m[m[m[0m[9;3H
+output 54
+]0;⠸ testroom[6;4Hh[6;7H[1mk[m[m[m[0m[9;3H
+output 37
+[6;5Hi[6;8H[1mi[m[m[m[0m[9;3H
+output 54
+]0;⠼ testroom[6;6Hn[6;9H[1mn[m[m[m[0m[9;3H
+output 38
+[6;7Hk[6;10H[1mg[m[m[m[0m[9;3H
+output 43
+]0;⠴ testroom[6;8Hi[m[m[m[0m[9;3H
+output 26
+[6;9Hn[m[m[m[0m[9;3H
+output 53
+]0;⠦ testroom[6;1H◈[6;10Hg[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 49
+]0;⠧ testroom[6;1H[1m◆[m[m[m[0m[9;3H
+output 30
+[6;2H[1m [m[m[m[0m[9;3H
+output 47
+]0;⠇ testroom[6;3H[1mT[m[m[m[0m[9;3H
+output 39
+[6;1H◈[6;4H[1mh[m[m[m[0m[9;3H
+output 54
+]0;⠏ testroom[6;2H [6;5H[1mi[m[m[m[0m[9;3H
+output 46
+[6;1H◇[6;3HT[6;6H[1mn[m[m[m[0m[9;3H
+output 54
+]0;⠋ testroom[6;4Hh[6;7H[1mk[m[m[m[0m[9;3H
+output 37
+[6;5Hi[6;8H[1mi[m[m[m[0m[9;3H
+output 67
+]0;⠙ testroom[6;6Hn[6;9H[1mn[6;13H[22m2[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 38
+[6;7Hk[6;10H[1mg[m[m[m[0m[9;3H
+output 43
+]0;⠹ testroom[6;8Hi[m[m[m[0m[9;3H
+output 26
+[6;9Hn[m[m[m[0m[9;3H
+output 53
+]0;⠸ testroom[6;1H◈[6;10Hg[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 49
+]0;⠼ testroom[6;1H[1m◆[m[m[m[0m[9;3H
+output 30
+[6;2H[1m [m[m[m[0m[9;3H
+output 47
+]0;⠴ testroom[6;3H[1mT[m[m[m[0m[9;3H
+output 39
+[6;1H◈[6;4H[1mh[m[m[m[0m[9;3H
+output 54
+]0;⠦ testroom[6;2H [6;5H[1mi[m[m[m[0m[9;3H
+output 46
+[6;1H◇[6;3HT[6;6H[1mn[m[m[m[0m[9;3H
+output 54
+]0;⠧ testroom[6;4Hh[6;7H[1mk[m[m[m[0m[9;3H
+output 37
+[6;5Hi[6;8H[1mi[m[m[m[0m[9;3H
+output 54
+]0;⠇ testroom[6;6Hn[6;9H[1mn[m[m[m[0m[9;3H
+output 38
+[6;7Hk[6;10H[1mg[m[m[m[0m[9;3H
+output 43
+]0;⠏ testroom[6;8Hi[m[m[m[0m[9;3H
+output 26
+[6;9Hn[m[m[m[0m[9;3H
+output 53
+]0;⠋ testroom[6;1H◈[6;10Hg[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 62
+]0;⠙ testroom[6;1H[1m◆[6;13H[22m3[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 30
+[6;2H[1m [m[m[m[0m[9;3H
+output 47
+]0;⠹ testroom[6;3H[1mT[m[m[m[0m[9;3H
+output 39
+[6;1H◈[6;4H[1mh[m[m[m[0m[9;3H
+output 1205
+[4;1H[2K[5;1H[2K[6;1H[2K[7;1H[2K[m[m[m[0m[4;1H[K[5;1H[K[6;1H[K[7;1H[K[4;1H❯ 你好，请只回一个字：好[6;1H[1m◆ [22m好[m[m[m[0m[8;1H[J]0;⠸ testroom[8;1H[2K[9;1H[2K[10;1H[2K[11;1H[2K[8;1H[2m── [22mVoice[8;10Hinput[8;16H(Alt+V[8;23Hto[8;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[9;1H[22m❯[10;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[11;3H[22mmuse-ember-1.1[11;18H·[11;20Hmax[11;24H·[11;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[11;106H·[11;108HAuto-review[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 36
+]0;⠼ testroom[m[m[m[0m[9;3H
+output 19
+[m[m[m[0m[9;3H
+output 1402
+[8;1H◇ Dou[1mble[8;10H[22mchecking (3s[8;23H· e[8;27Hc to interrupt)                                                                                       [9;1H└[9;3HChecking[9;12Hthat[9;17Hthe[9;21Htask[9;26His[9;29Hfinished[9;38H·[9;40Hsend[9;45Ha[9;47Hmessage[9;55Hto[9;58Hskip[10;1H                                                                                                                                [11;1H[2m── [22mVoic[11;9H input (Alt+V to[11;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[12;1H[22m❯[13;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[14;3H[22mmuse-ember-1.1[14;18H·[14;20Hmax[14;24H·[14;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[14;106H·[14;108HAuto-review[m[m[m[0m[12;3H
+output 55
+]0;⠴ testroom[8;6Hb[8;9H[1m [m[m[m[0m[12;3H
+output 39
+[8;7Hl[8;10H[1mc[m[m[m[0m[12;3H
+output 56
+]0;⠦ testroom[8;8He[8;11H[1mh[m[m[m[0m[12;3H
+output 39
+[8;9H [8;12H[1me[m[m[m[0m[12;3H
+output 66
+]0;⠧ testroom[8;1H◈[8;10Hc[8;13H[1mc[m[m[m[0m[12;3H
+output 40
+[8;11Hh[8;14H[1mk[m[m[m[0m[12;3H
+output 75
+]0;⠇ testroom[8;1H[1m◆[8;12H[22me[8;15H[1mi[m[m[m[0m[12;3H
+output 56
+[8;2H[1m [8;13H[22mc[8;16H[1mn[m[m[m[0m[12;3H
+output 73
+]0;⠏ testroom[8;3H[1mD[8;14H[22mk[8;17H[1mg[m[m[m[0m[12;3H
+output 53
+[8;1H◈[8;4H[1mo[8;15H[22mi[m[m[m[0m[12;3H
+output 68
+]0;⠋ testroom[8;2H [8;5H[1mu[8;16H[22mn[m[m[m[0m[12;3H
+output 60
+[8;1H◇[8;3HD[8;6H[1mb[8;17H[22mg[m[m[m[0m[12;3H
+output 68
+]0;⠙ testroom[8;4Ho[8;7H[1ml[8;20H[22m4[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 38
+[8;5Hu[8;8H[1me[m[m[m[0m[12;3H
+output 55
+]0;⠹ testroom[8;6Hb[8;9H[1m [m[m[m[0m[12;3H
+output 39
+[8;7Hl[8;10H[1mc[m[m[m[0m[12;3H
+output 56
+]0;⠸ testroom[8;8He[8;11H[1mh[m[m[m[0m[12;3H
+output 39
+[8;9H [8;12H[1me[m[m[m[0m[12;3H
+output 66
+]0;⠼ testroom[8;1H◈[8;10Hc[8;13H[1mc[m[m[m[0m[12;3H
+output 40
+[8;11Hh[8;14H[1mk[m[m[m[0m[12;3H
+output 75
+]0;⠴ testroom[8;1H[1m◆[8;12H[22me[8;15H[1mi[m[m[m[0m[12;3H
+output 56
+[8;2H[1m [8;13H[22mc[8;16H[1mn[m[m[m[0m[12;3H
+output 73
+]0;⠦ testroom[8;3H[1mD[8;14H[22mk[8;17H[1mg[m[m[m[0m[12;3H
+output 53
+[8;1H◈[8;4H[1mo[8;15H[22mi[m[m[m[0m[12;3H
+output 68
+]0;⠧ testroom[8;2H [8;5H[1mu[8;16H[22mn[m[m[m[0m[12;3H
+output 60
+[8;1H◇[8;3HD[8;6H[1mb[8;17H[22mg[m[m[m[0m[12;3H
+output 55
+]0;⠇ testroom[8;4Ho[8;7H[1ml[m[m[m[0m[12;3H
+output 38
+[8;5Hu[8;8H[1me[m[m[m[0m[12;3H
+output 55
+]0;⠏ testroom[8;6Hb[8;9H[1m [m[m[m[0m[12;3H
+output 39
+[8;7Hl[8;10H[1mc[m[m[m[0m[12;3H
+output 56
+]0;⠋ testroom[8;8He[8;11H[1mh[m[m[m[0m[12;3H
+output 39
+[8;9H [8;12H[1me[m[m[m[0m[12;3H
+output 79
+]0;⠙ testroom[8;1H◈[8;10Hc[8;13H[1mc[8;20H[22m5[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 40
+[8;11Hh[8;14H[1mk[m[m[m[0m[12;3H
+output 75
+]0;⠹ testroom[8;1H[1m◆[8;12H[22me[8;15H[1mi[m[m[m[0m[12;3H
+output 56
+[8;2H[1m [8;13H[22mc[8;16H[1mn[m[m[m[0m[12;3H
+output 1065
+[8;1H[2K[9;1H[2K[10;1H[2K]0;testroom[11;1H[2K[12;1H[2K[13;1H[2K[14;1H[2K[11;1H[2m── [22mVoice[11;10Hinput[11;16H(Alt+V[11;23Hto[11;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[12;1H[22m❯[13;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[14;3H[22mmuse-ember-1.1[14;18H·[14;20Hmax[14;24H·[14;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[14;106H·[14;108HAuto-review[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 20
+[m[m[m[0m[12;3H
+output 31
+[12;3H📨[m[m[m[0m[12;5H
+output 20
+[m[m[m[0m[12;5H
+output 28
+[12;6HM[m[m[m[0m[12;7H
+output 1061
+[11;1H[J[11;1H[2m── [22mVoice[11;10Hinput[11;16H(Alt+V[11;23Hto[11;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[12;1H[22m❯[12;3H📨[12;6HMessage[12;14Hm1[12;17Hfrom[12;22Hcommand[12;30Hline[14;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[15;3H[22mmuse-ember-1.1[15;18H·[15;20Hmax[15;24H·[15;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[15;106H·[15;108HAuto-review[m[m[m[0m[13;3H
+output 30
+[13;3H测[m[m[m[0m[13;5H
+output 30
+[13;5H试[m[m[m[0m[13;7H
+output 30
+[13;7H信[m[m[m[0m[13;9H
+output 21
+[m[m[m[0m[13;10H
+output 30
+[13;10HC[m[m[m[0m[13;11H
+output 390
+[13;11H                                                       [13;64H。[13;62H具[13;60H工[13;58H用[13;56H不[13;54H，[13;53H”[13;52HC[13;49H到[13;47H收[13;46H“[13;44H回[13;42H只[13;40H请[13;38H。[13;36H的[13;34H好[13;31H👍🏽[13;29H，[13;27H谢[13;25H谢[13;22H❤️[13;20H，[13;18H意[13;16H注[13;13H⚠️[13;11H：[m[m[m[0m[13;67H
+output 21
+[m[m[m[0m[13;67H
+output 1483
+[8;1H[J[8;1H[J[8;1H❯[8;3H📨[8;6HMessage[8;14Hm1[8;17Hfrom[8;22Hcommand[8;30Hline[9;3H                                                               [9;64H。[9;62H具[9;60H工[9;58H用[9;56H不[9;54H，[9;53H”[9;52HC[9;49H到[9;47H收[9;46H“[9;44H回[9;42H只[9;40H请[9;38H。[9;36H的[9;34H好[9;31H👍🏽[9;29H，[9;27H谢[9;25H谢[9;22H❤️[9;20H，[9;18H意[9;16H注[9;13H⚠️[9;11H：[9;10HC[9;7H信[9;5H试[9;3H测[11;1H[1m◆ [22mThinking[13;1H[2m── [22mVoice[13;10Hinput[13;16H(Alt+V[13;23Hto[13;26Hstart)[2m ────────────────────────────────────────────────────────────────────────────────────────────────[14;1H[22m❯[15;1H[2m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[16;3H[22mmuse-ember-1.1[16;18H·[16;20Hmax[16;24H·[16;26HC:\Users\user1\fzczze-0.0.0-zzz\.zezz-zezz\run-00000000000\fcrec-00000\testroom[16;106H·[16;108HAuto-review[m[m[m[0m[14;3H
+output 20
+[m[m[m[0m[14;3H
+output 32
+[11;3H[1mT[m[m[m[0m[14;3H
+output 113
+]0;⠸ testroom[11;3H[1mW[22morking (0s[11;15H·[11;17Hesc[11;21Hto[11;24Hinterrupt)[m[m[m[0m[14;3H
