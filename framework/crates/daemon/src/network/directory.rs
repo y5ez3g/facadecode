@@ -209,7 +209,15 @@ impl Network {
                     ..
                 } = self.reachable_lookup_records(caller).await?;
                 let literal = AgentKey::Name(literal);
-                if let Some(error) = unanswered_lookup(&machines)
+                // A match from the first search lets us ignore missing replies only if the named
+                // machine also answers the search for the literal name (NET-27).
+                let named_match = selected.iter().any(|candidate| candidate.matches(agent))
+                    && machines.iter().any(|machine| {
+                        machine.machine_id == target.machine_id
+                            && machine.status == MachineQueryStatus::Answered
+                    });
+                if !named_match
+                    && let Some(error) = unanswered_lookup(&machines)
                     && resolve(literal, &rows)
                         .is_err_and(|error| error.data.reason == Reason::NotFound)
                 {
@@ -1101,6 +1109,7 @@ pub(crate) fn sender_from(caller: &Caller, from_name: Option<String>) -> Sender 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
 
@@ -1113,7 +1122,7 @@ mod tests {
     use crate::network::connections::Connections;
     use crate::network::session::{TargetReply, TargetRequest};
     use crate::network::wire::MachineGreeting;
-    use crate::test_support::{MACHINE, control_of, holder_with_records};
+    use crate::test_support::{MACHINE, agent, control_of, holder_with_records};
     use facade_base::test_support::TestFolder;
 
     /// Only the address in the agent's label changes. The same text in the agent's name or in a path
@@ -1294,14 +1303,18 @@ mod tests {
         }
     }
 
-    /// NET-27. No agent matches on this machine or either of the two connected machines. The
-    /// machines listed in `silent` do not answer the lookup.
-    #[tokio::test(start_paused = true)]
-    async fn net_27_a_lookup_without_a_match_is_unavailable_until_every_online_machine_answers() {
-        let (_records, network) = holder_with_records(1);
-        let (asked, mut requests) = mpsc::unbounded_channel();
-        let machines = ["devbox", "gpu"];
-        for (number, name) in (1..).zip(machines) {
+    /// Names of the two peers in the test network.
+    const PEERS: [&str; 2] = ["devbox", "gpu"];
+
+    /// Connects both peers and returns the network and a receiver for requests sent to either peer.
+    /// Each request comes with the name of the peer that received it.
+    async fn connected_network() -> (
+        Arc<Network>,
+        mpsc::UnboundedReceiver<(&'static str, TargetRequest)>,
+    ) {
+        let (_, network) = holder_with_records(1);
+        let (asked, requests) = mpsc::unbounded_channel();
+        for (number, name) in (1..).zip(PEERS) {
             let peer = Connections::new(
                 ConnectedMachine {
                     machine_id: format!("{number:08x}-0000-4000-8000-000000000000"),
@@ -1332,24 +1345,31 @@ mod tests {
             }
         }
         let connected = async {
-            while network.machines().len() <= machines.len() {
+            while network.machines().len() <= PEERS.len() {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
         };
         tokio::time::timeout(LIST_DEADLINE, connected)
             .await
             .expect("both machines connect");
+        (network, requests)
+    }
 
+    /// NET-27. No agent matches on this machine or either of the two connected machines. The
+    /// machines listed in `silent` do not answer the lookup.
+    #[tokio::test(start_paused = true)]
+    async fn net_27_a_lookup_without_a_match_is_unavailable_until_every_online_machine_answers() {
+        let (network, mut requests) = connected_network().await;
         let caller = Caller::Terminal {
             machine_id: MACHINE.into(),
         };
         for input in ["Later", "a7"] {
-            for silent in [&[][..], &["gpu"], &machines] {
+            for silent in [&[][..], &["gpu"], &PEERS] {
                 let target = wire::AgentTarget::Selector(input.into());
                 let lookup = network.addressed_agent(&caller, target, OperationTarget::Inspect);
                 let answers = async {
                     let mut unanswered = Vec::new();
-                    for _ in machines {
+                    for _ in PEERS {
                         let (name, request): (_, TargetRequest) = requests.recv().await.unwrap();
                         if silent.contains(&name) {
                             unanswered.push(request);
@@ -1376,6 +1396,89 @@ mod tests {
                     .collect();
                 assert_eq!(unanswered, silent, "{input}: {}", error.message);
             }
+        }
+    }
+
+    /// NET-27. Look for `Later` on `gpu`, then for the literal name `Later@gpu` on any machine.
+    /// `gpu` answers both searches or just the first. `devbox` never answers.
+    #[tokio::test(start_paused = true)]
+    async fn net_27_an_agent_found_on_its_machine_is_used_when_another_machine_does_not_answer() {
+        use ProcessState::{Ended, Running};
+
+        let (network, mut requests) = connected_network().await;
+        let gpu = machine_selector("gpu").unwrap();
+        let gpu = network.select_machine(gpu).unwrap().machine_id;
+        let caller = Caller::Terminal {
+            machine_id: MACHINE.into(),
+        };
+        for (names, process, replies, reason, expected) in [
+            (&["Later"][..], Running, 2, None, &["a1@gpu"][..]),
+            (&["Later@gpu"], Running, 2, None, &["a1@gpu"]),
+            (&["Later"], Ended, 2, Some(Reason::Ended), &["a1@gpu"]),
+            (
+                &["Later", "Later@gpu"],
+                Running,
+                2,
+                Some(Reason::AmbiguousReference),
+                &["a1@gpu", "a2@gpu"],
+            ),
+            (&[], Running, 2, Some(Reason::Unavailable), &["devbox"]),
+            (
+                &["Later"],
+                Running,
+                1,
+                Some(Reason::Unavailable),
+                &["devbox", "gpu"],
+            ),
+        ] {
+            let agents: Value = (1..)
+                .zip(names)
+                .map(|(number, name)| {
+                    let id = format!("a{number}");
+                    let mut info = agent(&id, name, None, &id, false);
+                    info.machine_id.clone_from(&gpu);
+                    info.process = process;
+                    json!({ "agent": network.public_agent(info).unwrap(), "has_rule": true })
+                })
+                .collect();
+            let target = wire::AgentTarget::Selector("Later@gpu".into());
+            let lookup = network.addressed_agent(&caller, target, OperationTarget::Type);
+            let answers = async {
+                let (mut asked, mut unanswered) = (Vec::new(), Vec::new());
+                let mut replies = vec![agents; replies];
+                for _ in 0..3 {
+                    let (name, request) = requests.recv().await.unwrap();
+                    asked.push(name);
+                    if name == "gpu"
+                        && let Some(agents) = replies.pop()
+                    {
+                        let _ = request.reply.send(TargetReply::Call(Ok(agents)));
+                    } else {
+                        unanswered.push(request);
+                    }
+                }
+                asked.sort_unstable();
+                (asked, unanswered)
+            };
+            let both = async { tokio::join!(lookup, answers) };
+            let (found, (asked, _unanswered)) = tokio::time::timeout(2 * LIST_DEADLINE, both)
+                .await
+                .expect("the lookup asks three times and ends");
+            let (failure, named) = match found {
+                Ok(agent) => (None, vec![network.agent_address(&agent).unwrap()]),
+                Err(error) => {
+                    let agents = error.data.agents.into_iter().map(|agent| agent.address);
+                    let unavailable = error.data.unavailable.into_iter();
+                    let machines = unavailable
+                        .flat_map(|unavailable| unavailable.unanswered)
+                        .map(|machine| machine.name);
+                    (Some(error.data.reason), agents.chain(machines).collect())
+                }
+            };
+            let case = format!("{names:?} on gpu, {process:?}, replies: {replies}");
+            assert_eq!(asked, ["devbox", "gpu", "gpu"], "{case}");
+            assert_eq!(failure, reason, "{case}");
+            assert_eq!(named, expected, "{case}");
         }
     }
 
