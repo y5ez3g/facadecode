@@ -182,6 +182,7 @@ impl Actor {
     /// Drops queued input and fails the typist's calls: `why`, a whole sentence, typing stopped.
     pub(super) fn stop_input(&mut self, why: &str) {
         self.pending_delivery = None;
+        self.interrupted_delivery = None;
         self.pending_tool_write = None;
         self.terminal.clear();
         self.deferred_replies = Vec::new();

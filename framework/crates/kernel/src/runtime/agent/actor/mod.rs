@@ -238,6 +238,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         publish_at: None,
         typist_at: None,
         pending_delivery: None,
+        interrupted_delivery: None,
         pending_tool_write: None,
         deferred_replies: Vec::new(),
         replies_dropped: false,
@@ -340,6 +341,8 @@ struct Actor {
     publish_at: Option<Instant>,
     typist_at: Option<Instant>,
     pending_delivery: Option<PendingDelivery>,
+    /// MSG-38. The write an unfinished frame held back. Its next attempt waits for no later output.
+    interrupted_delivery: Option<PendingDelivery>,
     pending_tool_write: Option<PendingToolWrite>,
     /// Replies waiting for a partial Attach escape to finish or expire.
     deferred_replies: Vec<u8>,

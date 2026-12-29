@@ -2837,6 +2837,8 @@ mod tests {
         blocked.await.unwrap();
     }
 
+    /// MSG-30, MSG-38. If a menu is already queued when the daemon reads the end of a split update,
+    /// the daemon reads the menu and does not press Enter.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_new_already_ready_menu_after_a_split_update_stops_submission() {
@@ -2858,22 +2860,20 @@ mod tests {
         assert!(!actor.delivery_can_issue());
         assert_eq!(actor.terminal.written(), written);
 
-        read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        assert!(actor.delivery_can_issue());
-
-        let menu = synchronized(MENU);
-        cli.write_output(menu.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(menu.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        if matches!(event, TerminalEvent::DeliveryIssued { .. }) {
-            actor.take_terminal(event);
-            expect_cli_input(&mut cli, b"\r");
-            panic!(
-                "an actual Enter reached the PTY with a complete recognized menu already readable"
-            );
-        }
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
+        let end = b"\x1b[?2026l";
+        let rest = [end.as_slice(), synchronized(MENU).as_bytes()].concat();
+        cli.write_output(&rest).unwrap();
+        actor.terminal.wait_for_queued_output(rest.len()).await;
+        // Read only the end of the update, leaving the menu queued in the terminal.
+        let read = actor.terminal.output_position();
+        let ended = actor.terminal.try_read_now(end.len()).unwrap();
+        assert_eq!(ended, Some(end.len()));
+        actor.take_terminal(TerminalEvent::Read);
+        assert_eq!(
+            actor.terminal.output_position(),
+            read + rest.len() as u64,
+            "the menu is read before the next write"
+        );
         assert_eq!(
             actor.read_screen_input().info.state,
             InputState::Interaction

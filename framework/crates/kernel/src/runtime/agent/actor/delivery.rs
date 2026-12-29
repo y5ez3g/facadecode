@@ -177,7 +177,8 @@ impl Actor {
         self.terminal.finish_delivery_output();
         let now = Instant::now();
         self.finish_escape(now);
-        let previous = self.pending_delivery.take();
+        let interrupted = self.interrupted_delivery.take();
+        let previous = self.pending_delivery.take().or(interrupted);
         let ready = self.terminal_ready();
         let screen = self
             .screen
@@ -247,6 +248,11 @@ impl Actor {
             self.write_external_input(&step.write, step.composer, KeysFrom::Other);
             if !self.typist.occupies_input() {
                 self.terminal.stop_observing_delivery();
+            }
+            let screen = self.screen().screen();
+            let unfinished = !screen.output_frame_complete() || screen.awaiting_sync_end();
+            if unfinished && self.typist.pasting() {
+                self.interrupted_delivery = previous;
             }
         }
         // An Escape is told from a longer key by a wake of its own.
@@ -1289,6 +1295,81 @@ mod tests {
         assert!(matches!(event, TerminalEvent::DeliveryIssued { .. }));
         assert_eq!(actor.terminal.output_position(), read);
         expect_cli_input(&mut cli, HEADER);
+    }
+
+    /// MSG-38. Checks that a write waits for a split frame to finish. Once the frame is complete,
+    /// the daemon issues the write before reading any later output.
+    async fn split_frame_does_not_restart_the_wait(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        frame: &str,
+    ) {
+        let kind = std::mem::discriminant(&actor.pending_delivery.as_ref().unwrap().kind);
+        let split = format!("{}\x1b[?2026h", synchronized(frame));
+        cli.write_output(split.as_bytes()).unwrap();
+        actor.terminal.wait_for_queued_output(split.len()).await;
+        let event = next_input_or_output(actor, TerminalWait::ReadAndWrite).await;
+        assert!(matches!(event, TerminalEvent::Read));
+        actor.take_terminal(event);
+        assert!(
+            actor.pending_delivery.is_none(),
+            "nothing is written partway through a frame"
+        );
+
+        let rest = format!("{frame}\x1b[?2026l");
+        read_output(actor, cli, rest.as_bytes()).await;
+        until_offered(actor).await;
+        let offered = &actor.pending_delivery.as_ref().unwrap().kind;
+        assert_eq!(std::mem::discriminant(offered), kind);
+
+        let read = actor.terminal.output_position();
+        let later = b"\x1b[?2026h";
+        cli.write_output(later).unwrap();
+        actor.terminal.wait_for_queued_output(later.len()).await;
+        let event = next_input_or_output(actor, TerminalWait::ReadAndWrite).await;
+        assert!(
+            matches!(event, TerminalEvent::DeliveryIssued { .. }),
+            "the write waits for later output again"
+        );
+        assert_eq!(actor.terminal.output_position(), read);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn msg_38_after_a_split_frame_the_symbol_does_not_wait_for_later_output() {
+        let home = facade_base::test_support::TestFolder::new("actor-split-frame-symbol");
+        let (mut actor, mut cli, _settled) = pending_paste(&home).await;
+        let frame = plain_claude_frame("", "");
+        split_frame_does_not_restart_the_wait(&mut actor, &mut cli, &frame).await;
+        expect_cli_input(&mut cli, HEADER);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn msg_38_after_a_split_frame_the_body_does_not_wait_for_later_output() {
+        let home = facade_base::test_support::TestFolder::new("actor-split-frame-text");
+        let (mut actor, mut cli, _settled) = pending_paste(&home).await;
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, HEADER);
+        let frame = plain_claude_frame("a", "");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        until_offered(&mut actor).await;
+        let pending = actor.pending_delivery.as_ref().unwrap();
+        assert!(matches!(pending.kind, DeliveryWrite::Body));
+        split_frame_does_not_restart_the_wait(&mut actor, &mut cli, &frame).await;
+        expect_cli_input(&mut cli, BODY);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn msg_38_after_a_split_frame_enter_does_not_wait_for_later_output() {
+        let home = facade_base::test_support::TestFolder::new("actor-split-frame-enter");
+        let (mut actor, mut cli, _settled) = pending_paste(&home).await;
+        issue_message(&mut actor, &mut cli).await;
+        draw_input(&mut actor, "a message");
+        until_offered(&mut actor).await;
+        let pending = actor.pending_delivery.as_ref().unwrap();
+        assert!(matches!(pending.kind, DeliveryWrite::Submit));
+        let frame = plain_claude_frame("a message", "");
+        split_frame_does_not_restart_the_wait(&mut actor, &mut cli, &frame).await;
+        expect_cli_input(&mut cli, b"\r");
     }
 
     #[tokio::test(flavor = "multi_thread")]

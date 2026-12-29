@@ -93,6 +93,7 @@ impl Actor {
     pub(super) fn resize(&mut self, cols: u16, rows: u16) -> bool {
         if (cols, rows) != self.size() {
             self.screen_mut().checkpoint_if_due();
+            self.interrupted_delivery = None;
             if self.pending_delivery.take().is_some() {
                 self.typist_at = Some(Instant::now());
             }
