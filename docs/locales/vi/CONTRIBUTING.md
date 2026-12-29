@@ -54,15 +54,7 @@ scripts/test-all.sh               # trên Windows, trong PowerShell: scripts\tes
 
 #### Thêm CLI
 
-Tạo trình điều khiển trong `framework/crates/drivers/src/<cli>/`. Quá trình biên dịch sẽ tự động đăng ký CLI.
-
-1. Viết [quy tắc](../../framework/spec/interfaces/cli-rule-format.md) trong `<cli>.json`. Chỉ dùng Rust cho những hành vi mà JSON không thể mô tả.
-2. Định nghĩa `Driver` trong `mod.rs` và triển khai `Program`, `Tools` và `Reading` tại đó. Bạn có thể tách `Tools` sang tệp `tools.rs`. Chỉ có hai phương thức bắt buộc phải tự triển khai là `Launch::prepare` và `Session::history`.
-3. Xóa dữ liệu riêng tư khỏi các bản ghi màn hình terminal rồi lưu chúng vào `framework/crates/drivers/src/<cli>/cases/`. Với mỗi CLI được phát hành, hãy thêm ít nhất một màn hình có thể phát lại vào `input/`. Theo mặc định, chỉ giá trị `interaction` của `expect` cho biết CLI đang chờ nhập liệu. Các bài kiểm thử cũng thay đổi bố cục, thông báo và kiểu chữ.
-
-Khi phát lại, các bài kiểm thử kiểm tra riêng việc CLI có đang chờ nhập liệu hay không và màn hình có khớp với mẫu nào trong `controls`, `notices` hoặc `lists` hay không. Trong `dialogs/`, cả hai kết quả mong đợi mặc định đều lấy giá trị của `hold`. Bạn có thể đặt riêng từng kết quả bằng `wait` và `controls`.
-
-[Hướng dẫn đầy đủ, ví dụ và lệnh kiểm thử (tiếng Anh)](../../../CONTRIBUTING.md#adding-a-cli)
+[Hướng dẫn đầy đủ, ví dụ và lệnh kiểm thử (tiếng Anh)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

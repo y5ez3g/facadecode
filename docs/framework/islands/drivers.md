@@ -95,10 +95,11 @@ driver puts the run's `--mcp-config` in `args.late`.
 
 ## Change guide
 
-- Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). For screen readings, see
+- Follow [Adding a CLI](../drivers/README.md#adding-a-cli). For screen readings, see
   [terminal input](kernel-agent.md#terminal-input) and [recordings](../quality/testing.md#recordings).
 - From `framework/`, run `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers`. For launch changes,
   also run the scenarios that start the test CLI. For changes affecting a real CLI, follow
   [acceptance](../quality/acceptance.md) with the owner's prior approval (ENG-24).
 - Update [startup](../spec/startup.md) for launch and tools, [messaging](../spec/messaging.md) for delivery and this
-  page for driver interfaces.
+  page for driver interfaces. When you change one CLI, update its page in
+  [`docs/framework/drivers/`](../drivers/README.md) in the same change.

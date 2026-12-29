@@ -54,15 +54,7 @@ scripts/test-all.sh               # w systemie Windows, w PowerShell: scripts\te
 
 #### Dodawanie CLI
 
-Utwórz sterownik w katalogu `framework/crates/drivers/src/<cli>/`. Podczas kompilacji CLI zostanie zarejestrowane automatycznie.
-
-1. Zapisz [reguły](../../framework/spec/interfaces/cli-rule-format.md) w pliku `<cli>.json`. W języku Rust zaimplementuj tylko te zachowania, których nie da się opisać w JSON.
-2. W pliku `mod.rs` zdefiniuj strukturę `Driver` i zaimplementuj dla niej cechy `Program`, `Tools` i `Reading`. Implementację `Tools` możesz przenieść do osobnego pliku `tools.rs`. Tylko metody `Launch::prepare` i `Session::history` wymagają własnej implementacji.
-3. Usuń prywatne dane z nagrań terminala i umieść nagrania w `framework/crates/drivers/src/<cli>/cases/`. Dla każdego CLI dołączonego do wydania dodaj do `input/` co najmniej jeden ekran, który test może odtworzyć. Domyślnie tylko wartość `interaction` w polu `expect` oznacza oczekiwanie na dane wejściowe. Testy zmieniają też układ ekranu, powiadomienia i styl tekstu.
-
-Podczas odtwarzania testy osobno sprawdzają, czy CLI czeka na dane wejściowe i czy zawartość ekranu pasuje do wzorca z `controls`, `notices` lub `lists`. W nagraniach z `dialogs/` oba oczekiwane wyniki domyślnie przyjmują wartość `hold`. Możesz je ustawić niezależnie w polach `wait` i `controls`.
-
-[Pełna instrukcja, przykłady i polecenia do uruchamiania testów (po angielsku)](../../../CONTRIBUTING.md#adding-a-cli)
+[Pełna instrukcja, przykłady i polecenia do uruchamiania testów (po angielsku)](../../framework/drivers/README.md)
 
 ### Facade Extension
 

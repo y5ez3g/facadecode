@@ -730,7 +730,7 @@ or user reports.
 - **Typing and the input box.** See `framework/crates/kernel/src/runtime/agent/typist/`,
   `framework/crates/kernel/src/runtime/agent/actor/` and `framework/crates/kernel/src/interface/`. In
   `framework/crates/drivers/src/<cli>/<cli>.json`, `reading.dialogs` defines how to recognize the CLI's dialogs. If the
-  dialogs change, add a [recording](../../../CONTRIBUTING.md#adding-a-cli). Run the `facade-kernel` unit tests, the
+  dialogs change, add a [recording](../drivers/README.md#adding-a-cli). Run the `facade-kernel` unit tests, the
   `facade-drivers` tests and the scenarios `messages` and `takeover_messages`.
 - **An agent's state and the line on its card.** See `state.rs`, `card.rs`, `person.rs` and `enter.rs` in
   `framework/crates/kernel/src/runtime/agent/` and `framework/crates/kernel/src/interface/reading.rs`. Run the

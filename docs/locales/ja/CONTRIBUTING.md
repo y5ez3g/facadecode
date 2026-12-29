@@ -54,15 +54,7 @@ scripts/test-all.sh               # Windows の PowerShell では: scripts\test-
 
 #### CLI の追加
 
-`framework/crates/drivers/src/<cli>/` にドライバーを作成します。ビルド時に CLI が自動的に登録されます。
-
-1. `<cli>.json` に[ルール](../../framework/spec/interfaces/cli-rule-format.md)を記述します。JSON で表せない動作だけを Rust で実装します。
-2. `mod.rs` で `Driver` を定義し、`Program`、`Tools`、`Reading` を実装します。`Tools` は `tools.rs` に分けることもできます。実装が必須のメソッドは `Launch::prepare` と `Session::history` だけです。
-3. 個人情報を除いた端末の記録を `framework/crates/drivers/src/<cli>/cases/` に置きます。製品に含める CLI ごとに、再生できる画面を `input/` に少なくとも 1 つ用意します。既定では `expect` が `interaction` の場合にだけ入力待ちとみなします。テストではレイアウト、通知、文字のスタイルも変えて確認します。
-
-再生テストでは、CLI が入力待ちかどうかと、画面が `controls`、`notices`、`lists` のいずれかのパターンに一致するかどうかを別々に確認します。`dialogs/` の記録では、どちらの期待値も既定で `hold` の値になります。個別に指定するには、それぞれ `wait` と `controls` を使います。
-
-[詳しい手順、例、テストコマンド（英語）](../../../CONTRIBUTING.md#adding-a-cli)を参照してください。
+[詳しい手順、例、テストコマンド（英語）](../../framework/drivers/README.md)を参照してください。
 
 ### Facade Extension
 

@@ -163,7 +163,7 @@ it lowercases ASCII letters in that path. Updater controls apply to unattended l
   Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait kinds take
   precedence. The patterns cannot choose a response or authorize a write.
 - The recordings in `framework/crates/drivers/src/<cli>/cases/dialogs/` include both dialogs and ordinary screens.
-  See [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli).
+  See [Adding a CLI](../drivers/README.md#adding-a-cli).
 
 ### Input box
 

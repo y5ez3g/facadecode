@@ -14,6 +14,9 @@ current instructions take precedence. People start with [CONTRIBUTING.md](CONTRI
 | Facade Framework | `framework/` | Rust | [framework/README.md](framework/README.md), [docs/framework/README.md](docs/framework/README.md), [Framework engineering](docs/framework/islands/engineering.md) |
 | Facade Extension | `extension/` | TypeScript, Node 24 | [extension/AGENTS.md](extension/AGENTS.md), [docs/extension/README.md](docs/extension/README.md), [Extension engineering](docs/extension/islands/engineering.md) |
 
+Before you change one built-in CLI, read [docs/framework/drivers/README.md](docs/framework/drivers/README.md) and
+that CLI's page in the same folder.
+
 - For Facade Framework, [framework/islands.json](framework/islands.json) defines each island's responsibilities, its
   permitted dependencies and the names it makes available to each caller. To change a boundary, update that file
   first, then the code and documentation in the same commit (ARCH-21). The
