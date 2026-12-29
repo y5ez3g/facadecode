@@ -188,7 +188,7 @@ NET-11 and NET-12.
   Enabling linger does not prevent this. An administrator can add the user to `KillExcludeUsers`. `facade machine add`
   and `facade machine connect` warn when the policy applies. Facade Framework leaves system settings unchanged.
 
-Known limits (LIFE-44, SEC-33, SEC-36, SEC-37):
+Known limits (LIFE-44, NET-27, SEC-33, SEC-36, SEC-37):
 
 - A manually configured `facade-mcp` cannot connect to a running daemon if `FACADE_HOME` points to the same folder
   through a different path. The same applies to `facade machine serve` if the path given to `facade machine add --home`
@@ -201,6 +201,10 @@ Known limits (LIFE-44, SEC-33, SEC-36, SEC-37):
 - If someone adds a machine again while `facade machine remove` is still contacting it, the removal deletes the new
   connection too. With `--bidirectional`, it also removes the new key. Wait for the removal to finish, then add the
   machine again. We found this by reading the code and have not seen it in use.
+- An agent's name can contain `@`, and a machine that does not answer cannot report its agents. Suppose `Later` runs
+  on `gpu` and an agent on `devbox` has the full name `Later@gpu`. If `devbox` does not answer, a message to
+  `Later@gpu` goes to `Later` on `gpu` without a warning that two agents match. The same applies to other operations,
+  such as stopping the agent (NET-27).
 
 ## Change guide
 
