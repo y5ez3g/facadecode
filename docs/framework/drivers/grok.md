@@ -94,9 +94,11 @@ Build does not report which one it opens.
 ### 5. Delivery
 
 After text typed directly, Facade Framework waits at least 180 ms before Enter. Otherwise the general rules in
-[Messaging](../spec/messaging.md) apply, except on Windows. There the text goes in as console key records, with a wait
-of 3 ms for each character before Enter. A line break inside a message goes in as Alt+Enter, and the spaces and line
-breaks at a message's end are left out. While the composer's edge shows `run shell`, a message waits.
+[Messaging](../spec/messaging.md) apply, except on Windows. There, Facade Framework waits at least 3 ms per UTF-16 code
+unit from the start of typing before pressing Enter. It sends ordinary text as UTF-8, characters above U+FFFF as
+key-down records and line breaks as Alt+Enter. If the trailing whitespace includes a line break, Facade Framework
+removes all of that whitespace before adding the usual space after the last visible character. While the composer's edge
+shows `run shell`, a message waits.
 
 ## Reading the screen
 

@@ -88,10 +88,12 @@ for the resume list.
 
 ### 5. Delivery
 
-The general rules in [Messaging](../spec/messaging.md) apply, except on Windows. There the text goes in as console key
-records. Codex takes such fast typing for a paste, so Facade Framework presses Right after the text, which ends the
-paste, and waits 3 ms for each character before Enter. It sends a line break inside a message as Shift+Enter, and leaves
-out the spaces and line breaks at a message's end. In shell mode, which the bottom line names, a message waits.
+When a call types text directly into Codex and requests Enter, Facade Framework waits at least 180 ms before pressing
+Enter. Otherwise the general rules in [Messaging](../spec/messaging.md) apply, except on Windows. There, Facade
+Framework waits at least 3 ms per UTF-16 code unit from the start of typing before pressing Enter. It sends ordinary
+text as UTF-8, characters above U+FFFF as key-down records and line breaks as Shift+Enter. If the trailing whitespace
+includes a line break, Facade Framework removes all of that whitespace before adding the usual space after the last
+visible character. In shell mode, which the bottom line names, a message waits.
 
 ## Reading the screen
 
@@ -125,6 +127,9 @@ commands, the agent reads as idle. The reader also recognizes:
   the same server a command. Read from the code, not seen in use.
 - **Restored text.** Text of a restored conversation can be taken for the question at the start. See “Restored text can
   be mistaken for a startup question” in [Startup](../spec/startup.md#not-done).
+- **Enter after typed text on Windows.** When a call types text into Codex and requests Enter, Codex may be so busy that
+  it reads the last character and Enter together. It may then insert a line break and leave the text in the input box
+  without submitting it. We found this by reading Codex's source and have not seen it in use.
 
 ## Rules
 

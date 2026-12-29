@@ -403,7 +403,6 @@ pub(super) mod tests {
     use facade_base::model::agent::ManagedAgentState;
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, Sender};
     use facade_base::process::ProcessState;
-    use facade_base::system::{SYSTEM, System};
     use facade_base::terminal::TestCli;
     use tokio::sync::{oneshot, watch};
 
@@ -491,7 +490,6 @@ pub(super) mod tests {
             per_char: Duration::from_millis(1),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-            burst_end_key: None,
             key_records: false,
         };
         actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
@@ -541,13 +539,11 @@ pub(super) mod tests {
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
         let program = crate::runtime::catalog::cli_if_valid(Some("codex"));
-        // Codex's Windows console settings, on every host playing the recorded output, without the
-        // key that ends a paste burst, as recorded.
+        // Codex's Windows console settings, on every host playing the recorded output.
         let console = facade_kernel::interface::typing::ConsoleTyping {
             per_char: Duration::from_millis(3),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-            burst_end_key: None,
             key_records: false,
         };
         actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
@@ -776,7 +772,6 @@ pub(super) mod tests {
                 per_char: Duration::from_millis(3),
                 records_above_bmp: true,
                 line_break: Some(line_break),
-                burst_end_key: None,
                 key_records: false,
             }),
             messages.delivery_handle(),
@@ -1035,18 +1030,8 @@ pub(super) mod tests {
 
         actor.type_next();
         issue_delivery(&mut actor).await;
-        // On Windows a press of the right arrow, two console key records, follows the text to end
-        // Codex's paste burst (MSG-33).
         send_body(&mut actor, &mut cli, &frame("a")).await;
-        let mut paste = BODY.to_vec();
-        let codex = crate::runtime::catalog::cli_if_valid(Some("codex")).unwrap();
-        if let Some(key) =
-            facade_kernel::interface::typing::console(codex, SYSTEM == System::Windows)
-                .and_then(|console| console.burst_end_key)
-        {
-            key.write_press(&mut paste);
-        }
-        expect_cli_input(&mut cli, &paste);
+        expect_cli_input(&mut cli, BODY);
         read_output(&mut actor, &mut cli, frame("a message ").as_bytes()).await;
         write_automatic_submission(&mut actor, &mut cli).await;
         assert!(
@@ -1102,7 +1087,6 @@ pub(super) mod tests {
                 per_char: Duration::from_millis(console.per_char_ms),
                 records_above_bmp: console.records_above_bmp,
                 line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-                burst_end_key: None,
                 key_records: false,
             }),
             messages.delivery_handle(),
@@ -1529,11 +1513,10 @@ pub(super) mod tests {
     }
 
     /// Input is counted as the CLI's terminal takes it. Codex on Windows takes each line break as a
-    /// press of Shift+Enter, two records of 18 bytes, and its paste ends with a press of the right
-    /// arrow, two more records of 18 bytes (MSG-33). So a text of 28,338 lines of one character,
-    /// 1,048,554 bytes with its paste brackets and that press, fits the 1 MiB that may wait, and
-    /// one more line never does: it is refused, not queued (TERM-17). The same text goes to a CLI
-    /// that takes it as it is.
+    /// press of Shift+Enter, two records of 18 bytes (MSG-33). So a text of 28,339 lines of one
+    /// character, 1,048,555 bytes with its paste brackets, fits the 1 MiB that may wait, and one
+    /// more line never does: it is refused, not queued (TERM-17). The same text goes to a CLI that
+    /// takes it as it is.
     #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread")]
     async fn input_that_takes_more_of_a_console_than_all_the_room_is_refused() {
@@ -1547,14 +1530,14 @@ pub(super) mod tests {
             Some("codex"),
             ScreenStart::New,
         );
-        for (count, bytes) in [(30_000, 1_110_048), (28_339, 1_048_591)] {
+        for (count, bytes) in [(30_000, 1_110_012), (28_340, 1_048_592)] {
             let refused = codex.type_call(lines(count)).await.err();
             assert!(
                 matches!(refused, Some(InputRejection::TooLarge(taken)) if taken == bytes),
                 "{count} lines: {refused:?}"
             );
         }
-        assert!(codex.type_call(lines(28_338)).await.is_ok());
+        assert!(codex.type_call(lines(28_339)).await.is_ok());
         codex.stop().await;
 
         let home = self::home("plainroom");
@@ -2137,7 +2120,6 @@ pub(super) mod tests {
                 per_char: Duration::from_millis(3),
                 records_above_bmp: true,
                 line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-                burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
                 key_records: false,
             };
             actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
@@ -2269,7 +2251,6 @@ pub(super) mod tests {
                 per_char: Duration::from_millis(3),
                 records_above_bmp: true,
                 line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-                burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
                 key_records: false,
             };
             actor.typist = Typist::new(program, Some(console), messages.delivery_handle());

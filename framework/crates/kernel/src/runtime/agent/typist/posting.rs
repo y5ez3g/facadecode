@@ -398,7 +398,7 @@ impl Typist {
                 }
                 batch.trace("c1.typist.header", 0);
                 batch.posting.before = self.whole_view();
-                let bytes = self.encoded(TypedInput::Symbol(split(&batch.text).0), modes);
+                let bytes = self.encoded(TypedInput::Paste(split(&batch.text).0), modes);
                 self.batch = Some(batch);
                 Step::delivery(bytes, DeliveryWrite::Paste, Some(deadline))
             }

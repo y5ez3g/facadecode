@@ -1,50 +1,34 @@
 paste "" plain: "" of 12
-symbol "" plain: "" of 12
 body "" plain: "\x1b[200~\x1b[201~" of 12
 paste "" bracketed: "\x1b[200~\x1b[201~" of 12
-symbol "" bracketed: "\x1b[200~\x1b[201~" of 12
 body "" bracketed: "\x1b[200~\x1b[201~" of 12
 paste "plain" plain: "plain" of 17
-symbol "plain" plain: "plain" of 17
 body "plain" plain: "\x1b[200~plain\x1b[201~" of 17
 paste "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
-symbol "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
 body "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
 paste "one\ntwo\r\nthree\rfour\tend" plain: "one\ntwo\r\nthree\rfour\tend" of 35
-symbol "one\ntwo\r\nthree\rfour\tend" plain: "one\ntwo\r\nthree\rfour\tend" of 35
 body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
 paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
-symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
 body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
 paste "\n\r\n\r\r\n" plain: "\n\r\n\r\r\n" of 18
-symbol "\n\r\n\r\r\n" plain: "\n\r\n\r\r\n" of 18
 body "\n\r\n\r\r\n" plain: "\x1b[200~\r\r\r\r\x1b[201~" of 18
 paste "\n\r\n\r\r\n" bracketed: "\x1b[200~\r\r\r\r\x1b[201~" of 18
-symbol "\n\r\n\r\r\n" bracketed: "\x1b[200~\r\r\r\r\x1b[201~" of 18
 body "\n\r\n\r\r\n" bracketed: "\x1b[200~\r\r\r\r\x1b[201~" of 18
 paste "📨 Message m1\nhello " plain: "\xf0\x9f\x93\xa8 Message m1\nhello " of 34
-symbol "📨 Message m1\nhello " plain: "\xf0\x9f\x93\xa8 Message m1\nhello " of 34
 body "📨 Message m1\nhello " plain: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
 paste "📨 Message m1\nhello " bracketed: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
-symbol "📨 Message m1\nhello " bracketed: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
 body "📨 Message m1\nhello " bracketed: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\xf0\x9f\x98\x80\r\n\n\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\n" of 39
-symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\xf0\x9f\x98\x80\r\n\n\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\n" of 39
 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
-symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
 paste "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
-symbol "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
 body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
 paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
-symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
 body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
 paste "🔔" plain: "\xf0\x9f\x94\x94" of 16
-symbol "🔔" plain: "\xf0\x9f\x94\x94" of 16
 body "🔔" plain: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
 paste "🔔" bracketed: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
-symbol "🔔" bracketed: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
 body "🔔" bracketed: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
 key "Enter" plain: "\r" of 1
 key "Enter" bracketed: "\r" of 1

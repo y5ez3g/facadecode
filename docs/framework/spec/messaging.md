@@ -235,13 +235,11 @@ Facts the rules above do not state:
   plus one trailing space when it ends in a visible character. The rules for Codex, Grok Build, Muse Code and OpenCode
   set `typing.windows.drop_final_breaks` to `true`. On Windows, if a message to one of these CLIs ends in whitespace
   that includes a line break, the typist removes all that whitespace before adding the usual space after the last
-  visible character. A console rule can add one press of a key that types nothing after the body. The initial symbol
-  goes without this key. The key is for a CLI that takes an Enter during fast typing as a line break. On Windows, Oh My
-  Pi's rule asks for key records: its whole paste, brackets and line breaks too, goes as key-down records, and the Enter
-  after it and other keys go as before. Oh My Pi turns on win32-input-mode itself and keeps a paste's content as it
-  arrives, and the console host makes each carriage return of a plain paste an Enter record, which would stay in the
-  message as text. CLIs draw their input boxes in too many ways to describe them all. The typist learns the shape of the
-  box from the screen when the message symbol appears alone in it.
+  visible character. On Windows, Oh My Pi's rule asks for key records: its whole paste, brackets and line breaks too,
+  goes as key-down records, and the Enter after it and other keys go as before. Oh My Pi turns on win32-input-mode
+  itself and keeps a paste's content as it arrives, and the console host makes each carriage return of a plain paste an
+  Enter record, which would stay in the message as text. CLIs draw their input boxes in too many ways to describe them
+  all. The typist learns the shape of the box from the screen when the message symbol appears alone in it.
 - **MSG-34** Press Enter once the rows of the box changed after the paste and were then still for 200 ms, no dialog or
   native wait shows, a CLI that reads console input records had the transfer estimate for the text (MSG-55), and the box
   the symbol showed in has not lost the message (MSG-36). Except when MSG-39 requires a check of the entire message,
@@ -541,9 +539,7 @@ Known limits of reading the message box (MSG-28, MSG-29, MSG-30, MSG-33 to MSG-3
   terminal takes a write only in part. Where it then stops before the rest goes, as when a question opens, the person's
   keys held meanwhile go on or its deadline passes, the key records of a character cut where the writing stopped are not
   finished: the closing paste marker follows them, and the CLI may drop or misread that character. Codex, Grok and Muse
-  write only line breaks and characters beyond U+FFFF, such as most emoji, as key records. Where a write to Codex stops
-  right after the closing marker, before the Right arrow press that follows it, the marker goes a second time and the
-  Right arrow press does not go.
+  write only line breaks and characters beyond U+FFFF, such as most emoji, as key records.
 - A CLI that neither reports its state nor shows one its rule recognizes counts as starting until its start window
   ends (START-44): a message that comes meanwhile waits that long and can miss its deadline. In recorded runs,
   each supported CLI reported its state within 1.2 seconds of starting.

@@ -1588,7 +1588,7 @@ pub(in crate::runtime::agent) mod tests {
     /// beside it is refused.
     #[tokio::test]
     async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it() {
-        use facade_kernel::interface::typing::TypedInput::{Body, Paste, Submit, Symbol};
+        use facade_kernel::interface::typing::TypedInput::{Body, Paste, Submit};
         let program = crate::runtime::catalog::cli_if_valid(Some("omp")).unwrap();
         for encoding in [
             None,
@@ -1607,7 +1607,7 @@ pub(in crate::runtime::agent) mod tests {
             // The paste ends in a space of its own.
             let body = format!("{rest} ");
             let left = size(Body(&body)) + size(Submit);
-            assert_eq!(used(&actor), size(Symbol("a")) + left);
+            assert_eq!(used(&actor), size(Paste("a")) + left);
 
             issue_delivery(&mut actor).await;
             assert_eq!(actor.terminal.queued(), 0);

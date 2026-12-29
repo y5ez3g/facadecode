@@ -101,7 +101,6 @@ fn writes(typing: Option<ConsoleTyping>) -> String {
     for text in TEXTS {
         for mode in &MODES[..2] {
             row("paste", text, *mode, TypedInput::Paste(text));
-            row("symbol", text, *mode, TypedInput::Symbol(text));
             row("body", text, *mode, TypedInput::Body(text));
         }
     }
@@ -140,7 +139,6 @@ fn msg_33_every_cli_is_typed_into_one_way_within_the_counted_bytes() {
         for (text, (mode, modes)) in TEXTS.iter().flat_map(|text| MODES.map(|mode| (text, mode))) {
             for input in [
                 TypedInput::Paste(text),
-                TypedInput::Symbol(text),
                 TypedInput::Body(text),
                 TypedInput::Retract,
                 TypedInput::Submit,

@@ -411,7 +411,7 @@ impl MessageTyping {
     /// The input to reserve for a message or a start prompt while it waits.
     pub(super) fn bytes_for(text: &str, console: Option<ConsoleTyping>) -> usize {
         let (head, body) = posting::split(text);
-        typing::most_bytes(console, TypedInput::Symbol(head))
+        typing::most_bytes(console, TypedInput::Paste(head))
             + typing::most_bytes(console, TypedInput::Body(body))
             + typing::most_bytes(console, TypedInput::Submit)
     }
@@ -1678,7 +1678,6 @@ pub(super) mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-        burst_end_key: None,
         key_records: false,
     };
     #[test]
@@ -1721,7 +1720,6 @@ pub(super) mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
-        burst_end_key: None,
         key_records: false,
     };
     /// Alt+Enter pressed: going down, then up.
@@ -1769,7 +1767,7 @@ pub(super) mod tests {
         let (message, _) = message(&post, &text[..2_000], Instant::now());
         let mut out = Vec::new();
         let (first, rest) = posting::split(&message.text);
-        typing::encode(Some(CONSOLE), TypedInput::Symbol(first), ANY, &mut out);
+        typing::encode(Some(CONSOLE), TypedInput::Paste(first), ANY, &mut out);
         typing::encode(Some(CONSOLE), TypedInput::Body(rest), ANY, &mut out);
         assert_eq!(
             message.most_bytes(Some(CONSOLE)),
@@ -2758,34 +2756,6 @@ pub(super) mod tests {
                     assert_eq!(s.at_with(210, modes), typed(expected, typing), "{cli}");
                 }
             }
-        }
-    }
-
-    #[test]
-    fn msg_33_only_the_body_gets_the_console_burst_end_key() {
-        let right = b"\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_";
-        for ending in ["", " ", "\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
-            let mut s = Send::on("codex", true, &format!("{LETTER}{ending}"));
-            assert_eq!(
-                s.at(0),
-                [PASTE_START, &key_down_records("📨"), PASTE_END].concat()
-            );
-            s.see(10, "📨");
-            assert_eq!(
-                s.at(210),
-                [
-                    PASTE_START,
-                    b" Message m1",
-                    SHIFT_ENTER,
-                    b"hello ",
-                    PASTE_END,
-                    right
-                ]
-                .concat()
-            );
-            s.see(220, LETTER);
-            assert!(s.at(221).is_empty());
-            assert_eq!(s.at(1000), b"\r");
         }
     }
 

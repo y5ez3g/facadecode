@@ -108,16 +108,6 @@
       ],
       "description": "How the CLI reads its arguments (SET-11). Options are written as the CLI takes them."
     },
-    "BurstEndKey": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "right",
-          "description": "The right arrow."
-        }
-      ],
-      "description": "A key that types no character, which ends a CLI's paste burst."
-    },
     "CatalogRule": {
       "type": "object",
       "additionalProperties": false,
@@ -251,10 +241,6 @@
         "line_break": {
           "$ref": "#/$defs/LineBreakKey",
           "description": "The key that puts a line break in the CLI's input. A message's line breaks go as that key\nwhere the CLI submits on Enter and tells a pasted Enter from a typed one only by time."
-        },
-        "after_paste": {
-          "$ref": "#/$defs/BurstEndKey",
-          "description": "The key pressed after the text and before Enter, for a CLI that holds fast typing as a\npaste burst until a key that types no character ends it, and takes an Enter during the\nburst as a line break."
         }
       },
       "description": "How to type into a CLI on Windows. Only `mode` and `drop_final_breaks` apply to all modes. The\nother fields apply only to `console` mode."

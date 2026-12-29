@@ -84,7 +84,6 @@ How to type into the CLI.
 | `typing.windows.per_char_ms` | whole number | `0` | The wait before Enter for each UTF-16 code unit of the text typed, in milliseconds. |
 | `typing.windows.records_above_bmp` | boolean | `false` | Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them otherwise. |
 | `typing.windows.line_break` | [LineBreakKey](#linebreakkey) | none | The key that puts a line break in the CLI's input. A message's line breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a typed one only by time. |
-| `typing.windows.after_paste` | [BurstEndKey](#burstendkey) | none | The key pressed after the text and before Enter, for a CLI that holds fast typing as a paste burst until a key that types no character ends it, and takes an Enter during the burst as a line break. |
 
 ## `reading`
 
@@ -144,14 +143,6 @@ A key that puts a line break in a CLI's input.
 | --- | --- |
 | `shift_enter` | Shift+Enter. |
 | `alt_enter` | Alt+Enter. |
-
-### BurstEndKey
-
-A key that types no character, which ends a CLI's paste burst.
-
-| Word | Meaning |
-| --- | --- |
-| `right` | The right arrow. |
 
 ### MenuKind
 

@@ -87,9 +87,11 @@ Framework also reads Muse Code's saved sessions for the resume list.
 ### 5. Delivery
 
 After text typed directly, Facade Framework waits at least 220 ms before Enter. Otherwise the general rules in
-[Messaging](../spec/messaging.md) apply, except on Windows. There the text goes in as console key records, with a wait
-of 1 ms for each character before Enter. A line break inside a message goes in as Shift+Enter, and the spaces and line
-breaks at a message's end are left out. In shell mode, where a line begins with `!`, a message waits.
+[Messaging](../spec/messaging.md) apply, except on Windows. There, Facade Framework waits at least 1 ms per UTF-16 code
+unit from the start of typing before pressing Enter. It sends ordinary text as UTF-8, characters above U+FFFF as
+key-down records and line breaks as Shift+Enter. If the trailing whitespace includes a line break, Facade Framework
+removes all of that whitespace before adding the usual space after the last visible character. In shell mode, where a
+line begins with `!`, a message waits.
 
 ## Reading the screen
 

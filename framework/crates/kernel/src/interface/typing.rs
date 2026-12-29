@@ -32,10 +32,8 @@ pub struct Typing {
 impl Typing {
     pub(super) fn check(&self) -> Result<(), Wrong> {
         let windows = &self.windows;
-        let console_only = windows.per_char_ms != 0
-            || windows.records_above_bmp
-            || windows.line_break.is_some()
-            || windows.after_paste.is_some();
+        let console_only =
+            windows.per_char_ms != 0 || windows.records_above_bmp || windows.line_break.is_some();
         if console_only && windows.mode != WindowsMode::Console {
             return Err(Wrong::value(
                 "typing.windows",
@@ -66,12 +64,6 @@ pub struct ConsoleRule {
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
     #[schemars(with = "LineBreakKey")]
     pub line_break: Option<LineBreakKey>,
-    /// The key pressed after the text and before Enter, for a CLI that holds fast typing as a
-    /// paste burst until a key that types no character ends it, and takes an Enter during the
-    /// burst as a line break.
-    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    #[schemars(with = "BurstEndKey")]
-    pub after_paste: Option<BurstEndKey>,
 }
 
 impl ConsoleRule {
@@ -84,7 +76,6 @@ impl ConsoleRule {
                 per_char: Duration::from_millis(self.per_char_ms),
                 records_above_bmp: self.records_above_bmp,
                 line_break: self.line_break.map(LineBreakKey::record),
-                burst_end_key: self.after_paste.map(BurstEndKey::record),
                 key_records: false,
             }),
         }
@@ -125,23 +116,6 @@ impl LineBreakKey {
     }
 }
 
-/// A key that types no character, which ends a CLI's paste burst.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BurstEndKey {
-    /// The right arrow.
-    Right,
-}
-
-impl BurstEndKey {
-    /// The key as a console takes it.
-    fn record(self) -> KeyRecord {
-        match self {
-            Self::Right => KeyRecord::RIGHT,
-        }
-    }
-}
-
 /// How the typist types into a CLI on Windows: where it reads console input records, or where it
 /// turns on win32-input-mode itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,8 +127,6 @@ pub struct ConsoleTyping {
     pub records_above_bmp: bool,
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
-    /// The key pressed after the text, which ends the CLI's paste burst before Enter.
-    pub burst_end_key: Option<KeyRecord>,
     /// The whole paste, its brackets and line breaks too, goes as key-down records, for a CLI that
     /// turns on win32-input-mode itself. Keys go as they would without it (MSG-33).
     pub key_records: bool,
@@ -166,7 +138,6 @@ impl ConsoleTyping {
         per_char: Duration::ZERO,
         records_above_bmp: false,
         line_break: None,
-        burst_end_key: None,
         key_records: true,
     };
 }
@@ -185,11 +156,9 @@ pub struct Modes {
 pub enum TypedInput<'a> {
     /// A key that a call presses, in the terminal's cursor key mode.
     Key(Key),
-    /// Text that a call types, in the terminal's paste mode, then the burst end key.
+    /// Text that a call types or a message's symbol, in the terminal's paste mode.
     Paste(&'a str),
-    /// A message's symbol, in the terminal's paste mode, without the burst end key.
-    Symbol(&'a str),
-    /// The rest of a message, between paste brackets in every mode, then the burst end key.
+    /// The rest of a message, between paste brackets in every mode.
     Body(&'a str),
     /// The Backspace that takes a message's symbol back.
     Retract,
@@ -240,7 +209,6 @@ pub fn encode(
         }
         TypedInput::Key(key) => key.write(modes.application_cursor_keys, bytes),
         TypedInput::Paste(text) => write_paste(text, modes.bracketed_paste, typing, bytes),
-        TypedInput::Symbol(text) => write_paste_text(text, modes.bracketed_paste, typing, bytes),
         TypedInput::Body(text) => write_paste(text, true, typing, bytes),
         TypedInput::Retract => Key::Backspace.write(false, bytes),
         TypedInput::Submit => Key::Enter.write(false, bytes),
@@ -250,16 +218,14 @@ pub fn encode(
 }
 
 /// The most bytes [`encode`] appends for `input` in any terminal mode, which reserves its room
-/// before the mode is known. A symbol counts as a whole paste, with the burst end key.
+/// before the mode is known.
 pub fn most_bytes(typing: Option<ConsoleTyping>, input: TypedInput<'_>) -> usize {
     match input {
         TypedInput::Key(Key::Character(c)) => {
             text_size(c.encode_utf8(&mut [0; 4]), records_above_bmp(typing))
         }
         TypedInput::Key(key) => key.most_bytes(),
-        TypedInput::Paste(text) | TypedInput::Symbol(text) | TypedInput::Body(text) => {
-            paste_size(text, typing)
-        }
+        TypedInput::Paste(text) | TypedInput::Body(text) => paste_size(text, typing),
         TypedInput::Retract => Key::Backspace.most_bytes(),
         TypedInput::Submit => Key::Enter.most_bytes(),
         TypedInput::PasteEnd if all_key_records(typing) => key_down_records_len(CLOSER),
@@ -294,24 +260,11 @@ fn on_windows(cli: &Cli, windows: bool, mode: WindowsMode) -> Option<ConsoleTypi
     (windows && console.mode == mode).then(|| console.typing())?
 }
 
-/// Calls [`write_paste_text`], then appends the burst end key if the console defines one.
-fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
-    write_paste_text(text, bracketed, console, bytes);
-    if let Some(key) = console.and_then(|console| console.burst_end_key) {
-        key.write_press(bytes);
-    }
-}
-
 /// A paste of `text`, between the paste brackets when `bracketed`. Its line breaks go as the
 /// `console`'s line break key where it has one. Otherwise they go as returns between the brackets,
 /// and as they are without brackets. Where the `console` types key records, every character of the
 /// paste, brackets and line breaks too, goes as a key-down record (MSG-33).
-fn write_paste_text(
-    text: &str,
-    bracketed: bool,
-    console: Option<ConsoleTyping>,
-    bytes: &mut Vec<u8>,
-) {
+fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
     if all_key_records(console) {
         bytes.extend(key_down_records(&paste_characters(text, bracketed)));
         return;
@@ -351,10 +304,7 @@ fn paste_size(text: &str, console: Option<ConsoleTyping>) -> usize {
         return key_down_records_len(&paste_characters(text, true)).max(key_down_records_len(text));
     }
     let brackets = PASTE_START.len() + PASTE_END.len();
-    let burst_end = console
-        .and_then(|console| console.burst_end_key)
-        .map_or(0, |key| key.press_len());
-    let size = brackets + burst_end + text_size(text, records_above_bmp(console));
+    let size = brackets + text_size(text, records_above_bmp(console));
     let Some(key) = console.and_then(|console| console.line_break) else {
         // A line break goes as it is, or as one return between the brackets.
         return size;
@@ -439,7 +389,6 @@ mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(KeyRecord::SHIFT_ENTER),
-        burst_end_key: None,
         key_records: false,
     };
 
@@ -554,42 +503,15 @@ mod tests {
         }
     }
 
-    /// MSG-33: a console rule's burst end key goes once, pressed, after the whole text and
-    /// its paste brackets, so the CLI ends its paste burst before Enter.
-    #[test]
-    fn the_burst_end_key_follows_the_text_as_one_press() {
-        let console = ConsoleTyping {
-            burst_end_key: Some(KeyRecord::RIGHT),
-            ..CONSOLE
-        };
-        let right = b"\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_";
-        for bracketed in [true, false] {
-            let out = pasted(Some(console), "one\ntwo", bracketed);
-            assert!(
-                out.ends_with(right),
-                "{bracketed}: {:?}",
-                String::from_utf8_lossy(&out)
-            );
-            let without = pasted(Some(CONSOLE), "one\ntwo", bracketed);
-            assert_eq!(out[..out.len() - right.len()], without[..], "{bracketed}");
-        }
-    }
-
-    /// MSG-33, MSG-37. The symbol follows the terminal's paste mode and has no burst end key. The
-    /// rest of the message goes between the brackets in either mode, with it. The keys around them
-    /// are the same in every mode, and a cut paste closes in the form it was written in.
+    /// MSG-33, MSG-37. The symbol follows the terminal's paste mode. The rest of the message goes
+    /// between the brackets in either mode. The keys around them are the same in every mode, and a
+    /// cut paste closes in the form it was written in.
     #[test]
     fn a_message_is_written_by_the_purpose_of_each_part() {
-        let burst_end = ConsoleTyping {
-            burst_end_key: Some(KeyRecord::RIGHT),
-            ..CONSOLE
-        };
-        let mut right = Vec::new();
-        KeyRecord::RIGHT.write_press(&mut right);
-        let typing = Some(burst_end);
-        assert_eq!(encoded(typing, TypedInput::Symbol("x"), PLAIN), b"x");
+        let typing = Some(CONSOLE);
+        assert_eq!(encoded(typing, TypedInput::Paste("x"), PLAIN), b"x");
         assert_eq!(
-            encoded(typing, TypedInput::Symbol("x"), BRACKETED),
+            encoded(typing, TypedInput::Paste("x"), BRACKETED),
             b"\x1b[200~x\x1b[201~"
         );
         let application = Modes {
@@ -599,7 +521,7 @@ mod tests {
         for modes in [PLAIN, BRACKETED, application] {
             assert_eq!(
                 encoded(typing, TypedInput::Body("rest"), modes),
-                [b"\x1b[200~rest\x1b[201~", &right[..]].concat()
+                b"\x1b[200~rest\x1b[201~"
             );
             for typing in [None, typing, Some(ConsoleTyping::KEY_RECORDS)] {
                 assert_eq!(encoded(typing, TypedInput::Retract, modes), b"\x7f");
@@ -627,10 +549,6 @@ mod tests {
             records_above_bmp: false,
             ..CONSOLE
         };
-        let burst_end = ConsoleTyping {
-            burst_end_key: Some(KeyRecord::RIGHT),
-            ..CONSOLE
-        };
         let texts = [
             String::new(),
             "plain".into(),
@@ -647,7 +565,6 @@ mod tests {
                 Some(CONSOLE),
                 Some(records_only),
                 Some(key_only),
-                Some(burst_end),
                 Some(ConsoleTyping::KEY_RECORDS),
             ] {
                 let counted = most_bytes(console, TypedInput::Paste(text));

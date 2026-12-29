@@ -370,10 +370,6 @@ const SHARED: &[(&str, &str)] = &[
         "a fixed sign-in notice next to the message input counts as a wait (MSG-59)",
     ),
     (
-        "typing.windows.after_paste",
-        "a key ends a paste burst before Enter (MSG-34)",
-    ),
-    (
         "Launch::start_keys",
         "only Antigravity needs keys before its first message (START-47); the kernel presses what a driver names (START-73); approved by the owner on 2026-12-29",
     ),
