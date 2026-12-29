@@ -288,7 +288,7 @@ mod tests {
         }
     }
 
-    /// START-39, SEC-42. If the driver cannot add the server entry, it leaves the file unchanged
+    /// START-69, SEC-42. If the driver cannot add the server entry, it leaves the file unchanged
     /// and returns the reason. This includes a file with an edited `facade` entry.
     #[test]
     fn a_file_that_cannot_take_the_server_stays_as_it_is() {

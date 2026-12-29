@@ -35,7 +35,7 @@ use crate::daemon_client::{connect_or_start, connect_or_start_for_ssh};
 use crate::errors::repair_command;
 use crate::output::{println_or_end, single_line};
 
-/// How long the daemon's whole exchange with another machine may take (SEC-36, SEC-37).
+/// How long the daemon's whole exchange with another machine may take (SEC-48).
 const DAEMON_SSH_LIMIT: Duration = Duration::from_secs(120);
 
 pub(super) enum RevocationFailure {
@@ -1194,7 +1194,7 @@ fn ask_there(
 }
 
 /// The other machine's side of a `machine.remove` with a scope, for the daemon this program runs
-/// (SEC-36, SEC-37).
+/// (SEC-48).
 pub(crate) fn remove_over_ssh(
     saved: &SshTransport,
     machine_id: &str,

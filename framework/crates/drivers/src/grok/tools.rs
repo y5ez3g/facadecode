@@ -576,7 +576,7 @@ args = ["--run-credential-from-env"]"#,
         assert!(!folder.join(".grok/hooks").exists());
     }
 
-    /// START-39, SEC-42. If the driver cannot add the server table, it leaves the file unchanged
+    /// START-69, SEC-42. If the driver cannot add the server table, it leaves the file unchanged
     /// and returns the reason. This includes a file with an edited table. The driver still adds the
     /// session hook (LIFE-48).
     #[test]

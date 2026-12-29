@@ -1084,9 +1084,9 @@ mod tests {
         remove_actor(&handle).await;
     }
 
-    /// START-46: A recovered relay's last reading is held only when the keeper started the stop.
+    /// START-71: A recovered relay's last reading is held only when the keeper started the stop.
     #[tokio::test]
-    async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
+    async fn start_71_a_recovered_run_uses_the_keepers_stop_evidence() {
         for keeper_stopping in [false, true] {
             let home = home("recovered-stop-tools");
             let mut kept = Kept::new_run(ToolsGiven::Injected);

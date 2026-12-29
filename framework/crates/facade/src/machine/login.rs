@@ -673,7 +673,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn sec_36_a_daemon_s_ssh_that_stalls_is_killed_at_its_end() {
+    fn sec_48_a_daemon_s_ssh_that_stalls_is_killed_at_its_end() {
         use std::io::BufRead;
         use std::time::{Duration, Instant};
 

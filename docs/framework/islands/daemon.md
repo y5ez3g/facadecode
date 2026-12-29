@@ -27,7 +27,7 @@ on disk. For behavior, see [lifecycle](../spec/lifecycle.md), [messaging](../spe
   crate.
 - The extension owns workspace membership and Pins.
 - To remove a connection on the other machine, `machine.remove` needs an SSH login. The [facade](facade.md) program
-  handles the login and passes `machine::remove_over_ssh` to `facade_daemon::serve` (SEC-36).
+  handles the login and passes `machine::remove_over_ssh` to `facade_daemon::serve` (SEC-48).
 
 ## Interface
 

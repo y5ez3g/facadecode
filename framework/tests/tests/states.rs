@@ -471,10 +471,10 @@ fn an_accepted_stop_shows_the_agent_ended_until_its_exit() {
     );
 }
 
-/// START-46: A CLI that replaces its tool connection, as Grok Build does when it starts working, or
+/// START-71: A CLI that replaces its tool connection, as Grok Build does when it starts working, or
 /// that closes it and exits, as on /exit, shows no Error at any point.
 #[test]
-fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
+fn start_71_a_cli_that_exits_by_itself_shows_no_error() {
     let home = TestHome::new("exitnoerror");
     let agent = reporting(&home, "w1", &[]);
     let record = || home.agent_record(&agent.id).unwrap_or_default();

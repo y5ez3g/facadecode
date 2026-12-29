@@ -317,7 +317,7 @@ pub struct MachineRemoveArgs {
     #[schemars(with = "String")]
     pub expected_machine_id: Option<String>,
     /// Leaves this account's SSH authorization of the machine as it is, for a caller that handles
-    /// it itself (SEC-36).
+    /// it itself (SEC-48).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_authorization: bool,
     /// The scope of the removal. If specified, the daemon contacts the other machine over the saved

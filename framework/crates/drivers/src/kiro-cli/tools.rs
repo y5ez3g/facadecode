@@ -233,7 +233,7 @@ mod tests {
         assert!(!folder.join(".kiro").exists());
     }
 
-    /// SEC-42, START-39. The driver leaves the person's own `facade` agent or an edited shared
+    /// SEC-42, START-69. The driver leaves the person's own `facade` agent or an edited shared
     /// agent intact and explains why the run cannot use the tools.
     #[test]
     fn an_agent_that_is_not_the_shared_one_stays_as_it_is() {

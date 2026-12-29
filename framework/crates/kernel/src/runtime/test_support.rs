@@ -86,7 +86,7 @@ pub async fn lose_actor(agent: &Agent) {
     let _ = gone.await;
 }
 
-/// START-46. Returns whether the agent retains the last relay's tool status until the run ends.
+/// START-71. Returns whether the agent retains the last relay's tool status until the run ends.
 pub fn holds_tools_to_the_end(agent: &Agent) -> bool {
     agent.handle.holds_tools_to_the_end()
 }

@@ -484,7 +484,7 @@ impl Network {
         error
     }
 
-    /// Removes a machine according to the requested scope (SEC-36, SEC-37). If the request
+    /// Removes a machine according to the requested scope (SEC-48). If the request
     /// specifies a scope, the result reports the outcome on each machine.
     pub(crate) async fn remove_machine(
         &self,
@@ -501,7 +501,7 @@ impl Network {
         }
     }
 
-    /// SEC-36, SEC-37: a removal with a scope. The other machine is asked over the saved
+    /// SEC-48: a removal with a scope. The other machine is asked over the saved
     /// connection first, then the connection here goes whatever it answered, and with
     /// `bidirectional` its SSH authorization here. Once begun it runs to its end, also where the
     /// caller leaves: the other machine cannot be unasked.
@@ -588,7 +588,7 @@ impl Network {
         Ok((id, name, known))
     }
 
-    /// Removes the saved connection to a machine and, SEC-36, revokes the Facade Framework SSH
+    /// Removes the saved connection to a machine and, SEC-48, revokes the Facade Framework SSH
     /// authorization this account gave it: the `# facade:<name>:<ID>` lines of its
     /// authorized_keys. A machine known here that has no saved connection still has its lines
     /// revoked, and the result then carries no transport; a machine never seen here is refused
@@ -625,7 +625,7 @@ impl Network {
         if saved.is_some() {
             self.connections.remove_saved(machine_id);
         }
-        // SEC-36: a caller that handles the authorization itself keeps the daemon off the file.
+        // SEC-48: a caller that handles the authorization itself keeps the daemon off the file.
         let authorization = if args.keep_authorization {
             wire::RemovalStatus::Absent.into()
         } else {
@@ -658,7 +658,7 @@ impl Network {
         Ok((removed, authorization))
     }
 
-    /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
+    /// SEC-48: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
     /// file's own lock, replacing the file whole with its permissions kept. An Administrators file
     /// that requires elevation reports that separately from other failures (SEC-33).
     fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> wire::RemovalStep {

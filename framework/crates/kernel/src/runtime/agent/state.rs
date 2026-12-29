@@ -190,7 +190,7 @@ pub(super) struct StateTracker {
     question_frame_open_at_report: bool,
     connection: Connection,
     /// When the hold on the previous tool state expires after the last verified relay disconnects
-    /// (START-46).
+    /// (START-71).
     tools_hold_ends: Option<Instant>,
     started: Instant,
     native_startup: StartupWindow,
@@ -652,7 +652,7 @@ impl StateTracker {
                 since(at)
             ));
         }
-        // START-46. After the last verified relay disconnects, keep the previous tool state for up
+        // START-71. After the last verified relay disconnects, keep the previous tool state for up
         // to two seconds. If a stop is already in progress or begins during that time, keep the
         // state until the run ends.
         let open = connections.open > 0 || connections.held.is_some();
@@ -687,7 +687,7 @@ impl StateTracker {
         } else if self.saved.tools == ToolsGiven::NotGiven {
             Some(ToolsReason::NotGiven)
         } else {
-            // START-46: Once the hold ends, the last relay is lost.
+            // START-71: Once the hold ends, the last relay is lost.
             let connection = match self.tools_hold_ends {
                 Some(ends) if now >= ends => Connection::Lost,
                 _ => self.connection,
@@ -1591,10 +1591,10 @@ mod tests {
         assert_eq!(file["tools_listed"], true);
     }
 
-    /// START-46: Each disconnect of the last relay keeps the tools' reading for two seconds, and a
+    /// START-71: Each disconnect of the last relay keeps the tools' reading for two seconds, and a
     /// relay that connects within them ends the hold, as when Grok Build replaces its connection.
     #[test]
-    fn start_46_a_last_relay_disconnect_keeps_the_reading_for_two_seconds() {
+    fn start_71_a_last_relay_disconnect_keeps_the_reading_for_two_seconds() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
             Some(grok()),
@@ -1875,7 +1875,7 @@ mod tests {
         assert_eq!(agent.advance_startup(ready, true, || panic!()), None);
     }
 
-    /// START-46: a held disconnect wakes when its hold ends, then only native startup can wake.
+    /// START-71: a held disconnect wakes when its hold ends, then only native startup can wake.
     #[test]
     fn a_held_relay_disconnect_keeps_only_the_extended_native_wake() {
         let start = Instant::now();
@@ -1949,10 +1949,10 @@ mod tests {
         }
     }
 
-    /// START-46: A stop that begins within the two seconds keeps the reading until the run ends, and
+    /// START-71: A stop begun within the two seconds keeps the reading until the run ends, and
     /// a refused one gives back the actual reading. A stop that begins after them changes nothing.
     #[test]
-    fn start_46_a_stop_within_the_hold_keeps_the_reading_until_the_run_ends() {
+    fn start_71_a_stop_within_the_hold_keeps_the_reading_until_the_run_ends() {
         let now = Instant::now();
         let later = now + Duration::from_secs(60);
         let mut agent = tracker(Some("codex"), now);

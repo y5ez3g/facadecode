@@ -369,7 +369,7 @@ pub(super) fn spawn(
     // Followed from before the agent can be found, so no connection of its tools is missed.
     let running = start.status.process == ProcessState::Running && start.status.exit.is_none();
     let mut connections = ToolsConnections::new(FIRST_RUN, running);
-    // START-46: Carry the keeper's confirmed stop into the recovered run's relay reading.
+    // START-71: Carry the keeper's confirmed stop into the recovered run's relay reading.
     connections.stopping = running && start.state.keeper_stopping;
     let (tools_tx, tools_rx) = watch::channel(connections);
     let tools = Arc::new(tools_tx);
@@ -638,7 +638,7 @@ impl AgentHandle {
         self.commands.clone()
     }
 
-    /// START-46: A refused stop restores the actual relay reading of this run.
+    /// START-71: A refused stop restores the actual relay reading of this run.
     pub(super) fn clear_tools_stop(&self, run: u64) {
         self.tools.send_if_modified(|tools| {
             if tools.run != run || !tools.accepting || !tools.stopping {
@@ -672,7 +672,7 @@ impl AgentHandle {
             .expect("the test's run accepts tool connections")
     }
 
-    /// START-46: whether the tools keep the last relay's reading until the run ends, as during a
+    /// START-71: whether the tools keep the last relay's reading until the run ends, as during a
     /// stop.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn holds_tools_to_the_end(&self) -> bool {
@@ -703,11 +703,11 @@ impl AgentHandle {
 
 /// How long to keep Working after work stops, or a published Idle or Just finished when the state
 /// becomes Unknown (MSG-48). The same interval covers a temporary loss of the last verified relay
-/// while the run is active (START-46).
+/// while the run is active (START-71).
 const STATE_HOLD: Duration = Duration::from_secs(2);
 
 /// The period during which the run keeps its previous tool state after the last verified relay
-/// disconnects (START-46).
+/// disconnects (START-71).
 #[derive(Clone, Copy)]
 struct Held {
     /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.

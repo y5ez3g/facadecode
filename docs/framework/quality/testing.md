@@ -131,7 +131,7 @@ A fix for a real regression is checked at four points of the [release process](.
 Replay an assertion at its original width, launch source, terminal, configuration and connection path when any of
 those is part of the failure. How real-device checks are run is in [acceptance](acceptance.md).
 
-For Grok Build's first-turn MCP reload (START-46), send the first turn after the 30-second startup window and
+For Grok Build's first-turn MCP reload (START-71), send the first turn after the 30-second startup window and
 record the old stdin close and the replacement tool list. The state tests cover a timely reconnect, a disconnect
 that outlasts the two-second hold and a later disconnect. The tools stay `Available` while the replacement
 connects. A lost connection becomes `Unavailable` when its hold ends. [Startup rule](../spec/startup.md#rules)
@@ -183,7 +183,7 @@ including any module names. First use `--list` and check that the log lists exac
 misspelled name can yield a successful run with no tests.
 
 ```sh
-name=authorization::dapi_38_sec_36_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
+name=authorization::dapi_38_sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it
 scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact --list
 grep ': test$' target/one.log.full
 scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact

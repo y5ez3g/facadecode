@@ -449,7 +449,7 @@ fn check_upgrade_versions(line: &Value) -> Result<(), String> {
 }
 
 /// Checks that each `machine.remove` example specifies a scope or sets `keep_authorization`
-/// to `true`, but never both (SEC-36).
+/// to `true`, but never both (SEC-48).
 fn check_removal_scope(line: &Value) -> Result<(), String> {
     if line["params"]["op"] != "machine.remove" {
         return Ok(());

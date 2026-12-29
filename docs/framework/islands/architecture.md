@@ -598,11 +598,11 @@ The [island table](#islands) lists each crate's responsibilities and dependencie
 - **The other machine's side of a removal.** The daemon decides the order of operations for `machine.remove` when the
   caller specifies a `scope`. If there is a saved connection, the daemon uses the `RemoveOverSsh` callback passed to
   `serve` to request removal on the other machine. The `facade` crate supplies `remove_over_ssh`, which uses the Shell's
-  SSH login procedure with the saved connection settings (SEC-36, SEC-37).
+  SSH login procedure with the saved connection settings (SEC-48).
   [Interface](../../../framework/crates/daemon/src/network/machines.rs) (`RemoveOverSsh`) ·
   [Implementation](../../../framework/crates/facade/src/machine/admin.rs) (`remove_over_ssh`) ·
   [Scenario](../../../framework/tests/tests/machines_add.rs)
-  (`dapi_38_sec_36_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it`).
+  (`dapi_38_sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it`).
 - **MCP catalog and relay.** The daemon binds each shipped tool definition to a typed action. The live catalog feeds
   listing, validation, dispatch and send/read cancellation. The client controls when it exposes definitions to its
   model. `initialize` supplies the managed instructions for verified runs that use server instructions. Other

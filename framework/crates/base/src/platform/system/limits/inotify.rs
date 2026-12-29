@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd};
 
-/// Returns the account's inotify limit when the kernel refuses another instance (START-44, START-46).
+/// Returns the account's inotify limit when the kernel refuses another instance (START-70).
 pub fn exhausted_inotify_limit() -> Option<u32> {
     if !inotify_emfile() {
         return None;

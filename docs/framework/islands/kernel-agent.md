@@ -275,7 +275,7 @@ manages `framework/screens/`, which contains one folder per agent.
   - The actor drops the launch's `StartSlot`, which gives its place back, when the run reaches readiness, needs the
     person, errors or ends (START-63).
   - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor publishes the startup
-    Error and the tool state at the deadline (START-44, START-46). It checks inotify capacity in the background and adds
+    Error and the tool state at the deadline (START-70). It checks inotify capacity in the background and adds
     the result to the existing detail text while the same run still has that startup error. Each failing run confirms
     that the kernel refuses another instance for the account. Concurrent failures share a count of visible inotify
     descriptors for the daemon's account for up to one second. The diagnosis relies on the Linux inotify limit and
@@ -283,7 +283,7 @@ manages `framework/screens/`, which contains one folder per agent.
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
-  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds (START-46), so a CLI
+  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds (START-71), so a CLI
     that exits by itself ends without showing Error. The connection watch records the disconnect and the time the hold
     expires, even if the actor misses an intermediate update. The actor checks again when the hold expires. A relay that
     connects within the two seconds ends the hold. A stop that has begun, or that begins within the two seconds, keeps

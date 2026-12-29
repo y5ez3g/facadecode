@@ -54,7 +54,7 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// another daemon already serves the home.
 ///
 /// For the remote part of `machine.remove`, the daemon calls
-/// `remove_over_ssh(saved, machine_id, local_id, scope)` (SEC-36, SEC-37). `machine_id` identifies
+/// `remove_over_ssh(saved, machine_id, local_id, scope)` (SEC-48). `machine_id` identifies
 /// the remote machine. `local_id` identifies this machine. The callback connects using the SSH
 /// settings in `saved` and verifies that the remote machine's ID matches `machine_id`. It then asks
 /// that machine to remove the key lines marked with `local_id`. With `Bidirectional` scope, it also

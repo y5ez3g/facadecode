@@ -892,7 +892,7 @@ impl Actor {
                 self.confirm_input_drained();
             }
             AgentCommand::LetGoBeforeStop { reply } => {
-                // START-46: Mark the stop before releasing the signal pipe.
+                // START-71: Mark the stop before releasing the signal pipe.
                 self.links
                     .tools
                     .send_modify(|tools| tools.stop(Instant::now()));

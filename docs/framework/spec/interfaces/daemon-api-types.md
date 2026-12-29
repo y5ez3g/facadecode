@@ -333,7 +333,7 @@ Read this page before you use or change a type linked from a daemon API table. T
 | <a id="machineremoveargs"></a>`MachineRemoveArgs` | | object | |  |
 | | `machine` | `string` | yes |  |
 | | `expected_machine_id` | `string` | no |  |
-| | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-36). |
+| | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-48). |
 | | `scope` | `RemovalScope` | no | The scope of the removal. If specified, the daemon contacts the other machine over the saved connection, if one exists. If omitted, the request must set `keep_authorization` to `true` and the daemon does not use SSH. |
 | <a id="machineremoveresult"></a>`MachineRemoveResult` | | object | |  |
 | | `machine_id` | `string` | yes |  |

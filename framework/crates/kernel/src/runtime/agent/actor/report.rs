@@ -117,7 +117,7 @@ impl Actor {
             self.start_slot = None;
         }
         if self.state.missed_native_start(now, &reading) {
-            // START-44: publish the timeout while the diagnostic runs.
+            // START-70: publish the timeout while the diagnostic runs.
             self.startup_diagnostic.start();
             if let Some(hint) = self.startup_diagnostic.hint()
                 && let Some(detail) = reading.detail.as_mut()

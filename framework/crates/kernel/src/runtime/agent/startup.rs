@@ -174,7 +174,7 @@ impl StartupWindow {
     }
 }
 
-/// One diagnosis for a run whose native startup missed its deadline (START-44, START-46).
+/// One diagnosis for a run whose native startup missed its deadline (START-70).
 #[derive(Default)]
 pub(super) enum StartupDiagnostic {
     #[default]

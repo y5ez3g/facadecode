@@ -694,7 +694,7 @@ person's entry does not start a second server beside the run's. Facade Framework
 session's ID and gives it with `-s` (`session.new`), unless the person's words name the
 session; a resume uses `--resume`. Grok Build
 replaces its first MCP connection when it starts working; the two seconds every run keeps its tools'
-reading after its last relay disconnects cover that (START-46).
+reading after its last relay disconnects cover that (START-71).
 Qoder gets an MCP configuration file for the run and a settings overlay with a `SessionStart` hook. If the person has
 not yet trusted the folder when Qoder opens a session, Qoder blocks the hook. Trusting the folder later does not
 trigger the hook for the open session (START-37). Qoder starts a session on `auto` when `--model` names a model it does not list,

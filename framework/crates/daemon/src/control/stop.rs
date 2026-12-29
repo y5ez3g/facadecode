@@ -860,16 +860,16 @@ mod tests {
         run_over(&agent).await.remove().await;
     }
 
-    /// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
+    /// DAPI-13, START-71: A refusal restores visibility and the actual reading of the live run.
     #[tokio::test]
-    async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
+    async fn start_71_a_keeper_refusal_releases_the_previous_tools_reading() {
         keeper_stop_and_relay_loss(true, false).await;
         keeper_stop_and_relay_loss(true, true).await;
     }
 
-    /// START-46: The keeper may already be ending the CLI when its connection drops.
+    /// START-71: The keeper may already be ending the CLI when its connection drops.
     #[tokio::test]
-    async fn start_46_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
+    async fn start_71_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
         keeper_stop_and_relay_loss(false, false).await;
     }
 

@@ -372,9 +372,9 @@ mod tests {
         (actor, cli, relay)
     }
 
-    /// START-46: The relay can close before the keeper reports the exit from a stop.
+    /// START-71: The relay can close before the keeper reports the exit from a stop.
     #[tokio::test]
-    async fn start_46_a_stopping_run_keeps_its_tools_until_ended() {
+    async fn start_71_a_stopping_run_keeps_its_tools_until_ended() {
         use facade_base::model::agent::HowEnded;
 
         let home = facade_base::test_support::TestFolder::new("stopping-run-tools");
@@ -427,10 +427,10 @@ mod tests {
         );
     }
 
-    /// START-46: Losing a verified relay while the CLI runs keeps the agent as it was for two
+    /// START-71: Losing a verified relay while the CLI runs keeps the agent as it was for two
     /// seconds, long enough for a CLI that exits by itself to end, then reports Error.
     #[tokio::test(start_paused = true)]
-    async fn start_46_a_disconnect_without_a_stop_reports_error_after_two_seconds() {
+    async fn start_71_a_disconnect_without_a_stop_reports_error_after_two_seconds() {
         // The clock moves only when the test advances it.
         let (keep_clock, blocked) = hold_clock();
         let home = facade_base::test_support::TestFolder::new("live-run-tools-lost");

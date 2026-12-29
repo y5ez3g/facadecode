@@ -1029,12 +1029,12 @@ mod authorization {
         );
     }
 
-    /// SEC-36. If `machine.remove` omits both `scope` and `keep_authorization`, the daemon refuses
+    /// SEC-48. If `machine.remove` omits both `scope` and `keep_authorization`, the daemon refuses
     /// the request and leaves the saved connection and SSH key intact. With `keep_authorization`
     /// set to `true`, the daemon removes only the saved connection. The response to a repeat
     /// request omits `transport`.
     #[test]
-    fn sec_36_removal_requires_a_scope_or_keep_authorization() {
+    fn sec_48_removal_requires_a_scope_or_keep_authorization() {
         let local = TestHome::new("unsaid-laptop");
         let remote = TestHome::new("unsaid-devbox");
         let (local_id, remote_id, _, remote_keys) = pair(&local, &remote);
@@ -1349,10 +1349,10 @@ mod authorization {
         })
     }
 
-    /// SEC-36, SEC-37, DAPI-38: with a scope the daemon takes the other machine's side too, and its
+    /// SEC-48, DAPI-38: with a scope the daemon takes the other machine's side too, and its
     /// result says what became of each side.
     #[test]
-    fn dapi_38_sec_36_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
+    fn dapi_38_sec_48_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
         let local = TestHome::new("scope-laptop");
         let remote = TestHome::new("scope-devbox");
         let (local_id, remote_id, local_keys, remote_keys) = pair(&local, &remote);

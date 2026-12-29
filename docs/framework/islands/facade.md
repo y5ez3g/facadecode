@@ -95,7 +95,7 @@ ends the attachment restores the console exactly once.
 - `machine serve` checks the initial `hello` and its API versions before opening the daemon socket. An incompatible peer
   cannot wake the daemon.
 - The daemon runs the remote part of `machine remove` using this crate's SSH code. `main.rs` passes `remove_over_ssh` to
-  `facade_daemon::serve` for this purpose (SEC-36).
+  `facade_daemon::serve` for this purpose (SEC-48).
 
 ## Not done
 

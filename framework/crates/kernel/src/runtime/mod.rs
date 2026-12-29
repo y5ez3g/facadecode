@@ -959,7 +959,7 @@ impl Agent {
         let deadline = Instant::now() + STOP_TIMEOUT;
         let running = match runs.stop(id, run, by, by_creator).await {
             Ok(running) => running,
-            // LIFE-12, START-46: A lost reply can still be followed by the original run's exit.
+            // LIFE-12, START-71: A lost reply can still be followed by the original run's exit.
             Err(_) if runs.stop_in_progress(id, run) => true,
             Err(error) => {
                 self.handle.clear_tools_stop(run);
