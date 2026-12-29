@@ -3,7 +3,8 @@
 //! and the rest indented, and is logged so tests can check what arrived.
 //!
 //! Environment: `FAKECLI_LOG` sets the JSON-lines log path; `FAKECLI_SYNC=0` disables synchronized
-//! drawing; `FAKECLI_DRAW_INTERVAL_MS` sets the minimum time between redraws;
+//! drawing; `FAKECLI_DRAW_INTERVAL_MS` sets the minimum time between redraws. The CLI collects keys
+//! until the next frame is due and processes each Enter in its own frame.
 //! `FAKECLI_DRAW_IN_TWO_MS=<ms>` makes the CLI wait `<ms>` milliseconds between writing the lines
 //! above the input box and writing the box itself, so a read can end between the two writes;
 //! `FAKECLI_NAME` sets the header name; `FAKECLI_FDS` names a file to which it writes, at
@@ -2634,7 +2635,7 @@ fn run() -> anyhow::Result<()> {
     }
     app.draw(&mut out);
 
-    let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let reads_input = std::env::var("FAKECLI_IGNORE_INPUT").is_err();
     let mut keys = std::env::var_os("FAKECLI_KEYS").and_then(|path| {
         std::fs::OpenOptions::new()
@@ -2671,7 +2672,7 @@ fn run() -> anyhow::Result<()> {
                 let Some(bytes) = console_key(event) else {
                     continue;
                 };
-                if tx.send((Instant::now(), bytes)).is_err() {
+                if tx.send(bytes).is_err() {
                     return;
                 }
             }
@@ -2682,15 +2683,22 @@ fn run() -> anyhow::Result<()> {
             match stdin.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let read_at = Instant::now();
                     note_key_time(read_kind(&buffer[..n]), n);
-                    if tx.send((read_at, buffer[..n].to_vec())).is_err() {
+                    if tx.send(buffer[..n].to_vec()).is_err() {
                         break;
                     }
                 }
             }
         }
     });
+
+    let mut next_read = |wait: Duration| {
+        rx.recv_timeout(wait).inspect(|read| {
+            if let Some(keys) = keys.as_mut() {
+                let _ = keys.write_all(read);
+            }
+        })
+    };
 
     let mut pending: Vec<u8> = Vec::new();
     let mut pasting: Option<Vec<u8>> = None;
@@ -2711,39 +2719,28 @@ fn run() -> anyhow::Result<()> {
         .filter(|every| !every.is_zero())
         .map(|every| (every, Instant::now() + every));
     let mut printed: u64 = 0;
-    let mut next_keys = None;
+    let mut next_frame = None;
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
         // terminal reads it.
         let mut quiet = false;
         let mut typed = false;
-        let first = match next_keys.take() {
-            Some(read) => Ok(read),
-            None => rx.recv_timeout(Duration::from_millis(50)),
+        let first = match next_frame.take() {
+            Some(keys) => Ok(keys),
+            None => next_read(Duration::from_millis(50)),
         };
         match first {
-            Ok((mut read_at, bytes)) => {
-                if let Some(keys) = keys.as_mut() {
-                    let _ = keys.write_all(&bytes);
-                }
-                pending.extend(bytes);
+            Ok(read) => {
+                pending.extend(read);
                 // A Windows console can hand over the keys of one write in several reads. A CLI
                 // that draws seldom takes them all before it draws, as from a Unix terminal.
-                // If this loop falls behind, typed or pasted text and a later Enter may already be
-                // queued together. Use the time of each read to keep them in separate frames.
                 if let Some(interval) = draw_interval {
-                    let together = interval / 50;
-                    while let Ok((at, bytes)) = rx.recv_timeout(together) {
-                        if bytes.contains(&b'\r') && at > read_at + together {
-                            next_keys = Some((at, bytes));
-                            break;
-                        }
-                        if let Some(keys) = keys.as_mut() {
-                            let _ = keys.write_all(&bytes);
-                        }
-                        pending.extend(bytes);
-                        read_at = at;
+                    let due = draw_at.max(Instant::now() + interval / 50);
+                    while let Some(left) = due.checked_duration_since(Instant::now())
+                        && let Ok(read) = next_read(left)
+                    {
+                        pending.extend(read);
                     }
                 }
                 dirty = true;
@@ -2767,6 +2764,12 @@ fn run() -> anyhow::Result<()> {
                     i += 1;
                 }
                 continue;
+            }
+            // Give Enter its own frame even if a single read includes keys before or after it.
+            let enter = |key: &u8| matches!(key, b'\r' | b'\n');
+            if draw_interval.is_some() && i > 0 && pending[i - 1..=i].iter().any(enter) {
+                next_frame = Some(pending.split_off(i));
+                break;
             }
             if pending[i..].starts_with(PASTE_START) {
                 pasting = Some(Vec::new());

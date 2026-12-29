@@ -221,7 +221,9 @@ fn dapi_24_a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
 /// second message types until its deadline, where it fails because of a draft.
 fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<u8> {
     let home = TestHome::new(case);
-    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "2500")]);
+    // Both messages are expected to fail at their deadlines. On a busy machine, it can take
+    // several seconds for the test CLI to draw the first message and for the daemon to press Enter.
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
     let keys = home.folder().join("keys");
     let mut env = vec![
         ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
@@ -232,6 +234,16 @@ fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<
     if case == "starting" {
         assert!(wait_for_screen_text(&home, "worker", "Starting session"));
     }
+    // A receipt can arrive before the test CLI records a key it was sent.
+    let recorded_through = |last: &[u8]| {
+        let mut recorded = Vec::new();
+        let ended = wait_until(LOADED_TIMEOUT, || {
+            recorded = std::fs::read(&keys).unwrap();
+            recorded.ends_with(last)
+        });
+        assert!(ended, "{case}: {recorded:?}");
+        recorded
+    };
     let receipt = begin_send(&home, "worker", "first text", None).receipt();
     let delivery = &receipt["message"]["delivery"];
     assert_eq!(delivery["status"], "failure", "{case}: {receipt}");
@@ -239,16 +251,18 @@ fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<
     assert_eq!(delivery["text_written"], "full");
     assert_eq!(delivery["enter_written"], true);
     assert!(home.submitted_messages().is_empty());
-    let first = std::fs::read(&keys).unwrap();
-    assert!(first.ends_with(b"\x1b[201~\r"), "{case}: {first:?}");
+    let first = recorded_through(b"\x1b[201~\r");
 
     let second = begin_send(&home, "worker", "second text", None).receipt();
     let delivery = &second["message"]["delivery"];
     assert_eq!(delivery["status"], "failure", "{case}: {second}");
     assert_eq!(delivery["reason"], "input_draft", "{case}: {second}");
     assert_eq!(delivery["text_written"], "none", "{case}: {second}");
+    // By the time the test CLI records `#`, it has recorded all the keys sent before it.
+    type_raw(&mut connect(&home), "worker", "#");
+    let typed = recorded_through(b"#");
     assert!(home.submitted_messages().is_empty(), "{case}");
-    std::fs::read(keys).unwrap().split_off(first.len())
+    typed[first.len()..typed.len() - 1].to_vec()
 }
 
 /// MSG-29, MSG-33, MSG-37. The first Enter is lost, and the first message stays in the input.
@@ -256,13 +270,17 @@ fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<
 #[test]
 fn a_later_send_never_joins_an_unconfirmed_message() {
     let printing = [("FAKECLI_PRINT_MS", "80"), ("FAKECLI_UNFOLD_PASTE", "1")];
-    for (case, look) in [("idle", &[][..]), ("printing", &printing)] {
-        let typed = typed_after_an_unconfirmed_message(case, look);
-        let symbols = typed.windows(4).filter(|w| *w == "📨".as_bytes()).count();
-        assert_eq!(symbols, 1, "{case}: {typed:?}");
-        assert!(typed.ends_with(b"\x7f"), "{case}: {typed:?}");
-        assert!(!typed.contains(&b'\r'), "{case}: {typed:?}");
-    }
+    std::thread::scope(|scope| {
+        for (case, look) in [("idle", &[][..]), ("printing", &printing)] {
+            scope.spawn(move || {
+                let typed = typed_after_an_unconfirmed_message(case, look);
+                let symbols = typed.windows(4).filter(|w| *w == "📨".as_bytes()).count();
+                assert_eq!(symbols, 1, "{case}: {typed:?}");
+                assert!(typed.ends_with(b"\x7f"), "{case}: {typed:?}");
+                assert!(!typed.contains(&b'\r'), "{case}: {typed:?}");
+            });
+        }
+    });
 }
 
 /// MSG-29, MSG-33. Grok Build draws its box's left border on every row. While an unconfirmed
@@ -270,7 +288,7 @@ fn a_later_send_never_joins_an_unconfirmed_message() {
 /// deadline.
 #[test]
 fn msg_29_a_later_send_types_nothing_into_a_bordered_box_with_an_unconfirmed_message() {
-    let grok = [("FAKECLI_LOOK", "grok"), ("FAKECLI_GROK_START_MS", "5000")];
+    let grok = [("FAKECLI_LOOK", "grok"), ("FAKECLI_GROK_START_MS", "16000")];
     let typed = typed_after_an_unconfirmed_message("starting", &grok);
     assert!(typed.is_empty(), "{typed:?}");
 }

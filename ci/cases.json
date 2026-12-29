@@ -2173,7 +2173,7 @@
       "assertion": "Read back the new name under the original reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:788"
+        "framework/tests/tests/messages.rs:806"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3093,7 +3093,7 @@
       "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1745",
+        "framework/tests/tests/messages.rs:1763",
         "framework/crates/kernel/src/runtime/agent/actor/keys.rs:984",
         "framework/tests/tests/messages.rs"
       ],
@@ -3186,7 +3186,7 @@
       "assertion": "By default Shell reports the exact inbox receipt while a draft still blocks delivery. After clearing it, the explicit delivery wait returns a distinct receipt and each message is submitted once.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:918"
+        "framework/tests/tests/messages.rs:936"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3680,7 +3680,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs",
-        "framework/tests/tests/messages.rs:788",
+        "framework/tests/tests/messages.rs:806",
         "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/messages.rs"
       ],
