@@ -20,10 +20,8 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Keys readiness wants pressed, which the actor hands to the typist.
 pub(super) enum Press {
-    /// The tools command, pasted before its startup deadline.
-    ToolCommand { text: String, deadline: Instant },
-    /// A single key for preparing the tools, with the same deadline.
-    ToolKey { key: String, deadline: Instant },
+    /// The tool setup command or a single key, with its startup deadline.
+    Tool(ToolPress),
     /// Keys that answer the startup question.
     Keys(Vec<String>),
 }
@@ -154,47 +152,32 @@ impl Readiness {
                 quiet: QUIET,
                 typing: view.typing,
             };
-            let ToolStep {
-                wake,
-                outcome,
-                keep,
-            } = tools.step(now.into_std(), &facts, &mut |request| {
+            let step: ToolStep = tools.step(now.into_std(), &facts, &mut |request| {
                 if self.pending.is_some() {
                     return Err(std::io::ErrorKind::WouldBlock.to_string());
                 }
-                let target = match &request {
-                    ToolPress::Key { key, .. }
-                        if self
-                            .cli
-                            .and_then(|cli| reading::startup(cli).tools.as_ref())
-                            .is_some_and(|panel| key == &panel.close) =>
-                    {
+                let close = self
+                    .cli
+                    .and_then(|cli| reading::startup(cli).tools.as_ref());
+                let target = match (&request, close) {
+                    (ToolPress::Key { key, .. }, Some(panel)) if key == &panel.close => {
                         ToolTarget::CloseDialog
                     }
                     _ => ToolTarget::Composer,
                 };
-                press(match request {
-                    ToolPress::Text { text, deadline } => Press::ToolCommand {
-                        text,
-                        deadline: deadline.into(),
-                    },
-                    ToolPress::Key { key, deadline } => Press::ToolKey {
-                        key,
-                        deadline: deadline.into(),
-                    },
-                })?;
+                press(Press::Tool(request))?;
                 self.pending = Some(target);
                 Ok(())
             });
-            result.wake = wake.map(Instant::from_std);
-            if !keep || tools.status() == ToolStatus::Done {
+            result.wake = step.wake.map(Instant::from_std);
+            if !step.keep || tools.status() == ToolStatus::Done {
                 self.pending = None;
             }
-            if let Some(outcome) = outcome {
+            if let Some(outcome) = step.outcome {
                 result.tools_not_started = outcome.is_err();
                 self.log_tools(outcome);
             }
-            if !keep {
+            if !step.keep {
                 self.tools = None;
             }
         }
@@ -573,11 +556,11 @@ mod tests {
             view.start_bound = Some(resumed);
             let mut strokes = 0;
             let step = readiness.step(answered, &view, &mut |press| {
-                let Press::ToolCommand { text, deadline } = press else {
+                let Press::Tool(ToolPress::Text { text, deadline }) = press else {
                     panic!("the tool command is the first startup stroke");
                 };
                 assert_eq!(text, "/mcp");
-                assert_eq!(deadline, resumed);
+                assert_eq!(deadline, resumed.into_std());
                 strokes += 1;
                 Ok(())
             });
@@ -658,7 +641,7 @@ mod tests {
         };
         let mut queued = Vec::new();
         readiness.step(now, &view, &mut |press| {
-            let Press::ToolKey { key, .. } = press else {
+            let Press::Tool(ToolPress::Key { key, .. }) = press else {
                 panic!()
             };
             queued.push(key);
@@ -696,8 +679,8 @@ mod tests {
             readiness.step(now, &view, &mut |press| {
                 assert!(stroke.is_none());
                 stroke = Some(match press {
-                    Press::ToolCommand { text, .. } => text,
-                    Press::ToolKey { key, .. } => key,
+                    Press::Tool(ToolPress::Text { text, .. }) => text,
+                    Press::Tool(ToolPress::Key { key, .. }) => key,
                     _ => panic!("unexpected startup stroke"),
                 });
                 Ok(())
@@ -747,12 +730,12 @@ mod tests {
                 let before = presses.len();
                 let result = readiness.step(now, &view, &mut |press| {
                     match press {
-                        Press::ToolCommand { text, deadline } => {
-                            assert_eq!(deadline, started + START_TIMEOUT);
+                        Press::Tool(ToolPress::Text { text, deadline }) => {
+                            assert_eq!(deadline, (started + START_TIMEOUT).into_std());
                             presses.push(text);
                         }
-                        Press::ToolKey { key, deadline } => {
-                            assert_eq!(deadline, started + START_TIMEOUT);
+                        Press::Tool(ToolPress::Key { key, deadline }) => {
+                            assert_eq!(deadline, (started + START_TIMEOUT).into_std());
                             presses.push(key);
                         }
                         Press::Keys(keys) => presses.extend(keys),

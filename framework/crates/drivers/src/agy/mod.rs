@@ -183,7 +183,6 @@ impl ToolStart {
             },
             input => format!("its input first read {}", input.as_str()),
         };
-        self.phase = ToolPhase::Done;
         Some(Err(failure))
     }
 
@@ -193,29 +192,25 @@ impl ToolStart {
         view: &ToolView<'_>,
         press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
-        if now < self.deadline {
-            if !view.typing
-                && view.complete
-                && view.input == InputState::Usable
-                && self.echoed(view.frame)
-            {
-                if now < *self.echo_at.get_or_insert(now) + view.quiet {
-                    return None;
-                }
-                if let Err(why) = press(ToolPress::Key {
-                    key: "Enter".into(),
-                    deadline: self.deadline,
-                }) {
-                    self.phase = ToolPhase::Done;
-                    return Some(Err(why));
-                }
-                self.wait(ToolPhase::Panel, self.deadline);
-            } else {
-                self.echo_at = None;
-            }
+        if view.typing
+            || !view.complete
+            || view.input != InputState::Usable
+            || !self.echoed(view.frame)
+        {
+            self.echo_at = None;
             return None;
         }
-        Some(Err(self.unsubmitted_command()))
+        if now < *self.echo_at.get_or_insert(now) + view.quiet {
+            return None;
+        }
+        if let Err(why) = press(ToolPress::Key {
+            key: "Enter".into(),
+            deadline: self.deadline,
+        }) {
+            return Some(Err(why));
+        }
+        self.wait(ToolPhase::Panel, self.deadline);
+        None
     }
 
     // START-47. The command has its own insertion site. An identical item in
@@ -247,13 +242,16 @@ impl ToolStart {
         shows(frame, &self.panel.opened) && shows(frame, &self.panel.ready)
     }
 
-    fn unsubmitted_command(&mut self) -> String {
-        self.phase = ToolPhase::Done;
-        let text = &self.panel.text;
-        let mut reason = format!("the startup deadline passed before {text} was submitted");
+    fn awaiting_submit(&self) -> bool {
+        matches!(self.phase, ToolPhase::Text)
+            || (matches!(self.phase, ToolPhase::Panel) && !self.issued)
+    }
+
+    fn unsubmitted_command(&self, mut reason: String) -> String {
         if self.before.is_some() {
             reason.push_str(&format!(
-                ", and some or all of {text} may remain in its input"
+                ", and some or all of {} may remain in its input",
+                self.panel.text
             ));
         }
         reason
@@ -261,19 +259,9 @@ impl ToolStart {
 
     fn panel(
         &mut self,
-        now: Instant,
         view: &ToolView<'_>,
         press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
-        if now >= self.deadline {
-            if !self.issued {
-                return Some(Err(self.unsubmitted_command()));
-            }
-            self.phase = ToolPhase::Done;
-            return Some(Err(
-                "its panel did not show its tools ready by the startup deadline".into(),
-            ));
-        }
         if view.typing || !view.complete || !self.ready_panel(view.frame) {
             return None;
         }
@@ -336,31 +324,29 @@ impl ToolStartup for ToolStart {
         view: &ToolView<'_>,
         press: &mut dyn FnMut(ToolPress) -> Result<(), String>,
     ) -> ToolStep {
+        let expired = now >= self.deadline;
         let outcome = match self.phase {
             ToolPhase::Input => self.input(now, view, press),
+            _ if expired && self.awaiting_submit() => Some(Err(self.unsubmitted_command(format!(
+                "the startup deadline passed before {} was submitted",
+                self.panel.text
+            )))),
             ToolPhase::Text => self.text(now, view, press),
-            ToolPhase::Panel => self.panel(now, view, press),
-            ToolPhase::Drain if !self.issued && now >= self.deadline => {
-                self.phase = ToolPhase::Done;
-                Some(Err(
-                    "its startup deadline passed before it could close the panel".into(),
-                ))
-            }
-            ToolPhase::Drain if self.issued && !view.typing => {
-                self.phase = ToolPhase::Done;
-                Some(Err(
-                    "its tool panel close key failed to reach the terminal".into()
-                ))
-            }
-            ToolPhase::Drain => None,
-            ToolPhase::Pause => {
-                if now >= self.deadline {
-                    self.phase = ToolPhase::Done;
-                }
-                None
-            }
-            ToolPhase::Done => None,
+            ToolPhase::Panel if expired => Some(Err(
+                "its panel did not show its tools ready by the startup deadline".into(),
+            )),
+            ToolPhase::Panel => self.panel(view, press),
+            ToolPhase::Drain if !self.issued && expired => Some(Err(
+                "its startup deadline passed before it could close the panel".into(),
+            )),
+            ToolPhase::Drain if self.issued && !view.typing => Some(Err(
+                "its tool panel close key failed to reach the terminal".into(),
+            )),
+            ToolPhase::Drain | ToolPhase::Pause | ToolPhase::Done => None,
         };
+        if matches!(outcome, Some(Err(_))) || (matches!(self.phase, ToolPhase::Pause) && expired) {
+            self.phase = ToolPhase::Done;
+        }
         let done = matches!(self.phase, ToolPhase::Done);
         ToolStep {
             wake: if done { None } else { self.wake(view) },
@@ -396,14 +382,8 @@ impl ToolStartup for ToolStart {
 
     fn interrupt(&mut self) -> Option<String> {
         let mut reason = String::from("its CLI began waiting for a person during tool preparation");
-        if self.before.is_some()
-            && (matches!(self.phase, ToolPhase::Text)
-                || (matches!(self.phase, ToolPhase::Panel) && !self.issued))
-        {
-            reason.push_str(&format!(
-                ", and some or all of {} may remain in its input",
-                self.panel.text
-            ));
+        if self.awaiting_submit() {
+            reason = self.unsubmitted_command(reason);
         }
         self.phase = ToolPhase::Done;
         Some(reason)

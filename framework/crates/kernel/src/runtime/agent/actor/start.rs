@@ -4,6 +4,7 @@ use facade_base::model::agent::ToolsState;
 use facade_base::model::message::Sender;
 use facade_base::model::terminal::InputState;
 use facade_kernel::interface::reading;
+use facade_kernel::interface::tools::ToolPress;
 use tokio::time::Instant;
 
 use super::Actor;
@@ -115,16 +116,18 @@ impl Actor {
         let typist = &mut self.typist;
         let mut press = |press: Press| {
             let (typing, deadline) = match press {
-                Press::ToolCommand { text, deadline } => {
+                Press::Tool(ToolPress::Text { text, deadline }) => {
                     let typing = Typing::text(text, false, Sender::person());
                     (typing, Some(deadline))
                 }
-                Press::ToolKey { key, deadline } => (Typing::keys(&[key]), Some(deadline)),
+                Press::Tool(ToolPress::Key { key, deadline }) => {
+                    (Typing::keys(&[key]), Some(deadline))
+                }
                 Press::Keys(keys) => (Typing::keys(&keys), None),
             };
             let mut typing = typing.map_err(|error| error.message)?;
             if let Some(deadline) = deadline {
-                typing.start_tools_by(deadline);
+                typing.start_tools_by(deadline.into());
             }
             typist.push(typing);
             Ok(())
