@@ -259,6 +259,14 @@ Commits that touch a file on the user-facing files list need a named record that
 decision from precedent on the specific text or behavior (REL-11). Review checks that the recorded approval
 matches the change.
 
+The owner approved keeping both original commits of pull request #163 (FW-510). Commit `b65d40d99`
+proposes a change missing from its parent's register (REL-6). The next commit, `89d760275`, implements
+the change before approval (REL-10). The check reports those two findings against FW-505 only if both
+commit IDs and their parent IDs match exactly. The merge must keep the receiving branch's register intact.
+The commit immediately after the merge must port the Windows parent lookup under FW-505. The check
+compares both files in that commit with the reviewed versions. The receiving branch and the head must
+both record the owner's approval to keep the two original commits under FW-505.
+
 Draft release pull requests run these commit checks and can collect CI evidence while records are Implemented.
 When the release pull request is marked Ready for review, the workflow also checks that its branch version
 matches `framework/Cargo.toml` (REL-1) and every record for that version is Verified, except Rejected and

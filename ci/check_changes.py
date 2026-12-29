@@ -21,6 +21,18 @@ REGISTER = 'docs/framework/changes/'
 MANIFEST = 'framework/Cargo.toml'
 RELEASE_BRANCH = 'release/framework-'
 LEGACY_RELEASE = (131, 'feature/210-framework-0.0.4', '0.0.4')
+# The original parent, proposal and implementation of #163, in order (FW-510).
+WINDOWS_PARENT_HISTORY = (
+    '585c63ff8d4604423adb4b09f380f88e2c0bf037',
+    'b65d40d99e718f6e2d1c8d3685a65df0cf499115',
+    '89d760275bac36878c459e4fe94efca04c159fdf',
+)
+# Check these two files at the port commit, before the driver refactor changes them.
+WINDOWS_PARENT_PORT = {
+    'framework/crates/base/src/platform/unix_process.rs': '668e9584d26d374633aa160fc47ed719d38239de',
+    'framework/crates/base/src/platform/unix_process/windows.rs': 'f32aa3bab8c54463d0ee67ec878aed040a357c69',
+}
+WINDOWS_PARENT_APPROVAL = 'by the owner for 0.1.2. Keep both original commits of #163 under FW-505.'
 APPROVAL_PAGES = ('docs/framework/release/process.md', 'docs/framework/release/approvals.md')
 SHARED_FRAMEWORK_PATHS = {
     '.github/workflows/framework-change-check.yml',
@@ -190,13 +202,50 @@ def is_ancestor(root, older, newer):
     return result.returncode == 0
 
 
+def windows_parent_import(root, history, head):
+    """Recognize the two original commits only when the receiving branch approved their replacement."""
+    base, proposal, implementation = WINDOWS_PARENT_HISTORY
+    if history.get(proposal) != [base] or history.get(implementation) != [proposal]:
+        return False
+    page = f'{REGISTER}0.1.2.md'
+
+    def entry(revision, path):
+        return git(root, 'ls-tree', revision, '--', path)
+
+    def approved(revision):
+        record = records_at(root, revision).get('FW-505')
+        return (record is not None and record.path == page and record.approved(maintenance=False)
+                and any(text.startswith(WINDOWS_PARENT_APPROVAL) for text in record.approvals))
+
+    # The merge must take the receiving branch's register intact. The port is a separate,
+    # normally checked change to the Windows implementation, directly on top of that merge.
+    for merge, parents in history.items():
+        if len(parents) != 2 or parents[0] != implementation:
+            continue
+        receiving = parents[1]
+        if not approved(receiving) or entry(merge, page) != entry(receiving, page):
+            continue
+        for port, previous in history.items():
+            if previous != [merge] or set(changed_in(root, port)) != WINDOWS_PARENT_PORT.keys():
+                continue
+            trailer = git(root, 'show', '-s', '--format=%(trailers:key=Change,valueonly,unfold)', port)
+            if trailer != 'FW-505' or not approved(head):
+                continue
+            if all(entry(port, path) == f'100644 blob {oid}\t{path}'
+                   for path, oid in WINDOWS_PARENT_PORT.items()):
+                return True
+    return False
+
+
 def check_commits(root, base, head, version):
     problems = []
     checked = 0
     implementations = {}
     scope_file = f'{REGISTER}{version}.md' if version else None
-    for commit_and_parent in checked_history(root, base, head):
-        revision, parent, *_ = commit_and_parent.split()
+    history = {rev: parents for rev, *parents in (line.split() for line in checked_history(root, base, head))}
+    imported = version in (None, '0.1.2') and windows_parent_import(root, history, head)
+    _, proposal, implementation = WINDOWS_PARENT_HISTORY
+    for revision, (parent, *_) in history.items():
         paths = changed_in(root, revision)
         if not framework_change(paths):
             continue
@@ -221,10 +270,17 @@ def check_commits(root, base, head, version):
                 continue
             record = records.get(change)
             if record is None:
+                if imported and revision == proposal and change == 'FW-402' and maintenance:
+                    print(f'REL-6 {label}: original #163 proposal covered by FW-505')
+                    continue
                 problems.append(f'REL-6 {label}: {change} has no version record in parent {parent[:12]}')
                 continue
             if scope_file and not maintenance and record.path != scope_file:
                 problems.append(f'REL-6 {label}: {change} belongs to {record.path}; expected {scope_file}')
+                continue
+            # The fork's proposal must never count as the first implementation of our FW-402.
+            if imported and revision == implementation and change == 'FW-402' and record.status == 'Proposed':
+                print(f'REL-10 {label}: original #163 implementation covered by FW-505')
                 continue
             earlier = implementations.setdefault(change, [])
             first = not any(is_ancestor(root, start, parent) for start in earlier)
