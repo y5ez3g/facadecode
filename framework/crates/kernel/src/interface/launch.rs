@@ -773,7 +773,6 @@ mod tests {
             credential: "0123abcd",
             agent: "a3",
             home: "/home/.facade",
-            instructions: "",
         });
         let run = Run {
             words: &["--mine".into()],
@@ -839,7 +838,6 @@ mod tests {
                 credential: "0123abcd",
                 agent: "a3",
                 home: "/home/.facade",
-                instructions: "",
             }),
             ..plain_run(cli)
         };

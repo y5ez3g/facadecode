@@ -72,8 +72,6 @@ pub struct RunRequest<'a> {
     pub session: Option<&'a str>,
     /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
     pub notes: Vec<String>,
-    /// What Facade Framework tells the CLI's model about itself.
-    pub instructions: String,
 }
 
 /// Takes a run's first exit. Made before the run starts, and called with no lock held.

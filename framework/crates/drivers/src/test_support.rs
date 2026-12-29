@@ -143,7 +143,6 @@ pub fn test_server<'a>(cwd: &'a Path, folder: &'a Path) -> Server<'a> {
     Server {
         program: "/opt/facade-mcp",
         folder,
-        instructions: "You are Facade agent #a3.",
         cwd,
         facade: "/opt/facade",
         credential: RUN_TOKEN,
@@ -428,7 +427,6 @@ impl SessionReport<'_> {
 pub struct Server<'a> {
     pub program: &'a str,
     pub folder: &'a Path,
-    pub instructions: &'a str,
     pub cwd: &'a Path,
     pub facade: &'a str,
     pub credential: &'a str,
@@ -488,7 +486,6 @@ impl Asked<'_> {
                 credential: server.credential,
                 agent: server.agent,
                 home: server.home,
-                instructions: server.instructions,
             }),
         };
         plan(&run, installed)
@@ -735,7 +732,6 @@ pub fn given_tools(cli: &str) -> GivenTools {
             credential: "sample-credential",
             agent: "a3",
             home: "/home/.facade",
-            instructions: "You are Facade agent #a3.",
         }),
     };
     plan(&run, || true).unwrap().tools
@@ -1159,7 +1155,6 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
             credential: "credential",
             agent: "a1",
             home: "/home/.facade",
-            instructions: "Instructions",
         }),
     };
     let launch = plan(&run, || true).unwrap();

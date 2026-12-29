@@ -1151,15 +1151,6 @@ impl Control {
             .startup_slots
             .acquire(false, args.wait, self.records.lifecycle())
             .await?;
-        let (creator, creator_name) = self.recorded_creator(&info);
-        let instructions = self.run_instructions(
-            &id,
-            &info.cwd,
-            yolo,
-            details.source,
-            creator.as_ref(),
-            creator_name.as_deref(),
-        )?;
         let launch = LaunchRequest {
             run: RunRequest {
                 program,
@@ -1167,7 +1158,6 @@ impl Control {
                 yolo,
                 session: info.session.as_deref(),
                 notes: Vec::new(),
-                instructions,
             },
             size: Size {
                 cols: args.cols,

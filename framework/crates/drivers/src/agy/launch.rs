@@ -544,7 +544,6 @@ mod tests {
             credential: "test-credential",
             agent: "a3",
             home: "/home/.facade",
-            instructions: "Instructions",
         }
     }
 

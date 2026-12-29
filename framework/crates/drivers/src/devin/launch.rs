@@ -543,7 +543,6 @@ mod tests {
             credential: &token,
             agent: "a1",
             home: "/home/.facade",
-            instructions: "Instructions",
         };
         let driver = Driver {
             windows_config_home: "APPDATA".into(),
@@ -714,7 +713,6 @@ mod tests {
             credential: "",
             agent: "a1",
             home: &home,
-            instructions: "",
         };
         let environment = BTreeMap::new();
         let is_foreign = |command: &str, env: Value| {
@@ -1034,7 +1032,6 @@ mod tests {
             credential: "",
             agent: "a1",
             home: &home,
-            instructions: "",
         };
         // An empty PATH, so that only the entry's own can find the program.
         let environment = BTreeMap::from([("PATH".to_string(), String::new())]);

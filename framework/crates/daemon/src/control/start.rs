@@ -1,4 +1,4 @@
-//! Starts agents and supplies each run's environment and instructions. The daemon assigns an agent
+//! Starts agents and supplies each run's environment. The daemon assigns an agent
 //! number, starts the process, saves the record, starts the actor and lists the agent, in that
 //! order (docs/framework/islands/architecture.md).
 
@@ -636,36 +636,22 @@ impl Control {
                 self.records.release_name(name);
             }
         };
-        let instructions = self.run_instructions(
-            &id,
-            &folder,
-            yolo,
-            Some(origin.source()),
-            creator.as_ref(),
-            sender.from_name.as_deref(),
-        );
-        let started = match instructions {
-            Ok(instructions) => {
-                let launch = LaunchRequest {
-                    run: RunRequest {
-                        program,
-                        unattended: origin.unattended,
-                        yolo,
-                        session: session.as_deref(),
-                        notes,
-                        instructions,
-                    },
-                    size: Size {
-                        cols: args.cols,
-                        rows: args.rows,
-                    },
-                    colors: Some(args.colors),
-                    slot: StartSlot::new(slot),
-                };
-                reservation.start(&id, launch).await
-            }
-            Err(error) => Err(error),
+        let launch = LaunchRequest {
+            run: RunRequest {
+                program,
+                unattended: origin.unattended,
+                yolo,
+                session: session.as_deref(),
+                notes,
+            },
+            size: Size {
+                cols: args.cols,
+                rows: args.rows,
+            },
+            colors: Some(args.colors),
+            slot: StartSlot::new(slot),
         };
+        let started = reservation.start(&id, launch).await;
         let started = match started {
             Ok(started) => started,
             Err(error) => {

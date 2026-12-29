@@ -183,7 +183,6 @@ mod tests {
                     credential,
                     agent,
                     home,
-                    instructions: "private relay instructions",
                 }),
             };
             let mut plan = LaunchPlan::default();

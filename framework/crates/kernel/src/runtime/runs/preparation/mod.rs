@@ -144,7 +144,6 @@ impl Preparation {
                 credential: &credential,
                 agent: id,
                 home: &home.to_string_lossy(),
-                instructions: &request.instructions,
             }),
         };
         let composed = match refused {
@@ -437,7 +436,6 @@ mod tests {
             yolo: false,
             session: None,
             notes: Vec::new(),
-            instructions: String::new(),
         }
     }
 
