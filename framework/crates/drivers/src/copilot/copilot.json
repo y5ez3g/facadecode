@@ -97,15 +97,6 @@
 			"lists": [
 				"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
 			]
-		},
-		"startup": {
-			"question": {
-				"shown": "^│ (?:Confirm folder trust|Do you trust the files in this folder\\?) +│$",
-				"answer": "^│ ❯ 1\\. Yes +│$",
-				"selected": "^│ ❯ 1\\. Yes +│$",
-				"keys": [],
-				"confirm": "Enter"
-			}
 		}
 	}
 }

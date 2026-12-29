@@ -420,14 +420,11 @@ mod tests {
 
     #[test]
     fn sec_4_a_split_read_cannot_end_the_trust_watch() {
-        let sample: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
-        ))
-        .unwrap();
-        let bytes = sample["output"].as_str().unwrap().as_bytes();
-        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
+        let bytes =
+            include_bytes!("../../../../drivers/src/claude/cases/input/claude-2.1.339-trust-40.vt");
+        let cli = crate::runtime::catalog::cli_if_valid(Some("claude"));
         for cut in 0..=bytes.len() {
-            let mut screen = Screen::new(129, 16, 0);
+            let mut screen = Screen::new(40, 20, 0);
             let now = Instant::now();
             let mut readiness = Readiness::new(cli, "a1");
             readiness.begin(now, ToolsGiven::Injected, true);
@@ -463,63 +460,7 @@ mod tests {
                     Ok(())
                 });
             }
-            assert_eq!(keys, ["Enter"], "split at byte {cut}");
-        }
-    }
-
-    #[test]
-    fn copilot_startup_confirms_only_the_selected_one_time_trust() {
-        let cli = crate::runtime::catalog::cli_if_valid(Some("copilot"));
-        for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
-            let mut screen = Screen::new(120, 30, 0);
-            let first = if selected == 1 { '❯' } else { ' ' };
-            let second = if selected == 2 { '❯' } else { ' ' };
-            screen.feed(
-                format!(
-                    "│ Do you trust the files in this folder? │\r\n\
-                     │ {first} 1. Yes │\r\n\
-                     │ {second} 2. Yes, and remember this folder for future sessions │\r\n\
-                     │   3. No (Esc) │"
-                )
-                .as_bytes(),
-            );
-            let now = Instant::now();
-            let mut readiness = Readiness::new(cli, "a1");
-            readiness.begin(now, ToolsGiven::Injected, allowed);
-            let view = StartView {
-                screen: &screen,
-                frame: &screen.view().into(),
-                input: InputState::Interaction,
-                works: false,
-                start_bound: None,
-                drawn_at: Some(now),
-                typing: false,
-            };
-            let mut keys = Vec::new();
-            for elapsed in [Duration::ZERO, SCREEN_STILL, SCREEN_STILL * 2] {
-                readiness.step(now + elapsed, &view, &mut |press| {
-                    let Press::Keys(chosen) = press else {
-                        panic!("Copilot's trust question asks for a key");
-                    };
-                    keys.extend(chosen);
-                    Ok(())
-                });
-            }
-            assert_eq!(keys, vec!["Enter"; expected]);
-            let settled = Screen::new(120, 30, 0);
-            let view = StartView {
-                screen: &settled,
-                frame: &settled.view().into(),
-                input: InputState::Usable,
-                ..view
-            };
-            let mut no_more_keys = |_| panic!("Copilot's prompt has already closed");
-            readiness.step(now + SCREEN_STILL * 3, &view, &mut no_more_keys);
-            assert_eq!(readiness.is_under_way(), allowed);
-            // Once the prompt stays closed after an answer, the daemon stops watching for another
-            // trust prompt during startup.
-            readiness.step(now + SCREEN_STILL * 4, &view, &mut no_more_keys);
-            assert_eq!(readiness.is_under_way(), allowed && expected == 0);
+            assert_eq!(keys, ["Down"], "split at byte {cut}");
         }
     }
 

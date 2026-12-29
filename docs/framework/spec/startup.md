@@ -226,8 +226,8 @@ Known limits of starts and resumes (START-4, START-45, SEC-4, LIFE-31, START-64)
   the entire screen for rows matching the question, the answer and the selected answer. It does not check that the rows
   belong to the same question (SEC-4). Matching text in the restored conversation can cause Facade Framework to press
   `Enter` by mistake, sometimes after pressing `Down`. It stops as soon as anyone types into the agent. This can happen
-  with Claude Code, Codex, GitHub Copilot CLI and Kiro. To avoid it, resume the agent in the foreground. Read from the
-  code, not seen in use.
+  with Claude Code, Codex and Kiro. To avoid it, resume the agent in the foreground. Read from the code, not seen in
+  use.
 - **Antigravity's sign-in check.** Antigravity shows `Signing in...` while it checks the saved sign-in. Facade
   Framework treats that screen as part of the start (START-45). If Antigravity shows the same line again after the
   person chooses a sign-in method, the agent shows Starting instead of Waiting for you. If Antigravity asks for a

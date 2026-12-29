@@ -428,11 +428,9 @@ mod tests {
 
     #[tokio::test]
     async fn sec_4_focus_reports_do_not_cancel_authorized_trust() {
-        let recording: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
-        ))
-        .unwrap();
-        let full = recording["output"].as_str().unwrap().as_bytes();
+        let full = include_bytes!(
+            "../../../../../drivers/src/claude/cases/input/claude-2.1.339-trust-40.vt"
+        );
         let mut results = vec![];
         let typed = Typing::text("x".into(), false, Sender::person()).unwrap();
         for (input, written) in [
@@ -443,7 +441,7 @@ mod tests {
         ] {
             let home = facade_base::test_support::TestFolder::new("scope-trust");
             let (msgs, _) = messages();
-            let (mut actor, mut cli) = test_actor_sized(&home, &msgs, "copilot", 129, 16).await;
+            let (mut actor, mut cli) = test_actor_sized(&home, &msgs, "claude", 40, 20).await;
             actor.ready_at = actor.readiness.begin(
                 Instant::now(),
                 crate::runtime::runs::ToolsGiven::Injected,
@@ -469,7 +467,8 @@ mod tests {
             let out = read_queued_input(&mut actor, &mut cli).await;
             results.push(out);
         }
-        assert_eq!(results, vec![vec![13u8], vec![13u8], vec![], vec![]]);
+        let down = b"\x1b[B".to_vec();
+        assert_eq!(results, vec![down.clone(), down, vec![], vec![]]);
     }
 
     #[tokio::test]
