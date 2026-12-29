@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn start_13_a_split_read_cannot_end_the_trust_watch() {
         let sample: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../drivers/tests/cases/copilot/dialogs/copilot-1.0.125-trust-129x16.json"
+            "../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
         ))
         .unwrap();
         let bytes = sample["output"].as_str().unwrap().as_bytes();

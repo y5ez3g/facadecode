@@ -476,12 +476,19 @@ mod tests {
         );
     }
 
-    /// Tool discovery serves the shipped catalog as is.
+    /// Tool discovery returns the shipped catalog. The list in `start_agent` includes the CLIs present
+    /// in every build.
     #[test]
     fn the_tool_list_matches_the_shipped_catalog() {
         let answer = answered(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        let shipped: Value = serde_json::from_str(facade_base::texts::tools::DEFINITIONS).unwrap();
+        let clis = facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
+        let clis: Vec<&str> = clis.iter().map(String::as_str).collect();
+        let shipped = facade_base::texts::tools::definitions(&clis);
+        let shipped: Value = serde_json::from_str(&shipped).unwrap();
         assert_eq!(answer["result"]["tools"], shipped);
+        let cli = &shipped[0]["inputSchema"]["properties"]["cli"]["description"];
+        let named = format!("CLI name: {}, or a configured custom CLI.", clis.join(", "));
+        assert!(cli.as_str().unwrap().starts_with(&named), "{cli}");
     }
 
     #[test]

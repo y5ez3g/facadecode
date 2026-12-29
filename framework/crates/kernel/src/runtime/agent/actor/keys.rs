@@ -682,7 +682,7 @@ mod tests {
     /// opens beside a sidebar, and a person's line with two line breaks after it. The folder is
     /// replaced with equal-width text, and most frames of the working animation are left out.
     const OPENCODE: &[u8] =
-        include_bytes!("../../../../../drivers/tests/cases/opencode/agent/opencode-m8.log");
+        include_bytes!("../../../../../drivers/src/opencode/cases/agent/opencode-m8.log");
 
     /// Where in that recording the first message's symbol shows, then its text, the session, the
     /// person's line, each line break after it, and a symbol at the start of the session's input.
@@ -816,14 +816,14 @@ mod tests {
         WrappedHint {
             cli: "kiro-cli",
             log: include_bytes!(
-                "../../../../../drivers/tests/cases/kiro-cli/agent/kiro-20-columns.log"
+                "../../../../../drivers/src/kiro-cli/cases/agent/kiro-20-columns.log"
             ),
             ends: [47, 110, 112, 114, 180, 183, 185],
         },
         WrappedHint {
             cli: "qoder",
             log: include_bytes!(
-                "../../../../../drivers/tests/cases/qoder/agent/qoder-20-columns.log"
+                "../../../../../drivers/src/qoder/cases/agent/qoder-20-columns.log"
             ),
             ends: [26, 46, 47, 48, 79, 81, 84],
         },

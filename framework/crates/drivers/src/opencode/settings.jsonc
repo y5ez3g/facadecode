@@ -1,0 +1,28 @@
+		// OpenCode
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework sets OPENCODE_CONFIG_CONTENT with a facade server for this run.
+		//   This entry takes precedence over other servers named facade. OpenCode reads the other
+		//   servers and their permissions as usual.
+		// - Facade Framework sets OPENCODE_CLI_CONFIG_CONTENT with a plugin that writes down which conversation
+		//   the agent is in, beside the plugins you configured.
+		// - Facade Framework passes --standalone so OpenCode starts its own server just for this run.
+		// - Facade Framework sets OPENCODE_DISABLE_AUTOUPDATE=1 for unattended launches.
+		// - To resume an existing agent, Facade Framework passes --session <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --auto.
+		// - When YOLO is off, Facade Framework adds no options, and OpenCode asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes neither model nor effort to OpenCode; setting either here is an error.
+		//   Configure them in OpenCode's own configuration instead.
+		"opencode": {
+			"type": "opencode",
+			"icon": "opencode", // or another icon listed above
+			// "program": "/path/to/opencode",
+			"args": [],
+			"env": {},
+			// Model and effort are set in OpenCode's own configuration, not in this file.
+			"enabled": true,
+		},

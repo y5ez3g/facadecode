@@ -33,7 +33,7 @@ use crate::network::{
     TargetReply, TargetRequest, machine_query_result, machine_selector, require_person,
     sender_from,
 };
-use crate::records::{AgentHandle, Work};
+use crate::records::{AgentHandle, Work, catalog};
 use crate::request::{Cancel, effect_time_left};
 use facade_kernel::runtime::{InputWait, Typing};
 
@@ -845,7 +845,8 @@ impl Access {
             settings_file: {
                 let file = facade_base::settings::settings_file().map_err(ErrorBody::internal)?;
                 // Whoever opens the file it names finds the settings Facade Framework writes.
-                facade_base::settings::create_missing(&file);
+                let template = || catalog().settings_template();
+                facade_base::settings::create_missing(&file, template);
                 file.display().to_string()
             },
             build: facade_base::build::id(),

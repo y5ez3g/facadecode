@@ -392,9 +392,10 @@
 									"records::AgentHandle", "records::MAX_LOG_LINES",
 									"records::NativeRelayBinding", "records::NativeRelayTable",
 									"records::Records", "records::RelayLink", "records::RemovalCause",
-									"records::Work", "records::WorkGuard", "records::cli_if_valid",
-									"records::last_lines", "records::log", "records::remove_endpoints_and_exit",
-									"records::time_limits::DELIVERY_TIME", "records::time_limits::SEND_TIMEOUT"
+									"records::Work", "records::WorkGuard", "records::catalog",
+									"records::cli_if_valid", "records::last_lines", "records::log",
+									"records::remove_endpoints_and_exit", "records::time_limits::DELIVERY_TIME",
+									"records::time_limits::SEND_TIMEOUT"
 								]
 							},
 							"promises": "The store commits each write before returning success. A write to several tables uses one transaction. The daemon announces changes to each agent in order. The last update for a removed managed agent is the removal itself. `Records::list` runs the caller's function while holding the lock on the agent list. The function must not read the list again, call a `Bus` method or acquire any of the calling island's locks. While the caller holds a `WorkGuard`, the daemon does not exit for inactivity.",
@@ -765,7 +766,7 @@
 					"members": {
 						"interface::Catalog": [
 							"broken", "canonical_session_id", "cli_if_valid", "clis", "get", "install",
-							"installed", "new", "shipping"
+							"installed", "new", "settings_template", "shipping"
 						],
 						"interface::Cli": [
 							"canonical_session_id", "chosen_in", "command", "defers_tool_list", "display_name",
@@ -776,7 +777,7 @@
 						],
 						"interface::Profile": ["arguments", "choices", "variables"],
 						"interface::Program": ["check_version", "command", "installed"],
-						"interface::Registration": ["cli", "new", "with"],
+						"interface::Registration": ["cli", "new", "settings", "with"],
 						"interface::arguments::ArgsGrammar": ["found", "options"],
 						"interface::arguments::Found": ["stands_alone"],
 						"interface::entries::Entry": [
@@ -1188,7 +1189,7 @@
 							"texts::instructions::Creator", "texts::instructions::ManagedRun",
 							"texts::instructions::for_connection", "texts::instructions::for_managed",
 							"texts::no_machine", "texts::outside_desktop_warning_for_agents",
-							"texts::save_unconfirmed", "texts::tools::DEFINITIONS", "time::iso_now",
+							"texts::save_unconfirmed", "texts::tools::definitions", "time::iso_now",
 							"time::iso_time", "time::parse_iso_time"
 						]
 					},
@@ -1237,14 +1238,15 @@
 							"programs::command", "programs::direct_command", "programs::display_command",
 							"programs::on_path", "programs::program_of", "programs::runnable", "service::Report",
 							"service::Service", "service::authenticate_server", "service::live_holder",
-							"service::start_keeper_for_daemon", "settings::Json", "settings::Member",
-							"settings::Node", "settings::Settings", "settings::location_in",
-							"sockets::ClientSocket", "sockets::connect_client_until", "startup::DaemonProgress",
-							"stop_receipt::exists", "system::LoginPath", "system::SYSTEM", "system::System",
-							"system::env_var", "system::exhausted_inotify_limit", "system::home_folder_in",
-							"system::login_path", "system::login_shell", "system::random_u64",
-							"system::random_uuid", "system::remove_env_var", "system::replace_logon_variables",
-							"system::same_variable", "system::set_env_var", "system::visible_inotify_descriptors",
+							"service::start_keeper_for_daemon", "settings::BuiltIn", "settings::Json",
+							"settings::Member", "settings::Node", "settings::Settings", "settings::location_in",
+							"settings::template", "sockets::ClientSocket", "sockets::connect_client_until",
+							"startup::DaemonProgress", "stop_receipt::exists", "system::LoginPath",
+							"system::SYSTEM", "system::System", "system::env_var",
+							"system::exhausted_inotify_limit", "system::home_folder_in", "system::login_path",
+							"system::login_shell", "system::random_u64", "system::random_uuid",
+							"system::remove_env_var", "system::replace_logon_variables", "system::same_variable",
+							"system::set_env_var", "system::visible_inotify_descriptors",
 							"task::blocking_in_place", "terminal::KeyRecord", "terminal::PtyIo",
 							"terminal::PtyMaster", "terminal::WriteCheck", "terminal::WriteObservation",
 							"terminal::key_down_records", "terminal::key_down_records_len",

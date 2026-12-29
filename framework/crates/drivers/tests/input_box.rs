@@ -663,7 +663,7 @@ fn measure_boxes(measured: &mut Measured, examples: Vec<Value>) {
 }
 
 /// MSG-33, MSG-35, MSG-59. What the readers' limits (`reading` in the kernel) must cover, measured
-/// on every recording in `tests/cases/<cli>/`: each distance and length is within its limit, so a
+/// on every recording in `src/<cli>/cases/`: each distance and length is within its limit, so a
 /// CLI that needs more fails on its own recordings. Run with `--nocapture`, the test prints the
 /// largest of each per CLI and where it shows.
 #[test]

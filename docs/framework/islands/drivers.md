@@ -7,7 +7,7 @@ file cannot describe. The driver tells Facade Framework how to start the CLI, co
 and resume sessions, and read the CLI's state from its screen and reports.
 
 The `facade-drivers` crate is a library in `framework/crates/drivers/`. Each driver's files are in `src/<cli>/`, and
-the CLI's recordings are in `tests/cases/<cli>/`. The `facade` program installs the catalog of drivers in the
+the CLI's recordings are in `src/<cli>/cases/`. The `facade` program installs the catalog of drivers in the
 kernel. The daemon calls the kernel, which handles shared behavior and uses the driver for anything specific to the
 CLI. The drivers crate starts no programs.
 
@@ -31,10 +31,11 @@ flowchart LR
   registration for each CLI in display order (SET-6). Each registration embeds the rule file with `include_str!` and
   names the `Driver` type defined in `src/<cli>/mod.rs`. The kernel's `Catalog` parses and checks the rule files once,
   on first use. Only debug and measurement builds include test rules.
+- Each CLI's section of the settings template, stored in `src/<cli>/settings.jsonc` and embedded in its `Registration`.
 - The Rust code for each CLI's [driver](#a-clis-driver). The private `Driver` struct in `src/<cli>/mod.rs`
   implements the kernel's `Program`, `Launch`, `Tools`, `Session` and `Reading` traits. The `Launch`
   implementation goes in `launch.rs` and the `Session` implementation in `session.rs`.
-- Each CLI's recordings in `tests/cases/<cli>/`, which the tests find.
+- Each CLI's recordings in `src/<cli>/cases/`, which the tests find.
 - What each CLI's own files look like where Facade Framework reads or writes them: its MCP settings,
   hook settings, plugin and extension files.
 - The variables in which each CLI names its session or marks its runs.
@@ -224,8 +225,8 @@ validates the rule file against the shared rules and the CLI's `Driver` type.
 - [`catalog()`](../../../framework/crates/drivers/src/lib.rs): the kernel's `Catalog` of every built-in CLI. `facade`
   installs it when it starts, and the daemon's tests and the scenario tests take it directly. The crate also exposes
   `test_support` in tests and when the `test-support` feature is enabled.
-- The build generates a `Registration` for each CLI. Each registration gives the kernel the CLI's name, rule file and
-  [`Driver`](#a-clis-driver) type.
+- The build generates a `Registration` for each CLI. Each registration gives the kernel the CLI's name, rule file,
+  [`Driver`](#a-clis-driver) type and section of the settings template.
 
 What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.md#interface).
 
@@ -302,7 +303,7 @@ CLI's folder.
 ### Change guide
 
 - **A new CLI or a changed one.** Follow "Adding a CLI" in [How it works](#how-it-works). A CLI's recorded screens for
-  the state readers are in `framework/crates/drivers/tests/cases/<cli>/state/`.
+  the state readers are in `framework/crates/drivers/src/<cli>/cases/state/`.
   Dialog and message box evidence are tested in `tests/reading.rs` and `tests/input_box.rs` in the same crate.
 - **Tests.** `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers` from `framework/`. The
   tests read every rule file. A change to launch composition also runs the scenarios that start the test CLI, and a

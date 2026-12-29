@@ -58,7 +58,7 @@ Sürücüyü `framework/crates/drivers/src/<cli>/` klasöründe oluşturun. Derl
 
 1. [Kuralları](../../framework/spec/interfaces/cli-rule-format.md) `<cli>.json` dosyasına yazın. Rust’ı yalnızca JSON ile tanımlayamadığınız davranışlar için kullanın.
 2. `mod.rs` içinde `Driver` türünü tanımlayın ve bu tür için `Program`, `Tools` ve `Reading` özelliklerini uygulayın. `Tools` uygulamasını ayrı bir `tools.rs` dosyasına taşıyabilirsiniz. Yalnızca `Launch::prepare` ve `Session::history` yöntemlerini kendiniz uygulamanız gerekir.
-3. Terminal kayıtlarından özel verileri kaldırın ve kayıtları `framework/crates/drivers/tests/cases/<cli>/` klasörüne koyun. Dağıtıma giren her CLI için `input/` klasörüne yeniden oynatılabilen en az bir ekran ekleyin. Varsayılan olarak yalnızca `expect` alanındaki `interaction` değeri CLI’ın girdi beklediğini belirtir. Testler ekran düzenini, bildirimleri ve metin biçimini de değiştirir.
+3. Terminal kayıtlarından özel verileri kaldırın ve kayıtları `framework/crates/drivers/src/<cli>/cases/` klasörüne koyun. Dağıtıma giren her CLI için `input/` klasörüne yeniden oynatılabilen en az bir ekran ekleyin. Varsayılan olarak yalnızca `expect` alanındaki `interaction` değeri CLI’ın girdi beklediğini belirtir. Testler ekran düzenini, bildirimleri ve metin biçimini de değiştirir.
 
 Kayıtları yeniden oynatırken testler CLI’ın girdi bekleyip beklemediğini ve ekranın `controls`, `notices` veya `lists` içindeki bir kalıpla eşleşip eşleşmediğini ayrı ayrı denetler. `dialogs/` kayıtlarında her iki denetim için de beklenen sonuç varsayılan olarak `hold` değeridir. Bu sonuçları `wait` ve `controls` ile ayrı ayrı belirleyebilirsiniz.
 

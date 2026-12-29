@@ -72,7 +72,7 @@ It never does these:
 | The daemon | To start, stop and watch agents, type into them and deliver messages | [runtime](kernel-runs.md#runtime) |
 | The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries and saved sessions | [Interface](#interface) |
 | The keeper | To start, stop and hand over CLIs, over Keeper API v1 | [runs](kernel-runs.md#keeper_link) |
-| The drivers crate | Each CLI's `Driver` implements five kernel traits. A `Registration` associates the CLI's name and rule file with its `Driver` type. | [drivers](drivers.md#a-clis-driver) |
+| The drivers crate | Each CLI's `Driver` implements five kernel traits. A `Registration` associates the CLI's name, rule file and section of the settings template with its `Driver` type. | [drivers](drivers.md#a-clis-driver) |
 | Scenario tests | The shared names and tools, such as `session::run_folder`, `session::SESSION_FILE` and `reading::read_wait` | [sessions](#sessions) |
 
 #### Depends on
@@ -155,6 +155,8 @@ delegates CLI-specific operations to methods on `Driver`.
   represent individual regular expressions and sets of expressions in CLI rule files.
 - `Catalog::shipping()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs for icons.
   Test fixtures use them to disable all shipping CLIs or substitute test programs.
+- `Catalog::settings_template()` builds the template for a Facade home with no settings file (SET-2). Base supplies the
+  general text, and each CLI's registration supplies its section.
 - Methods on `Cli` answer questions about one CLI. Methods on `Catalog` query the catalog as a whole. Each child module
   defines the methods for its area of responsibility. For these methods and the functions the modules provide to the
   daemon, `runtime` and `facade`, see [command_line](#command_line), [dialogs](#dialogs), [input_box](#input_box),
@@ -350,7 +352,7 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
   The match holds delivery and can set the failure reason (MSG-30, MSG-59). It can also show
   Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait kinds take
   precedence. The patterns cannot choose a response or authorize a write.
-- The recordings in `framework/crates/drivers/tests/cases/<cli>/dialogs/` include both dialogs and ordinary screens.
+- The recordings in `framework/crates/drivers/src/<cli>/cases/dialogs/` include both dialogs and ordinary screens.
   See [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli).
 
 ### input_box
@@ -440,7 +442,7 @@ The kernel uses the CLI's reports and screen to determine its state. Each CLI's 
 `reading.composer` when the rule file defines it.
 
 - **Owns:** the mechanisms, the patterns in `reading.composer`, and the examples in
-  `framework/crates/drivers/tests/cases/<cli>/state/`.
+  `framework/crates/drivers/src/<cli>/cases/state/`.
   The readers locate the text they need independently of delivery.
 - **Keeps:** each reading uses logical lines. A soft wrap joins rows and a line break separates them.
   The message input and startup text can be found on a line that began above the screen.

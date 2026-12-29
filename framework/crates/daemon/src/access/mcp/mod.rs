@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use crate::access::server::Outbox;
 use crate::bus::SendOrder;
-use crate::records::RelayLink;
+use crate::records::{RelayLink, catalog};
 use crate::request::Cancel;
 use facade_base::api_v1::from_json;
 use facade_base::model::error::{ErrorBody, Reason};
@@ -264,8 +264,10 @@ impl Relay {
 
 /// The tools in catalog order, each bound to its action by the definition's name.
 static TOOLS: LazyLock<Vec<ToolEntry>> = LazyLock::new(|| {
-    let definitions: Vec<Value> = serde_json::from_str(facade_base::texts::tools::DEFINITIONS)
-        .expect("the tool definitions are JSON");
+    let clis: Vec<&str> = catalog().shipping().collect();
+    let definitions = facade_base::texts::tools::definitions(&clis);
+    let definitions: Vec<Value> =
+        serde_json::from_str(&definitions).expect("the tool definitions are JSON");
     definitions
         .into_iter()
         .map(|definition| ToolEntry {

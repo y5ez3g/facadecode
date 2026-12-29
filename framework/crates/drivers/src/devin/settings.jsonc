@@ -1,0 +1,29 @@
+		// Devin
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --config with a run copy of your Devin configuration that adds a session
+		//   hook, which writes down which conversation the agent is in, and allows Facade Framework's tools.
+		// - Facade Framework adds its facade server to .devin/mcp_config.local.json in the working directory
+		//   where it is missing. The agents in that folder share it, and it holds no agent's identity. After
+		//   the last of them, Facade Framework puts back what the file held.
+		// - Facade Framework passes --process-model in-process so Devin runs its local agent in its own process.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --permission-mode dangerous. For an unattended launch,
+		//   Facade Framework also passes --respect-workspace-trust=false.
+		// - When YOLO is off, Facade Framework adds no options, and Devin asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model. Devin takes no effort; setting one here is
+		//   an error.
+		"devin": {
+			"type": "devin",
+			"icon": "devin", // or another icon listed above
+			// "program": "/path/to/devin",
+			"args": [],
+			"env": {},
+			// "model": "swe-2-high",
+			// Effort is set by the model Devin runs, not in this file.
+			"enabled": true,
+		},

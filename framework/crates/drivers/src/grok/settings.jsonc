@@ -1,0 +1,38 @@
+		// Grok Build
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework adds a facade server to the workspace folder's .grok/config.toml for the run, and
+		//   removes it when the last run there ends: a file you had comes back byte for byte, and a file
+		//   Facade Framework created is deleted. If your file already names a facade server, Facade Framework
+		//   leaves it alone, and the agent starts without Facade Framework's tools.
+		// - Facade Framework writes a hook to .grok/hooks/facade.json in the workspace folder. Grok Build agents
+		//   in that folder share the hook, which records each agent's session ID. When the last run using the
+		//   hook ends, Facade Framework deletes the file only if it created the file and the contents are
+		//   unchanged.
+		// - Facade Framework passes --rules with its instructions, and -s with the new conversation's ID so that
+		//   it knows which conversation the agent is in.
+		// - Facade Framework sets GROK_CLAUDE_MCPS_ENABLED=0 or GROK_CURSOR_MCPS_ENABLED=0 when Claude Code's or
+		//   Cursor's own configuration also names a facade server, and GROK_PROMPT_SUGGESTIONS=0.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		// - Facade Framework passes --no-auto-update for unattended launches.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch with YOLO on,
+		//   Facade Framework also passes --trust. Grok Build saves the starting folder as trusted for future
+		//   sessions.
+		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
+		//   --allow; Grok Build asks for approval of everything else normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model. Grok Build takes no effort; setting one here
+		//   is an error.
+		"grok": {
+			"type": "grok",
+			"icon": "grok", // or another icon listed above
+			// "program": "/path/to/grok",
+			"args": [],
+			"env": {},
+			// "model": "grok-4.7",
+			// Effort is set by the model Grok Build runs, not in this file.
+			"enabled": true,
+		},

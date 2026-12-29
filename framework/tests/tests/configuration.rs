@@ -514,7 +514,8 @@ fn an_agent_started_without_a_name_is_named_from_names() {
     settings(&home, &json!({ "names": [] }));
     let fallback = start();
     // The settings template lists the built-in names.
-    let template = facade_base::settings::parse(facade_base::settings::TEMPLATE, "facade.json");
+    let template = facade_drivers::catalog().settings_template();
+    let template = facade_base::settings::parse(&template, "facade.json");
     let built_in = template.unwrap().names.expect("the template's names");
     assert!(
         built_in.iter().any(|name| fallback == name.as_str()),

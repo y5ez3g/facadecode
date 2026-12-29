@@ -135,7 +135,7 @@ nothing needs a redraw.
 
 ### Per CLI
 
-The screen modes come from the recorded sessions in `framework/crates/drivers/tests/cases/<cli>/input/` (Kiro 3.6.2,
+The screen modes come from the recorded sessions in `framework/crates/drivers/src/<cli>/cases/input/` (Kiro 3.6.2,
 OpenCode 2.1.4, Pi 1.5.1, Qoder 1.1.98). "Not recorded" means nothing in the repository shows it. The first character of
 a delivery uses the current paste mode, as do `facade type` and `type_text`. MSG-33 waits when a program has disabled a
 mode it used earlier in the same run. The rest of the message retains its transport encoding.
@@ -309,7 +309,7 @@ Run the tests from `framework/` with `scripts/test-all.sh <log> -- <cargo test a
 | The screen engine | `framework/crates/screen/src/`; vendored code in `framework/vendor/` | `-p facade-screen`; for vendor changes `-p alacritty_terminal -p vte` | `docs/framework/islands/screen.md`, `framework/vendor/README.md` |
 | Screen log and recovery | `framework/crates/kernel/src/runtime/agent/screen/`, `recovery.rs`, `agent/actor/mod.rs` `Actor::begin()`, `agent/typist/input_gate.rs` | `-p facade-kernel`; `--test recovery --test takeover --test memory` | `docs/framework/islands/kernel-agent.md` |
 | Reading and typing | `framework/crates/base/src/protocol/key_input.rs`, `base/src/texts/tools.json`, `facade/src/cli.rs`, `daemon/src/access/mcp/`, `kernel/src/runtime/agent/typist/` | `-p facade-base -p facade -p facade-kernel -p facade-daemon`; `--test input --test mcp`; golden files in `framework/tests/golden/` | the interface documents |
-| A CLI's terminal behavior | `framework/crates/drivers/src/<cli>/<cli>.json`, `framework/crates/drivers/src/` | `-p facade-drivers`, with recordings in `framework/crates/drivers/tests/cases/<cli>/input/` | the Per CLI table above |
+| A CLI's terminal behavior | `framework/crates/drivers/src/<cli>/<cli>.json`, `framework/crates/drivers/src/` | `-p facade-drivers`, with recordings in `framework/crates/drivers/src/<cli>/cases/input/` | the Per CLI table above |
 
 Then update the rule table here; a removed rule keeps its ID retired.
 

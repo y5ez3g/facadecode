@@ -26,6 +26,7 @@ use facade_base::{
     model::machine::location_id,
 };
 
+use crate::control::launch;
 use crate::records::{GuestRecord, GuestTable, log};
 
 use roster::Roster;
@@ -177,7 +178,7 @@ impl Guests {
 /// The YOLO a guest takes from this machine's settings when it joins. If the settings cannot be
 /// read, the guest reaches only its own tree.
 fn guest_yolo() -> bool {
-    match blocking_in_place(facade_base::settings::read) {
+    match blocking_in_place(launch::settings) {
         Ok(settings) => settings.yolo,
         Err(problems) => {
             log(

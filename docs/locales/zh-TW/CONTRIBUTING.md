@@ -58,7 +58,7 @@ scripts/test-all.sh               # 在 Windows 上，於 PowerShell 中：scrip
 
 1. 將[規則](../../framework/spec/interfaces/cli-rule-format.md)寫在 `<cli>.json` 中。只有 JSON 無法表達的行為才需要撰寫 Rust 程式碼。
 2. 在 `mod.rs` 中定義 `Driver`，並實作 `Program`、`Tools` 和 `Reading`。可以將 `Tools` 另放在 `tools.rs` 中。必須實作的方法只有 `Launch::prepare` 和 `Session::history`。
-3. 將移除私人資料的終端機畫面錄製檔放在 `framework/crates/drivers/tests/cases/<cli>/`。每個隨產品發行的 CLI 都要在 `input/` 中至少有一個可重播的畫面。預設只有 `expect` 為 `interaction` 才表示正在等待輸入。測試也會變更版面配置、提示和文字樣式。
+3. 將移除私人資料的終端機畫面錄製檔放在 `framework/crates/drivers/src/<cli>/cases/`。每個隨產品發行的 CLI 都要在 `input/` 中至少有一個可重播的畫面。預設只有 `expect` 為 `interaction` 才表示正在等待輸入。測試也會變更版面配置、提示和文字樣式。
 
 重播測試會分別檢查 CLI 是否正在等待輸入，以及畫面是否符合 `controls`、`notices` 或 `lists` 中的模式。對於 `dialogs/` 中的錄製檔，兩項檢查的預期值都預設為 `hold`。可以用 `wait` 和 `controls` 分別指定。
 

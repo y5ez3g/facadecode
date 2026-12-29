@@ -160,7 +160,7 @@ Facts the rules above do not state:
 - Attended launches show the CLI's trust, warning and update prompts even with YOLO on. The person can answer them
   (START-10, START-12). Facade Framework never answers an update prompt.
 - Facade Framework edits CLI configuration files only for shared project entries (START-39). The CLI may save settings
-  supplied for a run. See the comments in `framework/crates/base/src/settings.jsonc` for details.
+  supplied for a run. See the comments in `framework/crates/drivers/src/<cli>/settings.jsonc` for details.
 - On Windows, if the account has no signed-in desktop session, the services run in the SSH session (NET-56). START-65
   only warns the caller.
 - Facade Framework gives no hint when an agent lacks access to a protected folder on macOS. macOS prompts the person for
@@ -248,8 +248,8 @@ Known limits of starts and resumes (START-4, START-13, LIFE-31, START-64):
 - **What a CLI gets at launch.** Find the CLI's folder in
   [`framework/crates/drivers/src/`](../../../framework/crates/drivers/src/). Check both `launch` in `<cli>.json` and
   `prepare()` in `launch.rs` for arguments, YOLO settings, update controls and environment variables. Update the
-  comments in [`settings.jsonc`](../../../framework/crates/base/src/settings.jsonc) to match. Run the `facade-drivers`
-  unit tests, `framework/crates/drivers/tests/launch.rs` and the `providers` and `yolo` scenarios.
+  comments in the folder's `settings.jsonc` to match. Run the `facade-drivers` unit tests,
+  `framework/crates/drivers/tests/launch.rs` and the `providers` and `yolo` scenarios.
 - **Run folders, environments and project files.** See `framework/crates/kernel/src/runtime/runs/preparation/`. The
   `projects.rs` module counts the runs that share an entry. The driver's `tools.rs` adds and removes the entry.
 - **Readiness and deadlines.** See `state.rs`, `readiness.rs` and `startup.rs` in

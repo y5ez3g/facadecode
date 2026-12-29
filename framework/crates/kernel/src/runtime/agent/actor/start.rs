@@ -496,7 +496,7 @@ mod tests {
     #[tokio::test]
     async fn start_13_focus_reports_do_not_cancel_authorized_trust() {
         let recording: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../drivers/tests/cases/copilot/dialogs/copilot-1.0.125-trust-129x16.json"
+            "../../../../../drivers/src/copilot/cases/dialogs/copilot-1.0.125-trust-129x16.json"
         ))
         .unwrap();
         let full = recording["output"].as_str().unwrap().as_bytes();

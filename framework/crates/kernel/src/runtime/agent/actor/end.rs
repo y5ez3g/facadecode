@@ -1405,25 +1405,25 @@ mod tests {
             (
                 "exit-1",
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-1.log"
+                    "../../../../../drivers/src/claude/cases/agent/claude-2.1.337-win32-exit-1.log"
                 ),
             ),
             (
                 "exit-2",
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-2.log"
+                    "../../../../../drivers/src/claude/cases/agent/claude-2.1.337-win32-exit-2.log"
                 ),
             ),
             (
                 "exit-3",
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-3.log"
+                    "../../../../../drivers/src/claude/cases/agent/claude-2.1.337-win32-exit-3.log"
                 ),
             ),
             (
                 "exit-after-turn",
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-after-turn.log"
+                    "../../../../../drivers/src/claude/cases/agent/claude-2.1.337-win32-exit-after-turn.log"
                 ),
             ),
         ];

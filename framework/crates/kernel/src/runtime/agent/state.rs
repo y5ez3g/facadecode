@@ -2227,7 +2227,7 @@ mod tests {
     fn muse_s_turn_with_an_answer_taller_than_the_screen_ends_done() {
         let log = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../drivers/tests/cases/muse/state/muse-1.4.25-win32-long-answer.log"
+            "/../drivers/src/muse/cases/state/muse-1.4.25-win32-long-answer.log"
         ))
         .unwrap();
         let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();

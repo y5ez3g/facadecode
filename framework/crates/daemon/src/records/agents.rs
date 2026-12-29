@@ -706,8 +706,8 @@ mod tests {
 
     #[test]
     fn the_settings_template_holds_the_defaults_and_lists_built_ins_in_order() {
-        let template = facade_base::settings::TEMPLATE;
-        let settings = facade_base::settings::parse(template, "facade.json").expect("it reads");
+        let template = crate::records::catalog::catalog().settings_template();
+        let settings = facade_base::settings::parse(&template, "facade.json").expect("it reads");
         assert!(settings.yolo);
         let names: Vec<&str> = settings
             .names

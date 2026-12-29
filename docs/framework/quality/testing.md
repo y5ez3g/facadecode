@@ -59,7 +59,7 @@ If a driver uses the kernel's default implementation of a method, test that impl
   `runtime` in `src/runtime/test_support.rs`. To use helpers from base, drivers or the kernel in another crate, enable
   the `test-support` feature on that dependency. The `facade-scenarios` library in `tests/src/` provides the shared
   helpers for scenarios.
-- **Recordings.** `crates/drivers/tests/cases/<cli>/` holds data only. Read it through
+- **Recordings.** `crates/drivers/src/<cli>/cases/` holds data only. Read it through
   `facade_drivers::test_support::recorded`, whose documentation describes the fields. Some actor tests read
   recordings directly by path from the `agent/`, `dialogs/` and `input/` folders.
 
@@ -75,7 +75,7 @@ The following locations predate these rules. Use the table above for new tests.
 | --- | --- | --- | --- |
 | Unit tests | The logic in one source file | `mod tests` at the end of the file under `framework/crates/*/src/` | Every run of the workspace suite |
 | Crate tests | A crate's public interface, published files and behavior across drivers | `framework/crates/*/tests/` | The workspace suite |
-| Recorded screens | How readers identify dialogs, input boxes and CLI states in recordings and their variants | `framework/crates/drivers/tests/cases/<cli>/`, used by driver tests and the daemon's agent tests | The workspace suite |
+| Recorded screens | How readers identify dialogs, input boxes and CLI states in recordings and their variants | `framework/crates/drivers/src/<cli>/cases/`, used by driver tests and the daemon's agent tests | The workspace suite |
 | Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
 | Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
 | Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |

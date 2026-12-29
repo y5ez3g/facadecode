@@ -455,7 +455,7 @@ mod tests {
 
     fn muse_windows_output() -> Vec<&'static [u8]> {
         recorded_output(include_bytes!(
-            "../../../../../drivers/tests/cases/muse/agent/muse-1.4.25-win32-delivery.log"
+            "../../../../../drivers/src/muse/cases/agent/muse-1.4.25-win32-delivery.log"
         ))
     }
 
@@ -591,7 +591,7 @@ mod tests {
         let home = facade_base::test_support::TestFolder::new("actor-codex-line-break");
         let (messages, _) = messages();
         let frames = recorded_output(include_bytes!(
-            "../../../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
+            "../../../../../drivers/src/codex/cases/agent/codex-0.174.0-win32-line-break.log"
         ));
         assert_eq!(frames.len(), 116);
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -728,7 +728,7 @@ mod tests {
         let (keep_clock, blocked) = hold_clock();
         let muse = muse_windows_output();
         let codex = recorded_output(include_bytes!(
-            "../../../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
+            "../../../../../drivers/src/codex/cases/agent/codex-0.174.0-win32-line-break.log"
         ));
         for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
             let home = facade_base::test_support::TestFolder::new("actor-muse-final-line-break");
@@ -824,7 +824,7 @@ mod tests {
     async fn msg_34_a_message_that_fills_its_last_row_is_submitted_on_windows() {
         let (keep_clock, blocked) = hold_clock();
         let codex = recorded_output(include_bytes!(
-            "../../../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-full-row.log"
+            "../../../../../drivers/src/codex/cases/agent/codex-0.174.0-win32-full-row.log"
         ));
         assert_eq!(codex.len(), 432);
         for ending in ["", "\n"] {
@@ -836,7 +836,7 @@ mod tests {
             enter_goes_after_a_full_last_row("codex", shift_enter, &codex, 419, text).await;
         }
         let grok = recorded_output(include_bytes!(
-            "../../../../../drivers/tests/cases/grok/agent/grok-win32-full-row.log"
+            "../../../../../drivers/src/grok/cases/agent/grok-win32-full-row.log"
         ));
         assert_eq!(grok.len(), 104);
         for (frames, begins, number, letters) in [(&grok[..76], 74, 7, 40), (&grok[..], 103, 8, 41)]
@@ -1099,10 +1099,10 @@ mod tests {
     }
 
     const CODEX_WINDOWS_M47: &[u8] = include_bytes!(
-        "../../../../../drivers/tests/cases/codex/input/codex-0.171.0-win32-m47-paste.log"
+        "../../../../../drivers/src/codex/cases/input/codex-0.171.0-win32-m47-paste.log"
     );
     const CODEX_WINDOWS_M40: &[u8] = include_bytes!(
-        "../../../../../drivers/tests/cases/codex/input/codex-0.171.0-win32-m40-paste.log"
+        "../../../../../drivers/src/codex/cases/input/codex-0.171.0-win32-m40-paste.log"
     );
     const CODEX_WINDOWS_M47_TEXT: &str = "📨 Message m47 from command line · no reply address: answer in your terminal\nperf-busy-25-16\ncount from 1 to 300, one number per line, no tools";
     const CODEX_WINDOWS_M40_TEXT: &str = "📨 Message m40 from command line · no reply address: answer in your terminal\nperf-busy-25-4\ncount from 1 to 300, one number per line, no tools";
@@ -1434,9 +1434,8 @@ mod tests {
     }
 
     fn omp_recorded_probe_frames() -> [&'static [u8]; 3] {
-        let mut frames =
-            include_bytes!("../../../../../drivers/tests/cases/omp/agent/omp-load.log")
-                .split(|&byte| byte == b'\n');
+        let mut frames = include_bytes!("../../../../../drivers/src/omp/cases/agent/omp-load.log")
+            .split(|&byte| byte == b'\n');
         [
             frames.next().unwrap(),
             frames.next().unwrap(),
@@ -1452,7 +1451,7 @@ mod tests {
         for frame in omp_recorded_probe_frames()
             .into_iter()
             .chain([include_bytes!(
-                "../../../../../drivers/tests/cases/omp/agent/omp-soak-prediction.log"
+                "../../../../../drivers/src/omp/cases/agent/omp-soak-prediction.log"
             )
             .as_slice()])
         {
@@ -2048,9 +2047,8 @@ mod tests {
         /// recorded in a 120×30 terminal. The fourth after the draft ends at the pseudo-terminal's
         /// 1024 bytes, with the cursor still behind the hint that the next read parks it before.
         /// The host name is replaced with text of the same width.
-        const RECORDED: &[u8] = include_bytes!(
-            "../../../../../drivers/tests/cases/claude/agent/claude-queued-m373.log"
-        );
+        const RECORDED: &[u8] =
+            include_bytes!("../../../../../drivers/src/claude/cases/agent/claude-queued-m373.log");
 
         /// The read that ends inside the frame.
         const HALF_FRAME: usize = 4;
@@ -2246,7 +2244,7 @@ mod tests {
         /// The working folder's name is replaced with equal-width text.
         fn journal() -> Vec<Option<&'static [u8]>> {
             let log: &'static [u8] =
-                include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-m307.log");
+                include_bytes!("../../../../../drivers/src/codex/cases/agent/codex-m307.log");
             let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
             let mut records = Vec::new();
             while !bytes.is_empty() {
@@ -2379,7 +2377,7 @@ mod tests {
         /// run's token are replaced with equal-width text.
         fn journal() -> Vec<Option<&'static [u8]>> {
             let records = records_of(include_bytes!(
-                "../../../../../drivers/tests/cases/codex/agent/codex-w264-a1.log"
+                "../../../../../drivers/src/codex/cases/agent/codex-w264-a1.log"
             ));
             assert_eq!(records.len(), DRAWN);
             records
@@ -2609,35 +2607,35 @@ mod tests {
                 "W264-75 a42",
                 42,
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/codex/agent/codex-w264-75-a42.log"
+                    "../../../../../drivers/src/codex/cases/agent/codex-w264-75-a42.log"
                 ),
             ),
             (
                 "W264-75 a46",
                 46,
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/codex/agent/codex-w264-75-a46.log"
+                    "../../../../../drivers/src/codex/cases/agent/codex-w264-75-a46.log"
                 ),
             ),
             (
                 "W264-75-b a42",
                 42,
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a42.log"
+                    "../../../../../drivers/src/codex/cases/agent/codex-w264-75b-a42.log"
                 ),
             ),
             (
                 "W264-75-b a49",
                 50,
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a49.log"
+                    "../../../../../drivers/src/codex/cases/agent/codex-w264-75b-a49.log"
                 ),
             ),
             (
                 "W264-75-b a74",
                 54,
                 include_bytes!(
-                    "../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a74.log"
+                    "../../../../../drivers/src/codex/cases/agent/codex-w264-75b-a74.log"
                 ),
             ),
         ];
@@ -2802,7 +2800,7 @@ mod tests {
         /// equal-width text.
         fn journal() -> Vec<Option<&'static [u8]>> {
             let log: &'static [u8] = include_bytes!(
-                "../../../../../drivers/tests/cases/devin/agent/devin-moved-probe.log"
+                "../../../../../drivers/src/devin/cases/agent/devin-moved-probe.log"
             );
             let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
             let mut records = Vec::new();
@@ -2887,7 +2885,7 @@ mod tests {
         /// boundary. The test folder in its status bar is replaced with equal-width text.
         fn journal() -> Vec<&'static [u8]> {
             let log: &'static [u8] = include_bytes!(
-                "../../../../../drivers/tests/cases/kiro-cli/agent/kiro-windows-probe.log"
+                "../../../../../drivers/src/kiro-cli/cases/agent/kiro-windows-probe.log"
             );
             let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
             let mut records = Vec::new();
@@ -3896,7 +3894,7 @@ mod tests {
         /// its start at 120×30. The hook path's user folder is replaced with equal-width text.
         fn journal() -> Vec<Option<&'static [u8]>> {
             let log: &'static [u8] =
-                include_bytes!("../../../../../drivers/tests/cases/devin/agent/devin-m121.log");
+                include_bytes!("../../../../../drivers/src/devin/cases/agent/devin-m121.log");
             let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
             let mut records = Vec::new();
             while !bytes.is_empty() {
@@ -4036,11 +4034,10 @@ mod tests {
         /// The signed Windows L50 journal through m129's first submitted frame, starting at its
         /// blank 120×30 checkpoint. The workspace label is replaced with equal-width text.
         fn journal() -> [Option<&'static [u8]>; 27] {
-            let mut bytes = include_bytes!(
-                "../../../../../drivers/tests/cases/opencode/agent/opencode-m129.log"
-            )
-            .strip_prefix(b"facade screen log\n")
-            .unwrap();
+            let mut bytes =
+                include_bytes!("../../../../../drivers/src/opencode/cases/agent/opencode-m129.log")
+                    .strip_prefix(b"facade screen log\n")
+                    .unwrap();
             let records = std::array::from_fn(|_| {
                 let (head, tail) =
                     bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());

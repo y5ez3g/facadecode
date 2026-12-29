@@ -221,12 +221,14 @@ changes and when and in what order to integrate (REL-14).
 
 A change to one of these paths must name a record that quotes an owner approval (REL-11). Text a person sees needs
 approval wherever it lives. This list helps catch changes that need approval; it does not define the full set. When
-review finds such text in an unlisted file, the Release Manager adds the file here.
+review finds such text in an unlisted file, the Release Manager adds the file here. In a path, `<cli>` matches any
+single folder name.
 
 | Path | Holds |
 | --- | --- |
 | `framework/crates/base/src/texts/` | MCP tool texts and the instructions a CLI reads |
 | `framework/crates/base/src/settings.jsonc` | Default settings and comments in a new `facade.json` |
+| `framework/crates/drivers/src/<cli>/settings.jsonc` | Each CLI's section in a new `facade.json` |
 | `framework/crates/base/src/model/agent.rs` | Agent state names and labels |
 | `framework/crates/base/src/platform/paths/mod.rs` | Errors locating the Facade home |
 | `framework/crates/base/src/platform/files/mod.rs` | Error if a path is not a folder the current user owns |

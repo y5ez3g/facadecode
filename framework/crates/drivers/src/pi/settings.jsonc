@@ -1,0 +1,26 @@
+		// Pi
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes -e with a run extension that loads its tools and gives the model Facade Framework's
+		//   instructions, and -e with one that writes down which conversation the agent is in.
+		// - To resume an existing agent, Facade Framework passes --session <id>.
+		// - Facade Framework sets PI_SKIP_VERSION_CHECK=1 for unattended launches.
+		//
+		// Approvals and sandboxing:
+		// - Pi has no approvals and no sandbox, so YOLO adds no options for Pi's work. The YOLO
+		//   switch still decides which agents Pi's Facade Framework tools can reach. For an unattended launch
+		//   with YOLO on, Facade Framework passes --approve to trust the workspace for this run without writing
+		//   anything to disk.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
+		"pi": {
+			"type": "pi",
+			"icon": "pi", // or another icon listed above
+			// "program": "/path/to/pi",
+			"args": [],
+			"env": {},
+			// "model": "anthropic/claude-opus-5-5",
+			// "effort": "high",
+			"enabled": true,
+		},

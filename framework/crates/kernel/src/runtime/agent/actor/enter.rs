@@ -233,7 +233,7 @@ mod tests {
     /// Devin 3000.17.16 on macOS, from its start at 108×57 until it shows its working hint after
     /// `hi`. The plan's remaining share is replaced with equal-width text.
     const DEVIN: &[u8] = include_bytes!(
-        "../../../../../drivers/tests/cases/devin/agent/devin-3000.17.16-macos-fast-enter.log"
+        "../../../../../drivers/src/devin/cases/agent/devin-3000.17.16-macos-fast-enter.log"
     );
     /// After this record Devin asks whether to switch its theme, and the person answers with Enter.
     const DEVIN_THEME: usize = 6;
@@ -249,7 +249,7 @@ mod tests {
     /// detected, and the person keeps its light one. The plan's reset time is replaced with
     /// equal-width text.
     const DEVIN_LIGHT: &[u8] = include_bytes!(
-        "../../../../../drivers/tests/cases/devin/agent/devin-3000.17.16-macos-light-theme.log"
+        "../../../../../drivers/src/devin/cases/agent/devin-3000.17.16-macos-light-theme.log"
     );
     /// After this record the person presses Down to `No, keep current`.
     const DEVIN_LIGHT_ASKS: usize = 4;
@@ -260,7 +260,7 @@ mod tests {
 
     /// Codex 0.173.0 on Linux, from its start at 94×45 until it clears its input after `hi`.
     const CODEX: &[u8] = include_bytes!(
-        "../../../../../drivers/tests/cases/codex/agent/codex-0.173.0-linux-fast-enter.log"
+        "../../../../../drivers/src/codex/cases/agent/codex-0.173.0-linux-fast-enter.log"
     );
     /// Codex draws the `h` in the record after `CODEX_H`, and the `i` in the record after
     /// `CODEX_I`.
@@ -1804,7 +1804,7 @@ mod tests {
         /// replaced with equal-width text.
         fn journal() -> Vec<Option<&'static [u8]>> {
             let log: &'static [u8] =
-                include_bytes!("../../../../../drivers/tests/cases/devin/agent/devin-said.log");
+                include_bytes!("../../../../../drivers/src/devin/cases/agent/devin-said.log");
             let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
             let mut records = Vec::new();
             while !bytes.is_empty() {

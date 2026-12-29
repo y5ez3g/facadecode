@@ -58,7 +58,7 @@ scripts/test-all.sh               # Windows의 PowerShell에서: scripts\test-al
 
 1. `<cli>.json`에 [규칙](../../framework/spec/interfaces/cli-rule-format.md)을 작성합니다. JSON으로 표현할 수 없는 동작만 Rust로 구현합니다.
 2. `mod.rs`에서 `Driver`를 정의하고 `Program`, `Tools`, `Reading`을 구현합니다. `Tools`는 `tools.rs`로 분리해도 됩니다. 반드시 구현해야 하는 메서드는 `Launch::prepare`와 `Session::history`뿐입니다.
-3. 개인 정보를 제거한 터미널 기록을 `framework/crates/drivers/tests/cases/<cli>/`에 넣습니다. 배포하는 CLI마다 `input/`에 재생 가능한 화면이 하나 이상 있어야 합니다. 기본적으로 `expect`가 `interaction`일 때만 입력 대기로 간주합니다. 테스트에서는 화면 배치, 알림, 글자 스타일도 바꿔 봅니다.
+3. 개인 정보를 제거한 터미널 기록을 `framework/crates/drivers/src/<cli>/cases/`에 넣습니다. 배포하는 CLI마다 `input/`에 재생 가능한 화면이 하나 이상 있어야 합니다. 기본적으로 `expect`가 `interaction`일 때만 입력 대기로 간주합니다. 테스트에서는 화면 배치, 알림, 글자 스타일도 바꿔 봅니다.
 
 재생 테스트는 CLI가 입력을 기다리는지와 화면이 `controls`, `notices`, `lists` 중 하나의 패턴과 일치하는지를 따로 확인합니다. `dialogs/` 기록에서는 두 검사의 기댓값이 모두 기본적으로 `hold` 값입니다. 각각 `wait`와 `controls`로 지정할 수도 있습니다.
 

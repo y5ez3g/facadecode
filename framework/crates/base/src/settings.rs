@@ -22,10 +22,103 @@ use crate::model::space::is_space;
 /// The settings file's name, in the Facade home.
 pub const SETTINGS_FILE: &str = "facade.json";
 
+/// The text used by [`template`], with placeholders for the parts that depend on the built-in CLIs.
+const TEMPLATE: &str = include_str!("settings.jsonc");
+
+/// A built-in CLI in [`template`].
+pub struct BuiltIn<'a> {
+    /// The value of `type` in the CLI's entry. Its icon has the same name.
+    pub id: &'a str,
+    /// The CLI's display name.
+    pub name: &'a str,
+    /// Whether the CLI accepts a model name.
+    pub model: bool,
+    /// Whether the CLI accepts a reasoning effort setting.
+    pub effort: bool,
+    /// Comments explaining what Facade Framework provides for each run and why, followed by the CLI's
+    /// entry in `clis`.
+    pub entry: &'a str,
+}
+
 /// The settings file Facade Framework writes where there is none (SET-2): YOLO on, the built-in
-/// names, every built-in CLI's entry with its fields, and what Facade Framework gives each CLI and why. It
-/// holds the defaults, so a home reads the same before and after it is written.
-pub const TEMPLATE: &str = include_str!("settings.jsonc");
+/// names, an entry for each CLI in `clis` and comments explaining what Facade Framework provides for
+/// each CLI and why. The template contains the defaults, so writing it leaves the home's settings
+/// unchanged.
+pub fn template(clis: &[BuiltIn]) -> String {
+    let ids: Vec<&str> = clis.iter().map(|cli| cli.id).collect();
+    let names = |of: fn(&BuiltIn) -> bool| -> Vec<&str> {
+        let clis = clis.iter().filter(|cli| of(cli));
+        clis.map(|cli| cli.name).collect()
+    };
+    let refusing = |of| listed(&[vec!["custom entries"], names(of)].concat(), "or");
+    let refused = |of, what| match &names(of)[..] {
+        [] => None,
+        [name] => Some(format!("{name} takes {what}")),
+        names => Some(format!("{} take {what}", listed(names, "and"))),
+    };
+    let refused = [
+        refused(|cli| !cli.model && !cli.effort, "neither"),
+        refused(|cli| !cli.model && cli.effort, "no model"),
+        refused(|cli| cli.model && !cli.effort, "no effort"),
+    ];
+    let refused: Vec<String> = refused.into_iter().flatten().collect();
+    let entries: Vec<&str> = clis.iter().map(|cli| cli.entry).collect();
+
+    let (types, icons) = (ids.join(", "), listed(&ids, "or"));
+    let lines = TEMPLATE.lines().map(|line| {
+        let filled = line.replace("${types}", &types).replace("${icons}", &icons);
+        if filled == line {
+            filled
+        } else {
+            wrapped(&filled)
+        }
+    });
+    let mut text = lines.collect::<Vec<_>>().join("\n") + "\n";
+    if refused.is_empty() {
+        // If every CLI accepts both settings, omit the last sentence of the paragraph.
+        let start = text.find(" ${refused}").expect("the sentence");
+        let end = text[start..].find("\n\t//\n").expect("the next paragraph");
+        text.replace_range(start..start + end, "");
+    }
+    let text = text
+        .replace("${no_model}", &refusing(|cli| !cli.model))
+        .replace("${no_effort}", &refusing(|cli| !cli.effort))
+        .replace("${refused}", &refused.join(", and "))
+        .replace('\u{a0}', " ")
+        .replace("\t\t// ${entries}\n", &entries.join("\n"));
+    // The embedded text retains any CRLF line endings from the Git checkout.
+    if TEMPLATE.contains("\r\n") {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text
+    }
+}
+
+/// Formats `names` as a list in a sentence. For three or more names, nonbreaking spaces keep the last
+/// two together.
+fn listed(names: &[&str], word: &str) -> String {
+    match names {
+        [] => String::new(),
+        [name] => (*name).to_owned(),
+        [first, last] => format!("{first} {word} {last}"),
+        [names @ .., last] => format!("{},\u{a0}{word}\u{a0}{last}", names.join(", ")),
+    }
+}
+
+/// Wraps a comment at 100 characters and indents continuation lines by two extra spaces.
+fn wrapped(comment: &str) -> String {
+    let text = comment.trim_start_matches(['\t', '/', ' ']);
+    let indent = &comment[..comment.len() - text.len()];
+    let (mut lines, mut line) = (String::new(), indent.to_owned());
+    for word in text.split(' ') {
+        if line.chars().count() + word.chars().count() > 100 {
+            lines += &format!("{}\n", line.trim_end());
+            line = format!("{indent}  ");
+        }
+        line += &format!("{word} ");
+    }
+    lines + line.trim_end()
+}
 
 /// The settings a launch takes from the file.
 #[derive(Clone)]
@@ -123,17 +216,17 @@ pub fn settings_file() -> anyhow::Result<PathBuf> {
 }
 
 /// The settings the file holds now, or every problem that keeps them from being read, as one text.
-/// A missing file is written from [`TEMPLATE`] first.
-pub fn read() -> Result<Settings, String> {
+/// If the file is missing, creates it from [`template`] first.
+pub fn read(template: impl FnOnce() -> String) -> Result<Settings, String> {
     let file = settings_file().map_err(|err| format!("{err:#}"))?;
-    create_missing(&file);
+    create_missing(&file, template);
     read_file(&file)
 }
 
-/// Writes [`TEMPLATE`] to `file` where there is nothing, whole or not at all and readable by this
-/// user alone, never over a file that someone else made first. Where it cannot be written, the
-/// defaults it holds still apply.
-pub fn create_missing(file: &Path) {
+/// Writes the entire [`template`] to `file` or nothing at all. Only the current user can read the new
+/// file. Never overwrites a file that another process created first. If the write fails, the defaults
+/// it holds still apply.
+pub fn create_missing(file: &Path, template: impl FnOnce() -> String) {
     if std::fs::symlink_metadata(file).is_ok() {
         return;
     }
@@ -159,7 +252,7 @@ pub fn create_missing(file: &Path) {
     };
     // The final name appears only with the whole file, and never replaces one.
     if staging
-        .write_all(TEMPLATE.as_bytes())
+        .write_all(template().as_bytes())
         .and_then(|()| staging.sync_all())
         .is_ok()
     {
@@ -649,6 +742,39 @@ mod tests {
             yolo,
             ..Settings::default()
         }
+    }
+
+    /// Checks that the template lists the supplied CLIs and identifies those without a model setting
+    /// and those without an effort setting.
+    #[test]
+    fn the_template_names_the_clis_it_is_given() {
+        let cli = |id, name, model, effort| BuiltIn {
+            id,
+            name,
+            model,
+            effort,
+            entry: "\t\t\"x\": {},\n",
+        };
+        let long = "l".repeat(63);
+        let text = template(&[
+            cli("one", "One", true, true),
+            cli("two", "Two", false, false),
+            cli(&long, "Three", true, false),
+        ]);
+        let text = text.replace("\r\n", "\n");
+        for expected in [
+            format!("\t// - type: CLI to run (one, two, {long},\n\t//   custom). Required"),
+            format!("\t//   A CLI's own icon: one,\n\t//     two, or {long}.\n"),
+            "take one. Not supported for custom entries or Two.\n".into(),
+            "take it. Not supported for custom entries, Two, or Three.\n".into(),
+            "its own default. Two takes neither, and Three takes no effort:\n".into(),
+            "\t\t\"x\": {},\n\n\t\t\"x\": {},\n\n\t\t\"x\": {},\n\n\t\t// Adding".into(),
+        ] {
+            assert!(text.contains(&expected), "{expected}");
+        }
+        assert!(!text.replace("${env:NAME}", "").contains("${"));
+        let text = template(&[cli("one", "One", true, true)]).replace("\r\n", "\n");
+        assert!(text.contains("its own default.\n\t//\n\t// Your custom arguments"));
     }
 
     /// A file of nothing, or only spaces and comments, or `{}`, holds every default: YOLO on.

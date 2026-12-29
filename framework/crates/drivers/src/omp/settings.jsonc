@@ -1,0 +1,28 @@
+		// Oh My Pi
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --plugin-dir with a run plugin that gives Oh My Pi Facade Framework's server.
+		// - Facade Framework uses --config to apply a settings overlay. The overlay approves Facade Framework's
+		//   tools, enables Oh My Pi's own status reports and lets long pastes go directly into the editor as
+		//   attachments. For unattended launches, it also disables automatic updates for Oh My Pi and the
+		//   marketplace.
+		// - Facade Framework uses --extension to load an extension that reports which conversation the agent is
+		//   in. The extension suppresses routine connection notices for Facade Framework's server.
+		// - To resume an existing agent, Facade Framework passes --session <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --approval-mode yolo.
+		// - When YOLO is off, Facade Framework passes --approval-mode always-ask.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
+		"omp": {
+			"type": "omp",
+			"icon": "omp", // or another icon listed above
+			// "program": "/path/to/omp",
+			"args": [],
+			"env": {},
+			// "model": "opus",
+			// "effort": "high",
+			"enabled": true,
+		},

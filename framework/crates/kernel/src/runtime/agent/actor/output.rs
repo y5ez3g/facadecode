@@ -909,7 +909,7 @@ mod tests {
     /// typist does on Windows.
     #[tokio::test]
     async fn msg_36_opencode_takes_a_message_that_ends_in_line_breaks() {
-        let cases = std::fs::read("../drivers/tests/cases/opencode/input_box.json").unwrap();
+        let cases = std::fs::read("../drivers/src/opencode/cases/input_box.json").unwrap();
         let cases: Vec<serde_json::Value> = serde_json::from_slice(&cases).unwrap();
         let field = |name: &str| cases[0][name].as_str().unwrap();
         // The cursor's row and column, counted from 1.
@@ -1209,11 +1209,10 @@ mod tests {
         assert_unconfirmed_paste(&settled, false);
     }
 
-    /// A screen recorded from a CLI in `drivers/tests/cases/<rule>/input/<rule>.json`, with text
+    /// A screen recorded from a CLI in `drivers/src/<rule>/cases/input/<rule>.json`, with text
     /// written at its cursor.
     fn recorded(rule: &str, label: &str, draft: &str) -> String {
-        let data =
-            std::fs::read(format!("../drivers/tests/cases/{rule}/input/{rule}.json")).unwrap();
+        let data = std::fs::read(format!("../drivers/src/{rule}/cases/input/{rule}.json")).unwrap();
         let cases: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
         let case = cases.iter().find(|c| c["label"] == label).unwrap();
         let mut frame = String::from("\x1b[?2004h\x1b[2J");
@@ -2054,19 +2053,19 @@ mod tests {
             (
                 44,
                 include_str!(
-                    "../../../../../drivers/tests/cases/opencode/dialogs/opencode-2.5.1-shell-44x30.json"
+                    "../../../../../drivers/src/opencode/cases/dialogs/opencode-2.5.1-shell-44x30.json"
                 ),
             ),
             (
                 43,
                 include_str!(
-                    "../../../../../drivers/tests/cases/opencode/dialogs/opencode-2.5.1-shell-43x30.json"
+                    "../../../../../drivers/src/opencode/cases/dialogs/opencode-2.5.1-shell-43x30.json"
                 ),
             ),
             (
                 20,
                 include_str!(
-                    "../../../../../drivers/tests/cases/opencode/dialogs/opencode-2.5.1-shell-20x30.json"
+                    "../../../../../drivers/src/opencode/cases/dialogs/opencode-2.5.1-shell-20x30.json"
                 ),
             ),
         ] {
@@ -2083,9 +2082,9 @@ mod tests {
         }
     }
 
-    /// A recording in `drivers/tests/cases/<cli>/dialogs/`.
+    /// A recording in `drivers/src/<cli>/cases/dialogs/`.
     fn dialog_recording(cli_name: &str, name: &str) -> String {
-        let file = format!("../drivers/tests/cases/{cli_name}/dialogs/{name}.json");
+        let file = format!("../drivers/src/{cli_name}/cases/dialogs/{name}.json");
         std::fs::read_to_string(&file).unwrap_or_else(|err| panic!("{file}: {err}"))
     }
 
@@ -2169,10 +2168,10 @@ mod tests {
     /// Checks that a message types nothing over the recordings of `screen` from 125 to 20 columns
     /// wide, and that the agent shows Waiting for you.
     async fn nothing_goes_into(cli_name: &str, screen: &str, widths: &[u16]) {
-        let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../drivers/tests/cases");
+        let clis = Path::new(env!("CARGO_MANIFEST_DIR")).join("../drivers/src");
         for cols in widths {
-            let file = format!("{cli_name}/dialogs/{cli_name}-{screen}-{cols}x30.json");
-            let recording = std::fs::read_to_string(cases.join(&file)).unwrap();
+            let file = format!("{cli_name}/cases/dialogs/{cli_name}-{screen}-{cols}x30.json");
+            let recording = std::fs::read_to_string(clis.join(&file)).unwrap();
             let (state, typed, reason) = delivery_over(cli_name, &recording).await;
             assert_eq!(
                 (state, typed.as_str(), reason),
@@ -2223,25 +2222,25 @@ mod tests {
             (
                 "codex",
                 include_str!(
-                    "../../../../../drivers/tests/cases/codex/dialogs/codex-0.180.0-trust-125x16.json"
+                    "../../../../../drivers/src/codex/cases/dialogs/codex-0.180.0-trust-125x16.json"
                 ),
             ),
             (
                 "grok",
                 include_str!(
-                    "../../../../../drivers/tests/cases/grok/dialogs/grok-2.0.21-trust-20x30.json"
+                    "../../../../../drivers/src/grok/cases/dialogs/grok-2.0.21-trust-20x30.json"
                 ),
             ),
             (
                 "kiro-cli",
                 include_str!(
-                    "../../../../../drivers/tests/cases/kiro-cli/dialogs/kiro-cli-v3-trust-20x30.json"
+                    "../../../../../drivers/src/kiro-cli/cases/dialogs/kiro-cli-v3-trust-20x30.json"
                 ),
             ),
             (
                 "muse",
                 include_str!(
-                    "../../../../../drivers/tests/cases/muse/dialogs/muse-1.4.28-trust-20x30.json"
+                    "../../../../../drivers/src/muse/cases/dialogs/muse-1.4.28-trust-20x30.json"
                 ),
             ),
         ] {
@@ -2265,7 +2264,7 @@ mod tests {
             ("copilot", "copilot-1.0.121-macos-40/folder-trust", 40),
         ] {
             let data =
-                std::fs::read(format!("../drivers/tests/cases/{rule}/input/{rule}.json")).unwrap();
+                std::fs::read(format!("../drivers/src/{rule}/cases/input/{rule}.json")).unwrap();
             let cases: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
             let case = cases.iter().find(|c| c["label"] == label).unwrap();
             let rows = case["rows"].as_array().unwrap();

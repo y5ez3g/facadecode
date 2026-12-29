@@ -58,7 +58,7 @@ Créez le pilote dans `framework/crates/drivers/src/<cli>/`. La compilation enre
 
 1. Écrivez les [règles](../../framework/spec/interfaces/cli-rule-format.md) dans `<cli>.json`. Réservez Rust aux comportements que JSON ne permet pas de décrire.
 2. Définissez `Driver` dans `mod.rs` et implémentez-y `Program`, `Tools` et `Reading`. Vous pouvez placer `Tools` dans un fichier `tools.rs` distinct. Seules les méthodes `Launch::prepare` et `Session::history` exigent une implémentation de votre part.
-3. Supprimez les données privées des enregistrements du terminal et placez-les dans `framework/crates/drivers/tests/cases/<cli>/`. Pour chaque CLI distribuée, ajoutez dans `input/` au moins un écran que le test peut reproduire. Par défaut, seule la valeur `interaction` de `expect` indique que la CLI attend une saisie. Les tests font aussi varier la disposition, les avis et le style du texte.
+3. Supprimez les données privées des enregistrements du terminal et placez-les dans `framework/crates/drivers/src/<cli>/cases/`. Pour chaque CLI distribuée, ajoutez dans `input/` au moins un écran que le test peut reproduire. Par défaut, seule la valeur `interaction` de `expect` indique que la CLI attend une saisie. Les tests font aussi varier la disposition, les avis et le style du texte.
 
 Lors de la relecture, les tests vérifient séparément si la CLI attend une saisie et si l’écran correspond à un motif de `controls`, `notices` ou `lists`. Dans `dialogs/`, les deux résultats attendus prennent par défaut la valeur de `hold`. Vous pouvez les définir séparément avec `wait` et `controls`.
 

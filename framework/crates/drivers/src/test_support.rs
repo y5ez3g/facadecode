@@ -1,5 +1,5 @@
-//! Shared helpers for composing and inspecting launches, checking sessions and reading recorded
-//! screens from `tests/cases`. Daemon tests and scenarios also use this module.
+//! Shared helpers for composing and inspecting launches, checking sessions and reading each CLI's
+//! recorded screens. Daemon tests and scenarios also use this module.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1361,8 +1361,8 @@ pub fn written(state: Option<CliState>) -> String {
 }
 
 pub mod recorded {
-    //! A recording belongs to the CLI named by its folder under `tests/cases/`. Different CLIs can
-    //! use the same file name.
+    //! A recording in `src/<cli>/cases/` belongs to that CLI. Different CLIs can use the same file
+    //! name.
     //!
     //! A screen entry can store the width (`cols`) and an array of `rows`. Each row stores its
     //! `cells` as a single string or one string per cell. The `bold`, `dim`, `inverse` and
@@ -1373,13 +1373,13 @@ pub mod recorded {
     //! `output` to replay. The first such entry starts with a blank terminal. Later output entries
     //! update that same terminal.
     //!
-    //! In `tests/cases/<cli>/input/`, `wait` can say whether the CLI is waiting or specify what it
+    //! In `src/<cli>/cases/input/`, `wait` can say whether the CLI is waiting or specify what it
     //! is waiting for. The `controls` field says whether a dialog control is visible. If the
     //! expected line differs from the text typed, `shown` gives the expected line or `null` for no
     //! line. On a single-row draft, `learns_box` marks a group of screens from which the reader
     //! should learn the shape of the input box.
     //!
-    //! In `tests/cases/<cli>/state/`, `label` identifies the CLI version and the screen and may
+    //! In `src/<cli>/cases/state/`, `label` identifies the CLI version and the screen and may
     //! also name the platform. The `expect` field gives the expected state (`working`, `idle`,
     //! `blocked:<kind>` or `error:<the CLI's words>`), or `none` if the screen provides no evidence
     //! of the state. Tests for individual CLIs specify which states their recordings must cover.
@@ -1412,18 +1412,16 @@ pub mod recorded {
                 let rule = folder.join(format!("{cli}.json"));
                 rule.is_file() && (TEST_BUILD || read_json(&rule)["catalog"]["test_only"] != true)
             })
-            .map(|(cli, _)| {
-                let recordings = root.join("tests/cases").join(&cli);
-                (cli, recordings)
-            })
+            .map(|(cli, folder)| (cli, folder.join("cases")))
             .collect();
         found.sort();
         found
     }
 
-    /// The recording of `cli` at `path` in the CLI's folder of `cases`, such as `state/muse.json`.
+    /// The recording for `cli` at `path` relative to its `cases` folder, for example
+    /// `state/muse.json`.
     pub fn case(cli: &str, path: &str) -> PathBuf {
-        let file = root().join("tests/cases").join(cli).join(path);
+        let file = root().join("src").join(cli).join("cases").join(path);
         assert!(file.is_file(), "{cli} has no {path}");
         file
     }

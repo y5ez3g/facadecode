@@ -28,7 +28,8 @@ Read this page before you change `facade-base` (`framework/crates/base/`) or add
 ## Boundaries
 
 - It makes no policy decisions. The caller decides what to do with a result or an error.
-- In production code, Base names individual CLIs only in the text models read and in the settings template.
+- In production code, Base names individual CLIs only in examples. Callers supply the lists of CLIs for the settings
+  template and the tool definitions.
 - It does not open Facade Framework's store.
 - Besides the Windows terminal I/O thread, Base starts threads only to reap a service it started on macOS or Linux, run
   a clipboard program or write measurements in a build that records them.

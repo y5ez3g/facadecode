@@ -1,0 +1,33 @@
+		// Antigravity
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --settings with a run file that allows Facade Framework's tools on top of your existing
+		//   rules. It sets Antigravity's title command to a hook that tells Facade Framework which conversation the
+		//   agent is in; any title command you configured still runs and displays your title.
+		// - Facade Framework writes its plugin to the run's folder and leaves the workspace folder unchanged.
+		//   It uses --add-dir so Antigravity can find the plugin, which provides Facade Framework's server and
+		//   instructions. FACADE_RUN_TOKEN tells the server which agent is calling.
+		// - Facade Framework sets AGY_CLI_DISABLE_AUTO_UPDATE=true for unattended launches.
+		// - To resume an existing agent, Facade Framework passes --conversation <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --mode accept-edits --dangerously-skip-permissions, and its
+		//   --settings turn the terminal sandbox off. For an unattended launch, the --settings also
+		//   trust the workspace folder.
+		// - When YOLO is off, Facade Framework adds no options, and Antigravity asks for approval normally.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your chosen effort with --effort.
+		//
+		// Where your args differ from the shared rules:
+		// - If you pass --settings, Facade Framework merges it with its own.
+		"agy": {
+			"type": "agy",
+			"icon": "agy", // or another icon listed above
+			// "program": "/path/to/agy",
+			"args": [],
+			"env": {},
+			// "model": "gemini-4-argon",
+			// "effort": "high",
+			"enabled": true,
+		},

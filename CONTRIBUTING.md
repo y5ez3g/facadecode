@@ -77,6 +77,11 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    and `program.name`. Use the optional final section, `own`, for values that only the driver's Rust code reads. Define
    its fields in the `Driver` struct, as [Codex](framework/crates/drivers/src/codex/mod.rs) does. Omit `own` if there
    are no such fields.
+
+   For a CLI that ships with Facade Framework, create `settings.jsonc` next to `<cli>.json`. This file supplies the
+   CLI's section of the `facade.json` template (SET-2). The build fails without it. Start with comments explaining what
+   Facade Framework provides for each run and why. Then add the CLI's entry in `clis`. See
+   [Claude Code's settings.jsonc](framework/crates/drivers/src/claude/settings.jsonc) for an example.
 2. Add `mod.rs` alongside `<cli>.json`. The build fails without `mod.rs`. Add other Rust files as needed for behavior
    the rule file cannot describe. Use the test CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
    [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates.
@@ -116,11 +121,11 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    If the CLI has a shell mode, add a dialog pattern that matches the text identifying that mode. Otherwise, the CLI
    could run a message as a command. If the CLI routes keyboard input to a running shell command, also add a pattern for
    the line that shows the command is running.
-4. Add the CLI's recordings to `framework/crates/drivers/tests/cases/<cli>/`. The tests use the folder name `<cli>` to
+4. Add the CLI's recordings to `framework/crates/drivers/src/<cli>/cases/`. The tests use the folder name `<cli>` to
    identify the CLI, so different CLIs can use the same file names for their recordings. Remove private data without
    moving columns.
    - `dialogs/`: one JSON recording for each dialog. Copy the fields from
-     [an example](framework/crates/drivers/tests/cases/claude/dialogs/claude-2.1.348-chrome-120x30.json). Keep the
+     [an example](framework/crates/drivers/src/claude/cases/dialogs/claude-2.1.348-chrome-120x30.json). Keep the
      terminal size and encode the CLI's UTF-8 output from startup through the last complete draw as the JSON string
      `output`. Set `hold` to `true` for a dialog and `false` for an ordinary screen. The test replays the output in a
      fresh terminal. It checks for a match in `controls`, `notices` or `lists` separately from the full wait check.
@@ -146,8 +151,11 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    - `input_box.json`: input boxes recorded across wraps, folds and scrolling (MSG-34). `text` is the message on the
      screen `now`. Set `folded` to `true` where the box shows a marker in its place.
    - `state/`: state examples, for a CLI that reports its state on screen.
+   - `typing.txt` (optional) records the expected waits and the bytes to write to the terminal for each test input. If
+     you include this file, the typing test checks the waits and bytes produced by the CLI's `typing` rules against the
+     recording. See [Codex's typing.txt](framework/crates/drivers/src/codex/cases/typing.txt) for an example.
    - `terminals.json`: the terminal of each raw recording, a `.log` or `.vt` file, as
-     [Codex's](framework/crates/drivers/tests/cases/codex/terminals.json) has them. Leave it out when there are none.
+     [Codex's](framework/crates/drivers/src/codex/cases/terminals.json) has them. Leave it out when there are none.
 5. From `framework/` run `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers`. Look in
    `target/drivers.log.full` and `target/drivers.log.stderr` for failures. `cargo fmt` does not reach the CLI's folder,
    so run `rustfmt --edition 2024 --check crates/drivers/src/<cli>/mod.rs` as well.

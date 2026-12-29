@@ -31,9 +31,15 @@ use crate::records::catalog;
 #[cfg(unix)]
 pub(super) use login_inventory::LoginInventory;
 
+/// Returns the settings for this home or reports all problems in a single message. If the settings
+/// file is missing, writes it first (SET-2).
+pub(super) fn settings() -> Result<Settings, String> {
+    facade_base::settings::read(|| catalog().settings_template())
+}
+
 /// The settings file, read for a start or a resume: its problems refuse either.
 pub(super) fn read_settings() -> Result<Settings, ErrorBody> {
-    blocking_in_place(facade_base::settings::read)
+    blocking_in_place(settings)
         .map_err(|problems| ErrorBody::new(Reason::InvalidSettings, problems))
 }
 
@@ -41,7 +47,7 @@ pub(super) fn read_settings() -> Result<Settings, ErrorBody> {
 /// to a blank name (LIFE-9, LIFE-19). A file that cannot be read gives none, and the built-in names
 /// stand in.
 pub(super) fn settings_names() -> Option<Vec<String>> {
-    blocking_in_place(facade_base::settings::read)
+    blocking_in_place(settings)
         .ok()
         .and_then(|settings| settings.names)
 }
@@ -319,7 +325,7 @@ pub(super) async fn read_login_environment() -> Result<LoginContext, ErrorBody> 
 /// cannot run there. A settings file wrong as a whole lists none, and its problems, which stand
 /// for every start, are said once.
 fn clis_from(environment: &BTreeMap<String, String>, folder: &str) -> CliListResult {
-    let settings = match blocking_in_place(facade_base::settings::read) {
+    let settings = match blocking_in_place(settings) {
         Ok(settings) => settings,
         Err(problems) => {
             return CliListResult {

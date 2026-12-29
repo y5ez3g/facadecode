@@ -455,7 +455,7 @@ impl TestHome {
         let file = self.path.join("facade.json");
         let mut settings: Value = match std::fs::read_to_string(&file) {
             // The commented template Facade Framework writes where the file was missing sets nothing.
-            Ok(text) if text == facade_base::settings::TEMPLATE => json!({}),
+            Ok(text) if text == facade_drivers::catalog().settings_template() => json!({}),
             Ok(text) => serde_json::from_str(&text).expect("the test's facade.json is JSON"),
             Err(_) => json!({}),
         };

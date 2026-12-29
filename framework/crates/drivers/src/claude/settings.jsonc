@@ -1,0 +1,69 @@
+		// Claude Code
+		//
+		// What Facade Framework always adds:
+		// - Facade Framework passes --mcp-config with a run file that names its server, and --allowedTools
+		//   mcp__facade so that its tools run without asking.
+		// - Facade Framework passes --settings with a session hook that writes down which conversation the agent
+		//   is in. It also turns off Facade Framework's own server in the project's .mcp.json, if one is there:
+		//   Claude Code would otherwise stop at startup to ask about it, and the run has its own.
+		// - Facade Framework sets DISABLE_AUTOUPDATER=1 for unattended launches.
+		// - To resume an existing agent, Facade Framework passes --resume <id>.
+		//
+		// Approvals and sandboxing:
+		// - When YOLO is on, Facade Framework passes --dangerously-skip-permissions, and its --settings turn
+		//   Claude Code's sandbox off. For an unattended launch, the --settings also skip the warning
+		//   about that mode, and Facade Framework answers the folder trust question.
+		// - When YOLO is off, Facade Framework adds no options, and Claude Code asks for approval and uses its
+		//   sandbox as you set it up.
+		//
+		// Model and effort:
+		// - Facade Framework passes your chosen model with --model and your chosen effort with --effort.
+		//
+		// Where your args differ from the shared rules:
+		// - If you pass --settings, Facade Framework merges it with its own.
+		"claude": {
+			"type": "claude",
+			"icon": "claude", // or another icon listed above
+			// "program": "/path/to/claude",
+			"args": [],
+			"env": {},
+			// "model": "opus",
+			// "effort": "high",
+			"enabled": true,
+		},
+
+		// Example: Claude Code on another provider (samples: OpenRouter and Qwen Cloud)
+		// This example connects Claude Code to an alternate provider instead of Anthropic. Claude Code
+		// only speaks Anthropic's API, so this requires a provider that offers an Anthropic-compatible
+		// endpoint. The values below use DeepSeek V4.1 Flash as the example model.
+		// Replace YOUR_API_KEY with your API key and YOUR_PROVIDER_URL with your provider's URL. Check
+		// which model names your provider uses.
+		// "Claude · Other": {
+		// 	"type": "claude",
+		// 	"icon": "facade-blue", // or another icon listed above
+		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
+		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
+		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
+		// 	"model": "deepseek/deepseek-v4.1-flash",
+		// 	"env": {
+		// 		// Claude Code sends every request to this address: the provider's Anthropic-compatible
+		// 		// address, such as https://openrouter.ai/api on OpenRouter or
+		// 		// https://token-plan.maas.qwencloudapi.com/apps/anthropic on Qwen Cloud:
+		// 		"ANTHROPIC_BASE_URL": "YOUR_PROVIDER_URL",
+		// 		// The provider's key, sent with each request:
+		// 		"ANTHROPIC_AUTH_TOKEN": "YOUR_API_KEY",
+		// 		// Setting this to null removes any Anthropic key you set elsewhere, so Claude Code
+		// 		// neither uses it nor sends it to the other provider. Keep this as it is:
+		// 		"ANTHROPIC_API_KEY": null,
+		// 		// Claude Code requests models across three tiers: opus, sonnet, and haiku. It uses
+		// 		// the haiku tier for small background tasks. Each tier must name a model that the
+		// 		// provider serves, or Claude Code will ask for models the provider does not have.
+		// 		// Set the provider's model names; the three tiers may differ:
+		// 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		"ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek/deepseek-v4.1-flash",
+		// 		// DeepSeek V4.1 Flash supports 1,000,000 context tokens. If you use another model,
+		// 		// including one chosen when starting an agent, set this to its actual context window:
+		// 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000",
+		// 	},
+		// },

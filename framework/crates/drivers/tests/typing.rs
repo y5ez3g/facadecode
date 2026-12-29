@@ -1,17 +1,17 @@
 //! MSG-33, MSG-34, TERM-15. What the encoder writes for each CLI's own typing data, on Windows and
-//! elsewhere, byte for byte as `typing.txt` records it: the waits of each text, then every write of
-//! each way of typing, with the most bytes counted for it. The file need not name every CLI: what holds
-//! for any of them is checked for all.
+//! elsewhere, byte for byte. The shared `tests/typing.txt` records the expected writes for CLIs that
+//! use the standard typing method. A CLI's `cases/typing.txt` records the waits for each text and the
+//! writes for that CLI's typing method. Each write includes the maximum number of bytes counted for it.
+//! A CLI's own file is optional. What holds for any of them is checked for all.
 
 use std::fmt::Write as _;
 
 use facade_base::key_input::{Key, NAMED_KEYS};
-use facade_drivers::test_support::names;
+use facade_drivers::test_support::{built_in, recorded};
 use facade_kernel::interface::typing::{
-    self, Modes, TypedInput, console_time, encode, most_bytes, settle_time,
+    self, ConsoleTyping, Modes, TypedInput, console_time, encode, most_bytes, settle_time,
 };
 
-const RECORDED: &str = include_str!("typing.txt");
 const TEXTS: [&str; 8] = [
     "",
     "plain",
@@ -46,86 +46,84 @@ const MODES: [(&str, Modes); 3] = [
 
 #[test]
 fn each_cli_is_typed_into_with_the_recorded_bytes_and_waits() {
-    let mut out = String::new();
-    let mut kinds = Vec::new();
-    for cli in facade_drivers::catalog().clis() {
-        if !RECORDED.contains(&format!("cli {} ", cli.name())) {
-            continue;
-        }
+    same(
+        "tests/typing.txt",
+        &writes(None),
+        include_str!("typing.txt"),
+    );
+    for (name, cases) in recorded::cases() {
+        let file = cases.join("typing.txt");
+        let recorded = match std::fs::read_to_string(&file) {
+            Ok(recorded) => recorded,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => panic!("{}: {err}", file.display()),
+        };
+        let cli = built_in(&name);
+        let mut now = String::new();
         for (system, windows) in [("windows", true), ("elsewhere", false)] {
             let console = typing::console(cli, windows);
-            let typing = console.or_else(|| typing::key_records(cli, windows));
-            let kind = kinds
-                .iter()
-                .position(|kind| *kind == typing)
-                .unwrap_or_else(|| {
-                    kinds.push(typing);
-                    kinds.len() - 1
-                });
             let waits = TEXTS.map(|text| {
                 (settle_time(typing::rule(cli), text) + console_time(console, text)).as_millis()
             });
-            writeln!(
-                out,
-                "cli {} {system}: typing {kind}, waits {waits:?}",
-                cli.name()
-            )
-            .unwrap();
+            writeln!(now, "{system} waits {waits:?}").unwrap();
+            let own = console.or_else(|| typing::key_records(cli, windows));
+            if own.is_some() {
+                now += &writes(own);
+            }
+        }
+        same(&name, &now, &recorded);
+    }
+}
+
+fn same(file: &str, now: &str, recorded: &str) {
+    for (at, (now, recorded)) in now.lines().zip(recorded.lines()).enumerate() {
+        assert_eq!(now, recorded, "{file}, line {}", at + 1);
+    }
+    assert_eq!(now.lines().count(), recorded.lines().count(), "{file}");
+}
+
+/// The writes for each text and key under one typing method, including the maximum number of bytes
+/// counted for each write.
+fn writes(typing: Option<ConsoleTyping>) -> String {
+    let mut out = String::new();
+    let mut row = |what: &str, text: &str, (mode, modes): (&str, Modes), input| {
+        let mut bytes = Vec::new();
+        encode(typing, input, modes, &mut bytes);
+        let most = most_bytes(typing, input);
+        assert!(bytes.len() <= most, "{what} {text:?} {mode}");
+        writeln!(
+            out,
+            "{what} {text:?} {mode}: \"{}\" of {most}",
+            bytes.escape_ascii()
+        )
+        .unwrap();
+    };
+    for text in TEXTS {
+        for mode in &MODES[..2] {
+            row("paste", text, *mode, TypedInput::Paste(text));
+            row("symbol", text, *mode, TypedInput::Symbol(text));
+            row("body", text, *mode, TypedInput::Body(text));
         }
     }
-    for (kind, typing) in kinds.into_iter().enumerate() {
-        let mut row = |what: &str, text: &str, (mode, modes): (&str, Modes), input| {
-            let mut bytes = Vec::new();
-            encode(typing, input, modes, &mut bytes);
-            let most = most_bytes(typing, input);
-            assert!(bytes.len() <= most, "{what} {text:?} {mode}");
-            writeln!(
-                out,
-                "typing {kind} {what} {text:?} {mode}: \"{}\" of {most}",
-                bytes.escape_ascii()
-            )
-            .unwrap();
-        };
-        for text in TEXTS {
-            for mode in &MODES[..2] {
-                row("paste", text, *mode, TypedInput::Paste(text));
-                row("symbol", text, *mode, TypedInput::Symbol(text));
-                row("body", text, *mode, TypedInput::Body(text));
-            }
-        }
-        for name in NAMED_KEYS
-            .into_iter()
-            .chain(["Ctrl+C", "x", "\u{754C}", "\u{1F600}"])
-        {
-            for mode in MODES {
-                row(
-                    "key",
-                    name,
-                    mode,
-                    TypedInput::Key(Key::named(name).unwrap()),
-                );
-            }
-        }
+    for name in NAMED_KEYS
+        .into_iter()
+        .chain(["Ctrl+C", "x", "\u{754C}", "\u{1F600}"])
+    {
         for mode in MODES {
-            row("retract", "", mode, TypedInput::Retract);
-            row("submit", "", mode, TypedInput::Submit);
-            row("close", "", mode, TypedInput::PasteEnd);
+            row(
+                "key",
+                name,
+                mode,
+                TypedInput::Key(Key::named(name).unwrap()),
+            );
         }
     }
-    // A release has no CLI for tests.
-    let tests = names(|rule| rule["catalog"]["test_only"] == true);
-    let built = |cli: &str| facade_drivers::catalog().get(cli).unwrap().is_some();
-    let left_out: Vec<_> = (tests.iter().filter(|cli| !built(cli)))
-        .map(|cli| format!("cli {cli} "))
-        .collect();
-    let recorded = RECORDED.lines();
-    let recorded: Vec<_> = recorded
-        .filter(|line| !left_out.iter().any(|cli| line.starts_with(cli)))
-        .collect();
-    for (at, (now, recorded)) in out.lines().zip(&recorded).enumerate() {
-        assert_eq!(now, *recorded, "line {}", at + 1);
+    for mode in MODES {
+        row("retract", "", mode, TypedInput::Retract);
+        row("submit", "", mode, TypedInput::Submit);
+        row("close", "", mode, TypedInput::PasteEnd);
     }
-    assert_eq!(out.lines().count(), recorded.len());
+    out
 }
 
 /// Whatever a CLI's rule says of typing, only Windows needs more than the terminal's bytes, one way

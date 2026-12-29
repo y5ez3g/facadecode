@@ -6,14 +6,15 @@ how a launch uses an entry.
 
 Read this page before you change a setting, an entry field or an error message. The
 [`settings.jsonc`](../../../../framework/crates/base/src/settings.jsonc) template gives the defaults and explains them
-to the person who edits the file.
+to the person who edits the file. Each built-in CLI's section comes from
+`framework/crates/drivers/src/<cli>/settings.jsonc`.
 
 ## Rules
 
 | ID | Rule | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | SET-1 | WHEN a start or resume runs, THE daemon of the executing machine MUST read that home's `facade.json`, and the run MUST keep what it read. | `framework/crates/base/src/settings.rs` `settings_file`, `read` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents`; `framework/tests/tests/yolo.rs` `each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run` | implemented |
-| SET-2 | WHEN the file is missing, THE daemon MUST write the template whole or not at all, private to the user, and MUST NOT replace a file created first by another process; IF the write fails, THEN the template's defaults MUST apply. | `framework/crates/base/src/settings.rs` `create_missing`, `TEMPLATE` | `framework/crates/base/src/settings.rs` `a_missing_file_holds_every_default_and_an_unreadable_one_says_why` | implemented |
+| SET-2 | WHEN the file is missing, THE daemon MUST write the template whole or not at all, private to the user, and MUST NOT replace a file created first by another process; IF the write fails, THEN the template's defaults MUST apply. | `framework/crates/base/src/settings.rs` `create_missing`, `template`; `framework/crates/kernel/src/interface/mod.rs` `Catalog::settings_template` | `framework/crates/base/src/settings.rs` `a_missing_file_holds_every_default_and_an_unreadable_one_says_why`, `the_template_names_the_clis_it_is_given` | implemented |
 | SET-3 | WHEN the file is read, THE reader MUST accept comments, trailing commas and a byte order mark, and MUST treat an empty or comment-only file as every default. | `framework/crates/base/src/settings.rs` `parse` | `framework/crates/base/src/settings.rs` `a_file_of_nothing_holds_every_default`, `the_settings_read_as_the_file_says_with_comments_and_trailing_commas` | implemented |
 | SET-4 | IF the top level is not one object, or holds a key other than `yolo`, `names`, `clis` and `$schema`, or a value of the wrong type, THEN THE reader MUST report a file problem. | `framework/crates/base/src/settings.rs` `parse`, `SETTINGS`, `read_names` | `framework/crates/base/src/settings.rs` `each_whole_file_problem_is_said_with_where_it_is`; `framework/tests/tests/configuration.rs` `schema_is_metadata_and_a_non_string_schema_blocks_launch` | implemented |
 | SET-5 | WHILE the file has a problem as a whole, THE daemon MUST refuse every start and resume and list no CLI, saying each problem once with its line and column. IF the file is not valid JSON with comments, THEN THE daemon MUST report only the first syntax error, with its line and column. | `framework/crates/base/src/settings.rs` `parse`, `for_each_repeated_key`, `location_in` | `framework/tests/tests/configuration.rs` `a_file_wrong_as_a_whole_lists_no_cli_and_says_its_problems_once`; `framework/crates/base/src/settings.rs` `a_key_twice_in_one_object_is_a_problem_at_any_depth`, `problems_are_placed_as_the_editor_places_them` | implemented |

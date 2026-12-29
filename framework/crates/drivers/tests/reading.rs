@@ -580,9 +580,8 @@ fn a_recording_belongs_to_the_cli_whose_folder_it_is_in() {
     let root = TestFolder::new("recordings");
     let src = root.join("src");
     for (cli, row) in [("one", "first"), ("two", "second")] {
-        let input = root.join("tests/cases").join(cli).join("input");
+        let input = src.join(cli).join("cases/input");
         std::fs::create_dir_all(&input).unwrap();
-        std::fs::create_dir_all(src.join(cli)).unwrap();
         std::fs::write(src.join(cli).join(format!("{cli}.json")), "{}").unwrap();
         let screens = json!([{ "label": "same", "cols": 20, "rows": [{ "cells": row }] }]);
         std::fs::write(input.join("same.json"), screens.to_string()).unwrap();

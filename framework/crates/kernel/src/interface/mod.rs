@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use facade_base::programs;
+use facade_base::settings::{self, BuiltIn};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -379,9 +380,25 @@ impl Catalog {
 
     /// SET-6. The names of the CLIs that every build has, in display order.
     pub fn shipping(&self) -> impl Iterator<Item = &str> {
-        (self.clis().iter())
-            .filter(|cli| !cli.profile.catalog.test_only)
-            .map(|cli| cli.name())
+        self.shipping_clis().map(|cli| cli.name())
+    }
+
+    fn shipping_clis(&self) -> impl Iterator<Item = &'static Cli> {
+        let clis = self.clis().iter().copied();
+        clis.filter(|cli| !cli.profile.catalog.test_only)
+    }
+
+    /// SET-2. Builds the template for a Facade home with no settings file. It includes one entry for
+    /// each CLI present in every build.
+    pub fn settings_template(&self) -> String {
+        let clis = self.shipping_clis().map(|cli| BuiltIn {
+            id: cli.name(),
+            name: cli.display_name(),
+            model: cli.profile.choices().takes("model"),
+            effort: cli.profile.choices().takes("effort"),
+            entry: cli.settings,
+        });
+        settings::template(&clis.collect::<Vec<_>>())
     }
 
     /// The CLI of the registration at `at`. It lives as long as the program.
@@ -402,6 +419,7 @@ impl Catalog {
 pub struct Cli {
     profile: Profile,
     driver: Box<dyn Driver>,
+    settings: &'static str,
 }
 
 impl Cli {
@@ -447,12 +465,14 @@ impl fmt::Debug for Cli {
     }
 }
 
-/// One CLI as the drivers crate registers it: its name, its JSON and the type of its driver.
+/// A CLI's registration includes its name, JSON rule file, driver type and section of the settings
+/// template.
 #[derive(Clone, Copy)]
 pub struct Registration {
     cli: &'static str,
     json: &'static str,
     driver: ReadDriver,
+    settings: &'static str,
 }
 
 /// Reads a driver from the `own` section, None where the JSON has none.
@@ -466,7 +486,15 @@ impl Registration {
             cli,
             json,
             driver: driver_of::<D>,
+            settings: "",
         }
+    }
+
+    /// The same CLI with its section of the settings template. The section contains comments
+    /// explaining what Facade Framework provides for each run and why, followed by the CLI's entry in
+    /// `clis`. Test-only CLIs have no such section.
+    pub const fn settings(self, settings: &'static str) -> Self {
+        Self { settings, ..self }
     }
 
     /// The same driver, for JSON that a test has edited, under the name `cli`.
@@ -496,7 +524,11 @@ impl Registration {
             return Err(fail(Wrong::value("catalog.cli", problem)));
         }
         let driver = (self.driver)(own.as_deref()).map_err(fail)?;
-        Ok(Cli { profile, driver })
+        Ok(Cli {
+            profile,
+            driver,
+            settings: self.settings,
+        })
     }
 }
 
