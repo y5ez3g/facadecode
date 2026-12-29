@@ -175,8 +175,6 @@ Known limits of what a run gets (START-18, START-25, START-28, START-33, START-3
   run settings under START-28, the affected CLI gets no YOLO settings and reports no session changes. A launch note
   warns that session reporting is unavailable. Antigravity also lacks approval for Facade Framework's tools. Claude Code
   may ask about a `facade` server in the project's `.mcp.json`.
-- **The daemon log omits the name of the CLI settings file (known issue).** If Facade Framework's tools do not connect
-  in Devin, Muse Code or Qoder, the log does not say which of your CLI settings files also defines a `facade` server.
 - **Oh My Pi's MCP cache lock.** Processes that share an Oh My Pi state folder use the same MCP cache even with
   `mcp.shared=false`. If another process holds the cache's write lock when Oh My Pi 19.2.1 loads the run's server, Oh My
   Pi may report `database is locked` and leave the run without Facade Framework's tools.
