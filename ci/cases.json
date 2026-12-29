@@ -647,7 +647,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/messages.rs:30",
+        "framework/tests/tests/messages.rs:120",
         "framework/tests/tests/mcp.rs:12",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
@@ -2173,7 +2173,7 @@
       "assertion": "Read back the new name under the original reference.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:806"
+        "framework/tests/tests/messages.rs:896"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3093,7 +3093,7 @@
       "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:1763",
+        "framework/tests/tests/messages.rs:1853",
         "framework/crates/kernel/src/runtime/agent/actor/keys.rs:984",
         "framework/tests/tests/messages.rs"
       ],
@@ -3186,7 +3186,7 @@
       "assertion": "By default Shell reports the exact inbox receipt while a draft still blocks delivery. After clearing it, the explicit delivery wait returns a distinct receipt and each message is submitted once.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:936"
+        "framework/tests/tests/messages.rs:1026"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3199,7 +3199,7 @@
       "assertion": "One target receives the intended body, sender identity and receipt correlation.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:30",
+        "framework/tests/tests/messages.rs:120",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3680,7 +3680,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs",
-        "framework/tests/tests/messages.rs:806",
+        "framework/tests/tests/messages.rs:896",
         "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/messages.rs"
       ],
@@ -3727,7 +3727,7 @@
       "assertion": "Correlate the CLI receipt with a single delivery to the intended recipient.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:30",
+        "framework/tests/tests/messages.rs:120",
         "framework/tests/tests/commands.rs:1118"
       ],
       "test": {

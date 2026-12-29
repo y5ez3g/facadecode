@@ -24,6 +24,96 @@ fn facade_as(home: &TestHome, agent: &str, args: &[&str]) -> Output {
         .expect("could not run facade")
 }
 
+/// MSG-8: The Shell gets a failed delivery for a saved message to a program with no input rule.
+#[test]
+fn msg_8_a_shell_send_to_a_custom_program_is_saved_and_fails_as_unsupported() {
+    let home = TestHome::new("sendcustom");
+    let keys = home.folder().join("keys");
+    let program = home.start_as("custom", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
+    let text = "for the custom program";
+    let sent = home.run_facade(&["send", &program.address, text, "-w"]);
+    assert!(!sent.status.success(), "{sent:?}");
+
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let saved: String = db
+        .query_row(
+            r#"SELECT text FROM messages WHERE number = 1 AND "to" = ?1"#,
+            [&program.id],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|error| panic!("{error}: {sent:?}"));
+    assert_eq!(saved, text);
+    assert_eq!(
+        kept(&home, 1),
+        Some((
+            "failure".into(),
+            Some("unsupported".into()),
+            "none".into(),
+            None,
+            None
+        )),
+        "{sent:?}"
+    );
+    // A marker makes the CLI read any earlier input before we check its log.
+    type_draft(&home, &program.address, "marker");
+    assert_eq!(std::fs::read(keys).unwrap(), b"marker");
+}
+
+/// MSG-12: A notice in the sender's own inbox cannot serve as the original, even with a live target.
+#[test]
+fn msg_12_a_reply_to_a_notice_is_refused_without_saving_or_typing_it() {
+    let home = TestHome::new("replynotice");
+    let creator = home.start_named_fake("creator", &[]);
+    let keys = home.folder().join("keys");
+    let other = home.start_named_fake("other", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
+    let mut tools = tools_of(&home, &creator.id);
+    let child = tools.call(
+        "start_agent",
+        json!({"name": "child", "cli": "fake", "folder": home.project}),
+    );
+    assert_eq!(child["status"], "success", "{child}");
+    let stopped =
+        tools_of(&home, &other.id).call("stop_agent", json!({"agent": child["data"]["id"]}));
+    assert_eq!(stopped["status"], "success", "{stopped}");
+
+    let mut inbox = Vec::new();
+    assert!(
+        wait_until(secs(30), || {
+            inbox = read_messages(&mut tools, json!({"last": 1}));
+            inbox.first().is_some_and(|row| row["from"] == "facade")
+        }),
+        "creator inbox: {inbox:?}, child: {child}"
+    );
+    let text = "answer to the notice";
+    let refused = tools.call(
+        "send_message",
+        json!({
+            "to": other.address, "text": text, "reply_to": inbox[0]["id"]
+        }),
+    );
+    assert_eq!(refused["status"], "failure", "{refused}");
+    assert_eq!(refused["reason"], "invalid_argument", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("notice and cannot receive replies"),
+        "{refused}"
+    );
+
+    let db = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
+    let saved: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE text = ?1",
+            [text],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, 0, "{refused}");
+    type_draft(&home, &other.address, "marker");
+    assert_eq!(std::fs::read(keys).unwrap(), b"marker");
+}
+
 /// MSG-11, MCP-17: A message is pasted as one draft with its sender, number and reply reference.
 /// A managed relay replies using its inbox number. The sender still gets the full receipt address.
 #[test]
