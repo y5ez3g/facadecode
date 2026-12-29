@@ -1,19 +1,12 @@
 # Daemon API types
 
-## Guide
+This page lists every named object, union and enum in the [daemon API](daemon-api.md). Each named row identifies a type
+and gives its definition. Rows below an object list its fields. The Required column shows whether each field is
+mandatory. `A | B` means either `A` or `B`. `T[]` is a list of values of type `T`.
 
-Every object, union and enum that the [daemon API](daemon-api.md) names, with its fields. A type row gives the
-type's name and, for a union or an enum, its definition; the rows below an object give its fields. A field type
-written as `A | B` is either; `T[]` is a list; `?` is never used, because the Required column says it. Links from
-the operation and topic tables of the daemon API land on these rows. The same Rust definitions produce
-[`protocol.schema.json`](../../../../framework/protocol/protocol.schema.json) and
-[`protocol.ts`](../../../../framework/protocol/protocol.ts).
-
-## Reference
-
-The table is generated from `framework/crates/base/src/protocol/api_v1/` by
-`framework/crates/base/tests/protocol_files.rs`; change the Rust types and regenerate, as the daemon API's change
-guide says.
+Read this page before you use or change a type linked from a daemon API table. The table below is generated from
+`framework/crates/base/src/protocol/api_v1/`. To change it, edit the Rust types and follow the
+[regeneration instructions](daemon-api.md#change-guide).
 
 <!-- generated: types -->
 
