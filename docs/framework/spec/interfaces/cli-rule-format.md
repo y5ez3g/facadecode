@@ -2,7 +2,9 @@
 
 # CLI rule format
 
-Each built-in CLI has one JSON rule file, `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the seven required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
+This page lists the fields and values in a CLI rule file.
+
+Read this page before you edit the rule file for a built-in CLI. Each built-in CLI has one JSON rule file at `framework/crates/drivers/src/<cli>/<cli>.json`. Start with `format`, then list the seven required sections in the order shown below. Write an empty required section as `{}`. Include the final section, `own`, only if the driver needs additional data. Omit fields whose values match their defaults. Unknown fields and `null` values are errors. The JSON Schema is in `framework/crates/kernel/schema.json`.
 
 ## `format`
 
@@ -81,7 +83,7 @@ How the CLI's session is reported and resumed.
 | `session.resume` | list of strings | none | The arguments that resume a session, with one `${session_id}`, before the CLI's other arguments. |
 | `session.new` | list of strings | none | The arguments for starting a session with a UUID chosen by Facade Framework. They must contain exactly one `${session_id}` placeholder and require `session.resume`. |
 | `session.options` | list of strings | `[]` | The options that choose a session at start, in every spelling (START-64). |
-| `session.prompt` | list of strings | none | The options that take the start prompt as their value. Include the leading dashes in each option name. An entry of `--` means that everything after `--` is the prompt. The arguments saved for a resume omit the prompt (START-64). If this field is absent, all positional arguments form the prompt. |
+| `session.prompt` | list of strings | none | The options that take the first prompt as their value. Include the leading dashes in each option name. An entry of `--` means that everything after `--` is the prompt. The arguments saved for a resume omit the prompt (START-64). If this field is absent, all positional arguments form the prompt. |
 
 ## `typing`
 

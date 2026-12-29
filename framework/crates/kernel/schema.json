@@ -581,7 +581,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The options that take the start prompt as their value. Include the leading dashes in each\noption name. An entry of `--` means that everything after `--` is the prompt. The arguments\nsaved for a resume omit the prompt (START-64). If this field is absent, all positional\narguments form the prompt."
+          "description": "The options that take the first prompt as their value. Include the leading dashes in each\noption name. An entry of `--` means that everything after `--` is the prompt. The arguments\nsaved for a resume omit the prompt (START-64). If this field is absent, all positional\narguments form the prompt."
         }
       },
       "description": "How the CLI's session is reported and resumed."
