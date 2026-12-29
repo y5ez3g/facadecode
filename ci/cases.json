@@ -2937,7 +2937,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:1093",
-        "framework/tests/tests/states.rs:1086",
+        "framework/tests/tests/states.rs:1091",
         "framework/tests/tests/yolo.rs"
       ]
     },
@@ -3094,7 +3094,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/messages.rs:1853",
-        "framework/crates/kernel/src/runtime/agent/actor/keys.rs:984",
+        "framework/crates/kernel/src/runtime/agent/actor/keys.rs:577",
         "framework/tests/tests/messages.rs"
       ],
       "test": {

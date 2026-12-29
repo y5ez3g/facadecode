@@ -768,17 +768,22 @@ fn an_enter_s_draft_is_read_once_the_synchronized_update_that_draws_it_ends() {
     let script = r#"#!/bin/sh
 stty raw -echo
 draft=''
+enter=$(printf '\r')
 printf '\033[2H❯ '
 while :; do
 	keys=$(dd bs=64 count=1 2>/dev/null)
-	case "$keys" in
-	*"$(printf '\r')"*) draft=''; printf '\033[2;3H\033[K'; continue ;;
-	esac
-	draft="$draft$keys"
-	# Keep the prompt in place and draw the draft before erasing any cells.
-	printf '\033[?2026h\033[2;3H%s\033[K' "$draft"
-	sleep 0.5
-	printf '\033[?2026l'
+	# Enter can arrive in the same read as the last part of the draft.
+	text=${keys%%"$enter"*}
+	if [ -n "$text" ]; then
+		draft="$draft$text"
+		printf '\033[?2026h\033[2;3H%s\033[K' "$draft"
+		sleep 0.5
+		printf '\033[?2026l'
+	fi
+	if [ "$keys" != "$text" ]; then
+		draft=''
+		printf '\033[2;3H\033[K'
+	fi
 done
 "#;
     install_script(&programs, "facade-fakecli", script);
