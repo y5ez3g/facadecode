@@ -615,6 +615,14 @@ Known limits of reading the person's line from the box (MSG-56, MSG-58, MSG-60, 
   before the first key of that line. If Enter arrives before a complete frame shows the last keystrokes, the card uses
   the frames after Enter for this comparison.
 
+Known limit of a menu that opens just before a key (MSG-30, MSG-38):
+
+- Before each write, the daemon measures how much CLI output is waiting, reads only that much and then checks the
+  screen. If a menu arrives after that measurement but before the daemon presses Enter, the menu receives the Enter,
+  which can select its default option. In four trials on one Mac, the time between measuring the output and pressing
+  Enter ranged from 0.2 to 0.9 milliseconds. It can be longer on a busy machine. A menu can receive the Backspace that
+  retracts the symbol in the same way. What it does with a Backspace depends on the CLI and has not been tested.
+
 Known limit when a CLI stops reporting its state (MSG-48):
 
 - If a CLI stops reporting its state during a run, the agent can keep the last state the CLI reported. After the first
