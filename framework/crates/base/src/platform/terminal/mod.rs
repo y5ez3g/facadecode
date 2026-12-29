@@ -219,21 +219,20 @@ pub struct KeyRecord {
 }
 
 impl KeyRecord {
-    /// Shift and Enter together.
-    pub const SHIFT_ENTER: KeyRecord = KeyRecord {
-        virtual_key: 0x0d,
-        scan_code: 0x1c,
-        unit: 0x0d,
-        held: 0x10,
-    };
-
-    /// Alt (the left one) and Enter together.
-    pub const ALT_ENTER: KeyRecord = KeyRecord {
-        virtual_key: 0x0d,
-        scan_code: 0x1c,
-        unit: 0x0d,
-        held: 0x02,
-    };
+    /// Enter with the key that `name` holds down, as in `Shift+Enter`.
+    pub fn enter(name: &str) -> Option<KeyRecord> {
+        let held = match name.strip_suffix("+Enter")? {
+            "Shift" => 0x10,
+            "Alt" => 0x02,
+            _ => return None,
+        };
+        Some(KeyRecord {
+            virtual_key: 0x0d,
+            scan_code: 0x1c,
+            unit: 0x0d,
+            held,
+        })
+    }
 
     /// A character of the text typed, as one UTF-16 unit, which no key gives.
     fn of_unit(unit: u16) -> KeyRecord {
@@ -480,15 +479,22 @@ mod tests {
     #[test]
     fn a_key_record_names_the_key_its_character_the_keys_held_and_whether_it_goes_down() {
         let mut down = Vec::new();
-        KeyRecord::SHIFT_ENTER.write_down(&mut down);
+        KeyRecord::enter("Shift+Enter")
+            .unwrap()
+            .write_down(&mut down);
         assert_eq!(down, b"\x1b[13;28;13;1;16;1_");
         let mut press = Vec::new();
-        KeyRecord::SHIFT_ENTER.write_press(&mut press);
+        KeyRecord::enter("Shift+Enter")
+            .unwrap()
+            .write_press(&mut press);
         assert_eq!(press, b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_");
         let mut alt = Vec::new();
-        KeyRecord::ALT_ENTER.write_press(&mut alt);
+        KeyRecord::enter("Alt+Enter").unwrap().write_press(&mut alt);
         assert_eq!(alt, b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_");
-        assert_eq!(KeyRecord::ALT_ENTER.press_len(), alt.len());
+        assert_eq!(
+            KeyRecord::enter("Alt+Enter").unwrap().press_len(),
+            alt.len()
+        );
     }
 
     #[test]
@@ -523,7 +529,7 @@ mod tests {
             unit: 0,
             held: u32::MAX,
         };
-        for key in [KeyRecord::SHIFT_ENTER, held] {
+        for key in [KeyRecord::enter("Shift+Enter").unwrap(), held] {
             let mut press = Vec::new();
             key.write_press(&mut press);
             assert_eq!(key.press_len(), press.len(), "{key:?}");

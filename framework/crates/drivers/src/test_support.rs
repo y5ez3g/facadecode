@@ -22,7 +22,7 @@ use facade_kernel::interface::mcp::Relay;
 use facade_kernel::interface::reading::{CliState, Frame, control_row, read_wait, state};
 use facade_kernel::interface::session::resume_args;
 use facade_kernel::interface::tools::{NativeRelay, RelayOwner};
-use facade_kernel::interface::typing::{self, LineBreakKey};
+use facade_kernel::interface::typing;
 use facade_kernel::interface::{Catalog, Cli, Env, Registration};
 use facade_screen::Screen;
 use serde_json::{Value, json};
@@ -1109,15 +1109,14 @@ pub fn edited(cli: &'static str, path: &str, value: Option<Value>) -> Result<&'s
     })
 }
 
-/// On a Windows console, a line break in what is typed into `cli` goes as `key`, which `record`
-/// writes.
-pub fn breaks_lines_with(cli: &str, key: LineBreakKey, record: KeyRecord) {
+/// On a Windows console, a line break in what is typed into `cli` goes as `key`.
+pub fn breaks_lines_with(cli: &str, key: &str) {
     let known = built_in(cli);
     let console = &typing::rule(known).windows;
-    assert_eq!(console.line_break, Some(key), "{cli}");
+    assert_eq!(console.line_break.as_deref(), Some(key), "{cli}");
     assert!(console.records_above_bmp, "{cli}");
     let typing = typing::console(known, true).unwrap();
-    assert_eq!(typing.line_break, Some(record), "{cli}");
+    assert_eq!(typing.line_break, KeyRecord::enter(key), "{cli}");
     assert!(typing.records_above_bmp, "{cli}");
     assert_eq!(
         typing::console(known, false),

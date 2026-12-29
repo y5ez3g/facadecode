@@ -132,9 +132,7 @@ impl Footer {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_base::terminal::KeyRecord;
     use facade_kernel::interface::reading::startup;
-    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -284,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
-        breaks_lines_with("codex", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER);
+        breaks_lines_with("codex", "Shift+Enter");
     }
 
     #[test]

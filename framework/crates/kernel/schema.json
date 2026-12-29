@@ -239,8 +239,8 @@
           "default": false
         },
         "line_break": {
-          "$ref": "#/$defs/LineBreakKey",
-          "description": "The key that puts a line break in the CLI's input. A message's line breaks go as that key\nwhere the CLI submits on Enter and tells a pasted Enter from a typed one only by time."
+          "type": "string",
+          "description": "The key that puts a line break in the CLI's input: `Shift+Enter` or `Alt+Enter`. A message's\nline breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a\ntyped one only by time."
         }
       },
       "description": "How to type into a CLI on Windows. Only `mode` and `drop_final_breaks` apply to all modes. The\nother fields apply only to `console` mode."
@@ -377,21 +377,6 @@
         "arguments"
       ],
       "description": "The arguments and environment settings used to start the CLI."
-    },
-    "LineBreakKey": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "shift_enter",
-          "description": "Shift+Enter."
-        },
-        {
-          "type": "string",
-          "const": "alt_enter",
-          "description": "Alt+Enter."
-        }
-      ],
-      "description": "A key that puts a line break in a CLI's input."
     },
     "Menu": {
       "type": "object",

@@ -108,7 +108,7 @@
 			"drop_final_breaks": true,
 			"per_char_ms": 3,
 			"records_above_bmp": true,
-			"line_break": "alt_enter"
+			"line_break": "Alt+Enter"
 		}
 	},
 	"reading": {

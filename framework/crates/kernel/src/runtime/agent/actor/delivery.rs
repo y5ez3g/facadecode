@@ -489,7 +489,7 @@ pub(super) mod tests {
         let console = facade_kernel::interface::typing::ConsoleTyping {
             per_char: Duration::from_millis(1),
             records_above_bmp: true,
-            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
             key_records: false,
         };
         actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
@@ -543,7 +543,7 @@ pub(super) mod tests {
         let console = facade_kernel::interface::typing::ConsoleTyping {
             per_char: Duration::from_millis(3),
             records_above_bmp: true,
-            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
             key_records: false,
         };
         actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
@@ -830,7 +830,7 @@ pub(super) mod tests {
                 "📨 Message m38 from command line\n\
                  width 60 try 1 : reply with one word in the terminal: ok{ending}"
             );
-            let shift_enter = facade_base::terminal::KeyRecord::SHIFT_ENTER;
+            let shift_enter = facade_base::terminal::KeyRecord::enter("Shift+Enter").unwrap();
             enter_goes_after_a_full_last_row("codex", shift_enter, &codex, 419, text).await;
         }
         let grok = recorded_output(include_bytes!(
@@ -844,7 +844,7 @@ pub(super) mod tests {
                     "📨 Message m{number} from command line\nReply OK {}{ending}",
                     "a".repeat(letters)
                 );
-                let alt_enter = facade_base::terminal::KeyRecord::ALT_ENTER;
+                let alt_enter = facade_base::terminal::KeyRecord::enter("Alt+Enter").unwrap();
                 enter_goes_after_a_full_last_row("grok", alt_enter, frames, begins, text).await;
             }
         }
@@ -1086,7 +1086,7 @@ pub(super) mod tests {
             Some(facade_kernel::interface::typing::ConsoleTyping {
                 per_char: Duration::from_millis(console.per_char_ms),
                 records_above_bmp: console.records_above_bmp,
-                line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+                line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
                 key_records: false,
             }),
             messages.delivery_handle(),
@@ -2119,7 +2119,7 @@ pub(super) mod tests {
             let console = facade_kernel::interface::typing::ConsoleTyping {
                 per_char: Duration::from_millis(3),
                 records_above_bmp: true,
-                line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+                line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
                 key_records: false,
             };
             actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
@@ -2250,7 +2250,7 @@ pub(super) mod tests {
             let console = facade_kernel::interface::typing::ConsoleTyping {
                 per_char: Duration::from_millis(3),
                 records_above_bmp: true,
-                line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+                line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
                 key_records: false,
             };
             actor.typist = Typist::new(program, Some(console), messages.delivery_handle());

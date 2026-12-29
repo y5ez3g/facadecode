@@ -1510,6 +1510,8 @@ impl Stroke {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::LazyLock;
+
     use facade_base::key_input::{NAMED_KEYS, PASTE_END, PASTE_START};
     use facade_base::model::message::{DeliveredVia, DeliveryStatus};
     use facade_base::model::terminal::InputState;
@@ -1674,19 +1676,19 @@ pub(super) mod tests {
 
     /// A CLI that reads console input records, whose Enter submits and which puts a line break in
     /// its input for Shift+Enter.
-    const CONSOLE: ConsoleTyping = ConsoleTyping {
+    static CONSOLE: LazyLock<ConsoleTyping> = LazyLock::new(|| ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
-        line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+        line_break: facade_base::terminal::KeyRecord::enter("Shift+Enter"),
         key_records: false,
-    };
+    });
     #[test]
     fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
         let post = test_messages();
         let now = Instant::now();
         let mut typist = Typist::new(
             crate::runtime::catalog::cli_if_valid(Some("claude")),
-            Some(CONSOLE),
+            Some(*CONSOLE),
             post.delivery_handle(),
         );
         let mut terminal = Terminal {
@@ -1716,12 +1718,12 @@ pub(super) mod tests {
 
     /// Grok Build 1.0.97 on Windows: console input records, Alt+Enter for a line break (its footer
     /// reads "Alt+Enter:newline"), as `framework/crates/drivers/src/grok/grok.json` names it.
-    const GROK_CONSOLE: ConsoleTyping = ConsoleTyping {
+    static GROK_CONSOLE: LazyLock<ConsoleTyping> = LazyLock::new(|| ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
-        line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
+        line_break: facade_base::terminal::KeyRecord::enter("Alt+Enter"),
         key_records: false,
-    };
+    });
     /// Alt+Enter pressed: going down, then up.
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
     /// The Windows L50 message m41 to a51, which Grok Build split at its line breaks.
@@ -1740,11 +1742,11 @@ pub(super) mod tests {
         );
         let mut out = Vec::new();
         for stroke in &typing.strokes {
-            stroke.write(ANY, Some(CONSOLE), &mut out);
+            stroke.write(ANY, Some(*CONSOLE), &mut out);
         }
         assert_eq!(out.len(), 1_110_012);
-        assert_eq!(typing.most_bytes(Some(CONSOLE)), out.len());
-        assert!(typing.most_bytes(Some(CONSOLE)) > MAX_INPUT_BYTES);
+        assert_eq!(typing.most_bytes(Some(*CONSOLE)), out.len());
+        assert!(typing.most_bytes(Some(*CONSOLE)) > MAX_INPUT_BYTES);
 
         let steps = vec![
             InputStep::Text {
@@ -1758,19 +1760,19 @@ pub(super) mod tests {
         let sequence = Typing::sequence(steps).unwrap();
         let mut out = Vec::new();
         for stroke in &sequence.strokes {
-            stroke.write(ANY, Some(CONSOLE), &mut out);
+            stroke.write(ANY, Some(*CONSOLE), &mut out);
         }
-        assert_eq!(sequence.most_bytes(Some(CONSOLE)), out.len());
+        assert_eq!(sequence.most_bytes(Some(*CONSOLE)), out.len());
         assert!(sequence.most_bytes(None) < out.len());
 
         let post = test_messages();
         let (message, _) = message(&post, &text[..2_000], Instant::now());
         let mut out = Vec::new();
         let (first, rest) = posting::split(&message.text);
-        typing::encode(Some(CONSOLE), TypedInput::Paste(first), ANY, &mut out);
-        typing::encode(Some(CONSOLE), TypedInput::Body(rest), ANY, &mut out);
+        typing::encode(Some(*CONSOLE), TypedInput::Paste(first), ANY, &mut out);
+        typing::encode(Some(*CONSOLE), TypedInput::Body(rest), ANY, &mut out);
         assert_eq!(
-            message.most_bytes(Some(CONSOLE)),
+            message.most_bytes(Some(*CONSOLE)),
             out.len() + Key::Enter.most_bytes()
         );
     }
@@ -2811,7 +2813,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_grok_message_with_lines_goes_with_alt_enter_and_the_envelope_as_records() {
-        let mut s = Send::new("grok", Some(GROK_CONSOLE), GROK_WINDOWS_M41);
+        let mut s = Send::new("grok", Some(*GROK_CONSOLE), GROK_WINDOWS_M41);
         assert_eq!(
             s.at(0),
             [PASTE_START, &key_down_records("📨"), PASTE_END].concat()
@@ -3930,7 +3932,7 @@ pub(super) mod tests {
     fn msg_55_transfer_estimate_moves_the_deadline_once_and_never_past_the_ceiling() {
         for (length, deadline) in [(0, 10), (1500, 100), (2000, 30), (100000, 30)] {
             let text = format!("📨 {}", "a".repeat(length));
-            let mut s = Send::new("codex", Some(CONSOLE), &text);
+            let mut s = Send::new("codex", Some(*CONSOLE), &text);
             let limit = Duration::from_secs(deadline);
             s.typist.inbox[0].deadline = s.start + limit;
             // Two UTF-16 units for the symbol and one separator. The empty body already ends in a space.

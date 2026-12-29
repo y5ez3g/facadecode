@@ -87,7 +87,8 @@ mod tests {
         }
         let path = "/typing/windows/line_break";
         let refused = edited("codex", path, Some(json!("meta_enter"))).unwrap_err();
-        assert!(refused.contains("unknown variant"), "{path}: {refused}");
+        let problem = "must be Shift+Enter or Alt+Enter";
+        assert!(refused.contains(problem), "{path}: {refused}");
     }
 
     /// Every field of an `own` section is there, or the JSON is refused.

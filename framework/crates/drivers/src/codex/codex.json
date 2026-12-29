@@ -82,7 +82,7 @@
 			"drop_final_breaks": true,
 			"per_char_ms": 3,
 			"records_above_bmp": true,
-			"line_break": "shift_enter"
+			"line_break": "Shift+Enter"
 		}
 	},
 	"reading": {

@@ -83,7 +83,7 @@ How to type into the CLI.
 | `typing.windows.drop_final_breaks` | boolean | `false` | Whether to remove all trailing whitespace from a message if that whitespace includes a line break (MSG-33). |
 | `typing.windows.per_char_ms` | whole number | `0` | The wait before Enter for each UTF-16 code unit of the text typed, in milliseconds. |
 | `typing.windows.records_above_bmp` | boolean | `false` | Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them otherwise. |
-| `typing.windows.line_break` | [LineBreakKey](#linebreakkey) | none | The key that puts a line break in the CLI's input. A message's line breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a typed one only by time. |
+| `typing.windows.line_break` | string | none | The key that puts a line break in the CLI's input: `Shift+Enter` or `Alt+Enter`. A message's line breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a typed one only by time. |
 
 ## `reading`
 
@@ -134,15 +134,6 @@ How text goes to a CLI on Windows.
 | `paste` | As a paste, as on other systems. |
 | `console` | For a CLI that reads console input records. |
 | `key_records` | As a paste sent whole as key-down records, for a CLI that turns on win32-input-mode itself and keeps a bracketed paste's content as it arrives (MSG-33). |
-
-### LineBreakKey
-
-A key that puts a line break in a CLI's input.
-
-| Word | Meaning |
-| --- | --- |
-| `shift_enter` | Shift+Enter. |
-| `alt_enter` | Alt+Enter. |
 
 ### MenuKind
 

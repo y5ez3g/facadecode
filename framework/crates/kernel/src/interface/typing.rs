@@ -40,6 +40,12 @@ impl Typing {
                 "typing.windows includes settings that require console mode",
             ));
         }
+        if (windows.line_break.as_deref()).is_some_and(|key| KeyRecord::enter(key).is_none()) {
+            return Err(Wrong::value(
+                "typing.windows.line_break",
+                "typing.windows.line_break must be Shift+Enter or Alt+Enter",
+            ));
+        }
         Ok(())
     }
 }
@@ -59,11 +65,12 @@ pub struct ConsoleRule {
     /// Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them
     /// otherwise.
     pub records_above_bmp: bool,
-    /// The key that puts a line break in the CLI's input. A message's line breaks go as that key
-    /// where the CLI submits on Enter and tells a pasted Enter from a typed one only by time.
+    /// The key that puts a line break in the CLI's input: `Shift+Enter` or `Alt+Enter`. A message's
+    /// line breaks go as that key where the CLI submits on Enter and tells a pasted Enter from a
+    /// typed one only by time.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
-    #[schemars(with = "LineBreakKey")]
-    pub line_break: Option<LineBreakKey>,
+    #[schemars(with = "String")]
+    pub line_break: Option<String>,
 }
 
 impl ConsoleRule {
@@ -75,7 +82,7 @@ impl ConsoleRule {
             WindowsMode::Console => Some(ConsoleTyping {
                 per_char: Duration::from_millis(self.per_char_ms),
                 records_above_bmp: self.records_above_bmp,
-                line_break: self.line_break.map(LineBreakKey::record),
+                line_break: self.line_break.as_deref().and_then(KeyRecord::enter),
                 key_records: false,
             }),
         }
@@ -94,26 +101,6 @@ pub enum WindowsMode {
     /// As a paste sent whole as key-down records, for a CLI that turns on win32-input-mode itself
     /// and keeps a bracketed paste's content as it arrives (MSG-33).
     KeyRecords,
-}
-
-/// A key that puts a line break in a CLI's input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LineBreakKey {
-    /// Shift+Enter.
-    ShiftEnter,
-    /// Alt+Enter.
-    AltEnter,
-}
-
-impl LineBreakKey {
-    /// The key as a console takes it.
-    fn record(self) -> KeyRecord {
-        match self {
-            Self::ShiftEnter => KeyRecord::SHIFT_ENTER,
-            Self::AltEnter => KeyRecord::ALT_ENTER,
-        }
-    }
 }
 
 /// How the typist types into a CLI on Windows: where it reads console input records, or where it
@@ -367,6 +354,8 @@ fn with_returns(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use facade_base::key_input::NAMED_KEYS;
     use serde_json::{Value, json};
 
@@ -385,12 +374,12 @@ mod tests {
 
     /// A CLI that reads console input records, whose Enter submits and which puts a line break in
     /// its input for Shift+Enter.
-    const CONSOLE: ConsoleTyping = ConsoleTyping {
+    static CONSOLE: LazyLock<ConsoleTyping> = LazyLock::new(|| ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
-        line_break: Some(KeyRecord::SHIFT_ENTER),
+        line_break: KeyRecord::enter("Shift+Enter"),
         key_records: false,
-    };
+    });
 
     /// Shift+Enter pressed: going down, then up.
     const SHIFT_ENTER: &[u8] = b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_";
@@ -407,9 +396,9 @@ mod tests {
         assert_eq!(ways(json!({})), (None, None));
         assert_eq!(ways(json!({ "mode": "paste" })), (None, None));
         let rule = json!({
-            "mode": "console", "per_char_ms": 3, "records_above_bmp": true, "line_break": "shift_enter",
+            "mode": "console", "per_char_ms": 3, "records_above_bmp": true, "line_break": "Shift+Enter",
         });
-        assert_eq!(ways(rule), (Some(CONSOLE), None));
+        assert_eq!(ways(rule), (Some(*CONSOLE), None));
         let records = Some(ConsoleTyping::KEY_RECORDS);
         assert_eq!(ways(json!({ "mode": "key_records" })), (None, records));
     }
@@ -481,7 +470,7 @@ mod tests {
             b"four".to_vec(),
         ];
         for bracketed in [true, false] {
-            let out = pasted(Some(CONSOLE), text, bracketed);
+            let out = pasted(Some(*CONSOLE), text, bracketed);
             let mut expected = lines.join(SHIFT_ENTER);
             if bracketed {
                 expected = [PASTE_START, &expected, PASTE_END].concat();
@@ -492,7 +481,7 @@ mod tests {
         // A CLI without the key has its line breaks as before.
         let without = ConsoleTyping {
             line_break: None,
-            ..CONSOLE
+            ..*CONSOLE
         };
         for (bracketed, expected) in [
             (true, &b"\x1b[200~one\rtwo\x1b[201~"[..]),
@@ -508,7 +497,7 @@ mod tests {
     /// cut paste closes in the form it was written in.
     #[test]
     fn a_message_is_written_by_the_purpose_of_each_part() {
-        let typing = Some(CONSOLE);
+        let typing = Some(*CONSOLE);
         assert_eq!(encoded(typing, TypedInput::Paste("x"), PLAIN), b"x");
         assert_eq!(
             encoded(typing, TypedInput::Paste("x"), BRACKETED),
@@ -543,11 +532,11 @@ mod tests {
     fn a_paste_is_counted_as_its_bytes_in_the_terminal_at_most() {
         let records_only = ConsoleTyping {
             line_break: None,
-            ..CONSOLE
+            ..*CONSOLE
         };
         let key_only = ConsoleTyping {
             records_above_bmp: false,
-            ..CONSOLE
+            ..*CONSOLE
         };
         let texts = [
             String::new(),
@@ -562,7 +551,7 @@ mod tests {
         for text in &texts {
             for console in [
                 None,
-                Some(CONSOLE),
+                Some(*CONSOLE),
                 Some(records_only),
                 Some(key_only),
                 Some(ConsoleTyping::KEY_RECORDS),
@@ -586,7 +575,7 @@ mod tests {
 
     #[test]
     fn text_added_to_a_paste_adds_the_bytes_counted_for_it() {
-        for typing in [None, Some(CONSOLE), Some(ConsoleTyping::KEY_RECORDS)] {
+        for typing in [None, Some(*CONSOLE), Some(ConsoleTyping::KEY_RECORDS)] {
             let [without, with] = ["one", "one "].map(|text| pasted(typing, text, true).len());
             assert_eq!(
                 with - without,

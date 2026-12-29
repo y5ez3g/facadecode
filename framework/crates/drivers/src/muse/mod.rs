@@ -324,10 +324,8 @@ impl<T> NonEmpty<T> {
 #[cfg(test)]
 mod tests {
     use facade_base::model::agent::WaitKind;
-    use facade_base::terminal::KeyRecord;
     use facade_base::test_support::TestFolder;
     use facade_kernel::interface::reading::CliState;
-    use facade_kernel::interface::typing::LineBreakKey;
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -765,7 +763,7 @@ mod tests {
 
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
-        breaks_lines_with("muse", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER);
+        breaks_lines_with("muse", "Shift+Enter");
     }
 
     /// Muse Code needs a working pattern, an idle marker and a sign-in pattern.
