@@ -208,6 +208,12 @@ mode it used earlier in the same run. The rest of the message retains its transp
   custom CLI has set a tab stop (`ESC H`), cleared one (`CSI g`) or cleared them all (`CSI 3 g`), text separated by tabs
   may no longer line up after the redraw. This can last until the CLI sends the same sequences again. All 12 built-in
   CLIs use the default tab stops and are unaffected.
+- On Windows, an agent's CLI can start and display output even though nothing typed into the terminal reaches it. The
+  agent can show Idle. Messages to the agent fail with `submission_unconfirmed`. Facade Framework never reports them as
+  delivered. Try stopping the agent and resuming it. If `facade resume` says the agent has no saved session to resume,
+  start a new agent. We have seen this only once, on a computer under heavy load. The agent's screen log suggests that
+  the console host never started reading input. Facade Framework does not check for this at startup. On a busy computer,
+  such a check could mistake a slow start for a failure.
 - No F-keys, Insert or Alt combinations through `facade type -k` and `press_keys`.
 - The daemon sends no signal to make a CLI repaint; it only changes the terminal's size.
 - Query replies get no queue of their own: they share the CLI's 1 MiB of waiting input, and a batch that does not
